@@ -218,3 +218,28 @@ fn malformed_or_foreign_tail_refusal_also_allocates_nothing() {
         (0, 0, 0)
     );
 }
+
+#[test]
+fn contiguous_encoder_matches_canonical_blocks_and_refuses_short_storage() {
+    let frames = usize::from(MAXIMUM_PCM_FRAMES_PER_BLOCK);
+    let samples: Vec<i16> = (0..frames + 17).map(|sample| sample as i16).collect();
+    let first = frame(7, 20, 16_000, false, &samples[..frames]);
+    let tail = frame(7, 20 + frames as u64, 16_000, false, &samples[frames..]);
+    let expected = encode_pcm_clip(&[&first, &tail]).unwrap();
+    let (profile, _) = PcmFrameHeader::decode_frame(&first).unwrap();
+    let pcm: Vec<_> = samples
+        .iter()
+        .flat_map(|sample| sample.to_le_bytes())
+        .collect();
+    let mut output = vec![0; expected.len()];
+    assert_eq!(
+        encode_contiguous_pcm_clip_into(profile, &pcm, &mut output[..expected.len() - 1]),
+        Err(PcmClipError::BoundExceeded)
+    );
+    assert!(output.iter().all(|byte| *byte == 0));
+    assert_eq!(
+        encode_contiguous_pcm_clip_into(profile, &pcm, &mut output).unwrap(),
+        expected.len()
+    );
+    assert_eq!(output, expected);
+}

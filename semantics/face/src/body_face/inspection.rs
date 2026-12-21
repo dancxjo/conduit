@@ -3,8 +3,9 @@ use super::{validation::play_is_current, *};
 use conduit_body::BodyPlan;
 
 impl BodyFace {
-    /// Offer inspection routes from the exact current Body Plan while
-    /// projecting only the contribution selected for this Face.
+    /// Project owner-admitted contributions and offer inspection routes from
+    /// the exact current Body Plan. Same-Play contributions must have distinct
+    /// resident Plots and match their admitted route bases.
     #[allow(clippy::too_many_arguments)]
     pub fn project_with_inspection_routes(
         body: &Body,

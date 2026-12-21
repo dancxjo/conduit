@@ -9,8 +9,9 @@ impl<'a> BodyKernel<'a> {
         fore_inputs: &'a [ExternalForeInput],
         sequential_fore: bool,
         has_fore_output: bool,
-        live: Option<&BodyLiveForeQueue>,
+        live: &[&BodyLiveForeQueue],
         parsec_sources: Option<&std::sync::Arc<crate::flow_activation::ParsecSourcePlans>>,
+        context: Option<&'a crate::BodyConversationContextSource>,
         #[cfg(target_os = "linux")] selected_file: Option<
             &'a crate::text_file::SelectedTextFileResidence,
         >,
@@ -57,10 +58,10 @@ impl<'a> BodyKernel<'a> {
             && !has_keyboard
             && sequential_fore
             && has_fore_output
-            && (live.is_some() || fore_inputs.len() <= 256)
+            && (!live.is_empty() || fore_inputs.len() <= 256)
             && fragments[0].placements[0].host_calls.is_empty();
         let supported_parsec_input_scan = has_keyboard
-            && live.is_some()
+            && !live.is_empty()
             && scans.len() == 1
             && partitions.len() == 1
             && parsec_sources.is_some();
@@ -84,11 +85,12 @@ impl<'a> BodyKernel<'a> {
             lower_local_fragment_set_from_plans(&plans, profile, funded::bounds())
         }
         .map_err(|error| format!("Body fragment lowering: {error:?}"))?;
-        let fore = if let Some(queue) = live {
+        let fore = if !live.is_empty() {
             BodyForeRoute::prepare_live(
                 &lowered.partitions,
-                queue,
+                live,
                 funding.is_none() || has_fore_output,
+                residence.map(|context| context.selection.current_output_capacity),
             )?
         } else {
             BodyForeRoute::prepare_with_current(
@@ -100,6 +102,18 @@ impl<'a> BodyKernel<'a> {
             )?
         };
         let native_source = native_source::prepare(native, &fragments, &lowered.partitions)?;
+        let context_calls = lowered
+            .partitions
+            .iter()
+            .flat_map(|part| &part.host_calls)
+            .filter(|operation| {
+                operation.contract_id.as_str()
+                    == conduit_std_offers::BODY_CONVERSATION_CONTEXT_OPERATION
+            })
+            .count();
+        if context_calls > 1 || (context_calls == 1 && (funding.is_none() || context.is_none())) {
+            return Err("Body context requires one funded call and a prepared owner source".into());
+        }
         for operation in lowered.partitions.iter().flat_map(|part| &part.host_calls) {
             if keyboard(&operation.contract_id) || button(&operation.contract_id) {
                 if !has_keyboard {
@@ -118,13 +132,19 @@ impl<'a> BodyKernel<'a> {
                 && !todo_checkpoint_read(operation)
                 && !face(operation)
                 && !startup::supports(operation)
+                && !(funding.is_some()
+                    && (speech_commit::handles(operation) || chat_prompt::handles(operation)))
+                && !(funding.is_some()
+                    && operation.contract_id.as_str() == conduit_ai::LOCAL_MODEL_OPERATION)
+                && operation.contract_id.as_str()
+                    != conduit_std_offers::BODY_CONVERSATION_CONTEXT_OPERATION
                 && !native_source
                     .iter()
                     .flatten()
                     .any(|source| source.matches_call(operation.node, operation.call))
                 && !(funding.is_some() && face_contributions::is_face_contribution_call(operation))
                 && !(funding.is_some()
-                    && live.is_some()
+                    && !live.is_empty()
                     && operation.contract_id.as_str()
                         == super::super::patchbay_interaction_factory::OPERATION)
                 && operation.contract_id.as_str()
@@ -205,11 +225,15 @@ impl<'a> BodyKernel<'a> {
             .checked_add(fore.sign_items()?)
             .ok_or("Body Fore Sign overflow")?;
         let mut values = if let Some(funding) = funding {
+            let count = usize::from(items.max(1));
+            if funding.value_capacities().count() != count {
+                return Err("funded value count differs from materialized Body".into());
+            }
             let mut capacities = Vec::new();
             capacities
-                .try_reserve_exact(usize::from(items.max(1)))
+                .try_reserve_exact(count)
                 .map_err(|_| "funded value capacity preparation allocation failed")?;
-            capacities.resize(usize::from(items.max(1)), maximum);
+            capacities.extend(funding.value_capacities());
             HostedValueStore::try_new_with_slot_capacities(
                 &capacities,
                 bytes.max(1),
@@ -381,6 +405,8 @@ impl<'a> BodyKernel<'a> {
                         != conduit_std_offers::REPORTED_GENERATION_FACE_IMPLEMENTATION
                     && placement.implementation_id.as_str()
                         != conduit_std_offers::REPORTED_GENERATION_PAIR_FACE_IMPLEMENTATION
+                    && placement.implementation_id.as_str()
+                        != conduit_std_offers::RESIDENT_CHAT_FACE_IMPLEMENTATION
                     && conduit_semantic_catalog::face_data_label_required(
                         placement.kind_id.as_str(),
                     )
@@ -451,6 +477,13 @@ impl<'a> BodyKernel<'a> {
             cleanup_diagnostic: None,
             creche: None,
             face_contribution_routes: Vec::new(),
+            generation: None,
+            speech_commit: None,
+            chat_prompt: None,
+            body_context:
+                super::super::body_conversation_context_back::BodyConversationContextHost::new(
+                    context,
+                ),
             native_source,
             residences,
             #[cfg(target_os = "linux")]

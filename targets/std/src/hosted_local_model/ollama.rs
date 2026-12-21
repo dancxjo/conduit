@@ -14,17 +14,20 @@ use serde_json::json;
 
 pub const DEFAULT_OLLAMA_ENDPOINT: &str = "http://127.0.0.1:11434";
 const MAXIMUM_INVENTORY_BYTES: usize = 16 * 1024 * 1024;
-const MAXIMUM_RUNTIME_IDENTITY_BYTES: usize = 4 * 1024;
 const REQUEST_TIMEOUT_SECONDS: &str = "120";
 const WARMUP_MAXIMUM_TOKENS: u64 = 8;
 
 mod discovery;
 mod generation_transport;
 mod generation_worker;
+#[cfg(all(test, unix))]
+#[path = "ollama/pool_health_tests.rs"]
+mod pool_health_tests;
 mod protocol;
 mod request;
 mod run_identity;
 mod runtime_state;
+mod stream_poll;
 mod work_budget;
 pub use discovery::OllamaDiscovery;
 pub(super) use protocol::curl_json;
@@ -38,7 +41,7 @@ pub struct OllamaLocalModelAdapter {
     endpoint: String,
     model_name: String,
     next_request_sequence: u64,
-    active_stream: Option<super::ollama_stream::Session>,
+    active_stream: Option<stream_poll::ActiveStream>,
     generation_worker: Option<generation_worker::Worker>,
     generation_transport: Option<generation_transport::Transport>,
 }
@@ -49,15 +52,12 @@ impl HostedLocalModelAdapter for OllamaLocalModelAdapter {
     }
 
     fn current_pool_health(&self) -> conduit_core::PoolRealizationHealth {
-        let current = curl_json(&self.endpoint, "/api/tags", None)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<TagsResponse>(&bytes).ok())
-            .is_some_and(|inventory| {
-                inventory.models.iter().any(|candidate| {
-                    model_names_match(&candidate.name, &self.model_name)
-                        && candidate.digest == self.offer.identity.model_content_identity
-                })
-            });
+        let current = runtime_state::current_inventory_matches(
+            &self.endpoint,
+            &self.model_name,
+            &self.offer.identity.model_content_identity,
+            &self.offer.identity.runtime_version,
+        );
         if current {
             conduit_core::PoolRealizationHealth::Ready
         } else {
@@ -413,7 +413,7 @@ impl HostedLocalModelAdapter for OllamaLocalModelAdapter {
         input: &[u8],
         sink: &mut dyn FnMut(&conduit_ai::GeneratedTextChunk) -> StreamingChunkDisposition,
     ) -> conduit_ai::GeneratedTextFlowEvidence {
-        if placement.kind_id.as_str() != conduit_ai::LLM_STREAM_GENERATE_KIND {
+        if !conduit_ai::is_streaming_generation_kind(placement.kind_id.as_str()) {
             return super::ollama_stream::empty(
                 conduit_ai::GeneratedTextFlowTerminal::ProviderLost,
             );
@@ -430,12 +430,14 @@ impl HostedLocalModelAdapter for OllamaLocalModelAdapter {
             .checked_div(8)
             .unwrap_or(1)
             .clamp(1, 512);
+        let body = match self.stream_request(input, maximum_tokens) {
+            Ok(body) => body,
+            Err(evidence) => return evidence,
+        };
         super::ollama_stream::generate(
             &self.endpoint,
             REQUEST_TIMEOUT_SECONDS,
-            &self.model_name,
-            input,
-            maximum_tokens,
+            body,
             maximum_output_bytes,
             sink,
         )
@@ -446,48 +448,47 @@ impl HostedLocalModelAdapter for OllamaLocalModelAdapter {
         placement: &PlannedGear,
         input: &[u8],
     ) -> LocalModelStreamStep {
-        if placement.kind_id.as_str() != conduit_ai::LLM_STREAM_GENERATE_KIND {
-            return LocalModelStreamStep::Terminal(super::ollama_stream::empty(
-                conduit_ai::GeneratedTextFlowTerminal::ProviderLost,
-            ));
-        }
-        if self.active_stream.is_none() {
-            let Ok(input) = std::str::from_utf8(input) else {
-                return LocalModelStreamStep::Terminal(super::ollama_stream::empty(
-                    conduit_ai::GeneratedTextFlowTerminal::ProviderLost,
-                ));
-            };
-            let maximum_output_bytes = configuration_count(placement, "maximum-output-bytes")
-                .unwrap_or(self.offer.limits.work.maximum_output_bytes())
-                .min(self.offer.limits.work.maximum_output_bytes());
-            let maximum_tokens = maximum_output_bytes
-                .checked_div(8)
-                .unwrap_or(1)
-                .clamp(1, 512);
-            match super::ollama_stream::Session::spawn(
-                &self.endpoint,
-                REQUEST_TIMEOUT_SECONDS,
-                &self.model_name,
-                input,
-                maximum_tokens,
-                maximum_output_bytes,
-            ) {
-                Ok(session) => self.active_stream = Some(session),
-                Err(evidence) => return LocalModelStreamStep::Terminal(evidence),
-            }
+        if let Err(evidence) = self.ensure_stream(placement, input) {
+            return LocalModelStreamStep::Terminal(evidence);
         }
         let step = self
             .active_stream
             .as_mut()
-            .expect("stream was initialized")
+            .expect("stream is initialized")
+            .session
             .next();
-        match step {
-            super::ollama_stream::Step::Chunk(chunk) => LocalModelStreamStep::Chunk(chunk),
-            super::ollama_stream::Step::Terminal(evidence) => {
-                self.active_stream = None;
-                LocalModelStreamStep::Terminal(evidence)
-            }
+        self.finish_stream_step(step)
+    }
+
+    #[cfg(unix)]
+    fn begin_stream_step(
+        &mut self,
+        placement: &PlannedGear,
+        input: &[u8],
+    ) -> Option<LocalModelStreamStep> {
+        if let Err(evidence) = self.ensure_stream(placement, input) {
+            return Some(LocalModelStreamStep::Terminal(evidence));
         }
+        self.poll_stream_step()
+    }
+
+    #[cfg(unix)]
+    fn poll_stream_step(&mut self) -> Option<LocalModelStreamStep> {
+        match self.active_stream.as_mut()?.session.poll_next() {
+            std::task::Poll::Ready(step) => Some(self.finish_stream_step(step)),
+            std::task::Poll::Pending => None,
+        }
+    }
+
+    fn poll_selected_stream_step(
+        &mut self,
+        placement: &conduit_core::PlacementId,
+    ) -> Option<LocalModelStreamStep> {
+        self.poll_owned_stream(placement)
+    }
+
+    fn cancel_selected_stream(&mut self, placement: &conduit_core::PlacementId) {
+        self.cancel_owned_stream(placement);
     }
 
     fn cancel_stream(&mut self) {

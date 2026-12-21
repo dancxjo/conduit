@@ -1,5 +1,5 @@
 //! Deterministic cognition contracts; fake-provider evidence is explicitly fenced.
-use crate::process::Step;
+use crate::{process::Step, proof::ProofClass};
 
 pub const STEPS: &[Step] = &[
     Step::new("pete-cognition.operator-clock", "Check prepared Linux clock domains and coherent operator capture", "cargo",
@@ -74,3 +74,25 @@ pub const LIVE: &[Step] = &[
         ],
     ),
 ];
+
+pub const CADENCE_SOAK: &[Step] = &[Step::typed(
+    "pete-cognition.cadence-soak",
+    "Run the 32-episode wall-clock cadence proof with prerecorded inputs and a fenced model",
+    "cargo",
+    &[
+        "test",
+        "--locked",
+        "-p",
+        "xtask",
+        "--test",
+        "pete_cadence",
+        "prerecorded_cadence_soak_preserves_finite_work_and_trace_gap",
+        "--",
+        "--ignored",
+        "--nocapture",
+    ],
+    None,
+    None,
+    Some(ProofClass::HostedIntegration),
+    &[],
+)];

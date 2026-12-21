@@ -20,6 +20,10 @@ use std::{
 mod codec;
 #[path = "carrier/fragments.rs"]
 mod fragments;
+pub(super) use fragments::DriveReply;
+#[cfg(test)]
+#[path = "carrier/drive_tests.rs"]
+mod drive_tests;
 
 pub(super) struct Carrier {
     line: SecureWebSocketClientLine,
@@ -127,6 +131,19 @@ impl Carrier {
         play: &BodyPlayIdentity,
         maximum_millis: u64,
     ) -> Result<(), String> {
+        self.begin_authentication(owner, selection, wake, plan, play, maximum_millis)?;
+        self.finish_authentication(owner, selection, maximum_millis)
+    }
+
+    pub(super) fn begin_authentication(
+        &mut self,
+        owner: &Owner,
+        selection: &StartupMemberSelection,
+        wake: &Wake,
+        plan: &BodyPlan,
+        play: &BodyPlayIdentity,
+        maximum_millis: u64,
+    ) -> Result<(), String> {
         let now = crate::durable_host::current_time_millis()?;
         let session = Session {
             id: self.session_id,
@@ -149,8 +166,7 @@ impl Carrier {
                 initiator: owner.startup_member_peer(selection)?,
                 responder: session.owner.clone(),
                 nonce: [1; 32],
-                expires_at_millis: now
-                    .checked_add(30_000)
+                expires_at_millis: StartupOwnerChallenge::expires_for_issuance(now)
                     .ok_or("startup auth expiry overflow")?,
                 maximum_frames: u32::try_from(maximum_millis.div_ceil(25) + 16)
                     .map_err(|_| "startup frame budget overflow")?,
@@ -159,7 +175,15 @@ impl Carrier {
         self.send_command(&Command::BeginResume {
             session: Box::new(session),
             challenge: Box::new(challenge),
-        })?;
+        })
+    }
+
+    pub(super) fn finish_authentication(
+        &mut self,
+        owner: &Owner,
+        selection: &StartupMemberSelection,
+        maximum_millis: u64,
+    ) -> Result<(), String> {
         let Reply::Challenge {
             session_id,
             challenge,
@@ -339,7 +363,7 @@ impl Carrier {
                                     _ => {
                                         return Err(
                                             "startup cancellation terminal reply differs".into()
-                                        )
+                                        );
                                     }
                                 }
                             }

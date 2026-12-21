@@ -13,7 +13,7 @@ pub fn snapshot(
     context: &BodyConversationContext,
     report: &StdRunReport,
 ) -> Result<RendererSnapshot, String> {
-    use conduit_kernel::debug_observation::DebugSubject;
+    use conduit_kernel::debug_observation::{DebugExecutionIdentity, DebugSubject};
     use conduit_plan_lowering::lowering::lower_plan_fragment;
     use patchbay_application::{
         DebuggerTimeline, DebuggerTimelineBinding, PatchbayActivePlot, PatchbayActivePlotState,
@@ -31,6 +31,15 @@ pub fn snapshot(
     let plan_id = fragment.plan_id.clone();
     if kernel.active_play.host_id != fragment.host_id || kernel.identity.plan_id != plan_id {
         return Err("debug history differs from the selected Host or Plan".into());
+    }
+    use sha2::{Digest, Sha256};
+    let expected_execution = DebugExecutionIdentity {
+        body: Sha256::digest(context.body_id.as_str()).into(),
+        plan: Sha256::digest(plan_id.as_str()).into(),
+        play: Sha256::digest(kernel.active_play_id.as_str()).into(),
+    };
+    if history.execution != expected_execution {
+        return Err("debug history differs from the selected Body, Plan, or Play".into());
     }
     let plot = PatchbayActivePlot::project_authoring(
         authoring,

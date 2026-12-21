@@ -12,22 +12,21 @@ pub(super) fn capture_command(executable: &Path) -> Command {
 }
 
 pub(super) fn bounded_discovery(executable: &Path) -> Result<Vec<u8>, MicrophoneFailure> {
-    let mut child = capture_command(executable)
-        .arg("-l")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|_| MicrophoneFailure::DiscoveryFailed)?;
-    let (status, listing, diagnostics) = provider_io::collect(
-        &mut child,
-        MAXIMUM_DISCOVERY_BYTES,
-        MAXIMUM_DIAGNOSTIC_BYTES,
-        Instant::now(),
-        DISCOVERY_TIMEOUT,
-        || false,
-    )
-    .map_err(|_| MicrophoneFailure::DiscoveryFailed)?;
+    let buffers =
+        provider_io::CaptureBuffers::prepare(MAXIMUM_DISCOVERY_BYTES, MAXIMUM_DIAGNOSTIC_BYTES)?;
+    let spawn = |output| {
+        capture_command(executable)
+            .arg("-l")
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(output))
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|_| MicrophoneFailure::DiscoveryFailed)
+    };
+    let (status, listing, diagnostics) =
+        provider_io::CapturePipes::start(spawn, buffers, Instant::now(), DISCOVERY_TIMEOUT)
+            .and_then(|pipes| pipes.finish(|| false))
+            .map_err(|_| MicrophoneFailure::DiscoveryFailed)?;
     if !status.success() || listing.overflowed || diagnostics.overflowed {
         return Err(MicrophoneFailure::DiscoveryFailed);
     }
@@ -38,15 +37,47 @@ impl AlsaMicrophoneDiscovery {
     /// Enumerates ALSA control metadata without opening a PCM capture stream.
     pub fn inspect(executable: impl AsRef<Path>) -> Result<Self, MicrophoneFailure> {
         let executable = exact_file(executable.as_ref())?;
+        let digest = digest_file(&executable)?;
+        Self::inspect_exact(executable, digest)
+    }
+
+    pub(crate) fn inspect_reviewed(
+        executable: impl AsRef<Path>,
+        expected_sha256: &str,
+    ) -> Result<Self, MicrophoneFailure> {
+        let executable = exact_file(executable.as_ref())?;
+        let digest = digest_file(&executable)?;
+        if digest != expected_sha256 {
+            return Err(MicrophoneFailure::SelectionDrift);
+        }
+        Self::inspect_exact(executable, digest)
+    }
+
+    fn inspect_exact(
+        executable: PathBuf,
+        executable_sha256: String,
+    ) -> Result<Self, MicrophoneFailure> {
         let output = bounded_discovery(&executable)?;
+        if digest_file(&executable)? != executable_sha256 {
+            return Err(MicrophoneFailure::SelectionDrift);
+        }
         let listing =
             std::str::from_utf8(&output).map_err(|_| MicrophoneFailure::InvalidDiscovery)?;
         let observations = parse_arecord_list(listing, Path::new("/sys/class/sound"))?;
         Ok(Self {
-            executable_sha256: digest_file(&executable)?,
+            executable_sha256,
             executable,
             observations,
         })
+    }
+
+    #[cfg(all(
+        target_os = "linux",
+        target_endian = "little",
+        target_pointer_width = "64"
+    ))]
+    pub(crate) fn refresh(&self) -> Result<Self, MicrophoneFailure> {
+        Self::inspect_reviewed(&self.executable, &self.executable_sha256)
     }
 
     pub fn initialize(
@@ -79,6 +110,7 @@ impl AlsaMicrophoneDiscovery {
             selection,
             limits,
             last_receipt: None,
+            _image_metadata: None,
         })
     }
 }

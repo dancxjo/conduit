@@ -155,6 +155,20 @@ pub struct ComputeReservation {
     pub nominal_clock_hz: Option<u64>,
 }
 
+impl ComputeReservation {
+    /// The only heap owner in an ungrouped shared hosted reservation.
+    /// Other shapes need their own accounting before funded lowering.
+    pub fn shared_hosted_backing(&self) -> Option<&ArchitectureBaseId> {
+        (self.architecture_base_kind == ArchitectureBaseKind::HostedOs
+            && self.service_guarantee == ComputeServiceGuarantee::Shared
+            && self.topology_group_id.is_none()
+            && self.performance_class.is_none()
+            && self.nominal_clock_hz.is_none()
+            && self.selected_lanes > 0)
+            .then_some(&self.architecture_base_id)
+    }
+}
+
 /// Transient base/runtime fact, deliberately absent from Plan identity.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct ComputeLaneAssignment {

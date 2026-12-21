@@ -6,8 +6,59 @@ pub(crate) struct InitialWhisper {
     pub(super) entry: BaseProviderEntry,
     pub(super) adapter: WhisperSpeechAdapter,
 }
+impl StdHost {
+    /// Bind exact initialized recognition equipment and resource bounds to a
+    /// selected headless IMAGE. Recognition still requires an admitted Play.
+    pub fn from_selected_timer_and_recognizer_image(
+        config: StdHostConfig,
+        image: &HostImage,
+        catalog: &MakeCatalog,
+        checked: &conduit_host_make::CheckedHostConfiguration,
+        recognizer: WhisperSpeechAdapter,
+    ) -> Result<Self, String> {
+        Self::from_selected_recognition_worker_image(
+            config, image, catalog, checked, recognizer, None,
+        )
+    }
+
+    /// Prepare recognition and any selected turn model under the same Boot and IMAGE ledger.
+    pub fn from_selected_recognition_worker_image(
+        config: StdHostConfig,
+        image: &HostImage,
+        catalog: &MakeCatalog,
+        checked: &conduit_host_make::CheckedHostConfiguration,
+        recognizer: WhisperSpeechAdapter,
+        model: Option<Box<dyn crate::hosted_local_model::HostedLocalModelAdapter>>,
+    ) -> Result<Self, String> {
+        bounded_image_preflight(&config, image)?;
+        let selected = checked.configuration().bases.iter().any(|base| {
+            base.kind == conduit_std_offers::installed_model::BASE && base.initialization.is_some()
+        });
+        if selected != model.is_some() {
+            return Err("recognition worker model differs from checked selection".into());
+        }
+        let memory = crate::kernel_preparation::StagedImageMemory::verified(
+            &config, image, checked, catalog,
+        )?;
+        let recognition = InitialWhisper::prepare(&config, image, checked, recognizer)?;
+        let local_model = model
+            .map(|adapter| InitialLocalModel::prepare(&config, image, checked, adapter))
+            .transpose()?;
+        Self::from_selected_initial_bases(
+            config.clone(),
+            image,
+            catalog,
+            InitialBases {
+                recognition: Some(recognition),
+                local_model,
+                memory: Some(memory),
+                ..InitialBases::default()
+            },
+        )
+    }
+}
+
 impl InitialWhisper {
-    #[cfg(any(test, all(target_os = "linux", feature = "linux-display")))]
     pub(crate) fn prepare(
         config: &StdHostConfig,
         image: &HostImage,
@@ -213,18 +264,12 @@ mod tests {
             .initialize(WhisperLimits::clip_recognition(2, Duration::from_secs(2)))
             .unwrap();
         assert!(InitialWhisper::prepare(&config, &image, &checked, changed).is_err());
-        let initial = InitialWhisper::prepare(&config, &image, &checked, wrong).unwrap();
-        let identity = initial.adapter.provider_identity();
-        let mut host = StdHost::from_selected_initial_bases(
-            config,
-            &image,
-            &catalog,
-            InitialBases {
-                recognition: Some(initial),
-                ..InitialBases::default()
-            },
+        let identity = wrong.provider_identity();
+        let mut host = StdHost::from_selected_timer_and_recognizer_image(
+            config, &image, &catalog, &checked, wrong,
         )
         .unwrap();
+        assert!(host.kernel_resources.has_image_bounds());
         assert_eq!(host.advertisement.offer_generation, OfferGeneration(1));
         assert_eq!(host.base_registry.entries().len(), 2);
         assert_eq!(

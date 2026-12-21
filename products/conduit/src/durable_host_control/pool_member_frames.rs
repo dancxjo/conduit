@@ -8,6 +8,9 @@ use conduit_std_host::{
 };
 use conduit_wire::SessionMessage;
 
+mod stream;
+pub(super) use stream::poll_admitted_pool_stream;
+
 pub(super) fn exchange_admitted_pool_member_frame(
     host: &mut StdHost,
     member: &mut AdmittedLocalModelPoolMember,
@@ -39,6 +42,19 @@ pub(super) fn exchange_admitted_pool_member_frame(
                 .session_for_binding_mut(&frame.identity)
                 .ok_or_else(|| "pool-member-session-absent".to_string())?;
             responses.push(pool_member_response(session, SessionMessage::Ready)?);
+        }
+        SessionMessage::Offered { sequence, payload }
+            if direction == PoolMemberSessionDirection::Input
+                && member.is_streaming_generation() =>
+        {
+            stream::begin(
+                host,
+                member,
+                frame.identity,
+                sequence,
+                payload,
+                &mut responses,
+            )?;
         }
         SessionMessage::Offered { sequence, payload }
             if direction == PoolMemberSessionDirection::Input =>
@@ -76,10 +92,39 @@ pub(super) fn exchange_admitted_pool_member_frame(
             return Err("pool-member-output-cannot-receive-offer".into());
         }
         SessionMessage::Cancelled { code } => {
-            responses.extend(cancel_pool_member(member.sessions_mut(), code)?);
+            if member.is_streaming_generation() {
+                host.cancel_local_model_pool_stream(member);
+                stream::abort(
+                    member.sessions_mut(),
+                    SessionMessage::Cancelled { code },
+                    &mut responses,
+                )?;
+            } else {
+                responses.extend(cancel_pool_member(member.sessions_mut(), code)?);
+            }
         }
         SessionMessage::Failed { code } => {
-            responses.extend(fail_pool_member(member.sessions_mut(), code)?);
+            if member.is_streaming_generation() {
+                host.cancel_local_model_pool_stream(member);
+                stream::abort(
+                    member.sessions_mut(),
+                    SessionMessage::Failed { code },
+                    &mut responses,
+                )?;
+            } else {
+                responses.extend(fail_pool_member(member.sessions_mut(), code)?);
+            }
+        }
+        SessionMessage::Delivered { sequence }
+            if direction == PoolMemberSessionDirection::Output
+                && member.is_streaming_generation() =>
+        {
+            member.acknowledge_stream_chunk(sequence)?;
+            // Delivery returns output credit. Forward a ready chunk in this exchange.
+            responses.extend(stream::poll_admitted_pool_stream(host, member)?.responses);
+        }
+        SessionMessage::InputClosed { .. } if member.is_streaming_generation() => {
+            stream::complete_closed_input(member.sessions_mut(), &mut responses)?;
         }
         SessionMessage::Ready
         | SessionMessage::Pressure { .. }

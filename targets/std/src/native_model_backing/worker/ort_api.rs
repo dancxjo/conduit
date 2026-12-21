@@ -1,5 +1,7 @@
 //! Optional API23 bindings loaded from one caller-identified installed artifact.
+mod signature;
 use super::super::{NativeBackingRefusal, NativeCpuProfile};
+use crate::native_model_backing::{Layout, MAX_PAYLOAD, MAX_PORTS};
 use ort_sys::*;
 use sha2::{Digest, Sha256};
 use std::{
@@ -8,12 +10,16 @@ use std::{
     os::fd::AsRawFd,
     ptr,
 };
+struct Bindings {
+    input: [*mut OrtValue; MAX_PORTS],
+    output: [*mut OrtValue; MAX_PORTS],
+}
 pub struct NativeSession {
     api: &'static OrtApi,
     session: *mut OrtSession,
-    input: *mut OrtValue,
-    output: *mut OrtValue,
-    io: *mut f32,
+    layout: Layout,
+    bindings: Box<[Bindings]>,
+    io: *mut u8,
 }
 pub fn file_digest(path: &std::path::Path) -> Result<[u8; 32], NativeBackingRefusal> {
     let mut file = std::fs::File::open(path).map_err(|_| NativeBackingRefusal::Io)?;
@@ -40,8 +46,19 @@ impl NativeSession {
     pub unsafe fn prepare(
         profile: &NativeCpuProfile,
         graph: &[u8],
-        io: *mut f32,
+        layout: Layout,
+        io: *mut u8,
     ) -> Result<Self, NativeBackingRefusal> {
+        if io.is_null()
+            || layout.bytes() > MAX_PAYLOAD
+            || (0..layout.count()).any(|i| {
+                let range = layout.range(i);
+                !(io.addr() + range.start).is_multiple_of(range.len())
+                    || !MAX_PAYLOAD.is_multiple_of(range.len())
+            })
+        {
+            return Err(NativeBackingRefusal::BackingPreparation);
+        }
         // Pin the verified inode across loading; replacement of the configured path
         // cannot substitute an unchecked runtime between hashing and dlopen.
         let mut runtime =
@@ -72,8 +89,7 @@ impl NativeSession {
         let mut options = ptr::null_mut();
         let mut session = ptr::null_mut();
         let mut memory = ptr::null_mut();
-        let mut input = ptr::null_mut();
-        let mut output = ptr::null_mut();
+        let mut bindings = Vec::with_capacity(layout.widths().len());
         unsafe {
             check(
                 api,
@@ -109,6 +125,7 @@ impl NativeSession {
                     &mut session,
                 ),
             )?;
+            signature::verify(api, session, layout)?;
             check(
                 api,
                 (api.CreateCpuMemoryInfo)(
@@ -117,50 +134,80 @@ impl NativeSession {
                     &mut memory,
                 ),
             )?;
-            check(
-                api,
-                (api.CreateTensorWithDataAsOrtValue)(
-                    memory,
-                    io.cast(),
-                    4,
-                    ptr::null(),
-                    0,
-                    ONNXTensorElementDataType::ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT,
-                    &mut input,
-                ),
-            )?;
-            check(
-                api,
-                (api.CreateTensorWithDataAsOrtValue)(
-                    memory,
-                    io.add(1).cast(),
-                    4,
-                    ptr::null(),
-                    0,
-                    ONNXTensorElementDataType::ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT,
-                    &mut output,
-                ),
-            )?;
+            // Shape specializations share one I/O page. The worker has exactly
+            // one in-flight call, and selects only one set of bindings per Run.
+            for &width in layout.widths() {
+                let shape = [width as i64];
+                let mut input = [ptr::null_mut(); MAX_PORTS];
+                let mut output = [ptr::null_mut(); MAX_PORTS];
+                for (index, slot) in input.iter_mut().chain(output.iter_mut()).enumerate() {
+                    if index % MAX_PORTS >= layout.count() {
+                        continue;
+                    }
+                    let port = index % MAX_PORTS;
+                    let range = layout.active_range(port, width);
+                    let offset = (index / MAX_PORTS) * MAX_PAYLOAD + range.start;
+                    check(
+                        api,
+                        (api.CreateTensorWithDataAsOrtValue)(
+                            memory,
+                            io.add(offset).cast(),
+                            range.len(),
+                            shape.as_ptr(),
+                            layout.rank(),
+                            signature::element(layout, port),
+                            slot,
+                        ),
+                    )?;
+                }
+                bindings.push(Bindings { input, output });
+            }
         }
         // The disposable process owns these permanent prepared resources. OS teardown
         // releases them; graceful ORT session retirement is a separate contract.
         Ok(Self {
             api,
             session,
-            input,
-            output,
+            layout,
+            bindings: bindings.into_boxed_slice(),
             io,
         })
     }
-    pub fn infer(&mut self, value: f32) -> Result<f32, NativeBackingRefusal> {
-        unsafe {
-            self.io.write(value);
-            self.io.add(1).write(f32::NAN);
+    pub fn infer(&mut self, values: &[u8]) -> Result<[u8; MAX_PAYLOAD], NativeBackingRefusal> {
+        let count = self.layout.count();
+        let mut input_names = [ptr::null(); MAX_PORTS];
+        let mut output_names = [ptr::null(); MAX_PORTS];
+        for i in 0..count {
+            input_names[i] = self.layout.inputs()[i].as_ptr();
+            output_names[i] = self.layout.outputs()[i].as_ptr();
         }
-        let inputs = [self.input.cast_const()];
-        let mut outputs = [self.output];
-        let input_names = [c"x".as_ptr()];
-        let output_names = [c"y".as_ptr()];
+        let bytes = values.len();
+        let width = self.layout.width_for(bytes)?;
+        let binding = &self.bindings[self
+            .layout
+            .widths()
+            .iter()
+            .position(|&w| w == width)
+            .ok_or(NativeBackingRefusal::InvalidInput)?];
+        // SAFETY: preparation owns a prefaulted page with disjoint, aligned
+        // input and output regions. Only the exact packed payload crosses ORT.
+        unsafe {
+            ptr::copy_nonoverlapping(values.as_ptr(), self.io, bytes);
+            // Pre-fill each Identity output with the complement of its expected
+            // bytes so an unwritten port cannot pass even for an all-ones input.
+            let output = std::slice::from_raw_parts_mut(self.io.add(MAX_PAYLOAD), bytes);
+            for i in 0..count {
+                let source = &values[self.layout.active_range(self.layout.source_index(i), width)];
+                for (dst, src) in output[self.layout.active_range(i, width)]
+                    .iter_mut()
+                    .zip(source)
+                {
+                    *dst = !*src;
+                }
+            }
+        }
+        let inputs = binding.input.map(|p| p.cast_const());
+        let mut outputs = binding.output;
         unsafe {
             check(
                 self.api,
@@ -169,17 +216,22 @@ impl NativeSession {
                     ptr::null(),
                     input_names.as_ptr(),
                     inputs.as_ptr(),
-                    1,
+                    count,
                     output_names.as_ptr(),
-                    1,
+                    count,
                     outputs.as_mut_ptr(),
                 ),
             )?;
         }
-        if outputs[0] != self.output {
+        if outputs != binding.output {
             return Err(NativeBackingRefusal::InvalidOutput);
         }
-        Ok(unsafe { self.io.add(1).read() })
+        let mut result = [0; MAX_PAYLOAD];
+        // SAFETY: Run completed into the original, prebound output region.
+        unsafe {
+            ptr::copy_nonoverlapping(self.io.add(MAX_PAYLOAD), result.as_mut_ptr(), bytes);
+        }
+        Ok(result)
     }
 }
 unsafe fn check(api: &OrtApi, status: OrtStatusPtr) -> Result<(), NativeBackingRefusal> {

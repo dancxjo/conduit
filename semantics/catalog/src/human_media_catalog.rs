@@ -17,6 +17,8 @@ pub const CAMERA_FRAME_KIND: &str = "media/camera-frame@1";
 pub const MICROPHONE_FRAME_KIND: &str = "media/microphone-frame@1";
 pub const MICROPHONE_CLIP_SOURCE_KIND: &str = "media/capture-microphone-clip";
 pub const MICROPHONE_CLIP_SOURCE_REVISION: &str = "conduit.std/microphone-clip-source@1";
+pub const MICROPHONE_PCM_SOURCE_KIND: &str = "media/capture-microphone-pcm";
+pub const MICROPHONE_PCM_SOURCE_REVISION: &str = "conduit.media/capture-microphone-pcm@1";
 pub const CAMERA_SOURCE_KIND: &str = "media/camera";
 pub const CAMERA_FRAME_SINK_KIND: &str = "media/frame-sink";
 pub const CAMERA_RESOURCE_CLASS: &str = "conduit.resource/acquired-camera@1";
@@ -142,18 +144,51 @@ pub fn microphone_clip_source_semantic_contract() -> Kind {
     }
 }
 
+/// One explicitly requested finite microphone capture, as clocked PCM blocks.
+pub fn microphone_pcm_source_semantic_contract() -> Kind {
+    let mut contract = microphone_clip_source_semantic_contract();
+    contract.kind_id = kind_id(MICROPHONE_PCM_SOURCE_KIND);
+    contract.kind_contract_revision = KindIdentity::from(MICROPHONE_PCM_SOURCE_REVISION);
+    contract.outputs = vec![PortDescriptor {
+        port_id: port_id("pcm"),
+        value_kind: kind_id(conduit_audio::AUDIO_PCM_INFO_ID),
+        direction: PortDirection::Output,
+        temporal: PortTemporal::Flow { closes: true },
+        abnormal_kind: None,
+    }];
+    contract.limits.max_queue_bytes =
+        conduit_audio::MAXIMUM_PCM_FRAME_BYTES + conduit_audio::PCM_FRAME_HEADER_ENCODED_LEN as u32;
+    contract
+}
+
 #[cfg(feature = "plot-catalog")]
 pub fn install_microphone_clip_catalogs(
     startup: &mut conduit_plot::StartupCatalog,
     profile: &mut conduit_plot::ProfileCatalog,
 ) -> Result<(), alloc::string::String> {
+    install_microphone_kind(startup, profile, microphone_clip_source_semantic_contract())
+}
+
+#[cfg(feature = "plot-catalog")]
+pub fn install_microphone_pcm_catalogs(
+    startup: &mut conduit_plot::StartupCatalog,
+    profile: &mut conduit_plot::ProfileCatalog,
+) -> Result<(), alloc::string::String> {
+    install_microphone_kind(startup, profile, microphone_pcm_source_semantic_contract())
+}
+
+#[cfg(feature = "plot-catalog")]
+fn install_microphone_kind(
+    startup: &mut conduit_plot::StartupCatalog,
+    profile: &mut conduit_plot::ProfileCatalog,
+    contract: Kind,
+) -> Result<(), alloc::string::String> {
     use conduit_plot::{KindProjection, KindSignature};
 
     startup.insert(KindSignature {
-        kind: MICROPHONE_CLIP_SOURCE_KIND.into(),
+        kind: contract.kind_id.as_str().into(),
         startup_parameters: vec![],
     })?;
-    let contract = microphone_clip_source_semantic_contract();
     profile
         .insert(KindProjection {
             kind_id: contract.kind_id,
@@ -260,6 +295,47 @@ mod tests {
         assert_eq!(
             microphone.outputs[0].value_kind.as_str(),
             conduit_audio::AUDIO_PCM_CLIP_INFO_ID
+        );
+    }
+
+    #[test]
+    fn finite_microphone_pcm_has_explicit_request_and_closing_typed_fore() {
+        let mut startup = conduit_plot::StartupCatalog::new();
+        let mut profile = conduit_plot::ProfileCatalog::new();
+        conduit_text::install_text_catalogs(&mut startup, &mut profile).unwrap();
+        startup
+            .insert_value_kind_alias("PcmFrames", kind_id(conduit_audio::AUDIO_PCM_INFO_ID))
+            .unwrap();
+        install_microphone_pcm_catalogs(&mut startup, &mut profile).unwrap();
+        let syntax = conduit_plot::parse_syntax_document(
+            r#"plot capture (
+                pcm: PcmFrames...| >>
+            ) {
+                microphone: media/capture-microphone-pcm
+                "capture" >> microphone.request
+                microphone.pcm >> pcm
+            }"#,
+        );
+        let checked = conduit_plot::check_syntax_document(&syntax, &startup).unwrap();
+        let expanded =
+            conduit_plot::expand_canonical_plot_for_authoring(&checked, "capture", &profile)
+                .unwrap();
+        let [pcm] = expanded.front.outputs() else {
+            panic!("expected one PCM output");
+        };
+        assert_eq!(pcm.port_id.as_str(), "pcm");
+        assert_eq!(pcm.value_kind.as_str(), conduit_audio::AUDIO_PCM_INFO_ID);
+        assert_eq!(pcm.temporal, PortTemporal::Flow { closes: true });
+        let microphone = expanded
+            .expanded
+            .gears
+            .iter()
+            .find(|gear| gear.kind_id.as_str() == MICROPHONE_PCM_SOURCE_KIND)
+            .unwrap();
+        assert_eq!(microphone.inputs[0].port_id.as_str(), "request");
+        assert_eq!(
+            microphone.inputs[0].value_kind.as_str(),
+            conduit_text::TEXT_VALUE_KIND
         );
     }
 }

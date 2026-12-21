@@ -21,6 +21,8 @@ fn catalogs() -> (StartupCatalog, ProfileCatalog) {
             conduit_core::kind_id(conduit_audio::AUDIO_PCM_INFO_ID),
         )
         .unwrap();
+    conduit_semantic_catalog::install_text_pipeline_catalogs(&mut startup, &mut profile).unwrap();
+    conduit_semantic_catalog::install_microphone_pcm_catalogs(&mut startup, &mut profile).unwrap();
     conduit_tongues::install_speech_recognition_catalog(&mut startup, &mut profile).unwrap();
     conduit_tongues::install_speech_catalogs(&mut startup, &mut profile).unwrap();
     conduit_semantic_catalog::install_audio_capture_push_to_talk_catalog(
@@ -29,6 +31,21 @@ fn catalogs() -> (StartupCatalog, ProfileCatalog) {
     )
     .unwrap();
     conduit_chat::install_body_chat_catalog(&mut startup, &mut profile).unwrap();
+    conduit_chat::install_committed_chat_face_catalog(
+        &mut startup,
+        &mut profile,
+        conduit_tongues::CHAT_MESSAGE_VALUE_KIND,
+        conduit_tongues::SPEAKABLE_TEXT_VALUE_KIND,
+    )
+    .unwrap();
+    conduit_chat::install_committed_chat_turns_face_catalog(
+        &mut startup,
+        &mut profile,
+        conduit_tongues::CHAT_MESSAGE_VALUE_KIND,
+        conduit_tongues::COMMITTED_TURN_SPEECH_VALUE_KIND,
+    )
+    .unwrap();
+    conduit_face::install_mask_plot_value_aliases(&mut startup).unwrap();
     conduit_ai::install_llm_semantic_catalog(&mut startup, &mut profile).unwrap();
     conduit_ai::install_model_text_catalog(&mut startup, &mut profile).unwrap();
     (startup, profile)
@@ -59,9 +76,8 @@ fn canonical_live_conversation_is_one_reviewed_temporal_plot() {
     for expected in [
         conduit_tongues::STREAMING_SPEECH_RECOGNIZE_KIND,
         conduit_tongues::COMMIT_RECOGNIZED_TURN_KIND,
-        conduit_tongues::COMMITTED_TURN_TO_TEXT_KIND,
         conduit_chat::BODY_CONVERSATION_CONTEXT_KIND,
-        conduit_chat::BODY_CHAT_PROMPT_KIND,
+        conduit_chat::BODY_CHAT_TURN_PROMPT_KIND,
         conduit_ai::LLM_STREAM_GENERATE_KIND,
         conduit_ai::GENERATED_CHUNK_TO_TEXT_KIND,
         conduit_tongues::SPEECH_COMMIT_KIND,
@@ -89,6 +105,59 @@ fn canonical_live_conversation_is_one_reviewed_temporal_plot() {
             "canonical Plot contains {forbidden}"
         );
     }
+}
+
+#[test]
+fn live_chat_face_routes_committed_text_without_acoustic_effects() {
+    let source = include_str!("../../../plots/live-conversation/main.conduit");
+    let (startup, profile) = catalogs();
+    let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
+    let plot = expand_canonical_plot_for_authoring(&checked, "live-chat-face", &profile).unwrap();
+    let [face] = plot.front.outputs() else {
+        panic!("expected one semantic Face output");
+    };
+    assert_eq!(face.value_kind.as_str(), conduit_face::FACE_VALUE_KIND);
+    assert_eq!(face.temporal, PortTemporal::Flow { closes: true });
+    let kinds = plot.expanded.gears.iter().map(|gear| gear.kind_id.as_str());
+    assert!(kinds
+        .clone()
+        .any(|kind| kind == conduit_chat::COMMITTED_CHAT_FACE_KIND));
+    assert!(!kinds
+        .clone()
+        .any(|kind| kind == conduit_tongues::SPEECH_SYNTHESIZE_STREAM_KIND));
+}
+
+#[test]
+fn committed_speech_input_exposes_the_turn_before_text_projection() {
+    let source = include_str!("../../../plots/live-transcript/main.conduit");
+    let (startup, profile) = catalogs();
+
+    let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
+    let authored =
+        expand_canonical_plot_for_authoring(&checked, "committed-speech-input", &profile).unwrap();
+    let [turn] = authored.front.outputs() else {
+        panic!("expected one committed turn output");
+    };
+    assert_eq!(turn.port_id.as_str(), "turn");
+    assert_eq!(
+        turn.value_kind.as_str(),
+        conduit_tongues::CHAT_MESSAGE_VALUE_KIND
+    );
+    assert_eq!(turn.temporal, PortTemporal::Flow { closes: true });
+    let mut kinds = authored
+        .expanded
+        .gears
+        .iter()
+        .map(|gear| gear.kind_id.as_str())
+        .collect::<Vec<_>>();
+    kinds.sort_unstable();
+    assert_eq!(
+        kinds,
+        [
+            conduit_tongues::COMMIT_RECOGNIZED_TURN_KIND,
+            conduit_tongues::STREAMING_SPEECH_RECOGNIZE_KIND
+        ]
+    );
 }
 
 fn synthetic_offer(definition: &Kind, host: &str) -> CapabilityOffer {
@@ -297,4 +366,144 @@ fn spoken_live_conversation_wraps_the_unchanged_pipeline_with_portable_audio_edg
             .count(),
         1
     );
+}
+
+#[test]
+fn repeated_conversation_projects_turn_boundaries_on_the_same_chat_face() {
+    let (startup, profile) = catalogs();
+    let source = include_str!("../../../plots/live-conversation/main.conduit");
+    let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
+    let authored =
+        expand_canonical_plot_for_authoring(&checked, "microphone-chat-face", &profile).unwrap();
+    let kinds = authored
+        .expanded
+        .gears
+        .iter()
+        .map(|gear| gear.kind_id.as_str())
+        .collect::<Vec<_>>();
+    for expected in [
+        conduit_semantic_catalog::MICROPHONE_PCM_SOURCE_KIND,
+        conduit_tongues::STREAMING_SPEECH_RECOGNIZE_KIND,
+        conduit_tongues::COMMIT_RECOGNIZED_TURN_KIND,
+        conduit_ai::LLM_STREAM_GENERATE_TURNS_KIND,
+        conduit_tongues::SPEECH_COMMIT_TURNS_KIND,
+        conduit_chat::COMMITTED_CHAT_TURNS_FACE_KIND,
+    ] {
+        assert!(
+            kinds.contains(&expected),
+            "repeated conversation omitted {expected}"
+        );
+    }
+    assert_eq!(
+        authored.front.outputs()[0].temporal,
+        PortTemporal::Flow { closes: true }
+    );
+}
+
+#[test]
+fn resident_chat_routes_its_committed_face_to_owner_publication() {
+    let source = include_str!("../../../plots/live-conversation/main.conduit");
+    let (startup, profile) = catalogs();
+    let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
+    let plot =
+        expand_canonical_plot_for_authoring(&checked, "resident-chat-turns", &profile).unwrap();
+    assert!(plot.front.outputs().is_empty());
+    assert!(plot.expanded.gears.iter().any(|gear| {
+        gear.kind_id.as_str() == conduit_chat::RESIDENT_CHAT_FACE_PUBLICATION_KIND
+    }));
+    let unnamed = source.replace(
+        r#"face/publish-resident-chat("Chat")"#,
+        "face/publish-resident-chat",
+    );
+    assert_ne!(unnamed, source);
+    assert!(check_syntax_document(&parse_syntax_document(&unnamed), &startup).is_err());
+    let publication = conduit_chat::resident_chat_face_publication_contract();
+    assert_eq!(
+        publication.inputs[0].value_kind.as_str(),
+        conduit_face::FACE_VALUE_KIND
+    );
+    assert_eq!(
+        publication.inputs[0].temporal,
+        PortTemporal::Flow { closes: true }
+    );
+    assert_eq!(
+        publication.limits.max_queue_bytes,
+        conduit_chat::MAXIMUM_COMMITTED_CHAT_FACE_BYTES
+    );
+}
+
+#[test]
+fn resident_chat_accepts_an_authored_instruction_without_rewiring_the_stream() {
+    let source = include_str!("../../../plots/live-conversation/main.conduit");
+    let (startup, profile) = catalogs();
+    let changed = source.replace(
+        "conversation: chat-turn-stream\n",
+        "conversation: chat-turn-stream(\"Answer in one sentence.\")\n",
+    );
+    let expand = |text: &str| {
+        let checked = check_syntax_document(&parse_syntax_document(text), &startup).unwrap();
+        expand_canonical_plot_for_authoring(&checked, "resident-chat-turns", &profile)
+            .unwrap()
+            .expanded
+    };
+    let original = expand(source);
+    let revised = expand(&changed);
+    assert_eq!(original.connections, revised.connections);
+    assert_ne!(original.expanded_plot_id, revised.expanded_plot_id);
+    let prompt = revised
+        .gears
+        .iter()
+        .find(|gear| gear.kind_id.as_str() == conduit_chat::BODY_CHAT_TURN_PROMPT_KIND)
+        .unwrap();
+    assert!(prompt
+        .configuration
+        .iter()
+        .any(|entry| entry.key == "instruction"
+            && entry.value
+                == conduit_core::ConfigurationValue::Text("Answer in one sentence.".into())));
+}
+
+#[test]
+fn resident_chat_sizes_each_payload_from_the_checked_endpoints() {
+    let (startup, profile) = catalogs();
+    let source = include_str!("../../../plots/live-conversation/main.conduit");
+    let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
+    let plot =
+        expand_canonical_plot_for_authoring(&checked, "resident-chat-turns", &profile).unwrap();
+    let queues = conduit_std_host::body_execution::resident_chat_queue_limits(&plot);
+    assert_eq!(queues.connections.len(), plot.expanded.connections.len());
+    assert_eq!(queues.boundaries.len(), 1);
+    assert_eq!(
+        queues.boundaries.values().next().unwrap().byte_capacity,
+        conduit_tongues::MAXIMUM_COMMITTED_USER_MESSAGE_BYTES as u32
+    );
+    for cord in &plot.expanded.connections {
+        let expected = match cord.value_kind.as_str() {
+            conduit_body::BODY_CONVERSATION_CONTEXT_VALUE_KIND => {
+                conduit_chat::MAXIMUM_BODY_CHAT_CONTEXT_BYTES as u32
+            }
+            conduit_tongues::CHAT_MESSAGE_VALUE_KIND => {
+                conduit_tongues::MAXIMUM_COMMITTED_USER_MESSAGE_BYTES as u32
+            }
+            conduit_ai::GENERATION_REQUEST_VALUE_KIND => {
+                conduit_chat::MAXIMUM_BODY_CHAT_PROMPT_BYTES as u32
+            }
+            conduit_ai::GENERATED_TURN_EVENT_VALUE_KIND => {
+                conduit_ai::MAXIMUM_GENERATED_TURN_EVENT_BYTES as u32
+            }
+            conduit_tongues::COMMITTED_TURN_SPEECH_VALUE_KIND => {
+                conduit_tongues::MAXIMUM_COMMITTED_TURN_SPEECH_BYTES as u32
+            }
+            conduit_face::FACE_VALUE_KIND => conduit_chat::MAXIMUM_COMMITTED_CHAT_FACE_BYTES,
+            other => panic!("unexpected carrier {other}"),
+        };
+        let queue = &queues.connections[&(
+            cord.source_gear_id.clone(),
+            cord.source_port_id.clone(),
+            cord.sink_gear_id.clone(),
+            cord.sink_port_id.clone(),
+        )];
+        assert_eq!(queue.item_capacity, 1);
+        assert_eq!(queue.byte_capacity, expected, "{:?}", cord.value_kind);
+    }
 }

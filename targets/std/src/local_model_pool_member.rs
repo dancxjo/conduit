@@ -12,16 +12,21 @@ use conduit_core::{GearId, PlacementId, Plan, PlannedGear, PoolSelectionEvidence
 
 mod completion;
 mod request_binding;
+mod stream;
 pub use completion::{
     LocalModelCompletedWork, LocalModelCompletionCalibrationRefusal, LocalModelMeasurementRefusal,
     LocalModelPreparedCalibration, OwnedLocalModelCompletedWork,
 };
+pub use request_binding::LocalModelPoolDemand;
 
 pub struct AdmittedLocalModelPoolMember {
     sessions: PoolMemberSessions,
     reservation: Option<KernelResourceReservation>,
     placement: PlannedGear,
     operation_started: bool,
+    stream_active: bool,
+    undelivered_chunk: Option<conduit_ai::GeneratedTextChunk>,
+    stream_flow: Option<conduit_ai::BoundedGeneratedTextFlow>,
     measurement: completion::MeasurementSlot,
     request_binding: Option<request_binding::RequestBinding>,
 }
@@ -56,7 +61,13 @@ impl StdHost {
         selection: PoolSelectionEvidence,
         consumer_placement_id: &PlacementId,
     ) -> Result<AdmittedLocalModelPoolMember, String> {
-        self.prepare_local_model_pool_member_inner(plan, selection, consumer_placement_id, None)
+        self.prepare_local_model_pool_member_inner(
+            plan,
+            selection,
+            consumer_placement_id,
+            None,
+            None,
+        )
     }
 
     /// Carry the owner's admitted checked demand into this exact operation.
@@ -74,6 +85,25 @@ impl StdHost {
             selection,
             consumer_placement_id,
             Some(demand),
+            None,
+        )
+    }
+
+    /// Prepare a worker for a request bound by the installed control path.
+    /// Input bytes are checked when they arrive on the selected request Cord.
+    pub fn prepare_local_model_pool_member_for_bound_request(
+        &mut self,
+        plan: &Plan,
+        selection: PoolSelectionEvidence,
+        consumer_placement_id: &PlacementId,
+        binding: &LocalModelPoolDemand,
+    ) -> Result<AdmittedLocalModelPoolMember, String> {
+        self.prepare_local_model_pool_member_inner(
+            plan,
+            selection,
+            consumer_placement_id,
+            None,
+            Some(binding),
         )
     }
 
@@ -83,6 +113,7 @@ impl StdHost {
         selection: PoolSelectionEvidence,
         consumer_placement_id: &PlacementId,
         demand: Option<conduit_planner::resource_cost::CostDemand<'_>>,
+        bound: Option<&LocalModelPoolDemand>,
     ) -> Result<AdmittedLocalModelPoolMember, String> {
         selection
             .validate(plan)
@@ -175,6 +206,45 @@ impl StdHost {
                 )
             })
             .transpose()?;
+        let request_binding = match bound {
+            Some(binding) => {
+                let initialized = self
+                    .local_model
+                    .as_ref()
+                    .ok_or("selected local model is no longer initialized")?;
+                Some(binding.admit(
+                    &selection,
+                    &pool.member_front,
+                    capability,
+                    &initialized.offer().limits.work,
+                    &mut placement,
+                )?)
+            }
+            None => request_binding,
+        };
+        let stream_flow = if placement.kind_id.as_str() == conduit_ai::LLM_STREAM_GENERATE_KIND {
+            let initialized = self
+                .local_model
+                .as_ref()
+                .ok_or("pool stream provider is absent")?;
+            let offered = initialized.offer().limits.work.maximum_output_bytes();
+            let configured = placement.configuration.iter().find_map(|entry| {
+                match (&*entry.key, &entry.value) {
+                    ("maximum-output-bytes", conduit_core::ConfigurationValue::U64(value)) => {
+                        Some(*value)
+                    }
+                    _ => None,
+                }
+            });
+            Some(
+                conduit_ai::BoundedGeneratedTextFlow::new(
+                    configured.unwrap_or(offered).min(offered),
+                )
+                .ok_or("invalid selected pool stream output bound")?,
+            )
+        } else {
+            None
+        };
         let measurement = completion::MeasurementSlot::admit(&placement);
         let reservation = self.kernel_resources.reserve_pool_member(
             &advertisement,
@@ -199,6 +269,9 @@ impl StdHost {
             reservation: Some(reservation),
             placement,
             operation_started: false,
+            stream_active: false,
+            undelivered_chunk: None,
+            stream_flow,
             measurement,
             request_binding,
         })
@@ -213,6 +286,10 @@ impl StdHost {
         input: &[u8],
         output: &mut Vec<u8>,
     ) -> LocalModelAdapterTerminal {
+        if member.is_streaming_generation() {
+            output.clear();
+            return LocalModelAdapterTerminal::Refused;
+        }
         let first = !member.operation_started;
         if first {
             member.measurement.start(input);
@@ -249,7 +326,9 @@ impl StdHost {
             .reservation
             .take()
             .ok_or_else(|| "pool member reservation was already released".to_string())?;
-        self.kernel_resources.release(reservation)
+        self.kernel_resources.release(reservation)?;
+        self.cancel_local_model_pool_stream(&mut member);
+        Ok(())
     }
 }
 

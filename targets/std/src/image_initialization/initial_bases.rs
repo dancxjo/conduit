@@ -11,7 +11,10 @@ pub(crate) struct InitialBases<'a> {
     pub(crate) compiler:
         Option<crate::selected_native_source::image_immediate::PreparedImageImmediate>,
     pub(crate) worker: Option<crate::selected_native_source::image_worker::PreparedImageWorker<'a>>,
+    pub(crate) conversation_context: Option<crate::BodyConversationContextSource>,
+    pub(crate) local_model: Option<super::local_model::InitialLocalModel>,
     pub(crate) recognition: Option<super::InitialWhisper>,
+    pub(crate) microphone: Option<super::finite_microphone::InitialMicrophone>,
     pub(crate) memory: Option<StagedImageMemory<'a>>,
     pub(crate) playback: Option<(
         crate::hosted_audio::HostedPlaybackSelection,
@@ -26,6 +29,8 @@ impl InitialBases<'_> {
     fn initial_entries(&self) -> impl Iterator<Item = &BaseProviderEntry> {
         [
             self.cpu.as_ref(),
+            self.local_model.as_ref().map(|model| &model.entry),
+            self.microphone.as_ref().map(|microphone| &microphone.entry),
             self.creche.as_ref().map(|selected| &selected.entry),
             self.worker.as_ref().map(|worker| &worker.definition().base),
             self.compiler
@@ -296,6 +301,13 @@ impl InitialBases<'_> {
         }
         if let Some(worker) = self.worker.take() {
             worker.finish(_host)?;
+        }
+        if let Some(microphone) = self.microphone.take() {
+            _host.microphone = Some(microphone.adapter);
+        }
+        _host.body_conversation_context = self.conversation_context.take();
+        if let Some(model) = self.local_model.take() {
+            _host.local_model = Some(model.adapter);
         }
         if let Some(recognition) = self.recognition.take() {
             _host.speech_recognition = Some(recognition.adapter);

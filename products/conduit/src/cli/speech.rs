@@ -11,8 +11,11 @@ pub(crate) struct InstalledSpeechOptions {
     /// Select the verified voice and retained WAV artifacts without a speaker.
     #[arg(long, group = "selected_speech_mode", requires_all = ["speech_executable", "speech_data", "speech_engine", "speech_language_coverage"])]
     pub(crate) selected_artifact_speech: bool,
+    /// Select Ryan through an exact Piper runtime and retain WAV artifacts.
+    #[arg(long, group = "selected_speech_mode", requires_all = ["speech_executable", "speech_data", "speech_language_coverage"], conflicts_with_all = ["speech_voice", "speech_engine"])]
+    pub(crate) selected_ryan_artifact_speech: bool,
     /// Remove a previously retained speech selection on reinstall.
-    #[arg(long, conflicts_with_all = ["selected_speech", "selected_artifact_speech"])]
+    #[arg(long, conflicts_with_all = ["selected_speech", "selected_artifact_speech", "selected_ryan_artifact_speech"])]
     pub(crate) without_selected_speech: bool,
     #[arg(long, requires = "selected_speech")]
     pub(crate) speaker_card: Option<String>,
@@ -85,6 +88,31 @@ mod tests {
     struct ScreenFreeCommand {
         #[command(flatten)]
         speech: BirthSpeechOptions,
+    }
+
+    #[test]
+    fn installed_ryan_selects_one_artifact_provider() {
+        let args = [
+            "conduit",
+            "--selected-ryan-artifact-speech",
+            "--speech-executable",
+            "/runtime/python",
+            "--speech-data",
+            "/runtime/piper",
+            "--speech-language-coverage",
+            "/runtime/coverage.native",
+        ];
+        assert!(
+            SelectionCommand::try_parse_from(args)
+                .unwrap()
+                .speech
+                .selected_ryan_artifact_speech
+        );
+        assert!(SelectionCommand::try_parse_from(
+            args.into_iter()
+                .chain(["--speech-engine", "/espeak/engine"]),
+        )
+        .is_err());
     }
 
     #[test]

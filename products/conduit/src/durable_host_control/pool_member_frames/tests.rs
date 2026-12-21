@@ -24,7 +24,11 @@ impl Peer {
 }
 
 fn ready_operation() -> (PoolMemberSessions, Vec<Peer>) {
-    let mut sessions = planned_sessions::sessions();
+    ready_operation_for(false)
+}
+
+fn ready_operation_for(streamed: bool) -> (PoolMemberSessions, Vec<Peer>) {
+    let mut sessions = planned_sessions::sessions(streamed);
     let hellos = encode_pool_member_hello_frames(&mut sessions).unwrap();
     let mut peers = Vec::new();
     for (session, hello) in sessions.iter_mut().zip(hellos) {
@@ -201,4 +205,81 @@ fn produced_and_truncated_keep_output_publication_and_semantic_payload_bound() {
         assert!(sessions.iter().all(|session| session.machine().is_active()));
         assert_terminal(terminal, 73, SessionTerminalDisposition::Failed);
     }
+}
+
+#[test]
+fn pressure_reoffers_exact_chunk_before_normal_stream_close() {
+    let (mut sessions, mut peers) = ready_operation_for(true);
+    let [input, output] = peers.as_mut_slice() else {
+        panic!("expected exact input and output Cords");
+    };
+    let chunk = conduit_ai::GeneratedTextChunk::new(0, "It is noon.".into()).unwrap();
+    let payload = conduit_ai::encode_generated_text_chunk(&chunk).unwrap();
+    let offer = SessionMessage::Offered {
+        sequence: 0,
+        payload: &payload,
+    };
+    fn respond(peer: &mut Peer, sessions: &mut PoolMemberSessions, message: SessionMessage<'_>) {
+        let session = sessions
+            .session_for_binding_mut(&peer.binding.identity())
+            .unwrap();
+        let frame = peer.binding.frame(message);
+        peer.machine.admit_outbound(frame).unwrap();
+        session.machine_mut().admit_inbound(frame).unwrap();
+    }
+    let session = sessions
+        .session_for_binding_mut(&output.binding.identity())
+        .unwrap();
+    let first = pool_member_response(session, offer).unwrap();
+    output.receive(&first);
+    respond(
+        output,
+        &mut sessions,
+        SessionMessage::Pressure { sequence: 0 },
+    );
+    let session = sessions
+        .session_for_binding_mut(&output.binding.identity())
+        .unwrap();
+    let retry = pool_member_response(session, offer).unwrap();
+    assert_eq!(first, retry);
+    output.receive(&retry);
+    respond(
+        output,
+        &mut sessions,
+        SessionMessage::Accepted { sequence: 0 },
+    );
+    respond(
+        output,
+        &mut sessions,
+        SessionMessage::Delivered { sequence: 0 },
+    );
+
+    let mut terminal_frames = Vec::new();
+    stream::complete_stream_output(&mut sessions, &mut terminal_frames).unwrap();
+    assert_eq!(terminal_frames.len(), 2);
+    for frame in &terminal_frames {
+        output.receive(frame);
+    }
+    assert!(!output.machine.is_active());
+    assert!(
+        input.machine.is_active(),
+        "input still needs the peer's close"
+    );
+    let close = input
+        .binding
+        .frame(SessionMessage::InputClosed { final_sequence: 1 });
+    input.machine.admit_outbound(close).unwrap();
+    sessions
+        .session_for_binding_mut(&close.identity)
+        .unwrap()
+        .machine_mut()
+        .admit_inbound(close)
+        .unwrap();
+    terminal_frames.clear();
+    stream::complete_closed_input(&mut sessions, &mut terminal_frames).unwrap();
+    let [input_terminal] = terminal_frames.as_slice() else {
+        panic!("the closed input should get one terminal");
+    };
+    input.receive(input_terminal);
+    assert!(!input.machine.is_active());
 }

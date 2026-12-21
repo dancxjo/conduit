@@ -165,7 +165,22 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
                 .checked_mul(2)
                 .ok_or("finite Tick driver backing overflow")?,
             conduit_std_offers::TIME_EVERY_IMPLEMENTATION => 1,
-            conduit_std_offers::TICK_FACE_IMPLEMENTATION => 0,
+            conduit_std_offers::FLOW_MERGE_TEXT_IMPLEMENTATION => {
+                bytes = bytes
+                    .checked_add(conduit_std_offers::FLOW_MERGE_TEXT_MAXIMUM_BYTES as usize)
+                    .ok_or("finite Text merge driver backing overflow")?;
+                0
+            }
+            conduit_std_offers::TICK_FACE_IMPLEMENTATION
+            | conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION
+            | conduit_std_offers::TEXT_LITERAL_IMPLEMENTATION
+            | conduit_std_offers::FINITE_MICROPHONE_PCM_IMPLEMENTATION
+            | conduit_std_offers::CONVERTED_FINITE_MICROPHONE_PCM_IMPLEMENTATION
+            | conduit_std_offers::SPEECH_WINDOW_TO_CLIP_STD_IMPLEMENTATION
+            | conduit_std_offers::SPEECH_ENDPOINT_STD_IMPLEMENTATION
+            | conduit_std_offers::SPEECH_RESULT_TO_EVENT_STREAM_STD_IMPLEMENTATION
+            | conduit_std_offers::RECOGNIZED_TURN_COMMIT_IMPLEMENTATION
+            | conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION => 0,
             #[cfg(test)]
             super::tick_backs::TEST_OBSERVER_IMPLEMENTATION => 0,
             _ => return Err("ordinary driver has no selected remote backing layout".into()),
@@ -224,6 +239,7 @@ pub(crate) fn lower_fragment_with_continuity(
     fragment: &PlanFragment,
     continuity: bool,
 ) -> Result<LoweredPlanFragment, String> {
+    super::finite_microphone_back::validate_fragment(fragment)?;
     let mut profile = state_storage_profile();
     if continuity {
         profile = profile.with_owned_state_continuity();

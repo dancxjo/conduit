@@ -25,6 +25,21 @@ fn primary_name_and_alias_produce_only_the_post_address_utterance() {
 }
 
 #[test]
+fn recognition_punctuation_separates_an_address_from_the_following_request() {
+    let addresses = AddressSet::new(&["Pete Oakesworth", "Pete"]).unwrap();
+    for (recognized, matched, utterance) in [
+        ("Pete. What time is it?", 1, "What time is it?"),
+        ("Pete Oakesworth! What's your name?", 0, "What's your name?"),
+        ("Pete?", 1, ""),
+    ] {
+        assert_eq!(
+            addresses.detect(recognized).unwrap(),
+            AddressDetection::addressed(matched, utterance.into()).unwrap()
+        );
+    }
+}
+
+#[test]
 fn address_values_have_one_bounded_canonical_encoding() {
     let addresses = AddressSet::new(&["Rosehip House", "Rosehip"]).unwrap();
     let encoded_addresses = encode_address_set(&addresses).unwrap();
@@ -112,4 +127,21 @@ fn canonical_address_detector_is_a_reusable_checked_plot() {
         gear.outputs[0].value_kind.as_str(),
         ADDRESS_DETECTION_VALUE_KIND
     );
+}
+
+#[test]
+fn longest_complete_address_preserves_the_configured_index() {
+    let names = AddressSet::new(&["Pete", "Pete Oakesworth", "P", "Pete O"]).unwrap();
+    let names = decode_address_set(&encode_address_set(&names).unwrap()).unwrap();
+    for (address, index) in [("Pete", 0), ("PETE OAKESWORTH", 1), ("P", 2), ("Pete O", 3)] {
+        assert_eq!(
+            names
+                .detect(&format!("{address}, what time is it?"))
+                .unwrap(),
+            AddressDetection::addressed(index, "what time is it?".into()).unwrap()
+        );
+    }
+    for other in ["Peter, what time is it?", "Oakesworth, what time is it?"] {
+        assert_eq!(names.detect(other).unwrap(), AddressDetection::NotAddressed);
+    }
 }

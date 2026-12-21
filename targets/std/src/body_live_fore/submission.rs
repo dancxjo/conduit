@@ -3,6 +3,14 @@ use super::*;
 
 impl BodyLiveForeQueue {
     pub fn submit(&self, canonical: &[u8]) -> Result<BodyLiveForeAdmission, String> {
+        self.submit_with_admission(canonical, || Ok(()))
+    }
+
+    pub(super) fn submit_with_admission(
+        &self,
+        canonical: &[u8],
+        admit: impl FnOnce() -> Result<(), String>,
+    ) -> Result<BodyLiveForeAdmission, String> {
         if self.control.stop_requested() {
             return Err("live Fore Play is cancelling".into());
         }
@@ -28,12 +36,12 @@ impl BodyLiveForeQueue {
                 .map_err(|error| format!("waiting checkpoint command: {error:?}"))?;
         }
         let mut state = self.state.lock().expect("live Fore queue lock poisoned");
-        if !state.play_started
+        if state.play.is_none()
             && self.port.value_kind.as_str() == conduit_face::FACE_INTERACTION_VALUE_KIND
         {
             return Err("FaceInteraction ingress requires a started Body Play".into());
         }
-        if self.initial.is_some() && !state.play_started {
+        if self.initial.is_some() && state.play.is_none() {
             return Err(if self.fragment_id.is_some() {
                 "seeded live Fore input requires a started Play"
             } else {
@@ -47,9 +55,14 @@ impl BodyLiveForeQueue {
         if state.submitted == self.maximum_items {
             return Err("live Fore selected item bound is exhausted".into());
         }
-        let Some(index) = state.free.pop() else {
+        if state.free.is_empty() {
             return Ok(BodyLiveForeAdmission::Full);
-        };
+        }
+        admit()?;
+        let index = state
+            .free
+            .pop()
+            .expect("checked free slot under queue lock");
         let sequence = u64::from(state.submitted);
         state.slots[index].clear();
         state.slots[index].extend_from_slice(canonical);

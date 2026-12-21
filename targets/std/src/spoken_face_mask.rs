@@ -27,6 +27,8 @@ use voice::voice_clauses;
 pub use voice::{mechanical_face_clauses, primary_face_clauses};
 mod command_validation;
 mod commands;
+pub use commands::{SpokenChatAction, SpokenRecognitionInteraction, SpokenRecognitionRoute};
+mod committed_chat;
 mod reader_contract;
 use reader_contract::{check_show, reading_refusal, Reading};
 pub use reader_contract::{
@@ -56,6 +58,8 @@ pub struct SpokenFaceSession {
     correlation: Sha256,
     cancel_requested: bool,
     turn: u64,
+    chat_reply: Option<ChatReplyPosition>,
+    reply_cursor: Option<committed_chat::ReplyCursor>,
     sequence: u32,
     batch: u32,
 }
@@ -81,6 +85,8 @@ impl SpokenFaceSession {
             correlation: Sha256::new(),
             cancel_requested: false,
             turn: 0,
+            chat_reply: None,
+            reply_cursor: None,
             sequence: 0,
             batch: 0,
         })
@@ -129,15 +135,16 @@ impl SpokenFaceSession {
                     } else {
                         0
                     };
-                    if speech == ProjectionSpeech::CivilMinute {
-                        clauses.push(
-                            voice::civil_minute(&self.face, &self.cursor.plan().clauses[index])
-                                [offset..]
-                                .to_owned(),
-                        );
-                    } else {
-                        clauses.push(self.voiced[index][text_offset..].to_owned());
-                    }
+                    let clause = &self.cursor.plan().clauses[index];
+                    clauses.push(match speech {
+                        ProjectionSpeech::CivilMinute => {
+                            voice::civil_minute(&self.face, clause)[offset..].to_owned()
+                        }
+                        ProjectionSpeech::BodyName => {
+                            voice::body_name(&self.face, clause)[offset..].to_owned()
+                        }
+                        _ => self.voiced[index][text_offset..].to_owned(),
+                    });
                 }
                 while self
                     .cursor
@@ -146,10 +153,11 @@ impl SpokenFaceSession {
                     .is_some()
                 {
                     let index = self.cursor.focused_index();
-                    clauses.push(if speech == ProjectionSpeech::CivilMinute {
-                        voice::civil_minute(&self.face, &self.cursor.plan().clauses[index])
-                    } else {
-                        self.voiced[index].clone()
+                    let clause = &self.cursor.plan().clauses[index];
+                    clauses.push(match speech {
+                        ProjectionSpeech::CivilMinute => voice::civil_minute(&self.face, clause),
+                        ProjectionSpeech::BodyName => voice::body_name(&self.face, clause),
+                        _ => self.voiced[index].clone(),
                     });
                 }
                 clauses
@@ -181,13 +189,21 @@ impl SpokenFaceSession {
         face: Face,
         show: MaskShow,
     ) -> Result<(), SpokenFaceRefusal> {
-        if self.pending.is_some() || self.pending_batch.is_some() {
+        if self.pending.is_some()
+            || self.pending_batch.is_some()
+            || (self.chat_reply.is_some() && self.reading.is_some())
+        {
             return Err(SpokenFaceRefusal::SpeechPressure);
         }
         check_show(&face, &show)?;
         let next = FaceReadingCursor::new(&face).map_err(reading_refusal)?;
         let voiced = voice_clauses(&face, next.plan())?;
         self.cursor.replace(next);
+        if self.face.basis.body_id != face.basis.body_id
+            || self.face.basis.wake_id != face.basis.wake_id
+        {
+            self.reply_cursor = None;
+        }
         self.face = face;
         self.show = show;
         self.voiced = voiced;
@@ -248,6 +264,9 @@ impl SpokenFaceSession {
                     &graph_wording
                 } else if *speech == ProjectionSpeech::CivilMinute {
                     graph_wording = voice::civil_minute(&self.face, clause);
+                    &graph_wording
+                } else if *speech == ProjectionSpeech::BodyName {
+                    graph_wording = voice::body_name(&self.face, clause);
                     &graph_wording
                 } else {
                     &self.voiced[index]
@@ -310,6 +329,7 @@ impl SpokenFaceSession {
             .map_err(|_| SpokenFaceRefusal::InvalidValue)?;
         self.sequence += 1;
         let packet = SpokenSegment {
+            chat_reply: self.chat_reply,
             face_id: self.face.identity.as_str().into(),
             face_revision: self.face.revision,
             show_id: self.show.show_id.as_str().into(),
@@ -423,6 +443,7 @@ impl SpokenFaceSession {
     }
     fn begin_turn(&mut self) {
         self.turn += 1;
+        self.chat_reply = None;
         self.sequence = 0;
         self.batch = 0;
         self.reset_correlation();
@@ -441,7 +462,18 @@ impl SpokenFaceSession {
         self.finish_turn_receipt(outcome)
     }
     fn finish_turn_receipt(&mut self, outcome: SpokenTurnOutcome) -> SpokenTurnReceipt {
+        let chat_reply = self.chat_reply.take();
+        if let Some(position) = chat_reply {
+            use committed_chat::ReplyCursor;
+            self.reply_cursor = Some(match &outcome {
+                SpokenTurnOutcome::Completed => ReplyCursor::Delivered(position),
+                SpokenTurnOutcome::Cancelled | SpokenTurnOutcome::Failed(_) => {
+                    ReplyCursor::Interrupted(position)
+                }
+            });
+        }
         SpokenTurnReceipt {
+            chat_reply,
             face_id: self.face.identity.as_str().into(),
             face_revision: self.face.revision,
             show_id: self.show.show_id.as_str().into(),

@@ -5,12 +5,17 @@ use super::body::{call, token};
 use super::DurableHostRuntime;
 #[cfg(any(unix, windows))]
 use super::{Request, Response, PROTOCOL};
+use crate::durable_host::owner::StartupSelection;
 use conduit_face::{FaceInteraction, MaskShow};
 use conduit_std_host::BodyLiveForeAdmission;
 use std::{
     path::Path,
     time::{Duration, Instant},
 };
+
+#[path = "body_run/renewal.rs"]
+mod renewal;
+pub(super) use renewal::BodyRenewal;
 
 pub(super) enum OwnedRunWorker {
     Notebook(Box<crate::durable_host::owner::NotebookWaitingWorker>),
@@ -180,39 +185,6 @@ impl DurableHostRuntime {
         }
     }
 
-    pub(super) fn progress_owned_body(&mut self) -> Result<(), String> {
-        let HostSource::Body {
-            owner,
-            root,
-            running,
-        } = &mut self.host
-        else {
-            return Ok(());
-        };
-        let Some(worker) = running else {
-            return Ok(());
-        };
-        if worker.progress(owner, root)? {
-            let deadline = matches!(worker, OwnedRunWorker::General(worker)
-                if worker.retained_clean_deadline());
-            *running = None;
-            if let Some((maximum_millis, remaining)) = self.body_renewal.take() {
-                if deadline {
-                    if let Err(error) = self.start_owned_body_selected(
-                        maximum_millis,
-                        None,
-                        None,
-                        remaining - 1,
-                        false,
-                    ) {
-                        eprintln!("Body Play renewal refused: {error}");
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-
     pub(super) fn start_owned_body(
         &mut self,
         maximum_millis: u64,
@@ -234,11 +206,13 @@ impl DurableHostRuntime {
         {
             return Err("startup chime authorization requires a single local Wake".into());
         }
-        if renewals > 96 || (renewals > 0 && (startup_member.is_some() || todo_new_list.is_some()))
-        {
+        if renewals > 96 || (renewals > 0 && todo_new_list.is_some()) {
             return Err(
-                "renewal requires a local service run and at most 96 additional Plays".into(),
+                "renewal requires a retained workset and at most 96 additional Plays".into(),
             );
+        }
+        if let Some(selection) = &startup_member {
+            selection.validate_renewals(renewals, maximum_millis)?;
         }
         if startup_member.is_some() && todo_new_list.is_some() {
             return Err("member startup cannot mutate the retained workset".into());
@@ -283,7 +257,11 @@ impl DurableHostRuntime {
             return Err("startup chime authorization requires a general local Body Play".into());
         }
         if let Some(selection) = startup_member {
-            use crate::durable_host::owner::StartupSelection;
+            let renewal = (renewals > 0).then(|| BodyRenewal {
+                maximum_millis,
+                remaining: renewals,
+                selected: Some(selection.clone()),
+            });
             *running = Some(match selection {
                 StartupSelection::Single(selection) => OwnedRunWorker::General(
                     owner.start_member_service_run(root, maximum_millis, *selection)?,
@@ -292,6 +270,7 @@ impl DurableHostRuntime {
                     owner.start_cohort_service_run(root, maximum_millis, selection)?,
                 )),
             });
+            self.body_renewal = renewal;
             return Ok(());
         }
         if renewals > 0
@@ -342,7 +321,11 @@ impl DurableHostRuntime {
                 current.offer_generation,
             )?;
         }
-        self.body_renewal = (renewals > 0).then_some((maximum_millis, renewals));
+        self.body_renewal = (renewals > 0).then_some(BodyRenewal {
+            maximum_millis,
+            remaining: renewals,
+            selected: None,
+        });
         Ok(())
     }
 
@@ -402,6 +385,9 @@ pub(crate) fn start_owned_body(
     renewals: u16,
     authorize_startup_chime: bool,
 ) -> Result<(), String> {
+    if renewals > 0 && (todo_new_list.is_some() || authorize_startup_chime) {
+        return Err("renewal cannot add a Todo list or authorize a startup chime".into());
+    }
     let startup_member = startup_member
         .map(crate::durable_host::owner::StartupSelection::read)
         .transpose()?
@@ -422,6 +408,7 @@ pub(crate) fn start_owned_body(
             token,
             maximum_millis,
             renewals,
+            startup_member,
         }
     };
     match call(state_dir, request)? {

@@ -735,7 +735,7 @@ fn receipt(packet: &SpokenSegment) -> SpokenAudioReceipt {
     }
 }
 
-fn fixture_batch_receipt(batch: &SpokenBatch) -> SpokenBatchAudioReceipt {
+pub(super) fn fixture_batch_receipt(batch: &SpokenBatch) -> SpokenBatchAudioReceipt {
     SpokenBatchAudioReceipt {
         stream_identity: batch.stream_identity.clone(),
         source_show_id: batch.source_show_id.clone(),
@@ -1352,3 +1352,75 @@ fn stop_never_turns_a_late_audio_completion_into_success() {
 
 #[path = "selection_tests.rs"]
 mod selection;
+
+#[test]
+fn committed_name_question_reads_the_current_body_face_property() {
+    use conduit_face::{BodyFace, FaceContext, FaceFocus, FaceNames};
+
+    let body = conduit_body::Body::born(
+        conduit_core::SourceDocumentId::from("source/conversation"),
+        conduit_core::CheckedPlotId::from("checked/conversation"),
+        1,
+        conduit_core::SignId::from("sign/born"),
+    )
+    .unwrap();
+    let project = |name| {
+        BodyFace::project_with_names(
+            &body,
+            None,
+            1,
+            FaceContext::Overview,
+            FaceFocus::Body,
+            vec![],
+            FaceNames {
+                body_name: name,
+                resident_plots: &[],
+            },
+        )
+        .unwrap()
+        .face
+    };
+    let message = conduit_tongues::committed_user_message(
+        &conduit_tongues::RecognitionEvent::CommittedSegment {
+            role: conduit_tongues::TextRole::Recognition,
+            segment_id: conduit_tongues::SegmentId("name-question".into()),
+            text: "Pete, what is your full name?".into(),
+            words: Vec::new(),
+            language: None,
+            speaker_id: None,
+            confidence: None,
+        },
+    )
+    .unwrap()
+    .unwrap();
+    let committed = conduit_tongues::encode_committed_user_message(&message).unwrap();
+    let addresses = conduit_text::AddressSet::new(&["Pete"]).unwrap();
+
+    let face = project(Some("Pete Oakesworth"));
+    let show = available_mask_show(&face);
+    let mut reader = SpokenFaceSession::new(face.clone(), show.clone()).unwrap();
+    assert!(matches!(
+        reader.command_committed_reading(&face, &show, &committed, Some(&addresses), 1),
+        Ok(Some(reading)) if reading.reading
+    ));
+    let packet = reader.next_segment().unwrap().unwrap();
+    let Some(FaceUtteranceProvenance::Property(source)) = packet.clause_provenance else {
+        panic!("name must retain its exact property provenance");
+    };
+    let property = &face.properties[*source.index() as usize];
+    assert_eq!(property.subject, format!("body/{}", body.body_id.as_str()));
+    assert_eq!(property.name, "canonical-name");
+    assert_eq!(packet.segment.text, "My name is Pete Oakesworth.");
+
+    let face = project(None);
+    let show = available_mask_show(&face);
+    let mut reader = SpokenFaceSession::new(face.clone(), show.clone()).unwrap();
+    assert!(matches!(
+        reader.command_committed_reading(&face, &show, &committed, Some(&addresses), 1),
+        Ok(Some(reading)) if reading.reading
+    ));
+    assert_eq!(
+        reader.take_text_readout().unwrap().unwrap().clauses,
+        ["My name is unavailable."]
+    );
+}

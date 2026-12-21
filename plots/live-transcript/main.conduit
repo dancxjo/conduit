@@ -1,15 +1,24 @@
 # Committed recognition only. Capture equipment, recognizer, display and placement
 # are selected by the Host descriptions and exact Plan.
-plot live-transcript (
+plot committed-speech-input (
     >> audio: PcmFrames...|
+    turn: ChatMessage...| >>
 ) {
     recognize: speech/recognize-stream(language-request = { language: "language/english", variety: none(empty), variety_policy: language_sufficient(empty) })
     commit: speech/commit-recognized-turn
+    audio >> recognize.audio
+    recognize.events >> commit.events
+    commit.message >> turn
+}
+
+plot live-transcript (
+    >> audio: PcmFrames...|
+) {
+    input: committed-speech-input
     text: speech/committed-turn-to-text
     show: face/text("Heard speech")
 
-    audio >> recognize.audio
-    recognize.events >> commit.events
-    commit.message >> text.message
+    audio >> input.audio
+    input.turn >> text.message
     text.text >> show.text
 }

@@ -23,6 +23,8 @@ fn explicit_format_profiles_keep_one_endpoint_and_validate_real_alsa_options() {
             r#"#!/bin/sh
 [ "$1" = --capture ] || exit 40
 shift
+[ "$1" = --fatal-errors ] || exit 48
+shift
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --device) [ "$2" = '{device}' ] || exit 41 ;;

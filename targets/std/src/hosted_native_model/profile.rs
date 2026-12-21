@@ -1,77 +1,127 @@
 //! Explicit native profile, exact imported checkpoint, and preparation-owned I/O.
+use crate::native_model_backing::Layout;
 use conduit_ai::{imported_back_admission::*, imported_onnx::*, onnx_metadata::OnnxOperator, *};
 use conduit_core::ComputeServiceGuarantee;
 use conduit_data::*;
 use conduit_plot::rust_binding::{BoundedBytes, BoundedSequence};
-pub(super) const ARTIFACT: &str = "adapter/std-ort-1.23.2-cpu-inline-scalar-f32@1";
-const DETERMINISM: &str = "deterministic/ieee754-f32-identity@1";
-pub(super) fn validate_model(model: &ImportedOnnxResource) -> Result<(), ModelComputeRefusal> {
+
+pub(super) fn artifact(layout: Layout) -> &'static str {
+    match layout {
+        Layout::Scalar => "adapter/std-ort-1.23.2-cpu-inline-scalar-f32@1",
+        Layout::Pair => "adapter/std-ort-1.23.2-cpu-inline-pair-f32@1",
+        Layout::Mixed => "adapter/std-ort-1.23.2-cpu-inline-mixed@1",
+        Layout::Sequence => "adapter/std-ort-1.23.2-cpu-bounded-i64@1",
+    }
+}
+fn identity(layout: Layout) -> &'static str {
+    match layout {
+        Layout::Scalar => "std/ort-cpu-inline-scalar-f32@1",
+        Layout::Pair => "std/ort-cpu-inline-pair-f32@1",
+        Layout::Mixed => "std/ort-cpu-inline-mixed@1",
+        Layout::Sequence => "std/ort-cpu-bounded-i64@1",
+    }
+}
+fn determinism(layout: Layout) -> &'static str {
+    match layout {
+        Layout::Scalar => "deterministic/ieee754-f32-identity@1",
+        Layout::Pair => "deterministic/ieee754-f32-swap@1",
+        Layout::Mixed => "deterministic/i64-f32-identity@1",
+        Layout::Sequence => "deterministic/i64-sequence-identity@1",
+    }
+}
+fn precision(layout: Layout) -> &'static str {
+    match layout {
+        Layout::Mixed => "tensor/i64-f32@1",
+        Layout::Sequence => "tensor/i64@1",
+        _ => "tensor/f32@1",
+    }
+}
+fn elements(layout: Layout) -> Vec<TensorElement> {
+    let mut elements = layout.elements().to_vec();
+    elements.dedup();
+    elements
+}
+pub(super) fn validate_model(
+    model: &ImportedOnnxResource,
+    layout: Layout,
+) -> Result<(), ModelComputeRefusal> {
     let signature = model.resource().signature();
-    if model.resource().artifact().precision_profile != "tensor/f32@1"
-        || model.sidecar().inputs.len() != 1
-        || model.sidecar().outputs.len() != 1
-        || model.sidecar().inputs[0].semantic_port != "scalar"
-        || model.sidecar().inputs[0].graph_name != "x"
-        || model.sidecar().outputs[0].semantic_port != "scalar"
-        || model.sidecar().outputs[0].graph_name != "y"
-    {
+    if model.resource().artifact().precision_profile != precision(layout) {
         return Err(ModelComputeRefusal::UnsupportedShape);
     }
-    for ports in [
-        signature.inputs.get().as_slice(),
-        signature.outputs.get().as_slice(),
+    for (ports, bindings, expected) in [
+        (
+            signature.inputs.get().as_slice(),
+            &model.sidecar().inputs,
+            layout.inputs(),
+        ),
+        (
+            signature.outputs.get().as_slice(),
+            &model.sidecar().outputs,
+            layout.outputs(),
+        ),
     ] {
-        let [port] = ports else {
+        if ports.len() != layout.count() || bindings.len() != layout.count() {
             return Err(ModelComputeRefusal::UnsupportedShape);
-        };
-        let ModelValueConstraint::Tensor(value) = &port.value else {
-            return Err(ModelComputeRefusal::UnsupportedShape);
-        };
-        let tensor = value.constraint();
-        if port.identity.get() != "scalar"
-            || port.semantic_kind.get() != "data/tensor@1"
-            || port.presence != ModelPortPresence::Required
-            || tensor.elements.get().as_slice() != [TensorElement::F32]
-            || !tensor.axes.get().is_empty()
-            || tensor.maximum_bytes != 4
-        {
-            return Err(ModelComputeRefusal::UnsupportedShape);
+        }
+        for (index, port) in ports.iter().enumerate() {
+            if bindings[index].semantic_port != layout.names()[index]
+                || bindings[index].graph_name.as_bytes() != expected[index].to_bytes()
+            {
+                return Err(ModelComputeRefusal::UnsupportedShape);
+            }
+            let ModelValueConstraint::Tensor(value) = &port.value else {
+                return Err(ModelComputeRefusal::UnsupportedShape);
+            };
+            let tensor = value.constraint();
+            if port.identity.get() != layout.names()[index]
+                || port.semantic_kind.get() != "data/tensor@1"
+                || port.presence != ModelPortPresence::Required
+                || tensor.elements.get().as_slice() != [layout.elements()[index]]
+                || tensor.axes.get().len()!=layout.rank()
+                || tensor.axes.get().iter().any(|axis| axis.role != TensorAxisRole::Feature || !matches!(&axis.dimension, ModelDimensionConstraint::Bounded(v) if *v.minimum()==1 && *v.maximum()==2))
+                || tensor.maximum_bytes != layout.range(index).len() as u64
+            {
+                return Err(ModelComputeRefusal::UnsupportedShape);
+            }
         }
     }
     Ok(())
 }
-pub(super) fn runtime(digest: [u8; 32]) -> ModelComputeRuntimeIdentity {
+pub(super) const CPU_PROVIDER: &str = "CPUExecutionProvider";
+
+pub(super) fn runtime(layout: Layout, digest: [u8; 32]) -> ModelComputeRuntimeIdentity {
     ModelComputeRuntimeIdentity {
-        provider_name: "CPUExecutionProvider".into(),
+        provider_name: CPU_PROVIDER.into(),
         runtime_name: "onnxruntime".into(),
         runtime_version: "1.23.2".into(),
         runtime_build_identity: digest.iter().map(|b| format!("{b:02x}")).collect(),
-        adapter_artifact_identity: ARTIFACT.into(),
+        adapter_artifact_identity: artifact(layout).into(),
         device_evidence: "linux-x86_64-glibc/cpu/sequential".into(),
-        precision_profile: "tensor/f32@1".into(),
+        precision_profile: precision(layout).into(),
     }
 }
-pub(super) fn offer(bytes: u64) -> ModelComputeOffer {
+pub(super) fn offer(layout: Layout, bytes: u64) -> ModelComputeOffer {
     ModelComputeOffer {
-        identity: "std/ort-cpu-inline-scalar-f32@1".into(),
+        identity: identity(layout).into(),
         supported_operations: vec![ModelComputeOperation::Inference],
         accepted_formats: vec![ONNX_FORMAT_PROFILE.into()],
-        supported_elements: vec![TensorElement::F32],
+        supported_elements: elements(layout),
         solver_profiles: vec![],
-        determinism_profiles: vec![DETERMINISM.into()],
+        determinism_profiles: vec![determinism(layout).into()],
         checkpoint_loading: false,
         checkpoint_writing: false,
         limits: ModelComputeLimits {
-            maximum_model_bytes: 77,
+            maximum_model_bytes: layout.model_bytes() as u64,
             maximum_working_memory_bytes: bytes,
             maximum_device_memory_bytes: 0,
-            maximum_input_bytes: 4,
-            maximum_output_bytes: 4,
+            maximum_input_bytes: layout.bytes() as _,
+            maximum_output_bytes: layout.bytes() as _,
             maximum_batch_items: 1,
-            maximum_rank: 0,
+            maximum_rank: layout.rank() as _,
             maximum_in_flight: 1,
             maximum_queue_items: 1,
-            maximum_queue_bytes: 4,
+            maximum_queue_bytes: layout.bytes() as _,
             cancellation_supported: true,
             compute: ComputeCapacity {
                 class: PortableComputeClass::GeneralCpu,
@@ -84,17 +134,17 @@ pub(super) fn offer(bytes: u64) -> ModelComputeOffer {
         cache_policy: ModelCachePolicy::NoCache,
     }
 }
-pub(super) fn requirement(bytes: u64) -> ModelComputeRequirement {
+pub(super) fn requirement(layout: Layout, bytes: u64) -> ModelComputeRequirement {
     ModelComputeRequirement {
         operation: ModelComputeOperation::Inference,
         model_format: ONNX_FORMAT_PROFILE.into(),
-        elements: vec![TensorElement::F32],
-        rank: 0,
-        model_bytes: 77,
+        elements: elements(layout),
+        rank: layout.rank() as _,
+        model_bytes: layout.model_bytes() as u64,
         working_memory_bytes: bytes,
         device_memory_bytes: 0,
-        input_bytes: 4,
-        output_bytes: 4,
+        input_bytes: layout.bytes() as _,
+        output_bytes: layout.bytes() as _,
         batch_items: 1,
         compute_class: PortableComputeClass::GeneralCpu,
         minimum_lanes: 1,
@@ -102,33 +152,57 @@ pub(super) fn requirement(bytes: u64) -> ModelComputeRequirement {
         maximum_lanes: 1,
         minimum_service: ComputeServiceGuarantee::Shared,
         solver_profile: None,
-        determinism_profile: DETERMINISM.into(),
+        determinism_profile: determinism(layout).into(),
         requires_checkpoint_load: false,
         requires_checkpoint_write: false,
     }
 }
-pub(super) fn output_template() -> NamedTensorBundle {
-    let payload = 0u32.to_le_bytes();
-    NamedTensorBundle::from_values(vec![NamedTensor {
-        name: "scalar".into(),
-        value: TensorValue {
-            element: TensorElement::F32,
-            dimensions: BoundedSequence::new(),
-            axes: BoundedSequence::new(),
-            content_digest: tensor_content_digest(&payload),
-            backing: TensorBacking::Inline(BoundedBytes::new(&payload).expect("fixed scalar")),
-        },
-    }])
+pub(super) fn output_template(layout: Layout, width: usize) -> NamedTensorBundle {
+    let zeros = [0; crate::native_model_backing::MAX_PAYLOAD];
+    NamedTensorBundle::from_values(
+        layout
+            .names()
+            .iter()
+            .enumerate()
+            .map(|(index, name)| {
+                let element = layout.elements()[index];
+                let payload = &zeros[..layout.active_range(index, width).len()];
+                NamedTensor {
+                    name: (*name).into(),
+                    value: TensorValue {
+                        element,
+                        dimensions: BoundedSequence::try_from_iter(
+                            (layout.rank() == 1).then_some(width as u64),
+                        )
+                        .unwrap(),
+                        axes: BoundedSequence::try_from_iter((layout.rank() == 1).then_some(
+                            TensorAxis {
+                                role: TensorAxisRole::Feature,
+                                identity: None,
+                                unit: None,
+                            },
+                        ))
+                        .unwrap(),
+                        content_digest: tensor_content_digest(payload),
+                        backing: TensorBacking::Inline(
+                            BoundedBytes::new(payload).expect("fixed scalar"),
+                        ),
+                    },
+                }
+            })
+            .collect(),
+    )
     .expect("fixed scalar template")
 }
 pub(super) fn exact(
+    layout: Layout,
     model: &ImportedOnnxResource,
     runtime: &ModelComputeRuntimeIdentity,
 ) -> ExactImportedBackProfile {
     ExactImportedBackProfile {
-        profile_identity: "std/ort-cpu-inline-scalar-f32@1".into(),
+        profile_identity: identity(layout).into(),
         implementation_identity: crate::hosted_model_infer::MODEL_INFER_IMPLEMENTATION.into(),
-        adapter_artifact_identity: ARTIFACT.into(),
+        adapter_artifact_identity: artifact(layout).into(),
         runtime: runtime.clone(),
         execution_profile: crate::hosted_model_infer::MODEL_INFER_PROFILE.into(),
         checkpoint: ImportedCheckpointIdentity::from_resource(model),
@@ -150,9 +224,26 @@ pub(super) fn exact(
 mod tests {
     use super::*;
     #[test]
+    fn pair_requires_its_own_limits_and_refuses_accelerator_demand() {
+        let pair = offer(Layout::Pair, 4096);
+        let mut demand = requirement(Layout::Pair, 4096);
+        assert_eq!(pair.admits(&demand), Ok(()));
+        assert!(offer(Layout::Scalar, 4096).admits(&demand).is_err());
+        assert!(pair.admits(&requirement(Layout::Scalar, 4096)).is_err());
+        demand.compute_class = PortableComputeClass::Accelerator;
+        assert_eq!(
+            pair.admits(&demand),
+            Err(ModelComputeRefusal::UnsupportedComputeClass)
+        );
+        assert_eq!(
+            select_model_compute_offer(&[pair], &demand),
+            Err(ModelComputeRefusal::ProviderUnavailable)
+        );
+    }
+    #[test]
     fn native_offer_cannot_select_other_tensor_geometry_precision_or_unreserved_memory() {
-        let offer = offer(4096);
-        let exact = requirement(4096);
+        let offer = offer(Layout::Scalar, 4096);
+        let exact = requirement(Layout::Scalar, 4096);
         assert_eq!(offer.admits(&exact), Ok(()));
         for case in 0..4 {
             let mut requested = exact.clone();

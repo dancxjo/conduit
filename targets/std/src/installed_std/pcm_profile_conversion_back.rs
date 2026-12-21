@@ -325,6 +325,32 @@ mod tests {
     }
 
     #[test]
+    fn period_sized_handoffs_preserve_the_same_pcm_as_small_blocks() {
+        fn converted(partition: &[u16]) -> Vec<u8> {
+            let mut host = PcmProfileConversionHost::new();
+            let mut output = Vec::new();
+            let mut pcm = Vec::new();
+            let mut start = 0;
+            for &frames in partition {
+                host.convert(&block(start, frames, 7), &mut output).unwrap();
+                let (header, payload) = PcmFrameHeader::decode_frame(&output).unwrap();
+                assert_eq!(header.start_frame, (pcm.len() / 4) as u64);
+                assert!(
+                    header.frame_count <= conduit_semantic_catalog::AUDIO_PLAY_ALSA_PERIOD_FRAMES
+                );
+                pcm.extend_from_slice(payload);
+                start += u64::from(frames);
+            }
+            pcm
+        }
+        let frames = conduit_std_offers::SPEECH_FRAMES_PER_BLOCK;
+        assert_eq!(
+            converted(&[frames, frames, 250 - 2 * frames]),
+            converted(&[25; 10])
+        );
+    }
+
+    #[test]
     fn malformed_wrong_profile_and_discontinuity_fail_before_state_moves() {
         let mut host = PcmProfileConversionHost::new();
         let mut output = Vec::new();

@@ -95,9 +95,10 @@ fn face_interaction_plan_binds_chat_input_alongside_face_output() {
     let queue = prepare(&input.placement_id).unwrap();
     assert_eq!(queue.port(), input);
     assert_eq!(queue.status().queue_accepted, 0);
-    assert!(queue.face_interaction_backing_bytes().is_some());
+    assert!(queue.funded_interaction_backing_bytes().is_some());
 
-    let bytes = terminal_chat_interaction();
+    let face = connected_chat_face();
+    let bytes = terminal_chat_interaction(&face);
     assert!(queue.submit(&bytes).is_err());
     queue.mark_play_started();
     assert_eq!(
@@ -108,6 +109,71 @@ fn face_interaction_plan_binds_chat_input_alongside_face_output() {
     queue.with_front(|front, _| assert_eq!(front, Some((0, bytes.as_slice()))));
     queue.acknowledge(0).unwrap();
     assert_eq!(queue.status().kernel_admitted, 1);
+
+    let spoken = committed_spoken_chat_interaction(&face);
+    assert_eq!(
+        queue.submit(&spoken).unwrap(),
+        BodyLiveForeAdmission::Accepted { sequence: 1 }
+    );
+    queue.with_front(|front, _| assert_eq!(front, Some((1, spoken.as_slice()))));
+    queue.acknowledge(1).unwrap();
+    assert_eq!(queue.status().kernel_admitted, 2);
+}
+
+#[test]
+fn face_interaction_queue_admits_its_ledger_before_exposing_the_value() {
+    use crate::spoken_face_mask::available_mask_show;
+    let plan = chat_plan(SOURCE);
+    let input = plan.fragments[0]
+        .fore_ports
+        .iter()
+        .find(|port| port.direction == PortDirection::Input)
+        .unwrap();
+    let queue = BodyLiveForeQueue::for_face_interaction_plan(
+        &plan,
+        &input.placement_id,
+        RunControl::default(),
+        3,
+    )
+    .unwrap();
+    queue.mark_play_started();
+    let face = connected_chat_face();
+    let show = available_mask_show(&face);
+    let bytes = committed_spoken_chat_interaction(&face);
+    let interaction = conduit_face::FaceInteraction::decode(&bytes).unwrap();
+    let mut ledger = conduit_face::FaceInteractionLedger::new(1, 2).unwrap();
+    assert_eq!(
+        queue.submit(&bytes).unwrap(),
+        BodyLiveForeAdmission::Accepted { sequence: 0 }
+    );
+    assert_eq!(
+        queue
+            .submit_face_interaction(&mut ledger, &face, &show, interaction.clone())
+            .unwrap(),
+        BodyLiveForeAdmission::Full
+    );
+    assert!(ledger.check_admit(&interaction).is_ok());
+    queue.acknowledge(0).unwrap();
+
+    let mut stale = face.clone();
+    stale.revision += 1;
+    assert!(queue
+        .submit_face_interaction(&mut ledger, &stale, &show, interaction.clone())
+        .is_err());
+    assert!(ledger.check_admit(&interaction).is_ok());
+    assert_eq!(
+        queue
+            .submit_face_interaction(&mut ledger, &face, &show, interaction.clone())
+            .unwrap(),
+        BodyLiveForeAdmission::Accepted { sequence: 1 }
+    );
+    queue.with_front(|front, _| {
+        assert_eq!(front, Some((1, bytes.as_slice())));
+        assert_eq!(
+            ledger.check_admit(&interaction),
+            Err(conduit_face::FaceInteractionRefusal::DuplicateDelivery)
+        );
+    });
 }
 
 #[test]
@@ -143,11 +209,8 @@ fn face_interaction_plan_refuses_an_additional_input() {
     .is_err());
 }
 
-fn terminal_chat_interaction() -> Vec<u8> {
-    use crate::terminal_face_mask::{TerminalFaceMask, TerminalMaskExecution};
-    use crate::terminal_mask_execution::HostedTerminalMaskExecution;
+fn connected_chat_face() -> conduit_face::Face {
     use conduit_chat::{ChatConnectionState, ChatFaceConfiguration, ChatFaceState};
-    use conduit_face::{FaceInteraction, FaceInteractionArgument};
 
     let mut chat = ChatFaceState::new(ChatFaceConfiguration {
         title: "Chat".into(),
@@ -160,12 +223,19 @@ fn terminal_chat_interaction() -> Vec<u8> {
     })
     .unwrap();
     chat.set_connection(ChatConnectionState::Connected).unwrap();
-    let face = chat.face().unwrap();
+    chat.face().unwrap()
+}
+
+fn terminal_chat_interaction(face: &conduit_face::Face) -> Vec<u8> {
+    use crate::terminal_face_mask::{TerminalFaceMask, TerminalMaskExecution};
+    use crate::terminal_mask_execution::HostedTerminalMaskExecution;
+    use conduit_face::{FaceInteraction, FaceInteractionArgument};
+
     let mut mask = TerminalFaceMask::prepare(face.clone(), 80, 24).unwrap();
     let mut play = HostedTerminalMaskExecution::new(crate::StdHost::new().advertisement()).unwrap();
     mask.present(&mut play, &mut std::io::sink()).unwrap();
     let interaction = FaceInteraction::new(
-        &face,
+        face,
         mask.show().unwrap(),
         conduit_chat::CHAT_SEND_ACTION,
         conduit_chat::CHAT_MESSAGE_TARGET,
@@ -178,4 +248,31 @@ fn terminal_chat_interaction() -> Vec<u8> {
     )
     .unwrap();
     play.interact(interaction).unwrap().interaction.encode()
+}
+
+fn committed_spoken_chat_interaction(face: &conduit_face::Face) -> Vec<u8> {
+    use crate::spoken_face_mask::{available_mask_show, SpokenFaceSession};
+    use conduit_tongues::{
+        committed_user_message, encode_committed_user_message, RecognitionEvent, SegmentId,
+        TextRole,
+    };
+
+    let show = available_mask_show(face);
+    let session = SpokenFaceSession::new(face.clone(), show.clone()).unwrap();
+    let message = committed_user_message(&RecognitionEvent::CommittedSegment {
+        role: TextRole::Recognition,
+        segment_id: SegmentId("live-fore-chat-fixture".into()),
+        text: "What did I tell you earlier?".into(),
+        words: Vec::new(),
+        language: None,
+        speaker_id: None,
+        confidence: None,
+    })
+    .unwrap()
+    .unwrap();
+    let bytes = encode_committed_user_message(&message).unwrap();
+    session
+        .submit_committed_chat(face, &show, &bytes, 1)
+        .unwrap()
+        .encode()
 }

@@ -270,6 +270,12 @@ impl StartupOwnerIdentity {
 }
 
 impl StartupOwnerChallenge {
+    /// Reserve one second for clock skew inside the existing verification
+    /// window. The responder still enforces the full signed scope and expiry.
+    pub fn expires_for_issuance(now_millis: u64) -> Option<u64> {
+        now_millis.checked_add(MAX_AUTH_TTL_MILLIS - 1_000)
+    }
+
     /// Bind the caller's exact scope to the existing federation protocol.
     /// Session and Line IDs are derived, never included recursively in the hash.
     pub fn bind_session(mut self) -> Result<Self, String> {

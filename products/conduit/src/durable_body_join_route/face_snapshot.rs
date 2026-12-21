@@ -79,12 +79,10 @@ pub(super) fn serve_optional_face_snapshot(
         }
         _ => None,
     };
-    let selected = if let (Some(grant), OwnerFaceSnapshotResponse::Snapshot { route, .. }) =
+    let selected = if let (Some(grant), OwnerFaceSnapshotResponse::Snapshot { face, route, .. }) =
         (grant.as_ref(), &mut response)
     {
-        let result = crate::durable_host_control::local_face_snapshot(state_dir).and_then(
-            |(_, owner_offer)| grant.seal_mask_route(listener, state_dir, &owner_offer, 0),
-        );
+        let result = grant.seal_snapshot_route(listener, state_dir, face, 0);
         match result {
             Ok(selected) => {
                 *route = Some(Box::new(selected));

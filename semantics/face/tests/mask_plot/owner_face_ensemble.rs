@@ -304,6 +304,87 @@ fn owner_face_ensemble_preserves_child_plans_and_reconciles_sealed_alternatives(
         replacement.show,
         MaskShowDisposition::NoCurrentShow { .. }
     ));
+    // One real hosted inventory can exceed half of the outer Plan's
+    // serialized budget. Two Masks on that same Boot share that inventory.
+    let mut shared_host = browser_host.clone();
+    for offer in &alternate_host.capabilities {
+        if !shared_host.capabilities.contains(offer) {
+            shared_host.capabilities.push(offer.clone());
+        }
+    }
+    let template = shared_host.capabilities[0].clone();
+    for index in 0..80 {
+        let mut unused = template.clone();
+        unused.capability_id = format!("cap/large-inventory/{index}").into();
+        unused.kind_id = kind_id(&format!("fixture/large-inventory/{index}"));
+        unused.semantic_contract.configuration = vec![conduit_core::KindConfigurationField {
+            key: "contents".into(),
+            default_value: conduit_core::ConfigurationValue::Text("x".repeat(14 * 1024)),
+            rule: conduit_core::KindConfigurationRule::Any,
+        }];
+        shared_host.capabilities.push(unused);
+    }
+    assert!(serde_json::to_vec(&shared_host).unwrap().len() > 1024 * 1024);
+    let browser_shared =
+        LocalOwnerMaskRouteSeal::seal_lulled(&session, &face, &shared_host, &browser).unwrap();
+    let alternate_shared =
+        LocalOwnerMaskRouteSeal::seal_lulled(&session, &face, &shared_host, &alternate).unwrap();
+    let shared = [
+        CurrentOwnerFaceRoute::Local {
+            seal: &browser_shared,
+            owner_offer: &shared_host,
+        },
+        CurrentOwnerFaceRoute::Local {
+            seal: &alternate_shared,
+            owner_offer: &shared_host,
+        },
+    ];
+    let shared_plan = OwnerFacePlan::seal_current(&session, &face, &shared).unwrap();
+    shared_plan.verify_seal().unwrap();
+    // A smaller previously serialized Plan still verifies under its original
+    // identity and can be read after re-encoding with shared custody.
+    use sha2::{Digest, Sha256};
+    let legacy_bytes = serde_json::to_vec(&(
+        "conduit.face/owner-face-plan@1",
+        &ensemble.body_id,
+        ensemble.workload_revision,
+        &ensemble.face_id,
+        ensemble.face_revision,
+        &ensemble.face_basis,
+        &ensemble.routes,
+    ))
+    .unwrap();
+    let legacy_identity = format!("plan/owner-face/{:x}", Sha256::digest(&legacy_bytes));
+    let mut legacy = serde_json::to_value(&ensemble).unwrap();
+    legacy["plan_id"] = legacy_identity.into();
+    legacy["routes"] = serde_json::to_value(&ensemble.routes).unwrap();
+    let legacy: OwnerFacePlan = serde_json::from_value(legacy).unwrap();
+    legacy.verify_seal().unwrap();
+    serde_json::from_slice::<OwnerFacePlan>(&serde_json::to_vec(&legacy).unwrap())
+        .unwrap()
+        .verify_seal()
+        .unwrap();
+
+    let wire = serde_json::to_vec(&shared_plan).unwrap();
+    assert!(wire.len() <= 2 * 1024 * 1024);
+    let decoded: OwnerFacePlan = serde_json::from_slice(&wire).unwrap();
+    assert_eq!(decoded, shared_plan);
+    let mut damaged: serde_json::Value = serde_json::from_slice(&wire).unwrap();
+    assert_eq!(
+        damaged["routes"]["owner_offers"].as_array().unwrap().len(),
+        1
+    );
+    damaged["routes"]["routes"][0]["owner_offer"] = 2.into();
+    assert!(serde_json::from_value::<OwnerFacePlan>(damaged).is_err());
+    assert_eq!(
+        shared_plan
+            .admit_current_routes(&session, &face, &shared)
+            .unwrap()
+            .routes()
+            .len(),
+        2
+    );
+
     let mut forged = ensemble.clone();
     forged.plan_id = PlanId::from("plan/owner-face/forged");
     assert_eq!(

@@ -1,13 +1,13 @@
 //! Dedicated finite native execution domain; no Conduit scheduler or Gear adapter.
 mod linux;
 mod ort_api;
+use super::{layout::MAX_WIRE, Layout};
 use super::{
     protocol::{self, Bootstrap, Prepared},
     BackingRole, BackingSpan, NativeBackingRefusal,
 };
 pub(super) use linux::Snapshot;
 pub(super) use ort_api::file_digest;
-use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 pub fn worker_main() -> Result<(), NativeBackingRefusal> {
     if std::env::args().nth(1).as_deref() == Some("--prove") {
@@ -21,11 +21,7 @@ pub fn worker_main() -> Result<(), NativeBackingRefusal> {
     let bootstrap: Bootstrap = protocol::receive(&mut std::io::stdin())?;
     bootstrap.profile.validate()?;
     bootstrap.grant.validate()?;
-    if bootstrap.graph.len() != 77
-        || Sha256::digest(&bootstrap.graph).as_slice() != super::profile::MODEL_SHA256
-    {
-        return Err(NativeBackingRefusal::IdentityMismatch);
-    }
+    let layout = Layout::identify(&bootstrap.graph)?;
     let original = 0u8;
     let snapshot = Snapshot::capture(std::process::id())?;
     let (start, end) = snapshot.stack_at((&original as *const u8) as u64)?;
@@ -64,6 +60,7 @@ pub fn worker_main() -> Result<(), NativeBackingRefusal> {
     }
     unsafe { std::ptr::write_bytes(stack, 0, stack_bytes) };
     let context = Box::new(WorkerContext {
+        layout,
         bootstrap,
         stack: BackingSpan {
             start: stack as u64,
@@ -91,6 +88,7 @@ pub fn worker_main() -> Result<(), NativeBackingRefusal> {
     Err(NativeBackingRefusal::BackingPreparation)
 }
 struct WorkerContext {
+    layout: Layout,
     bootstrap: Bootstrap,
     stack: BackingSpan,
 }
@@ -135,15 +133,26 @@ fn prepare_and_run(context: &WorkerContext) -> Result<(), NativeBackingRefusal> 
         end: io as u64 + 4096,
         role: BackingRole::FixedIo,
     };
+    let layout = context.layout;
     let mut native = unsafe {
         ort_api::NativeSession::prepare(
             &context.bootstrap.profile,
             &context.bootstrap.graph,
+            layout,
             io.cast(),
         )
     }?;
-    if native.infer(1.25)?.to_bits() != 1.25f32.to_bits() {
-        return Err(NativeBackingRefusal::InvalidOutput);
+    let warm = [
+        0x15, 0x21, 0x80, 0x40, 0x37, 0x12, 0x20, 0xc0, 0x13, 0x67, 0x30, 0x40, 0, 0, 0, 0,
+    ];
+    for &width in layout.widths() {
+        let observed = native.infer(&warm[..layout.payload_bytes(width)])?;
+        if (0..layout.count()).any(|i| {
+            observed[layout.active_range(i, width)]
+                != warm[layout.active_range(layout.source_index(i), width)]
+        }) {
+            return Err(NativeBackingRefusal::InvalidOutput);
+        }
     }
     let mut seed = Vec::new();
     seed.try_reserve_exact(super::profile::HEAP_SEED_BYTES)
@@ -158,7 +167,7 @@ fn prepare_and_run(context: &WorkerContext) -> Result<(), NativeBackingRefusal> 
         return Err(NativeBackingRefusal::UnsupportedProfile);
     }
     let snapshot = Snapshot::capture(std::process::id())?;
-    let ledger = snapshot.ledger(io_span, context.stack)?;
+    let ledger = snapshot.ledger(layout, io_span, context.stack)?;
     ledger.validate(context.bootstrap.grant)?;
     unsafe { snapshot.prefault() };
     // Prepare serialization before freeze; fixed execution buffers are stack-owned.
@@ -186,9 +195,10 @@ fn prepare_and_run(context: &WorkerContext) -> Result<(), NativeBackingRefusal> 
         unsafe { libc::_exit(2) }
     }
     for sequence in 1..=context.bootstrap.profile.maximum_calls {
-        let mut request = [0u8; 9];
+        let mut request = [0u8; 5 + MAX_WIRE];
+        let request = &mut request[..5 + layout.wire_bytes()];
         input
-            .read_exact(&mut request)
+            .read_exact(request)
             .map_err(|_| NativeBackingRefusal::Io)?;
         if request[0] == 0 {
             unsafe { libc::_exit(0) }
@@ -211,13 +221,16 @@ fn prepare_and_run(context: &WorkerContext) -> Result<(), NativeBackingRefusal> 
         {
             unsafe { libc::_exit(3) }
         }
-        let value = f32::from_bits(u32::from_le_bytes(request[5..].try_into().unwrap()));
-        let result = native.infer(value)?;
-        let mut reply = [0u8; 8];
+        let payload = layout.unpack(&request[5..])?;
+        let result = native.infer(payload)?;
+        let mut reply = [0u8; 4 + MAX_WIRE];
         reply[..4].copy_from_slice(&u32::from(sequence).to_le_bytes());
-        reply[4..].copy_from_slice(&result.to_bits().to_le_bytes());
+        layout.pack(
+            &result[..payload.len()],
+            &mut reply[4..4 + layout.wire_bytes()],
+        )?;
         output
-            .write_all(&reply)
+            .write_all(&reply[..4 + layout.wire_bytes()])
             .and_then(|()| output.flush())
             .map_err(|_| NativeBackingRefusal::Io)?;
         input

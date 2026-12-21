@@ -334,6 +334,8 @@ pub(super) enum Request {
         token: Vec<u8>,
         maximum_millis: u64,
         renewals: u16,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        startup_member: Option<Box<crate::durable_host::owner::StartupSelection>>,
     },
     BodyLull {
         protocol: u16,
@@ -387,6 +389,13 @@ pub(super) enum Request {
         plan: Box<Plan>,
         selection: PoolSelectionEvidence,
         consumer_placement_id: PlacementId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        demand: Option<Box<conduit_std_host::LocalModelPoolDemand>>,
+    },
+    PollPoolStream {
+        protocol: u16,
+        token: Vec<u8>,
+        active_play_id: String,
     },
     ExchangeRemote {
         protocol: u16,
@@ -396,6 +405,7 @@ pub(super) enum Request {
     ReleaseRemote {
         protocol: u16,
         token: Vec<u8>,
+        identity: ActivePlayIdentity,
     },
     InspectWorkerText {
         protocol: u16,
@@ -486,6 +496,7 @@ impl Request {
             | Request::StartupMember { token, .. }
             | Request::PrepareRemote { token, .. }
             | Request::PreparePoolMember { token, .. }
+            | Request::PollPoolStream { token, .. }
             | Request::ExchangeRemote { token, .. }
             | Request::ReleaseRemote { token, .. }
             | Request::InspectWorkerText { token, .. }

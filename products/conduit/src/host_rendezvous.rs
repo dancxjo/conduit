@@ -17,6 +17,7 @@ use std::time::Duration;
 
 use crate::cli::RendezvousCarrier;
 
+mod joined_pool_stream;
 mod secure;
 mod startup_member;
 #[cfg(test)]
@@ -187,6 +188,8 @@ enum Ingress {
         plan: Box<conduit_core::Plan>,
         selection: conduit_core::PoolSelectionEvidence,
         consumer_placement_id: conduit_core::PlacementId,
+        #[serde(default)]
+        demand: Option<Box<conduit_std_host::LocalModelPoolDemand>>,
     },
     ReleaseRemote {
         protocol: u16,
@@ -289,7 +292,9 @@ fn serve_websocket(state_dir: &Path, timeout_seconds: u64) -> Result<(), String>
         let mut line = listener
             .accept_with_timeout(Duration::from_secs(timeout_seconds))
             .map_err(debug("accept rendezvous Line"))?;
-        println!("Initial Host connection accepted; rendezvous deadline cleared. Retaining the Line until explicit close or loss.");
+        println!(
+            "Initial Host connection accepted; rendezvous deadline cleared. Retaining the Line until explicit close or loss."
+        );
         run_session(
             &mut line,
             state_dir,
@@ -455,9 +460,10 @@ fn run_session_with_join(
     line.enter_retained_idle()?;
     let mut membership_retained = false;
     let mut body_context_installed = false;
-    let mut remote_prepared = None;
+    let mut remote_prepared: Option<conduit_core::ActivePlayIdentity> = None;
+    let mut pool_stream = joined_pool_stream::JoinedPoolStream::new(state_dir);
     loop {
-        match receive_joined(line)? {
+        match pool_stream.receive(line)? {
             JoinedIngress::Control(Ingress::Admitted {
                 protocol,
                 credential,
@@ -549,17 +555,22 @@ fn run_session_with_join(
                 plan,
                 selection,
                 consumer_placement_id,
+                demand,
             }) if protocol == PROTOCOL && membership_retained && body_context_installed => {
                 if remote_prepared.is_some() {
                     return Err("joined Host Line already owns one remote play".into());
                 }
+                let streamed =
+                    joined_pool_stream::requires_stream(&plan, &selection, line)?;
                 let preparation = crate::durable_host_control::prepare_pool_member(
                     state_dir,
                     &truth.advertisement,
                     *plan,
                     selection,
                     consumer_placement_id,
+                    demand,
                 )?;
+                pool_stream.prepared(streamed, &preparation.identity);
                 send(
                     line,
                     &Egress::RemotePrepared {
@@ -577,17 +588,21 @@ fn run_session_with_join(
                     remote_prepared.as_ref().expect("guarded remote identity"),
                     &frame,
                 )?;
+                pool_stream.exchanged();
             }
             JoinedIngress::Control(Ingress::ReleaseRemote { protocol })
                 if protocol == PROTOCOL && remote_prepared.is_some() =>
             {
-                crate::durable_host_control::release_remote(state_dir)?;
-                send(line, &Egress::RemoteReleased { protocol: PROTOCOL })?;
+                let active = remote_prepared.as_ref().expect("guarded remote identity");
+                crate::durable_host_control::release_remote(state_dir, active)?;
+                pool_stream.released();
                 remote_prepared = None;
+                send(line, &Egress::RemoteReleased { protocol: PROTOCOL })?;
             }
             JoinedIngress::Control(Ingress::Close { protocol }) if protocol == PROTOCOL => {
-                if remote_prepared.is_some() {
-                    crate::durable_host_control::release_remote(state_dir)?;
+                if let Some(active) = remote_prepared.as_ref() {
+                    crate::durable_host_control::release_remote(state_dir, active)?;
+                    pool_stream.released();
                 }
                 break;
             }
@@ -684,7 +699,10 @@ enum JoinedIngress {
 }
 
 fn receive_joined(line: &mut impl RendezvousLine) -> Result<JoinedIngress, String> {
-    let mut bytes = line.receive()?;
+    decode_joined(line.receive()?)
+}
+
+fn decode_joined(mut bytes: Vec<u8>) -> Result<JoinedIngress, String> {
     if bytes.starts_with(b"CNDS") {
         return Ok(JoinedIngress::Frame(bytes));
     }

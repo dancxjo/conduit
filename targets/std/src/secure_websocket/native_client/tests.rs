@@ -94,6 +94,24 @@ fn absolute_native_deadline_limits_incomplete_stream_without_peer_reset() {
     );
 }
 #[test]
+fn ordinary_control_io_deadline_cannot_be_extended() {
+    let (mut stream, mut peer) = pair();
+    stream.fence = None;
+    peer.write_all(b"x").unwrap();
+    let expired = Instant::now();
+    stream.tighten_io_deadline(expired + Duration::from_secs(1));
+    stream.tighten_io_deadline(expired);
+    stream.tighten_io_deadline(expired + Duration::from_secs(2));
+    assert_eq!(stream.io_deadline, Some(expired));
+    assert_eq!(
+        stream.read(&mut [0]).unwrap_err().kind(),
+        ErrorKind::TimedOut
+    );
+    assert_eq!(stream.write(b"y").unwrap_err().kind(), ErrorKind::TimedOut);
+    assert_eq!(stream.flush().unwrap_err().kind(), ErrorKind::TimedOut);
+}
+
+#[test]
 fn native_partial_receipt_never_claims_closed_third_party_allocation() {
     let receipt = native_client_limits();
     assert_eq!(receipt.websocket_message_bytes, 65536);

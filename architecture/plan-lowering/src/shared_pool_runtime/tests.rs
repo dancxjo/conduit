@@ -150,6 +150,51 @@ fn key(value: u8) -> MemberKey {
 }
 
 #[test]
+fn invalid_selection_identity_does_not_consume_a_pool_slot() {
+    let plan = plan();
+    let mut pool = HostedSharedPool::<2, 32, 8>::new(
+        &plan,
+        0,
+        SharedPoolId::from("model/workers"),
+        NodeId(10),
+        1,
+    )
+    .unwrap();
+    let mut ready = [observation(0, PoolRealizationHealth::Ready, 1)];
+    let request = PoolOperationId::from("request/1");
+    let selected = SignId::from("sign/select/1");
+    let observation_sign = ready[0].sign_id.clone();
+
+    assert!(matches!(
+        pool.admit_new_operation("".into(), key(1), &ready, selected.clone()),
+        Err(SharedPoolRuntimeError::InvalidEvidence)
+    ));
+    assert!(matches!(
+        pool.admit_new_operation(request.clone(), key(1), &ready, "".into()),
+        Err(SharedPoolRuntimeError::InvalidEvidence)
+    ));
+    ready[0].sign_id = "".into();
+    assert!(matches!(
+        pool.admit_new_operation(request.clone(), key(1), &ready, selected.clone()),
+        Err(SharedPoolRuntimeError::Observation(
+            PoolObservationLoweringError::InvalidCurrentObservation
+        ))
+    ));
+    assert_eq!(pool.population(), 0);
+
+    ready[0].sign_id = observation_sign;
+    let SharedPoolAdmissionOutcome::Selected { member, .. } = pool
+        .admit_new_operation(request, key(1), &ready, selected)
+        .unwrap()
+    else {
+        panic!("a valid operation should still admit after malformed evidence");
+    };
+    assert_eq!(pool.population(), 1);
+    pool.fail_preparation(member).unwrap();
+    assert_eq!(pool.population(), 0);
+}
+
+#[test]
 fn hosted_controller_preserves_capacity_loss_and_replan_boundaries() {
     let plan = plan();
     let mut pool = HostedSharedPool::<2, 32, 8>::new(

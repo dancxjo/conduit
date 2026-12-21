@@ -51,6 +51,43 @@ pub(super) fn converted_offer() -> ImplementationOffer {
     offer
 }
 
+pub(super) fn with_finite_pcm(
+    mut catalog: conduit_host_make::PackageCatalogContribution,
+) -> conduit_host_make::PackageCatalogContribution {
+    use conduit_host_make::{ImplementationMetadata, PrerequisiteNode};
+    use conduit_std_offers::MICROPHONE_CAPTURE_RESOURCE_CLASS;
+
+    let resource = PrerequisiteNode::Resource(MICROPHONE_CAPTURE_RESOURCE_CLASS.into());
+    catalog.dependencies.insert(
+        resource.clone(),
+        vec![PrerequisiteNode::Base(ALSA_MICROPHONE_BASE_KIND.into())],
+    );
+    for capability in [
+        conduit_std_offers::finite_microphone_pcm_offer(),
+        conduit_std_offers::converted_finite_microphone_pcm_offer(),
+    ] {
+        catalog.implementations.insert(
+            capability
+                .implementation
+                .implementation_id
+                .as_str()
+                .to_owned(),
+            ImplementationMetadata {
+                kind: capability.kind_id.as_str().to_owned(),
+                contract_revision: capability.kind_contract_revision.as_str().to_owned(),
+                targets: offer().target_patterns,
+                prerequisites: vec![
+                    resource.clone(),
+                    PrerequisiteNode::HostCall(
+                        conduit_std_offers::FINITE_MICROPHONE_PCM_OPERATION.into(),
+                    ),
+                ],
+            },
+        );
+    }
+    catalog
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -93,6 +130,43 @@ mod source_tests {
             &packages,
         )
     }
+    #[test]
+    fn finite_microphone_source_resolves_with_an_explicit_device_budget() {
+        let source = source().replace("  limits =", r#"  capability = {kind: "media/capture-microphone-pcm", pinned_implementation: "std/alsa-microphone-pcm@1"}
+  capability = {kind: "speech/window-to-clip", pinned_implementation: "std/speech-window-to-clip@1"}
+  capability = {kind: "speech/result-to-event-stream", pinned_implementation: "std/speech-result-to-event-stream@1"}
+  capability = {kind: "speech/commit-recognized-turn", pinned_implementation: "std/recognized-turn-commit@1"}
+  need = {id: "std/audio/alsa-input/fixture/usb-microphone/card-CMTECK/device-0", class: "conduit.resource/audio-capture-alsa-hw@1", slots: 1, bytes: 96000}
+  limits ="#);
+        let checked = checked(&source).unwrap();
+        let profile = conduit_host_make::canonical_profile_json(checked.profile()).unwrap();
+        let profile = String::from_utf8(profile).unwrap();
+        assert!(profile.contains(conduit_std_offers::FINITE_MICROPHONE_PCM_IMPLEMENTATION));
+        assert!(profile.contains(conduit_std_offers::SPEECH_WINDOW_TO_CLIP_STD_IMPLEMENTATION));
+        assert!(
+            profile.contains(conduit_std_offers::SPEECH_RESULT_TO_EVENT_STREAM_STD_IMPLEMENTATION)
+        );
+        assert!(profile.contains(conduit_std_offers::RECOGNIZED_TURN_COMMIT_IMPLEMENTATION));
+        assert!(profile.contains("fixture/usb-microphone/card-CMTECK/device-0"));
+    }
+
+    #[test]
+    fn endpoint_image_selects_processing_without_a_microphone_base() {
+        let original = include_str!("../../profiles/linux-computer.host.conduit");
+        let selected = original.replace(
+            "  limits =",
+            r#"  capability = {kind: "speech/endpoint-to-clips", pinned_implementation: "std/speech-endpoint@1"}
+  limits ="#,
+        );
+        let original = checked(original).unwrap();
+        let selected = checked(&selected).unwrap();
+        assert_ne!(original.configuration_id(), selected.configuration_id());
+        let profile = conduit_host_make::canonical_profile_json(selected.profile()).unwrap();
+        let profile = String::from_utf8(profile).unwrap();
+        assert!(profile.contains(conduit_std_offers::SPEECH_ENDPOINT_STD_IMPLEMENTATION));
+        assert!(!profile.contains(conduit_std_offers::MICROPHONE_CLIP_IMPLEMENTATION));
+    }
+
     #[test]
     fn microphone_source_round_trips_and_initialization_changes_exact_identity() {
         let first = checked(&source()).unwrap();
