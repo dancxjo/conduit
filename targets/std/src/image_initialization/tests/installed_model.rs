@@ -94,6 +94,24 @@ fn checked_image_binds_only_the_exact_retained_streaming_model_and_pools() {
     assert!(resources
         .iter()
         .all(|pool| selected.advertisement().resources.contains(pool)));
+    for class in [
+        model::LOCAL_MODEL_MEMORY_RESOURCE,
+        model::LOCAL_MODEL_QUEUE_KIB_RESOURCE,
+    ] {
+        let mut short = parse_host_configuration_conduit(&source).unwrap();
+        let budget = short
+            .resources
+            .iter_mut()
+            .find(|b| b.class == class)
+            .unwrap();
+        budget.bytes -= 1;
+        let short = conduit_host_make::canonical_host_configuration_conduit(&short).unwrap();
+        let Err(error) = prepare(&short, discover()) else {
+            panic!("accepted an underfunded {class} pool");
+        };
+        assert!(error.contains("model resource pool differs"), "{error}");
+        assert!(error.contains(class), "{error}");
+    }
     assert!(prepare(&source.replace(identity, "wrong-model"), discover()).is_err());
 }
 
