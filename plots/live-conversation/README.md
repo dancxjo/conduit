@@ -322,3 +322,28 @@ Forebrain returned “I'm chatting with you right now.” This checks a
 follow-up after interruption. It leaves live capture during a Wake,
 speaker playback, graphical presentation, a protected remote Mask route
 and adoption by the standing owner open.
+
+## Review a resident replacement without adoption (#6448, #6449)
+
+On a Linux owner, select the retained Body, workload revision and exact
+checked identity of the resident to retire. Use the owner and generation
+of the proposed Source snapshot. The following command emits conditional
+proposal Info and leaves the installed workset unchanged.
+
+```sh
+conduit body propose-workset \
+  --state-dir "$CONDUIT_STATE_DIR" \
+  --expected-body "$BODY_ID" \
+  --expected-workload-revision "$WORKLOAD_REVISION" \
+  --remove-checked-plot "$PREVIOUS_CHECKED_PLOT" \
+  --source plots/live-conversation/main.conduit \
+  --source-owner "$SOURCE_OWNER" --source-generation "$SOURCE_GENERATION" \
+  --entry resident-chat-turns
+```
+
+Omit the removal for an addition. For removal alone, omit all four Source
+arguments. Retained residents keep their exact Source and checked identities.
+Historical review verifies the stored biography and checks the new Source
+against this executable's catalog. It does not prepare equipment, recompile
+the other residents, approve a replacement or start a Wake. A stale Host
+configuration can still block installation even when the proposal succeeds.
