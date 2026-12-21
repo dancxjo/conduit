@@ -53,13 +53,37 @@ pub fn prepare_native_model(
     native_profile: NativeCpuProfile,
     grant: NativeBackingGrant,
 ) -> Result<PreparedModelInfer<NativeCpuModelAdapter>, NativeModelPrepareRefusal> {
+    prepare_native_model_for_provider(
+        model,
+        executable,
+        native_profile,
+        grant,
+        profile::CPU_PROVIDER,
+    )
+}
+
+/// Require the exact execution provider during Host preparation. The pinned
+/// CPU worker cannot satisfy another provider by falling back to CPU. This
+/// constraint is Host equipment policy and never enters the portable Plot.
+pub fn prepare_native_model_for_provider(
+    model: ImportedOnnxResource,
+    executable: &Path,
+    native_profile: NativeCpuProfile,
+    grant: NativeBackingGrant,
+    required_provider: &str,
+) -> Result<PreparedModelInfer<NativeCpuModelAdapter>, NativeModelPrepareRefusal> {
     let layout =
         Layout::identify(model.resource().bytes()).map_err(NativeModelPrepareRefusal::Native)?;
     profile::validate_model(&model, layout).map_err(NativeModelPrepareRefusal::Compute)?;
+    let runtime = profile::runtime(layout, native_profile.runtime_sha256);
+    if runtime.provider_name != required_provider {
+        return Err(NativeModelPrepareRefusal::Compute(
+            ModelComputeRefusal::ProviderUnavailable,
+        ));
+    }
     let model = Arc::new(model);
-    let native =
-        PreparedNativeModel::prepare(executable, native_profile.clone(), grant, model.clone())
-            .map_err(NativeModelPrepareRefusal::Native)?;
+    let native = PreparedNativeModel::prepare(executable, native_profile, grant, model.clone())
+        .map_err(NativeModelPrepareRefusal::Native)?;
     let ledger = native.ledger();
     let bytes = ledger
         .private_bytes
@@ -69,7 +93,6 @@ pub fn prepare_native_model(
             ModelComputeRefusal::ResourceBoundExceeded,
         ))?;
     let offer = profile::offer(layout, bytes);
-    let runtime = profile::runtime(layout, native_profile.runtime_sha256);
     let exact = profile::exact(layout, &model, &runtime);
     let session = ModelComputeSession::discovered(offer.clone(), runtime)
         .map_err(NativeModelPrepareRefusal::Compute)?;

@@ -43,8 +43,13 @@ The paired test emits a receipt with the Source, Plan, Play, graph, sidecar,
 admission, runtime build, worker digest and both encoded bundle digests after
 checking the terminal outcome and decoded values. The CPU offer returns
 `UnsupportedComputeClass` for an accelerator-only requirement. Selection from
-that offer alone returns `ProviderUnavailable`. These graphs
-do not establish CUDA execution, mixed element types or waveform capacity.
+that offer alone returns `ProviderUnavailable`. Host preparation also accepts
+an exact execution provider through `prepare_native_model_for_provider`.
+The paired test requests `CUDAExecutionProvider` with an absent worker path
+and requires `ProviderUnavailable` before launch. It then requests
+`CPUExecutionProvider` for the same graph and runs the installed worker.
+These graphs do not establish CUDA execution, mixed element types or
+waveform capacity.
 
 ## Storage and lifecycle
 
