@@ -8,7 +8,7 @@ executable, the configured reviewed ORT library, and finite backing grants to
 `hosted_native_model::prepare_native_model`. The selected capability and native
 provider share the same immutable model owner and read custody.
 
-The single-port profile supports the reviewed 77-byte scalar F32 ONNX Identity graph,
+The scalar F32 profile supports the reviewed 77-byte scalar F32 ONNX Identity graph,
 ORT 1.23.2 CPU sequential execution, one required input/output named `scalar`,
 and graph-local names `x`/`y`. All scalar IEEE-754 bit patterns are valid,
 including signed zeros, infinities, NaN signs/payloads and subnormals. Selected
@@ -18,11 +18,11 @@ and artifact against those selected Plan facts.
 
 Before creating the fixed I/O tensors or warming the session, the worker
 checks the loaded ORT signature. Each profile requires its exact input and
-output counts and names, no overridable initializers and the exact rank-zero tensor element type
-for every port. It releases the temporary names and type information during
+output counts and names, no overridable initializers and the exact element
+type, rank and dimension contract for every port. It releases the temporary names and type information during
 preparation. API 23 reports rank without a separate shape-presence flag, so
 the imported shape constraint and pinned graph digest remain essential.
-Three exact graph digests are admitted. All require fixed scalar shapes.
+Four exact graph digests are admitted. Three require scalar shapes.
 
 ## Paired scalar profile
 
@@ -61,9 +61,24 @@ bytes before acknowledgment. The ordinary Play checks an integer outside
 the exact range of binary64 and the sign bit of floating-point zero.
 This profile has no variable axes, token sequence or audio output.
 
+## Bounded sequence profile
+
+`std/ort-cpu-bounded-i64@1` binds the 94-byte `model-sequence.onnx` Identity
+graph. Both `x` and `y` must report a single symbolic axis named `sequence`.
+The checked signature admits one or two INT64 elements. Preparation binds
+and warms both shapes and reserves their canonical output writers. The
+worker reuses the same backing page across calls.
+
+The frame contains sixteen payload bytes and a one-byte width. Unused
+bytes must be zero. A mismatched width, nonzero padding or changed value
+prevents acknowledgment. Only the active elements enter the output bundle.
+The resident worker test alternates widths 1, 2, 1 and rejects 3. This
+proves a finite dynamic dimension on CPU. It does not cover arbitrary
+sequence lengths or data-dependent waveform output.
+
 ## Storage and lifecycle
 
-I/O is already materialized in fixed inline scalar storage. The selected Back
+I/O is already materialized in bounded inline storage. The selected Back
 profile explicitly names that realization. It requests only the model-inference
 Host Call and does not advertise a tensor-storage read authority. A tensor
 reference carries no implicit read permission; it receives a typed refusal
@@ -89,8 +104,9 @@ Completed Plays may retain the same already warmed, immutable preparation.
 Runtime/model/precision/provider/profile/admission identities remain fixed;
 this is not a cross-artifact cache. Normal owner retirement explicitly unloads
 native dependencies. Parent pending canonical input and two metadata readers
-are prepared before Play; native framing remains fixed9/8bytes with one-byte
-acknowledgement. The preparation pipe handshake has one30-second Host deadline,
+are prepared before Play; native request/reply sizes are fixed per profile. They are 9/8 bytes for
+scalar, 13/12 for paired, 17/16 for mixed and 22/21 for bounded sequence.
+All use a one-byte acknowledgment. Preparation has one 30-second Host deadline,
 including Bootstrap, Ready and final admission ACK. That bounds pipe waiting,
 not arbitrary filesystem/spawn/kernel stalls or native execution time.
 
@@ -108,8 +124,9 @@ CONDUIT_ORT_LIBRARY=/absolute/path/to/reviewed/libonnxruntime.so.1.23.2 \
   cargo +stable xtask check model-native-inference
 ```
 
-The entrance checks typed scalar eligibility and the paired swap, executes actual Source/Plan/Play
-for finite and IEEE-754 boundary payloads, and verifies parent storage behavior.
+The entrance checks scalar eligibility, paired swap, mixed types and bounded
+sequence widths. It runs Source/Plan/Play for integer and IEEE-754 boundary
+payloads and verifies parent storage behavior.
 It also checks unsupported runtime/backing admission and an ungranted tensor
 reference against the production prepared Host Call owner. A single remaining
 native invocation must still succeed after reference refusal, then refuse on

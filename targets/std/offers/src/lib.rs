@@ -33,6 +33,8 @@ pub use experience_evidence::*;
 mod episode_loop;
 pub use episode_loop::*;
 
+mod flow_merge_text;
+pub use flow_merge_text::*;
 mod flow_state;
 pub use flow_state::*;
 mod json_snapshot;

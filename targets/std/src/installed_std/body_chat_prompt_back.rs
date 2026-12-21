@@ -19,10 +19,13 @@ pub(super) static TURN_FACTORY: BackFactory = BackFactory {
     prepare,
 };
 
+// Fore order is message, response, context. Lowering numbers Host Calls
+// in canonical contract order, shared by both prompt implementations.
+const INPUT_HOST_CALLS: [HostCallId; 3] = [HostCallId(1), HostCallId(2), HostCallId(0)];
+
 pub(super) struct BodyChatPromptBack {
     maximum_message_bytes: usize,
     context_ready: bool,
-    calls: [HostCallId; 3],
     pending: Option<RequestId>,
     next_request: u32,
     queued_human: Option<ValueRef>,
@@ -104,7 +107,7 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
             } else {
                 io.consume(id).expect("present Body Chat state input");
             }
-            io.request_host_call(request, self.calls[usize::from(port)], input)
+            io.request_host_call(request, INPUT_HOST_CALLS[usize::from(port)], input)
                 .expect("Body Chat prompt Host Call");
             self.next_request = next;
             self.pending = Some(request);
@@ -303,7 +306,7 @@ fn validate(placement: &PlannedGear) -> Result<usize, String> {
     } else if !placement.configuration.is_empty() {
         return Err("legacy Body Chat prompt has no configured instruction".into());
     }
-    Ok(offer.host_calls[1].maximum_input_bytes as usize)
+    Ok(offer.host_calls[usize::from(INPUT_HOST_CALLS[0].0)].maximum_input_bytes as usize)
 }
 fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
     let maximum_message_bytes = validate(placement)?;
@@ -323,7 +326,6 @@ fn prepare(
     Ok(InstalledBack::BodyChatPrompt(BodyChatPromptBack {
         maximum_message_bytes,
         context_ready: false,
-        calls: [HostCallId(1), HostCallId(2), HostCallId(0)],
         pending: None,
         next_request: 0,
         queued_human: None,
@@ -340,6 +342,36 @@ mod tests {
         Body, BodyConversationContext, BodyConversationContextBasis, BodyConversationHost,
     };
     use conduit_core::{CheckedPlotId, HostId, SignId, SourceDocumentId};
+
+    #[test]
+    fn both_prompt_offers_dispatch_each_fore_to_its_canonical_operation() {
+        use conduit_std_offers::{
+            body_chat_prompt_std_offer, body_chat_turn_prompt_std_offer,
+            BODY_CHAT_CONTEXT_OPERATION, BODY_CHAT_MESSAGE_OPERATION, BODY_CHAT_RESPONSE_OPERATION,
+        };
+        for offer in [
+            body_chat_prompt_std_offer(),
+            body_chat_turn_prompt_std_offer(),
+        ] {
+            assert_eq!(offer.inputs.len(), INPUT_HOST_CALLS.len());
+            assert_eq!(offer.host_calls.len(), INPUT_HOST_CALLS.len());
+            assert!(offer
+                .host_calls
+                .windows(2)
+                .all(|pair| pair[0].contract_id.as_str() < pair[1].contract_id.as_str()));
+            let actual = INPUT_HOST_CALLS.into_iter().enumerate().map(|(i, call)| {
+                (
+                    offer.inputs[i].port_id.as_str(),
+                    offer.host_calls[usize::from(call.0)].contract_id.as_str(),
+                )
+            });
+            assert!(actual.eq([
+                ("message", BODY_CHAT_MESSAGE_OPERATION),
+                ("response", BODY_CHAT_RESPONSE_OPERATION),
+                ("context", BODY_CHAT_CONTEXT_OPERATION),
+            ]));
+        }
+    }
 
     fn context() -> Vec<u8> {
         let body = Body::born(

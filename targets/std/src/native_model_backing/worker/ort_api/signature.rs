@@ -105,7 +105,7 @@ pub(super) unsafe fn verify(
                 if info.is_null() {
                     return Err(NativeBackingRefusal::BackingPreparation);
                 }
-                let result = verify_tensor(api, info, element(layout, index));
+                let result = verify_tensor(api, info, element(layout, index), layout);
                 (api.ReleaseTypeInfo)(info);
                 result?;
             }
@@ -118,6 +118,7 @@ unsafe fn verify_tensor(
     api: &OrtApi,
     info: *const OrtTypeInfo,
     expected: ONNXTensorElementDataType,
+    layout: Layout,
 ) -> Result<(), NativeBackingRefusal> {
     let mut tensor = ptr::null();
     let mut element = ONNXTensorElementDataType::ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
@@ -129,6 +130,21 @@ unsafe fn verify_tensor(
         }
         check(api, (api.GetTensorElementType)(tensor, &mut element))?;
         check(api, (api.GetDimensionsCount)(tensor, &mut rank))?;
+    }
+    if layout == Layout::Sequence {
+        if rank != 1 || element != expected {
+            return Err(NativeBackingRefusal::IdentityMismatch);
+        }
+        let mut dimension = 0i64;
+        let mut symbol = ptr::null();
+        unsafe {
+            check(api, (api.GetDimensions)(tensor, &mut dimension, 1))?;
+            check(api, (api.GetSymbolicDimensions)(tensor, &mut symbol, 1))?;
+            if dimension != -1 || symbol.is_null() {
+                return Err(NativeBackingRefusal::IdentityMismatch);
+            }
+            return check_name(CStr::from_ptr(symbol), c"sequence");
+        }
     }
     check_scalar(expected, element, rank)
 }

@@ -235,3 +235,49 @@ fn mixed_reply_requires_every_integer_and_float_byte_before_ack() {
         }
     }
 }
+
+#[test]
+fn sequence_requires_exact_width_and_zero_padding_before_ack() {
+    let layout = Layout::Sequence;
+    let payload = i64::MIN.to_le_bytes();
+    assert_eq!(
+        layout.pack(&payload, &mut [0; 16]),
+        Err(NativeBackingRefusal::Protocol)
+    );
+    for size in [0, 7, 9, 24] {
+        assert_eq!(
+            layout.pack(&[0; 24][..size], &mut [0; 17]),
+            Err(NativeBackingRefusal::InvalidInput)
+        );
+    }
+    for corrupt in [
+        None,
+        Some((8, 1)),
+        Some((16, 0)),
+        Some((16, 2)),
+        Some((16, 3)),
+    ] {
+        let mut exchange = Exchange::new(layout);
+        let (mut sink, _) = pipes(1, 0.);
+        sink.chunk = 22;
+        exchange.begin(1, &payload).unwrap();
+        let mut frame = [0; 17];
+        layout.pack(&payload, &mut frame).unwrap();
+        if let Some((index, value)) = corrupt {
+            frame[index] = value;
+        }
+        let reply = [1u32.to_le_bytes().as_slice(), &frame].concat();
+        assert!(!exchange.poll(&mut sink, &mut &reply[..20]).unwrap());
+        assert_eq!(exchange.take(&mut sink).unwrap(), None);
+        let result = exchange.poll(&mut sink, &mut &reply[20..]);
+        if corrupt.is_some() {
+            assert_eq!(result, Err(NativeBackingRefusal::InvalidOutput));
+            assert_eq!(exchange.take(&mut sink).unwrap(), None);
+            assert_eq!(sink.bytes.len(), 22);
+        } else {
+            assert_eq!(result, Ok(true));
+            assert_eq!(exchange.take(&mut sink).unwrap().unwrap()[..8], payload);
+            assert_eq!(&sink.bytes[22..], b"C");
+        }
+    }
+}

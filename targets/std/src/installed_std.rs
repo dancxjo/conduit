@@ -154,6 +154,7 @@ mod face_construction_host;
 mod flow_coalesce_finite_back;
 mod flow_collect_back;
 mod flow_join_by_key_back;
+mod flow_merge_text_back;
 mod flow_zip_back;
 mod fore_sign_storage;
 mod json_snapshot_back;
@@ -1125,6 +1126,9 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                 if let Some(adapter) = &mut vector_search {
                     adapter.cancel();
                 }
+            } else if speech_synthesis_host::is_operation(cancelled_operation.contract_id.as_str())
+            {
+                speech_synthesis_host::cancel(&mut speech_synthesis_hosts, cancellation);
             } else if cancelled_operation.contract_id.as_str() == conduit_ai::LOCAL_MODEL_OPERATION
             {
                 installed_local_model.cancel(cancellation);
@@ -1137,6 +1141,7 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                 deadlines.cancel(cancellation, &mut scheduler)?;
             }
         }
+        speech_synthesis_host::poll_hosts(&mut speech_synthesis_hosts, &mut scheduler, control)?;
         installed_local_model.poll(
             &mut scheduler,
             &fragment.placements,
@@ -2791,13 +2796,7 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                     )
                     .map_err(|error| format!("complete generated-speech commit: {error:?}"))?;
                 continue;
-            } else if matches!(
-                contract.as_str(),
-                conduit_std_offers::DETERMINISTIC_SPEECH_OPERATION
-                    | conduit_std_offers::ESPEAK_SPEECH_OPERATION
-                    | conduit_std_offers::ESPEAK_STREAM_OPERATION
-                    | conduit_std_offers::RYAN_STREAM_OPERATION
-            ) {
+            } else if speech_synthesis_host::is_operation(contract.as_str()) {
                 let host = speech_synthesis_hosts
                     .get_mut(usize::from(request.node.0))
                     .and_then(Option::as_mut)
@@ -3632,8 +3631,9 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                 if completed_midi_input {
                     continue;
                 }
-                let pending_playback = playback_requests.iter().any(Option::is_some);
-                let completed_deadline = if pending_playback
+                let pending_audio = playback_requests.iter().any(Option::is_some)
+                    || speech_synthesis_host::has_pending(&speech_synthesis_hosts);
+                let completed_deadline = if pending_audio
                     || installed_local_model.is_pending()
                     || installed_model_work.is_pending()
                     || native_call
@@ -3649,7 +3649,7 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                 }
                 if !deadlines.is_empty()
                     || pending_midi_input
-                    || pending_playback
+                    || pending_audio
                     || installed_local_model.is_pending()
                     || installed_model_work.is_pending()
                     || native_call
