@@ -471,18 +471,13 @@ impl StdHost {
             image,
             catalog,
             crate::image_initialization::InitialBases {
-                body_residence: None,
-                compiler: None,
-                cpu: None,
-                creche: None,
-                quantity_face: None,
                 memory: Some(memory),
                 worker,
                 playback,
                 recognition,
-                microphone: None,
                 scanout: Some(Box::new(scanout)),
                 native_mask: Some(native),
+                ..crate::image_initialization::InitialBases::default()
             },
         )
     }
