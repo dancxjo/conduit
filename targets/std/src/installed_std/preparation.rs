@@ -165,7 +165,14 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
                 .checked_mul(2)
                 .ok_or("finite Tick driver backing overflow")?,
             conduit_std_offers::TIME_EVERY_IMPLEMENTATION => 1,
+            conduit_std_offers::FLOW_MERGE_TEXT_IMPLEMENTATION => {
+                bytes = bytes
+                    .checked_add(conduit_std_offers::FLOW_MERGE_TEXT_MAXIMUM_BYTES as usize)
+                    .ok_or("finite Text merge driver backing overflow")?;
+                0
+            }
             conduit_std_offers::TICK_FACE_IMPLEMENTATION
+            | conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION
             | conduit_std_offers::TEXT_LITERAL_IMPLEMENTATION
             | conduit_std_offers::FINITE_MICROPHONE_PCM_IMPLEMENTATION
             | conduit_std_offers::CONVERTED_FINITE_MICROPHONE_PCM_IMPLEMENTATION

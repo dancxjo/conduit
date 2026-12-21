@@ -1,11 +1,11 @@
 //! Dedicated finite native execution domain; no Conduit scheduler or Gear adapter.
 mod linux;
 mod ort_api;
+use super::{layout::MAX_WIRE, Layout};
 use super::{
     protocol::{self, Bootstrap, Prepared},
     BackingRole, BackingSpan, NativeBackingRefusal,
 };
-use super::{Layout, MAX_PAYLOAD};
 pub(super) use linux::Snapshot;
 pub(super) use ort_api::file_digest;
 use std::io::{Read, Write};
@@ -145,11 +145,14 @@ fn prepare_and_run(context: &WorkerContext) -> Result<(), NativeBackingRefusal> 
     let warm = [
         0x15, 0x21, 0x80, 0x40, 0x37, 0x12, 0x20, 0xc0, 0x13, 0x67, 0x30, 0x40, 0, 0, 0, 0,
     ];
-    let observed = native.infer(&warm[..layout.bytes()])?;
-    if (0..layout.count())
-        .any(|i| observed[layout.range(i)] != warm[layout.range(layout.source_index(i))])
-    {
-        return Err(NativeBackingRefusal::InvalidOutput);
+    for &width in layout.widths() {
+        let observed = native.infer(&warm[..layout.payload_bytes(width)])?;
+        if (0..layout.count()).any(|i| {
+            observed[layout.active_range(i, width)]
+                != warm[layout.active_range(layout.source_index(i), width)]
+        }) {
+            return Err(NativeBackingRefusal::InvalidOutput);
+        }
     }
     let mut seed = Vec::new();
     seed.try_reserve_exact(super::profile::HEAP_SEED_BYTES)
@@ -192,8 +195,8 @@ fn prepare_and_run(context: &WorkerContext) -> Result<(), NativeBackingRefusal> 
         unsafe { libc::_exit(2) }
     }
     for sequence in 1..=context.bootstrap.profile.maximum_calls {
-        let mut request = [0u8; 5 + MAX_PAYLOAD];
-        let request = &mut request[..5 + layout.bytes()];
+        let mut request = [0u8; 5 + MAX_WIRE];
+        let request = &mut request[..5 + layout.wire_bytes()];
         input
             .read_exact(request)
             .map_err(|_| NativeBackingRefusal::Io)?;
@@ -218,12 +221,16 @@ fn prepare_and_run(context: &WorkerContext) -> Result<(), NativeBackingRefusal> 
         {
             unsafe { libc::_exit(3) }
         }
-        let result = native.infer(&request[5..])?;
-        let mut reply = [0u8; 4 + MAX_PAYLOAD];
+        let payload = layout.unpack(&request[5..])?;
+        let result = native.infer(payload)?;
+        let mut reply = [0u8; 4 + MAX_WIRE];
         reply[..4].copy_from_slice(&u32::from(sequence).to_le_bytes());
-        reply[4..].copy_from_slice(&result);
+        layout.pack(
+            &result[..payload.len()],
+            &mut reply[4..4 + layout.wire_bytes()],
+        )?;
         output
-            .write_all(&reply[..4 + layout.bytes()])
+            .write_all(&reply[..4 + layout.wire_bytes()])
             .and_then(|()| output.flush())
             .map_err(|_| NativeBackingRefusal::Io)?;
         input

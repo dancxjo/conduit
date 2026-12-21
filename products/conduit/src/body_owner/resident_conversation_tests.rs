@@ -1,5 +1,7 @@
 //! A temporary owner journal and a real explicitly selected model. No live installation writes.
 use super::*;
+#[path = "resident_context_tests.rs"]
+mod context;
 use conduit_std_host as host;
 #[path = "../../../../targets/std/tests/committed_chat_face_stream/controlled_action.rs"]
 mod controlled;
@@ -226,6 +228,7 @@ fn run_residents(recorded: Option<(std::sync::mpsc::SyncSender<u64>, Receiver<Pr
     let weather = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     weather.set_nonblocking(true).unwrap();
     let host = prepare(config, &root, &weather);
+    let mailbox = host.body_conversation_context_source().unwrap();
     let mut owner = Owner::resume(host, retained.clone()).unwrap();
     owner.restore_execution(&root).unwrap();
     let plots = [
@@ -284,7 +287,7 @@ fn run_residents(recorded: Option<(std::sync::mpsc::SyncSender<u64>, Receiver<Pr
                 .any(|property| property.name == "local-time"));
             let active = owner.session.realization().unwrap();
             assert_eq!(active.plan.plots.len(), 3);
-            assert!(active.play.is_some());
+            context::assert_started(&owner, &mailbox);
             if readings < 2 {
                 let (question, property) = if readings == 0 {
                     ("Pete, what time is it?", "local-time")

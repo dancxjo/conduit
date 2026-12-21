@@ -121,6 +121,62 @@ fn face_interaction_plan_binds_chat_input_alongside_face_output() {
 }
 
 #[test]
+fn face_interaction_queue_admits_its_ledger_before_exposing_the_value() {
+    use crate::spoken_face_mask::available_mask_show;
+    let plan = chat_plan(SOURCE);
+    let input = plan.fragments[0]
+        .fore_ports
+        .iter()
+        .find(|port| port.direction == PortDirection::Input)
+        .unwrap();
+    let queue = BodyLiveForeQueue::for_face_interaction_plan(
+        &plan,
+        &input.placement_id,
+        RunControl::default(),
+        3,
+    )
+    .unwrap();
+    queue.mark_play_started();
+    let face = connected_chat_face();
+    let show = available_mask_show(&face);
+    let bytes = committed_spoken_chat_interaction(&face);
+    let interaction = conduit_face::FaceInteraction::decode(&bytes).unwrap();
+    let mut ledger = conduit_face::FaceInteractionLedger::new(1, 2).unwrap();
+    assert_eq!(
+        queue.submit(&bytes).unwrap(),
+        BodyLiveForeAdmission::Accepted { sequence: 0 }
+    );
+    assert_eq!(
+        queue
+            .submit_face_interaction(&mut ledger, &face, &show, interaction.clone())
+            .unwrap(),
+        BodyLiveForeAdmission::Full
+    );
+    assert!(ledger.check_admit(&interaction).is_ok());
+    queue.acknowledge(0).unwrap();
+
+    let mut stale = face.clone();
+    stale.revision += 1;
+    assert!(queue
+        .submit_face_interaction(&mut ledger, &stale, &show, interaction.clone())
+        .is_err());
+    assert!(ledger.check_admit(&interaction).is_ok());
+    assert_eq!(
+        queue
+            .submit_face_interaction(&mut ledger, &face, &show, interaction.clone())
+            .unwrap(),
+        BodyLiveForeAdmission::Accepted { sequence: 1 }
+    );
+    queue.with_front(|front, _| {
+        assert_eq!(front, Some((1, bytes.as_slice())));
+        assert_eq!(
+            ledger.check_admit(&interaction),
+            Err(conduit_face::FaceInteractionRefusal::DuplicateDelivery)
+        );
+    });
+}
+
+#[test]
 fn face_interaction_plan_refuses_an_additional_input() {
     let source = SOURCE
         .replace(

@@ -38,6 +38,47 @@ fn installed_endpoint_emits_two_clips_in_one_pcm_flow() {
 }
 
 fn run_endpoint(configuration: &str) -> u32 {
+    let blocks = [
+        true, true, true, false, false, false, false, false, true, true, true, false, false, false,
+        false, false,
+    ];
+    let inputs = blocks
+        .into_iter()
+        .enumerate()
+        .map(|(index, speech)| {
+            let start = (index * 1600) as u64;
+            let pcm = [if speech { 16 } else { 0 }; 3200];
+            let header = PcmFrameHeader::new(
+                PcmSampleRepresentation::Signed16LittleEndian,
+                16_000,
+                PcmChannelLayout::Mono,
+                1600,
+                7,
+                start,
+                false,
+            )
+            .unwrap();
+            ExternalForeInput {
+                front_port_id: "audio".into(),
+                track: ConnectionTrack::Payload,
+                bytes: header.encode_frame(&pcm).unwrap(),
+            }
+        })
+        .collect::<Vec<_>>();
+    let mut output = Clips::default();
+    run_pcm_endpoint(configuration, &inputs, &mut output);
+    assert_eq!(output.0.len(), 2);
+    assert_eq!((output.0[0].0, output.0[0].1, output.0[0].2), (0, 7, 0));
+    assert_eq!((output.0[1].0, output.0[1].1), (1, 7));
+    assert!(output.0[1].2 > 0);
+    output.0[0].3
+}
+
+pub(crate) fn run_pcm_endpoint(
+    configuration: &str,
+    inputs: &[ExternalForeInput],
+    output: &mut dyn ExternalForeOutputAdapter,
+) {
     let mut host = StdHost::new();
     host.advertisement
         .capabilities
@@ -107,47 +148,15 @@ fn run_endpoint(configuration: &str) -> u32 {
         &boundaries,
     )
     .unwrap();
-    let blocks = [
-        true, true, true, false, false, false, false, false, true, true, true, false, false, false,
-        false, false,
-    ];
-    let inputs = blocks
-        .into_iter()
-        .enumerate()
-        .map(|(index, speech)| {
-            let start = (index * 1600) as u64;
-            let pcm = [if speech { 16 } else { 0 }; 3200];
-            let header = PcmFrameHeader::new(
-                PcmSampleRepresentation::Signed16LittleEndian,
-                16_000,
-                PcmChannelLayout::Mono,
-                1600,
-                7,
-                start,
-                false,
-            )
-            .unwrap();
-            ExternalForeInput {
-                front_port_id: "audio".into(),
-                track: ConnectionTrack::Payload,
-                bytes: header.encode_frame(&pcm).unwrap(),
-            }
-        })
-        .collect::<Vec<_>>();
-    let mut output = Clips::default();
     let report = host
         .run_external_plot_sequence_to(
             plan.fragments[0].clone(),
-            &inputs,
-            &mut output,
+            inputs,
+            output,
             &mut Vec::new(),
             &mut ThreadTimer,
         )
         .unwrap();
-    assert_eq!(output.0.len(), 2);
-    assert_eq!((output.0[0].0, output.0[0].1, output.0[0].2), (0, 7, 0));
-    assert_eq!((output.0[1].0, output.0[1].1), (1, 7));
-    assert!(output.0[1].2 > 0);
     assert!(report.observations.iter().any(|event| matches!(
         event.kind,
         ObservationKind::PlanTerminal {
@@ -160,7 +169,6 @@ fn run_endpoint(configuration: &str) -> u32 {
         kernel.value_allocation_capacity_before,
         kernel.value_allocation_capacity_after
     );
-    output.0[0].3
 }
 
 #[test]

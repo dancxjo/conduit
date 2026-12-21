@@ -10,12 +10,15 @@ use std::{
     os::fd::AsRawFd,
     ptr,
 };
+struct Bindings {
+    input: [*mut OrtValue; MAX_PORTS],
+    output: [*mut OrtValue; MAX_PORTS],
+}
 pub struct NativeSession {
     api: &'static OrtApi,
     session: *mut OrtSession,
     layout: Layout,
-    input: [*mut OrtValue; MAX_PORTS],
-    output: [*mut OrtValue; MAX_PORTS],
+    bindings: Box<[Bindings]>,
     io: *mut u8,
 }
 pub fn file_digest(path: &std::path::Path) -> Result<[u8; 32], NativeBackingRefusal> {
@@ -86,8 +89,7 @@ impl NativeSession {
         let mut options = ptr::null_mut();
         let mut session = ptr::null_mut();
         let mut memory = ptr::null_mut();
-        let mut input = [ptr::null_mut(); MAX_PORTS];
-        let mut output = [ptr::null_mut(); MAX_PORTS];
+        let mut bindings = Vec::with_capacity(layout.widths().len());
         unsafe {
             check(
                 api,
@@ -132,26 +134,33 @@ impl NativeSession {
                     &mut memory,
                 ),
             )?;
-            // The prefaulted I/O page contains disjoint input and output slots.
-            for (index, slot) in input.iter_mut().chain(output.iter_mut()).enumerate() {
-                if index % MAX_PORTS >= layout.count() {
-                    continue;
+            // Shape specializations share one I/O page. The worker has exactly
+            // one in-flight call, and selects only one set of bindings per Run.
+            for &width in layout.widths() {
+                let shape = [width as i64];
+                let mut input = [ptr::null_mut(); MAX_PORTS];
+                let mut output = [ptr::null_mut(); MAX_PORTS];
+                for (index, slot) in input.iter_mut().chain(output.iter_mut()).enumerate() {
+                    if index % MAX_PORTS >= layout.count() {
+                        continue;
+                    }
+                    let port = index % MAX_PORTS;
+                    let range = layout.active_range(port, width);
+                    let offset = (index / MAX_PORTS) * MAX_PAYLOAD + range.start;
+                    check(
+                        api,
+                        (api.CreateTensorWithDataAsOrtValue)(
+                            memory,
+                            io.add(offset).cast(),
+                            range.len(),
+                            shape.as_ptr(),
+                            layout.rank(),
+                            signature::element(layout, port),
+                            slot,
+                        ),
+                    )?;
                 }
-                let port = index % MAX_PORTS;
-                let range = layout.range(port);
-                let offset = (index / MAX_PORTS) * MAX_PAYLOAD + range.start;
-                check(
-                    api,
-                    (api.CreateTensorWithDataAsOrtValue)(
-                        memory,
-                        io.add(offset).cast(),
-                        range.len(),
-                        ptr::null(),
-                        0,
-                        signature::element(layout, port),
-                        slot,
-                    ),
-                )?;
+                bindings.push(Bindings { input, output });
             }
         }
         // The disposable process owns these permanent prepared resources. OS teardown
@@ -160,8 +169,7 @@ impl NativeSession {
             api,
             session,
             layout,
-            input,
-            output,
+            bindings: bindings.into_boxed_slice(),
             io,
         })
     }
@@ -173,10 +181,14 @@ impl NativeSession {
             input_names[i] = self.layout.inputs()[i].as_ptr();
             output_names[i] = self.layout.outputs()[i].as_ptr();
         }
-        let bytes = self.layout.bytes();
-        if values.len() != bytes {
-            return Err(NativeBackingRefusal::InvalidInput);
-        }
+        let bytes = values.len();
+        let width = self.layout.width_for(bytes)?;
+        let binding = &self.bindings[self
+            .layout
+            .widths()
+            .iter()
+            .position(|&w| w == width)
+            .ok_or(NativeBackingRefusal::InvalidInput)?];
         // SAFETY: preparation owns a prefaulted page with disjoint, aligned
         // input and output regions. Only the exact packed payload crosses ORT.
         unsafe {
@@ -185,14 +197,17 @@ impl NativeSession {
             // bytes so an unwritten port cannot pass even for an all-ones input.
             let output = std::slice::from_raw_parts_mut(self.io.add(MAX_PAYLOAD), bytes);
             for i in 0..count {
-                let source = &values[self.layout.range(self.layout.source_index(i))];
-                for (dst, src) in output[self.layout.range(i)].iter_mut().zip(source) {
+                let source = &values[self.layout.active_range(self.layout.source_index(i), width)];
+                for (dst, src) in output[self.layout.active_range(i, width)]
+                    .iter_mut()
+                    .zip(source)
+                {
                     *dst = !*src;
                 }
             }
         }
-        let inputs = self.input.map(|p| p.cast_const());
-        let mut outputs = self.output;
+        let inputs = binding.input.map(|p| p.cast_const());
+        let mut outputs = binding.output;
         unsafe {
             check(
                 self.api,
@@ -208,7 +223,7 @@ impl NativeSession {
                 ),
             )?;
         }
-        if outputs != self.output {
+        if outputs != binding.output {
             return Err(NativeBackingRefusal::InvalidOutput);
         }
         let mut result = [0; MAX_PAYLOAD];

@@ -36,8 +36,15 @@ pub(crate) fn prepare(
     sequence: u64,
     recognize: impl FnOnce(&[u8]) -> Vec<u8>,
 ) -> PreparedTurn {
+    prepare_at(raw, sequence * raw.len() as u64, recognize)
+}
+
+pub(crate) fn prepare_at(
+    raw: &[i16],
+    first_frame: u64,
+    recognize: impl FnOnce(&[u8]) -> Vec<u8>,
+) -> PreparedTurn {
     let mut derived = vec![0_i16; raw.len()];
-    let first_frame = sequence * raw.len() as u64;
     let mut evidence = PlaybackEchoEvidence::new(7, 8, first_frame).unwrap();
     let mut projection = PreparedPlaybackProjection::new(
         7,

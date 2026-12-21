@@ -47,8 +47,13 @@ impl<const PORTS: usize> StepBack<PORTS> for RecognitionTextBack {
                 _ => step_fail(FailureCode::HostCallFailed, 3),
             }
         } else if let Some(value) = io.input(PortId(0)) {
-            if self.pending.is_some() || (!self.flow && self.emitted) {
-                return step_fail(FailureCode::InvalidLifecycle, 4);
+            if self.pending.is_some() {
+                // A following committed turn stays on its Cord until this result is delivered.
+                return if self.flow {
+                    StepOutcome::Await
+                } else {
+                    step_fail(FailureCode::InvalidLifecycle, 4)
+                };
             }
             let maximum = if self.flow {
                 conduit_tongues::MAXIMUM_COMMITTED_USER_MESSAGE_BYTES as u32
@@ -148,35 +153,59 @@ mod tests {
     use conduit_kernel::{HostCallOutcome, ValueRef};
 
     #[test]
-    fn committed_text_waits_for_full_byte_credit() {
-        let request = RequestId(8);
-        let value = ValueRef {
-            slot: 0,
-            generation: 1,
-            byte_len: 20,
-        };
-        let completion = Some((
-            request,
-            HostCallOutcome {
-                disposition: HostCallDisposition::Completed,
-                output: Some(BoundedValueRef::new(value, 256).unwrap()),
-                failure: None,
-            },
-        ));
-        let mut back = RecognitionTextBack {
-            pending: Some(request),
-            next_request: 9,
-            emitted: false,
-            flow: true,
-        };
-        let input = StepInputBytes::test_frame([None], None);
-        let mut pressured = StepIo::test_frame([None], [false], [Some(19)], completion, 16);
-        assert_eq!(back.step(&mut pressured, &input), StepOutcome::Await);
-        assert_eq!(pressured.test_output(PortId(0)), None);
-        assert_eq!(back.pending, Some(request));
-        let mut ready = StepIo::test_frame([None], [false], [Some(20)], completion, 16);
-        assert_eq!(back.step(&mut ready, &input), StepOutcome::Progress);
-        assert_eq!(ready.test_output(PortId(0)), Some(value));
-        assert_eq!(back.pending, None);
+    fn recognized_text_retains_completion_until_full_cord_byte_credit() {
+        for flow in [false, true] {
+            let id = RequestId(8);
+            let mut back = RecognitionTextBack {
+                pending: Some(id),
+                next_request: 9,
+                emitted: false,
+                flow,
+            };
+            let value = ValueRef {
+                slot: 0,
+                generation: 1,
+                byte_len: 12,
+            };
+            let completion = Some((
+                id,
+                HostCallOutcome {
+                    disposition: HostCallDisposition::Completed,
+                    output: Some(BoundedValueRef::new(value, 12).unwrap()),
+                    failure: None,
+                },
+            ));
+            let bytes = StepInputBytes::test_frame([None], None);
+            let queued = flow.then_some(ValueRef { slot: 1, ..value });
+            if flow {
+                let mut waiting = StepIo::test_frame([queued], [false], [Some(12)], None, 8);
+                assert_eq!(back.step(&mut waiting, &bytes), StepOutcome::Await);
+                assert!(!waiting.test_consumed(PortId(0)));
+                assert_eq!(back.pending, Some(id));
+                assert_eq!(back.next_request, 9);
+            }
+            let mut blocked = StepIo::test_frame([queued], [false], [Some(11)], completion, 8);
+            assert_eq!(back.step(&mut blocked, &bytes), StepOutcome::Await);
+            assert_eq!(back.pending, Some(id));
+            assert!(!blocked.test_consumed(PortId(0)));
+            assert!(!blocked.test_host_completion_consumed());
+            assert_eq!(blocked.test_output(PortId(0)), None);
+
+            let mut ready = StepIo::test_frame([queued], [false], [Some(12)], completion, 8);
+            assert_eq!(back.step(&mut ready, &bytes), StepOutcome::Progress);
+            assert!(ready.test_host_completion_consumed());
+            assert_eq!(ready.test_output(PortId(0)), Some(value));
+            assert!(!ready.test_consumed(PortId(0)));
+            assert_eq!(back.pending, None);
+            let mut next = StepIo::test_frame([queued], [false], [Some(12)], None, 8);
+            if flow {
+                assert_eq!(back.step(&mut next, &bytes), StepOutcome::Progress);
+                assert!(next.test_consumed(PortId(0)));
+                assert_eq!(back.pending, Some(RequestId(9)));
+                assert_eq!(back.next_request, 10);
+            } else {
+                assert_eq!(back.step(&mut next, &bytes), StepOutcome::Complete);
+            }
+        }
     }
 }

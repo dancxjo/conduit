@@ -5,7 +5,7 @@ use super::{
 use conduit_audio::{PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation};
 use sha2::{Digest, Sha256};
 
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::process::{Child, ChildStderr, ChildStdin, Command, ExitStatus, Stdio};
 use std::time::Instant;
 
@@ -151,16 +151,13 @@ impl AlsaAplaySession {
             return Err(self.classify_terminal_failure());
         }
         let started = Instant::now();
-        self.stdin
+        let stdin = self
+            .stdin
             .as_mut()
-            .ok_or(PlaybackFailure::InvalidLifecycle)?
-            .write_all(payload)
-            .map_err(|_| PlaybackFailure::WriteFailed)?;
-        self.stdin
-            .as_mut()
-            .ok_or(PlaybackFailure::InvalidLifecycle)?
-            .flush()
-            .map_err(|_| PlaybackFailure::WriteFailed)?;
+            .ok_or(PlaybackFailure::InvalidLifecycle)?;
+        if let Err(error) = stdin.write_all(payload).and_then(|()| stdin.flush()) {
+            return Err(self.classify_write_failure(error));
+        }
         self.committed_pcm.update(payload);
         let elapsed = micros(started.elapsed());
         self.metrics.minimum_write_micros = Some(
@@ -336,27 +333,52 @@ impl AlsaAplaySession {
             .map_err(|_| PlaybackFailure::ProviderLost)
     }
 
+    fn classify_write_failure(&mut self, error: io::Error) -> PlaybackFailure {
+        self.lifecycle = PlaybackLifecycle::Failed;
+        // The child can close stdin after the pre-write exit check. Inspect
+        // only a diagnostic already available, even if the child is still alive.
+        if cfg!(unix)
+            && error.kind() == io::ErrorKind::BrokenPipe
+            && self
+                .stderr
+                .as_ref()
+                .is_some_and(|stderr| crate::hosted_process::prepare_pipe(stderr).is_ok())
+        {
+            return self.classify_failure(PlaybackFailure::WriteFailed);
+        }
+        PlaybackFailure::WriteFailed
+    }
+
     fn classify_terminal_failure(&mut self) -> PlaybackFailure {
+        let fallback = if self.metrics.blocks_committed == 0 {
+            self.lifecycle = PlaybackLifecycle::Failed;
+            PlaybackFailure::OpenFailed
+        } else {
+            self.lifecycle = PlaybackLifecycle::ProviderLost;
+            PlaybackFailure::ProviderLost
+        };
+        self.classify_failure(fallback)
+    }
+
+    fn classify_failure(&mut self, fallback: PlaybackFailure) -> PlaybackFailure {
         let mut diagnostic = [0_u8; MAXIMUM_DIAGNOSTIC_BYTES];
         let length = self
             .stderr
             .as_mut()
             .and_then(|stderr| stderr.read(&mut diagnostic).ok())
             .unwrap_or(0);
-        let diagnostic = String::from_utf8_lossy(&diagnostic[..length]).to_ascii_lowercase();
-        if diagnostic.contains("underrun") {
+        let diagnostic = &mut diagnostic[..length];
+        diagnostic.make_ascii_lowercase();
+        let contains = |word: &[u8]| diagnostic.windows(word.len()).any(|bytes| bytes == word);
+        if contains(b"underrun") {
             self.metrics.underruns = self.metrics.underruns.saturating_add(1);
             self.lifecycle = PlaybackLifecycle::Underrun;
             PlaybackFailure::Underrun
-        } else if diagnostic.contains("busy") {
+        } else if contains(b"busy") {
             self.lifecycle = PlaybackLifecycle::Failed;
             PlaybackFailure::DeviceBusy
-        } else if self.metrics.blocks_committed == 0 {
-            self.lifecycle = PlaybackLifecycle::Failed;
-            PlaybackFailure::OpenFailed
         } else {
-            self.lifecycle = PlaybackLifecycle::ProviderLost;
-            PlaybackFailure::ProviderLost
+            fallback
         }
     }
 }
@@ -372,98 +394,5 @@ fn micros(duration: std::time::Duration) -> u64 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use conduit_core::{BootId, OfferGeneration};
-
-    fn selection() -> HostedPlaybackSelection {
-        HostedPlaybackSelection::from_observation(
-            super::super::AlsaPlaybackObservation {
-                card_index: 7,
-                card_id: "TEST".into(),
-                card_name: "Test Card".into(),
-                device: 2,
-                device_name: "Test PCM".into(),
-                base_identity: "pci-test".into(),
-            },
-            BootId::from("boot-test"),
-            OfferGeneration(3),
-        )
-    }
-
-    fn frame(start: u64, discontinuity: bool) -> Vec<u8> {
-        PcmFrameHeader::new(
-            PcmSampleRepresentation::Signed16LittleEndian,
-            SAMPLE_RATE_HZ,
-            PcmChannelLayout::StereoLeftRight,
-            PERIOD_FRAMES,
-            SOURCE_CLOCK_ID,
-            start,
-            discontinuity,
-        )
-        .unwrap()
-        .encode_frame(&[0; PERIOD_FRAMES as usize * super::super::CHANNELS as usize * 2])
-        .unwrap()
-    }
-
-    #[test]
-    fn exact_pcm_and_continuity_are_validated_before_open() {
-        let mut session = AlsaAplaySession::resolved(selection());
-        assert_eq!(
-            session.validate_header(PcmFrameHeader::decode_frame(&frame(0, false)).unwrap().0),
-            Ok(())
-        );
-        session.expected_start_frame = Some(u64::from(PERIOD_FRAMES));
-        assert_eq!(
-            session.validate_header(PcmFrameHeader::decode_frame(&frame(999, false)).unwrap().0),
-            Err(PlaybackFailure::DiscontinuousInput)
-        );
-        assert_eq!(
-            session.validate_header(PcmFrameHeader::decode_frame(&frame(999, true)).unwrap().0),
-            Ok(())
-        );
-        assert_eq!(session.metrics.discontinuities, 1);
-        assert_eq!(session.lifecycle(), PlaybackLifecycle::ResolvedAvailable);
-    }
-
-    #[test]
-    fn changed_checked_executable_refuses_before_metadata_or_pcm_open() {
-        let selected = selection().with_executable_sha256("0".repeat(64)).unwrap();
-        let mut session = AlsaAplaySession::resolved(selected);
-        assert_eq!(
-            session.write_frame(&frame(0, false)),
-            Err(PlaybackFailure::ProviderLost)
-        );
-        assert!(session.child.is_none());
-        assert_eq!(session.lifecycle(), PlaybackLifecycle::ProviderLost);
-        assert_eq!(session.metrics.frames_committed, 0);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn pending_process_drain_can_be_stopped_without_waiting_for_child_exit() {
-        // A single child with no descendants and no PCM device.
-        let child = Command::new("/bin/sleep").arg("30").spawn().unwrap();
-        let mut session = AlsaAplaySession::resolved(selection());
-        session.child = Some(child);
-        session.lifecycle = PlaybackLifecycle::Active;
-        assert_eq!(session.poll_drain(), Ok(false));
-        assert_eq!(session.lifecycle(), PlaybackLifecycle::DrainRequested);
-        session.stop().unwrap();
-        assert_eq!(session.lifecycle(), PlaybackLifecycle::StoppedClosed);
-        assert_eq!(session.poll_drain(), Err(PlaybackFailure::InvalidLifecycle));
-    }
-
-    #[test]
-    fn wrong_profile_refuses_before_open() {
-        let mut encoded = frame(0, false);
-        encoded[1..5].copy_from_slice(&44_100_u32.to_le_bytes());
-        let header = PcmFrameHeader::decode_frame(&encoded).unwrap().0;
-        let mut session = AlsaAplaySession::resolved(selection());
-        assert_eq!(
-            session.validate_header(header),
-            Err(PlaybackFailure::InvalidPcm)
-        );
-        assert!(session.child.is_none());
-    }
-}
+#[path = "alsa_aplay_tests.rs"]
+mod tests;

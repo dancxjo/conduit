@@ -36,7 +36,7 @@ impl<const PORTS: usize> StepBack<PORTS> for WhisperSpeechBack {
             }
             match (outcome.disposition, outcome.output, outcome.failure) {
                 (HostCallDisposition::Completed, Some(output), None) => {
-                    if !io.output_ready(PortId(0)) {
+                    if !io.output_ready_for(PortId(0), output.value.byte_len) {
                         return StepOutcome::Await;
                     }
                     io.consume_host_completion()
@@ -185,4 +185,47 @@ fn prepare_clip(
         emitted: false,
         maximum_input_bytes: conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use conduit_kernel::ValueRef;
+
+    #[test]
+    fn whisper_result_waits_for_full_credit_and_emits_once() {
+        let mut back = WhisperSpeechBack {
+            pending: true,
+            emitted: false,
+            maximum_input_bytes: conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32,
+        };
+        let value = ValueRef {
+            slot: 1,
+            generation: 3,
+            byte_len: 128,
+        };
+        let completion = Some((
+            RequestId(0),
+            HostCallOutcome {
+                disposition: HostCallDisposition::Completed,
+                output: Some(BoundedValueRef::new(value, 4096).unwrap()),
+                failure: None,
+            },
+        ));
+        let bytes = StepInputBytes::test_frame([None], None);
+        for credit in [1, value.byte_len - 1] {
+            let mut blocked = StepIo::test_frame([None], [false], [Some(credit)], completion, 8);
+            assert_eq!(back.step(&mut blocked, &bytes), StepOutcome::Await);
+            assert!(back.pending && !back.emitted);
+            assert!(!blocked.test_host_completion_consumed());
+            assert_eq!(blocked.test_output(PortId(0)), None);
+        }
+        let mut ready = StepIo::test_frame([None], [false], [Some(value.byte_len)], completion, 8);
+        assert_eq!(back.step(&mut ready, &bytes), StepOutcome::Progress);
+        assert!(ready.test_host_completion_consumed());
+        assert_eq!(ready.test_output(PortId(0)), Some(value));
+        let mut done = StepIo::test_frame([None], [false], [Some(value.byte_len)], None, 8);
+        assert_eq!(back.step(&mut done, &bytes), StepOutcome::Complete);
+        assert_eq!(done.test_output(PortId(0)), None);
+    }
 }
