@@ -209,13 +209,16 @@ fn prepare_and_run(context: &WorkerContext) -> Result<(), NativeBackingRefusal> 
         }
         let payload = layout.unpack(&request[5..])?;
         let result = native.infer(payload)?;
-        let mut reply = [0u8; 4 + MAX_WIRE];
-        reply[..4].copy_from_slice(&u32::from(sequence).to_le_bytes());
-        layout.pack(result, &mut reply[4..4 + layout.wire_bytes()])?;
-        output
-            .write_all(&reply[..4 + layout.wire_bytes()])
-            .and_then(|()| output.flush())
-            .map_err(|_| NativeBackingRefusal::Io)?;
+        let mut trailer = [0; MAX_WIRE];
+        let padding = layout
+            .wire_bytes()
+            .checked_sub(result.len())
+            .ok_or(NativeBackingRefusal::InvalidOutput)?;
+        let tail = trailer
+            .get_mut(..padding)
+            .ok_or(NativeBackingRefusal::InvalidOutput)?;
+        layout.write_trailer(result.len(), tail)?;
+        protocol::reply::send(&mut output, u32::from(sequence), result, tail)?;
         input
             .read_exact(&mut ack)
             .map_err(|_| NativeBackingRefusal::Io)?;

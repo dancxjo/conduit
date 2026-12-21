@@ -206,16 +206,16 @@ fn wrong_loaded_model_and_known_resource_mismatch_refuse_before_compute() {
     )
     .unwrap();
     linear.load([44; 32], 64).unwrap();
-    assert_eq!(
+    assert!(matches!(
         linear.execute(invocation([45; 32], [1.0, 2.0]).request()),
         ModelComputeAdapterTerminal::Refused(ModelComputeRefusal::ProviderUnavailable)
-    );
+    ));
     let mut oversized = invocation([44; 32], [1.0, 2.0]);
     oversized.requirement.working_memory_bytes = 2048;
-    assert_eq!(
+    assert!(matches!(
         linear.execute(oversized.request()),
         ModelComputeAdapterTerminal::Refused(ModelComputeRefusal::ResourceBoundExceeded)
-    );
+    ));
 }
 
 #[test]
@@ -231,20 +231,20 @@ fn reference_boundary_checks_actual_dtype_and_rank_against_the_requirement() {
     wrong_type_value.content_digest = tensor_content_digest(&bytes);
     wrong_type_value.backing = TensorBacking::Inline(BoundedBytes::new(&bytes).unwrap());
     wrong_type.inputs = bundle(wrong_type_value);
-    assert_eq!(
+    assert!(matches!(
         host.execute(wrong_type.request()),
         ModelComputeAdapterTerminal::Refused(ModelComputeRefusal::UnsupportedElement)
-    );
+    ));
     let mut wrong_rank = invocation(artifact, [2., 3.]);
     let mut wrong_rank_value = input([2., 3.]);
     wrong_rank_value.dimensions = BoundedSequence::try_from_iter([1, 2]).unwrap();
     let axis = wrong_rank_value.axes[0].clone();
     wrong_rank_value.axes = BoundedSequence::try_from_iter([axis.clone(), axis]).unwrap();
     wrong_rank.inputs = bundle(wrong_rank_value);
-    assert_eq!(
+    assert!(matches!(
         host.execute(wrong_rank.request()),
         ModelComputeAdapterTerminal::Refused(ModelComputeRefusal::UnsupportedShape)
-    );
+    ));
 }
 
 #[test]
@@ -278,10 +278,10 @@ fn named_mixed_bundle_preserves_custody_and_refusal_releases_the_session() {
     request.requirement.elements.push(TensorElement::I64);
     request.requirement.input_bytes = 16;
     request.requirement.output_bytes = 8;
-    assert_eq!(
+    assert!(matches!(
         host.execute(request.request()),
         ModelComputeAdapterTerminal::Refused(ModelComputeRefusal::ResourceBoundExceeded)
-    );
+    ));
     request.requirement.output_bytes = 16;
     let expected = request.inputs.clone();
     let ModelComputeAdapterTerminal::Produced(result) = host.execute(request.request()) else {

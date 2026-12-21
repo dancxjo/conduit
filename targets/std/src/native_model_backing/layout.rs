@@ -139,11 +139,25 @@ impl Layout {
         if frame.len() != self.wire_bytes() {
             return Err(NativeBackingRefusal::Protocol);
         }
-        let width = self.width_for(payload.len())?;
-        frame.fill(0);
+        if payload.len() > frame.len() {
+            return Err(NativeBackingRefusal::InvalidInput);
+        }
+        self.write_trailer(payload.len(), &mut frame[payload.len()..])?;
         frame[..payload.len()].copy_from_slice(payload);
+        Ok(())
+    }
+    pub(super) fn write_trailer(
+        self,
+        bytes: usize,
+        trailer: &mut [u8],
+    ) -> Result<(), NativeBackingRefusal> {
+        let width = self.width_for(bytes)?;
+        if bytes.checked_add(trailer.len()) != Some(self.wire_bytes()) {
+            return Err(NativeBackingRefusal::Protocol);
+        }
+        trailer.fill(0);
         if self == Self::Sequence {
-            frame[self.bytes()] = width as u8;
+            *trailer.last_mut().ok_or(NativeBackingRefusal::Protocol)? = width as u8;
         }
         Ok(())
     }
