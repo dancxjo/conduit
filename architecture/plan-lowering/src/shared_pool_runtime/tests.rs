@@ -446,6 +446,7 @@ fn stale_resource_cannot_shadow_a_busy_pool_or_occupy_a_member() {
         panic!("a busy worker should leave the other admitted worker eligible");
     };
     assert_eq!(member.placement.realization, 1);
+    pool.trigger(member).unwrap();
     pool.release(member).unwrap();
     assert_eq!(pool.population(), 0);
 
