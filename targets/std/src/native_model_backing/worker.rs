@@ -147,10 +147,12 @@ fn prepare_and_run(context: &WorkerContext) -> Result<(), NativeBackingRefusal> 
     ];
     for &width in layout.widths() {
         let observed = native.infer(&warm[..layout.payload_bytes(width)])?;
-        if (0..layout.count()).any(|i| {
-            observed[layout.active_range(i, width)]
-                != warm[layout.active_range(layout.source_index(i), width)]
-        }) {
+        if observed.len() != layout.payload_bytes(width)
+            || (0..layout.count()).any(|i| {
+                observed[layout.active_range(i, width)]
+                    != warm[layout.active_range(layout.source_index(i), width)]
+            })
+        {
             return Err(NativeBackingRefusal::InvalidOutput);
         }
     }
@@ -223,11 +225,16 @@ fn prepare_and_run(context: &WorkerContext) -> Result<(), NativeBackingRefusal> 
         }
         let payload = layout.unpack(&request[5..])?;
         let result = native.infer(payload)?;
-        let bytes = &result[..payload.len()];
         let mut trailer = [0; MAX_WIRE];
-        let tail = &mut trailer[..layout.wire_bytes() - bytes.len()];
-        layout.write_trailer(bytes.len(), tail)?;
-        super::reply::send(&mut output, u32::from(sequence), bytes, tail)?;
+        let padding = layout
+            .wire_bytes()
+            .checked_sub(result.len())
+            .ok_or(NativeBackingRefusal::InvalidOutput)?;
+        let tail = trailer
+            .get_mut(..padding)
+            .ok_or(NativeBackingRefusal::InvalidOutput)?;
+        layout.write_trailer(result.len(), tail)?;
+        super::reply::send(&mut output, u32::from(sequence), result, tail)?;
         input
             .read_exact(&mut ack)
             .map_err(|_| NativeBackingRefusal::Io)?;

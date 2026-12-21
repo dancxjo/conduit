@@ -1,7 +1,7 @@
 //! Fixed single-request framing; no scheduling or native-session authority.
 use super::NativeBackingRefusal;
 use crate::native_model_backing::layout::MAX_WIRE;
-use crate::native_model_backing::{Layout, MAX_PAYLOAD};
+use crate::native_model_backing::Layout;
 use std::io::{self, Read, Write};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -99,20 +99,22 @@ impl Exchange {
     pub(super) fn take(
         &mut self,
         input: &mut impl Write,
-    ) -> Result<Option<[u8; MAX_PAYLOAD]>, NativeBackingRefusal> {
+    ) -> Result<Option<&[u8]>, NativeBackingRefusal> {
         if self.phase != Phase::Ready {
             return Ok(None);
         }
+        // Only lend the checked payload. Padding and the width tag stay in
+        // the transport, and the next begin or revoke clears the whole frame.
+        let value = self
+            .layout
+            .unpack(&self.reply[4..4 + self.layout.wire_bytes()])?;
         match input.write(b"C") {
             Ok(1) => {}
             Ok(_) => return Err(NativeBackingRefusal::Io),
             Err(error) if pending(&error) => return Ok(None),
             Err(_) => return Err(NativeBackingRefusal::Io),
         }
-        let mut value = [0; MAX_PAYLOAD];
-        value.copy_from_slice(&self.reply[4..4 + MAX_PAYLOAD]);
         self.phase = Phase::Idle;
-        self.reply.fill(0);
         Ok(Some(value))
     }
     pub(super) fn revoke(&mut self) {
