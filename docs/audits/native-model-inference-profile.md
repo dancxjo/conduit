@@ -22,7 +22,7 @@ output counts and names, no overridable initializers and the exact rank-zero ten
 for every port. It releases the temporary names and type information during
 preparation. API 23 reports rank without a separate shape-presence flag, so
 the imported shape constraint and pinned graph digest remain essential.
-Three exact graph digests are admitted. All require fixed scalar shapes.
+Four exact graph digests are admitted. Three require scalar shapes.
 
 ## Paired scalar profile
 
@@ -61,9 +61,24 @@ bytes before acknowledgment. The ordinary Play checks an integer outside
 the exact range of binary64 and the sign bit of floating-point zero.
 This profile has no variable axes, token sequence or audio output.
 
+## Bounded sequence profile
+
+`std/ort-cpu-bounded-i64@1` binds the 94-byte `model-sequence.onnx` Identity
+graph. Both `x` and `y` must report a single symbolic axis named `sequence`.
+The checked signature admits one or two INT64 elements. Preparation binds
+and warms both shapes and reserves their canonical output writers. The
+worker reuses the same backing page across calls.
+
+The frame contains sixteen payload bytes and a one-byte width. Unused
+bytes must be zero. A mismatched width, nonzero padding or changed value
+prevents acknowledgment. Only the active elements enter the output bundle.
+The resident worker test alternates widths 1, 2, 1 and rejects 3. This
+proves a finite dynamic dimension on CPU. It does not cover arbitrary
+sequence lengths or data-dependent waveform output.
+
 ## Storage and lifecycle
 
-I/O is already materialized in fixed inline scalar storage. The selected Back
+I/O is already materialized in bounded inline storage. The selected Back
 profile explicitly names that realization. It requests only the model-inference
 Host Call and does not advertise a tensor-storage read authority. A tensor
 reference carries no implicit read permission; it receives a typed refusal
