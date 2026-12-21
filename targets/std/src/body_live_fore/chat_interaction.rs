@@ -75,6 +75,7 @@ impl BodyLiveForeQueue {
     ) -> Result<BodyLiveForeAdmission, String> {
         let text = self.checked_chat_text(committed, show, interaction)?;
         self.submit_typed_chat_message(interaction, text)
+            .map(|(admission, _)| admission)
     }
 
     /// Is this selected resident Chat input attached to the Play that
@@ -109,6 +110,19 @@ impl BodyLiveForeQueue {
         show: &MaskShow,
         interaction: &FaceInteraction,
     ) -> Result<BodyLiveForeAdmission, String> {
+        self.submit_resident_chat_action_with_turn(committed, current_face, show, interaction)
+            .map(|(admission, _)| admission)
+    }
+
+    /// Return the identity encoded in the submitted message. Only Accepted
+    /// establishes a turn to follow. Full leaves the action unsubmitted.
+    pub fn submit_resident_chat_action_with_turn(
+        &self,
+        committed: &CommittedFaceContribution,
+        current_face: &Face,
+        show: &MaskShow,
+        interaction: &FaceInteraction,
+    ) -> Result<(BodyLiveForeAdmission, String), String> {
         let text = self.checked_resident_chat_text(committed, current_face, show, interaction)?;
         self.submit_typed_chat_message(interaction, text)
     }
@@ -146,15 +160,17 @@ impl BodyLiveForeQueue {
         &self,
         interaction: &FaceInteraction,
         text: &[u8],
-    ) -> Result<BodyLiveForeAdmission, String> {
-        self.submit_chat_message(&CommittedUserMessage {
+    ) -> Result<(BodyLiveForeAdmission, String), String> {
+        let message = CommittedUserMessage {
             turn_identity: format!("face-interaction/{}/turn", interaction.identity.as_str()),
             role: "user".into(),
             source: conduit_tongues::FACE_ACTION_CHAT_SOURCE.into(),
             text: std::str::from_utf8(text)
                 .map_err(|_| "Chat action text is not UTF-8")?
                 .into(),
-        })
+        };
+        let admission = self.submit_chat_message(&message)?;
+        Ok((admission, message.turn_identity))
     }
 
     pub(crate) fn submit_recognized_chat_action(

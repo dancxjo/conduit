@@ -229,16 +229,23 @@ impl Owner {
             .current_chat_contribution()?
             .ok_or("Chat has no current publication")?;
         let recognized;
-        let (interaction, admission) = match input.into() {
-            ResidentChatInput::Typed(action) => (
-                action,
-                queue.submit_resident_chat_action(committed, &face, show, action)?,
-            ),
+        let typed_turn;
+        let (interaction, admission, turn) = match input.into() {
+            ResidentChatInput::Typed(action) => {
+                let (admission, identity) =
+                    queue.submit_resident_chat_action_with_turn(committed, &face, show, action)?;
+                typed_turn = identity;
+                (action, admission, typed_turn.as_str())
+            }
             ResidentChatInput::Recognized(pending) => {
                 let (action, admission) =
                     pending.submit(&self.session, committed, &face, show, queue)?;
                 recognized = action;
-                (recognized.interaction(), admission)
+                (
+                    recognized.interaction(),
+                    admission,
+                    recognized.message().turn_identity.as_str(),
+                )
             }
         };
         let BodyLiveForeAdmission::Accepted { sequence } = admission else {
@@ -248,6 +255,7 @@ impl Owner {
         Ok(serde_json::json!({
             "schema": "conduit.chat/installed-send-admission@1",
             "interaction_id": interaction.identity.as_str(),
+            "turn_identity": turn,
             "active_play_id": self.current_play_id(),
             "queue_sequence": sequence,
         }))

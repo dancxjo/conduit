@@ -380,9 +380,13 @@ fn send(owner: &mut Owner, face: &conduit_face::Face, text: &str, sequence: u64)
     )
     .unwrap();
     let interaction = execution.interact(interaction).unwrap().interaction;
-    owner.apply_runtime_chat_action(show, &interaction).unwrap();
+    let receipt = owner.apply_runtime_chat_action(show, &interaction).unwrap();
     assert!(owner.apply_runtime_chat_action(show, &interaction).is_err());
-    format!("face-interaction/{}/turn", interaction.identity.as_str())
+    assert_eq!(
+        receipt["turn_identity"],
+        format!("face-interaction/{}/turn", interaction.identity.as_str())
+    );
+    receipt["turn_identity"].as_str().unwrap().to_owned()
 }
 
 fn completed_reply(owner: &Owner, turn: &str) -> Option<String> {
@@ -462,7 +466,8 @@ fn send_recognition(
     };
     assert!(owner.apply_runtime_chat_action(show, stale).is_err());
     assert_eq!(owner.local_face_snapshot().unwrap().revision, advanced);
-    action.message().turn_identity.clone()
+    assert_eq!(receipt["turn_identity"], action.message().turn_identity);
+    receipt["turn_identity"].as_str().unwrap().to_owned()
 }
 
 fn present(
