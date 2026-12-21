@@ -299,7 +299,7 @@ impl StdHost {
                 return Err(error);
             }
         };
-        let runtime = match InstalledRemoteFragment::prepare(
+        let mut runtime = match InstalledRemoteFragment::prepare(
             &advertisement,
             fragment,
             play.identity().play_sequence,
@@ -318,6 +318,10 @@ impl StdHost {
                     return Err(error);
                 }
             };
+        if let Err(error) = runtime.attach_member_inference(fragment, &mut self.model_work) {
+            self.kernel_resources.release(reservation)?;
+            return Err(error);
+        }
         Ok(AdmittedRemoteFragment {
             runtime,
             finite_microphone,
@@ -364,6 +368,9 @@ impl StdHost {
         &mut self,
         fragment: &mut AdmittedRemoteFragment,
     ) -> Result<(), String> {
+        if !fragment.matches_current_host(self.advertisement()) {
+            return Err("remote fragment release requires the reserving Host incarnation".into());
+        }
         fragment.retire_finite_microphone();
         let reservation = fragment
             .reservation
@@ -373,6 +380,9 @@ impl StdHost {
         fragment
             .runtime
             .cancel_member_model_stream(self.local_model.as_deref_mut());
+        fragment
+            .runtime
+            .release_member_inference(&mut self.model_work);
         fragment.reservation.take();
         Ok(())
     }
