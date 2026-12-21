@@ -73,17 +73,13 @@ impl Exchange {
                 return Ok(false);
             }
         }
-        match output.read(&mut self.reply[self.received..4 + self.layout.wire_bytes()]) {
-            Ok(0) => return Err(NativeBackingRefusal::ProviderLost),
-            Ok(n) => self.received += n,
-            Err(error) if pending(&error) => return Ok(false),
-            Err(_) => return Err(NativeBackingRefusal::Io),
-        }
-        if self.received < 4 + self.layout.wire_bytes() {
+        if !crate::native_model_backing::reply::poll(
+            output,
+            self.request[1..5].try_into().unwrap(),
+            &mut self.reply[..4 + self.layout.wire_bytes()],
+            &mut self.received,
+        )? {
             return Ok(false);
-        }
-        if self.reply[..4] != self.request[1..5] {
-            return Err(NativeBackingRefusal::Protocol);
         }
         if self.layout == Layout::Sequence
             && self.request[5 + self.layout.bytes()] != self.reply[4 + self.layout.bytes()]
