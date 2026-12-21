@@ -318,3 +318,6 @@ fn unbound_descriptor(template: &NamedTensorBundle) -> Vec<u8> {
         .encode()
         .unwrap()
 }
+
+#[path = "model_infer_pending/generation.rs"]
+mod generation;
