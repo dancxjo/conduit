@@ -1,6 +1,11 @@
 //! Exact local whisper.cpp discovery and bounded speech recognition.
 
+mod borrowed_request;
 mod discovery;
+mod wav;
+use wav::write_wav;
+mod language;
+pub(crate) use language::{LaunchLanguage, PreparedLanguage};
 mod host;
 mod process;
 mod recognition_call;
@@ -13,8 +18,6 @@ pub(crate) use recognition_call::{PendingRecognition, RecognitionProgress};
 
 use conduit_audio::{PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation};
 use sha2::{Digest, Sha256};
-use std::fs::File;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -176,11 +179,12 @@ impl WhisperSpeechAdapter {
         &self.discovery
     }
 
+    #[cfg(test)]
     pub(crate) fn validate_language_declaration(
         &self,
-        expected: &conduit_language::LanguageCoverage,
+        expected: [u8; 32],
     ) -> Result<(), WhisperFailure> {
-        if self.discovery.coverage.as_ref() != Some(expected) {
+        if self.discovery.coverage_digest != Some(expected) {
             return Err(WhisperFailure::Language(HostedLanguageRefusal::Artifact));
         }
         Ok(())
@@ -212,6 +216,15 @@ impl WhisperSpeechAdapter {
         &mut self,
         encoded: &[u8],
         language: &conduit_language::LanguageRequest,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<Vec<u8>, WhisperFailure> {
+        self.recognize_with_language(encoded, LaunchLanguage::Request(language), cancelled)
+    }
+
+    pub(crate) fn recognize_with_language(
+        &mut self,
+        encoded: &[u8],
+        language: LaunchLanguage<'_>,
         cancelled: impl FnMut() -> bool,
     ) -> Result<Vec<u8>, WhisperFailure> {
         self.begin_operation()?;
@@ -255,6 +268,15 @@ impl WhisperSpeechAdapter {
         &mut self,
         encoded: &[u8],
         language: &conduit_language::LanguageRequest,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<RecognitionProgress, WhisperFailure> {
+        self.begin_clip_with_language(encoded, LaunchLanguage::Request(language), cancelled)
+    }
+
+    pub(crate) fn begin_clip_with_language(
+        &mut self,
+        encoded: &[u8],
+        language: LaunchLanguage<'_>,
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<RecognitionProgress, WhisperFailure> {
         self.begin_operation()?;
@@ -305,7 +327,7 @@ impl WhisperSpeechAdapter {
         payload_bytes: usize,
         audio_sha256: [u8; 32],
         audio_extent_bytes: u32,
-        language: &conduit_language::LanguageRequest,
+        language: LaunchLanguage<'_>,
         cancelled: bool,
     ) -> Result<RecognitionProgress, WhisperFailure> {
         if cancelled {
@@ -314,9 +336,7 @@ impl WhisperSpeechAdapter {
         // This trusted installed-provider profile verifies finite source bytes;
         // it does not claim hostile-code confinement of the operating system.
         self.discovery.verify()?;
-        let private_language =
-            crate::hosted_language::provider_language(self.discovery.coverage.as_ref(), language)
-                .map_err(WhisperFailure::Language)?;
+        let private_language = language.resolve(&self.discovery)?;
         if payload.clone().flatten().all(|byte| *byte == 0) {
             return self
                 .finish_recognition("", audio_sha256, audio_extent_bytes, 0)
@@ -336,7 +356,7 @@ impl WhisperSpeechAdapter {
         )))
     }
 
-    fn wait_for_recognition(
+    pub(crate) fn wait_for_recognition(
         &mut self,
         mut progress: RecognitionProgress,
         mut cancelled: impl FnMut() -> bool,
@@ -431,41 +451,6 @@ impl Drop for WhisperSpeechAdapter {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.workspace);
     }
-}
-
-fn write_wav<'audio>(
-    path: &Path,
-    payload: impl Iterator<Item = &'audio [u8]>,
-    payload_bytes: usize,
-) -> Result<(), WhisperFailure> {
-    let payload_len = u32::try_from(payload_bytes).map_err(|_| WhisperFailure::AudioOverflow)?;
-    let riff_len = payload_len
-        .checked_add(36)
-        .ok_or(WhisperFailure::AudioOverflow)?;
-    let mut file = File::create(path).map_err(|_| WhisperFailure::InvalidProvider)?;
-    file.write_all(b"RIFF")
-        .map_err(|_| WhisperFailure::InvalidProvider)?;
-    file.write_all(&riff_len.to_le_bytes())
-        .map_err(|_| WhisperFailure::InvalidProvider)?;
-    file.write_all(b"WAVEfmt \x10\0\0\0\x01\0\x01\0")
-        .map_err(|_| WhisperFailure::InvalidProvider)?;
-    file.write_all(&16_000_u32.to_le_bytes())
-        .map_err(|_| WhisperFailure::InvalidProvider)?;
-    file.write_all(&32_000_u32.to_le_bytes())
-        .map_err(|_| WhisperFailure::InvalidProvider)?;
-    file.write_all(&2_u16.to_le_bytes())
-        .map_err(|_| WhisperFailure::InvalidProvider)?;
-    file.write_all(&16_u16.to_le_bytes())
-        .map_err(|_| WhisperFailure::InvalidProvider)?;
-    file.write_all(b"data")
-        .map_err(|_| WhisperFailure::InvalidProvider)?;
-    file.write_all(&payload_len.to_le_bytes())
-        .map_err(|_| WhisperFailure::InvalidProvider)?;
-    for block in payload {
-        file.write_all(block)
-            .map_err(|_| WhisperFailure::InvalidProvider)?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]
