@@ -221,6 +221,12 @@ export async function connectRendezvousHost(code, {
           return Object.freeze(join);
         }
         let intentional = false, membershipRetained = false, bodyContextInstalled = false, remotePrepared = false;
+        function requirePreparation() {
+          if (intentional) refuse("LineClosed", "joined Host Line is already closed");
+          if (!membershipRetained) refuse("MembershipNotRetained", "joined Host has not retained its admitted body membership");
+          if (!bodyContextInstalled) refuse("BodyContextAbsent", "joined Host has no current body conversation context");
+          if (remotePrepared) refuse("RemotePlayActive", "joined Host Line already owns a remote play");
+        }
         const joinedLine = Object.freeze({
           schema: "conduit.creche/joined-host-line@1",
           line_id: selected.line_id,
@@ -262,10 +268,7 @@ export async function connectRendezvousHost(code, {
             return Object.freeze(observed.observation);
           },
           async prepareRemote(plan) {
-            if (intentional) refuse("LineClosed", "joined Host Line is already closed");
-            if (!membershipRetained) refuse("MembershipNotRetained", "joined Host has not retained its admitted body membership");
-            if (!bodyContextInstalled) refuse("BodyContextAbsent", "joined Host has no current body conversation context");
-            if (remotePrepared) refuse("RemotePlayActive", "joined Host Line already owns a remote play");
+            requirePreparation();
             await send(line, { kind: "prepare-remote", protocol: PROTOCOL, plan });
             const prepared = await receive(line, signal);
             requireRemotePrepared(prepared, descriptor.advertisement);
@@ -273,10 +276,7 @@ export async function connectRendezvousHost(code, {
             return Object.freeze(prepared);
           },
           async preparePoolMember({ plan, selection, consumerPlacementId, demand }) {
-            if (intentional) refuse("LineClosed", "joined Host Line is already closed");
-            if (!membershipRetained) refuse("MembershipNotRetained", "joined Host has not retained its admitted body membership");
-            if (!bodyContextInstalled) refuse("BodyContextAbsent", "joined Host has no current body conversation context");
-            if (remotePrepared) refuse("RemotePlayActive", "joined Host Line already owns a remote play");
+            requirePreparation();
             if (!plan || selection?.plan_id !== plan.plan_id
               || selection?.disposition !== "Selected"
               || !Number.isSafeInteger(selection?.selected_realization)

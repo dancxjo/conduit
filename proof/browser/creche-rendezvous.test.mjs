@@ -12,6 +12,14 @@ import {
   adaptProtectedRelayLine,
 } from "../../targets/browser/workspace/rendezvous-candidate-schedule.mjs";
 
+test("joined Host module fits its declared application resource", () => {
+  const root = new URL("../../targets/browser/workspace/", import.meta.url);
+  const template = JSON.parse(readFileSync(new URL("workspace.application.template.json", root), "utf8"));
+  const resource = template.resources.find(({ role }) => role === "creche-rendezvous");
+  const bytes = readFileSync(new URL(resource.path, root)).length;
+  assert.ok(bytes <= resource.maximum_bytes, `${bytes} exceeds ${resource.maximum_bytes} bytes`);
+});
+
 test("browser decodes the exact canonical Rust and ConduitOS rendezvous vector", () => {
   const hex = readFileSync(new URL("../../architecture/body/schemas/running-host-rendezvous-v1.hex", import.meta.url), "utf8").trim();
   const envelope = `conduit-rendezvous-v1:${Buffer.from(hex, "hex").toString("base64url")}`;
