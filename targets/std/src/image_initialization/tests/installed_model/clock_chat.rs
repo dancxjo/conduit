@@ -8,6 +8,19 @@ use conduit_std_offers::{
 #[test]
 #[ignore = "requires the selected local Ollama model"]
 fn clock_and_chat_share_the_selected_face_base() {
+    run_joint_reading(interactions::controlled::controlled_turn(
+        "Pete, what time is it?",
+        1,
+    ));
+}
+
+#[test]
+#[ignore = "requires local Ollama, Whisper equipment and an addressed 16 kHz mono S16LE time question"]
+fn whisper_clock_question_reaches_the_acknowledged_joint_face() {
+    run_joint_reading(whisper_turn("CONDUIT_PROOF_CLOCK_PCM"));
+}
+
+fn run_joint_reading(question: interactions::controlled::PreparedTurn) {
     let (endpoint, weather, start) =
         crate::ambient_home_observation::tests::weather_fixture_after_start();
     let adapter = discover();
@@ -155,6 +168,7 @@ fn clock_and_chat_share_the_selected_face_base() {
         clock: None,
         chat: None,
         terminal: AttachedReader::prepare(),
+        question,
         reader: None,
         read: false,
     };
@@ -213,6 +227,7 @@ struct JointFace<'a> {
     clock: Option<CommittedFaceContribution>,
     chat: Option<CommittedFaceContribution>,
     terminal: AttachedReader,
+    question: interactions::controlled::PreparedTurn,
     reader: Option<crate::spoken_face_mask::SpokenFaceSession>,
     read: bool,
 }
@@ -290,13 +305,25 @@ impl crate::body_execution::BodyFaceContributionObserver for JointFace<'_> {
         ));
         assert!(reader.next_segment().unwrap().is_none());
         let names = conduit_text::AddressSet::new(&["Pete Oakesworth", "Pete"]).unwrap();
-        let conduit_text::AddressDetection::Addressed(turn) =
-            names.detect("Pete, what time is it?").unwrap()
-        else {
-            panic!("address")
-        };
-        let command = ReaderCommand::requested_reading(turn.utterance()).unwrap();
-        reader.command(&face, &show, command, 1).unwrap();
+        let turn = self.question.qualified_turn();
+        let event = conduit_tongues::decode_recognition_event(turn.user_event().unwrap()).unwrap();
+        let message = conduit_tongues::committed_user_message(&event)
+            .unwrap()
+            .unwrap();
+        assert!(
+            matches!(
+                names.detect(&message.text).unwrap(),
+                conduit_text::AddressDetection::Addressed(_)
+            ),
+            "the recorded question must address this Body"
+        );
+        let routed = reader
+            .route_recognized_interaction(&face, &show, &turn, Some(&names), 1)
+            .unwrap();
+        assert!(matches!(
+            routed,
+            crate::spoken_face_mask::SpokenRecognitionInteraction::Reading(_)
+        ));
         let packet = reader.next_segment().unwrap().unwrap();
         assert_eq!(packet.show_id, show.show_id.as_str());
         assert_eq!(packet.face_id, face.identity.as_str());

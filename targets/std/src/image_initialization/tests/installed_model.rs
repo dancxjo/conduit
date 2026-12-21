@@ -119,6 +119,10 @@ fn recognized_follow_up_retains_its_turn_in_one_funded_wake() {
 #[test]
 #[ignore = "requires local Ollama, Whisper equipment and a 16 kHz mono S16LE activity question"]
 fn whisper_follow_up_retains_its_turn_in_one_funded_wake() {
+    run_chat_turns(Some(whisper_turn("CONDUIT_PROOF_ACTIVITY_PCM")));
+}
+
+fn whisper_turn(input: &str) -> interactions::controlled::PreparedTurn {
     use crate::hosted_speech_recognition::{
         read_language_coverage, WhisperDiscovery, WhisperLimits,
     };
@@ -133,7 +137,7 @@ fn whisper_follow_up_retains_its_turn_in_one_funded_wake() {
                 std::time::Duration::from_secs(10),
             ))
             .unwrap();
-    let bytes = std::fs::read(std::env::var_os("CONDUIT_PROOF_ACTIVITY_PCM").unwrap()).unwrap();
+    let bytes = std::fs::read(std::env::var_os(input).unwrap()).unwrap();
     assert!(bytes.len().is_multiple_of(2));
     let samples: Vec<_> = bytes
         .as_chunks::<2>()
@@ -145,13 +149,12 @@ fn whisper_follow_up_retains_its_turn_in_one_funded_wake() {
     let language = crate::hosted_language::tests::request("language/english");
     // Prepare the recorded turn outside the observer. This measures the adapter
     // separately and never waits for a child process in the Body scheduler.
-    let turn = interactions::controlled::prepare(&samples, 1, |clip| {
+    interactions::controlled::prepare(&samples, 1, |clip| {
         let start = std::time::Instant::now();
         let result = adapter.recognize_clip(clip, &language, || false).unwrap();
         eprintln!("Whisper clip recognized in {:?}", start.elapsed());
         result
-    });
-    run_chat_turns(Some(turn));
+    })
 }
 
 fn run_chat_turns(recognized_follow_up: Option<interactions::controlled::PreparedTurn>) {
