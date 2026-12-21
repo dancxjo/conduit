@@ -13,6 +13,8 @@ use conduit_plot::{
 use std::collections::BTreeMap;
 #[path = "../../tests/common_model_infer/linear.rs"]
 mod linear;
+#[path = "model_chain_tcp.rs"]
+mod link;
 
 struct Clock;
 impl TimerAdapter for Clock {
@@ -20,6 +22,9 @@ impl TimerAdapter for Clock {
         panic!("model work cannot sleep")
     }
 }
+
+// Bound this small affine exchange and leave room for wire and protected framing.
+const CORD_BYTES: u32 = 48 * 1024;
 
 fn planned() -> (Vec<StdHost>, Plan) {
     let source = include_str!("../../tests/fixtures/model-linear.conduit");
@@ -72,10 +77,10 @@ fn planned() -> (Vec<StdHost>, Plan) {
         hosts.push(host);
     }
     let ads: Vec<_> = hosts.iter().map(|h| h.advertisement().clone()).collect();
-    let base = BaseImplementationId::from("conduit.base/websocket-rfc6455@1");
+    let base = BaseImplementationId::from(crate::remote_cord_sessions::MEMBER_PROTECTED_TCP_BASE);
     let mut lines = vec![];
     let mut candidates = BTreeMap::new();
-    let maximum = 262144;
+    let maximum = CORD_BYTES;
     for (i, (a, b)) in [("a", "b"), ("b", "c"), ("c", "d")].into_iter().enumerate() {
         let mut line = process_owned_line_offer_with_limits(
             &format!("line/{a}"),
@@ -92,7 +97,7 @@ fn planned() -> (Vec<StdHost>, Plan) {
             },
         );
         line.contract.scope = LineScope::LocalNetwork;
-        line.contract.security = LineSecurity::PlaintextNetwork;
+        line.contract.security = LineSecurity::AuthenticatedEncrypted;
         candidates.insert(
             (
                 GearId::from(format!("chain/{a}")),
@@ -142,18 +147,61 @@ fn planned() -> (Vec<StdHost>, Plan) {
     (hosts, plan)
 }
 
-fn member(host: &mut StdHost, plan: &Plan) -> CommittedMemberFragments {
-    let fragment = plan
-        .fragments
+fn start(hosts: &mut [StdHost], plan: Plan) -> ([CommittedMemberFragments; 4], [link::Peer; 2]) {
+    use conduit_body::{Body, BodyBiographyEvidence, BodyMembership, BodyPlotPlan, ResidentPlot};
+    let resident = ResidentPlot::new(
+        plan.source_document_id.clone(),
+        plan.checked_plot_id.clone(),
+    );
+    let body = Body::born(
+        plan.source_document_id.clone(),
+        plan.checked_plot_id.clone(),
+        1,
+        SignId::from("model-chain/born"),
+    )
+    .unwrap();
+    let (awake, wake) = body.wake(1, SignId::from("model-chain/wake")).unwrap();
+    let plan = BodyPlan::seal(
+        &wake,
+        vec![BodyPlotPlan {
+            plot: resident,
+            plan,
+        }],
+    )
+    .unwrap();
+    let mut owner = StdHost::new();
+    let play = owner.prospective_body_play(&wake, &plan).unwrap();
+    let mut tickets: Vec<_> = hosts
+        .iter_mut()
+        .map(|host| {
+            host.prepare_member_fragments(&wake, &plan, &play, None, &mut Clock)
+                .unwrap()
+        })
+        .collect();
+    let peers = link::connect(hosts, &mut tickets, &wake, &plan);
+    let receipts: Vec<_> = hosts
         .iter()
-        .find(|f| f.host_id == host.advertisement().host_id)
+        .zip(&tickets)
+        .map(|(host, ticket)| (host.advertisement(), ticket.receipt()))
+        .collect();
+    assert!(owner
+        .acknowledge_member_fragment_preparations(&wake, &plan, &receipts[..3])
+        .is_err());
+    let (acknowledged, started) = owner
+        .acknowledge_member_fragment_preparations(&wake, &plan, &receipts)
         .unwrap();
-    let part = host.prepare_remote_fragment(fragment).unwrap();
-    CommittedMemberFragments {
-        fragments: vec![part],
-        memory: None,
-        tcp_cords: None,
-    }
+    assert_eq!(acknowledged, play);
+    let membership = BodyMembership::new(body.body_id.clone()).unwrap();
+    let mut history = BodyBiographyEvidence::born(body, membership, "model-chain".into()).unwrap();
+    let sequence = history.records.last().unwrap().sequence + 1;
+    history.append_wake(awake, started, sequence).unwrap();
+    let startup = CommittedBodyStartup::from_retained(&history, &plan, &play).unwrap();
+    let members = std::array::from_fn(|i| {
+        hosts[i]
+            .commit_member_fragment_preparation(&mut tickets[i], &plan, &startup)
+            .unwrap()
+    });
+    (members, peers)
 }
 
 fn endpoint(
@@ -171,7 +219,7 @@ fn endpoint(
 fn process(
     host: &mut StdHost,
     member: &mut CommittedMemberFragments,
-) -> crate::RemoteValueTransfer {
+) -> crate::RemoteValueIdentity {
     let play = member[0].identity().clone();
     let egress = endpoint(member, RemoteCordDirection::Egress);
     let control = RunControl::default();
@@ -179,7 +227,7 @@ fn process(
         member
             .advance_member_kernel(host, &play, &mut Clock, &control)
             .unwrap();
-        if let Some(value) = member[0].next_egress(egress).unwrap() {
+        if let Some(value) = member[0].next_egress_identity(egress).unwrap() {
             return value;
         }
     }
@@ -195,73 +243,18 @@ fn two_model_members_compute_one_planned_cord_in_order() {
         polls: polls.clone(),
         ready: Vec::with_capacity(262144),
     }));
-    let mut left = member(&mut hosts[1], &plan);
-    let mut right = member(&mut hosts[2], &plan);
+    let ([a, mut left, mut right, d], mut peers) = start(&mut hosts, plan);
     let input = linear::bundle(linear::input([2., 3.])).encode().unwrap();
-    use crate::remote_cord_sessions::{activate_in_process, MemberCordEvent};
-    use conduit_wire::SessionMessage as Message;
-    let source = endpoint(&left, RemoteCordDirection::Egress);
-    let target = endpoint(&right, RemoteCordDirection::Ingress);
-    activate_in_process(
-        left[0].sessions_mut().get_mut(source).unwrap(),
-        right[0].sessions_mut().get_mut(target).unwrap(),
-    )
-    .unwrap();
+    link::activate(&mut peers, &mut left[0], &mut right[0]);
     let ingress = endpoint(&left, RemoteCordDirection::Ingress);
     left[0].admit_ingress(ingress, 0, &input).unwrap();
     let first = process(&mut hosts[1], &mut left);
     assert_eq!(polls.load(Ordering::SeqCst), 2);
-    let binding = left[0].sessions().get(source).unwrap().binding().clone();
-    let sequence = first.sequence;
-    let offered = binding.frame(Message::Offered {
-        sequence,
-        payload: &first.bytes,
-    });
-    left[0]
-        .sessions_mut()
-        .get_mut(source)
-        .unwrap()
-        .machine_mut()
-        .admit_outbound(offered)
-        .unwrap();
-    right[0]
-        .sessions_mut()
-        .get_mut(target)
-        .unwrap()
-        .machine_mut()
-        .admit_inbound(offered)
-        .unwrap();
-    assert_eq!(
-        right[0]
-            .apply_member_cord_frame(target, offered.message)
-            .unwrap(),
-        MemberCordEvent::Ingress(conduit_kernel::scheduler::RemoteIngressOutcome::Accepted {
-            sequence
-        })
-    );
-    for message in [
-        Message::Accepted { sequence },
-        Message::Delivered { sequence },
-    ] {
-        let ack = binding.frame(message);
-        right[0]
-            .sessions_mut()
-            .get_mut(target)
-            .unwrap()
-            .machine_mut()
-            .admit_outbound(ack)
-            .unwrap();
-        left[0]
-            .sessions_mut()
-            .get_mut(source)
-            .unwrap()
-            .machine_mut()
-            .admit_inbound(ack)
-            .unwrap();
-        left[0].apply_member_cord_frame(source, message).unwrap();
-    }
-    assert!(left[0].next_egress(source).unwrap().is_none());
-    let second = process(&mut hosts[2], &mut right);
+    link::transfer(&mut peers, &mut left[0], &mut right[0], first.sequence);
+    let identity = process(&mut hosts[2], &mut right);
+    let egress = endpoint(&right, RemoteCordDirection::Egress);
+    let second = right[0].next_egress(egress).unwrap().unwrap();
+    assert_eq!(second.sequence, identity.sequence);
     let result = conduit_data::NamedTensorBundle::decode(&second.bytes).unwrap();
     let conduit_data::TensorBacking::Inline(output) = &result.get()[0].value.backing else {
         panic!("inline")
@@ -270,9 +263,9 @@ fn two_model_members_compute_one_planned_cord_in_order() {
         output.as_slice(),
         [11_f32.to_le_bytes(), 3_f32.to_le_bytes()].concat()
     );
-    for (i, mut parts) in [(1, left), (2, right)] {
+    for (i, mut parts) in [a, left, right, d].into_iter().enumerate() {
         hosts[i]
-            .release_remote_fragment(parts.pop().unwrap())
+            .release_committed_member_fragments(&mut parts)
             .unwrap();
         assert!(hosts[i].model_work.is_some());
     }
@@ -356,7 +349,9 @@ fn remote_cancel_revokes_pending_model_before_release() {
         cancelled: cancelled.clone(),
         unloaded: unloaded.clone(),
     }));
-    let mut parts = member(host, &plan);
+    let ([a, mut parts, mut c, d], mut peers) = start(&mut hosts, plan);
+    link::activate(&mut peers, &mut parts[0], &mut c[0]);
+    let host = &mut hosts[1];
     let ingress = endpoint(&parts, RemoteCordDirection::Ingress);
     let egress = endpoint(&parts, RemoteCordDirection::Egress);
     let play = parts[0].identity().clone();
@@ -368,16 +363,19 @@ fn remote_cancel_revokes_pending_model_before_release() {
         .unwrap()
         == MemberKernelTurn::HostWork));
     assert_eq!(cancelled.load(Ordering::SeqCst), 0);
-    parts[0]
-        .apply_member_cord_frame(ingress, conduit_wire::SessionMessage::Cancelled { code: 9 })
-        .unwrap();
+    link::cancel(&mut peers, &mut parts[0], &mut c[0]);
     assert_eq!(cancelled.load(Ordering::SeqCst), 1);
     assert_eq!(unloaded.load(Ordering::SeqCst), 1);
     assert_eq!(
         parts[0].next_egress(egress).unwrap_err(),
         "offer remote std value: Cancelled"
     );
-    host.release_remote_fragment(parts.pop().unwrap()).unwrap();
+    host.release_committed_member_fragments(&mut parts).unwrap();
+    for (i, mut rest) in [(0, a), (2, c), (3, d)] {
+        hosts[i]
+            .release_committed_member_fragments(&mut rest)
+            .unwrap();
+    }
     assert_eq!(cancelled.load(Ordering::SeqCst), 1);
     assert_eq!(unloaded.load(Ordering::SeqCst), 1);
 }
