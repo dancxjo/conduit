@@ -24,6 +24,10 @@ pub(super) enum Change {
 }
 
 impl Selection {
+    pub(super) fn reviewed_offer(&self) -> &LocalModelOffer {
+        &self.reviewed_offer
+    }
+
     pub(super) fn validate(&self) -> Result<(), String> {
         if self.endpoint.is_empty()
             || self.endpoint.len() > 2048

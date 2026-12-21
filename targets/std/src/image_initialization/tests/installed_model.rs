@@ -26,17 +26,12 @@ fn model_source(offer: &conduit_ai::LocalModelOffer, equipment: &str) -> String 
         model::LOCAL_MODEL_IMPLEMENTATION,
     );
     for resource in resource_offers(&offer.limits) {
-        let scale = match resource.class_id.as_str() {
-            model::LOCAL_MODEL_MEMORY_RESOURCE => 1024 * 1024,
-            model::LOCAL_MODEL_QUEUE_KIB_RESOURCE => 1024,
-            _ => 1,
-        };
         declarations.push_str(&format!(
             "  need = {{id: {:?}, class: {:?}, slots: {}, bytes: {}}}\n",
             resource.pool_id.as_str(),
             resource.class_id.as_str(),
             resource.capacity_units,
-            u64::from(resource.capacity_units) * scale,
+            crate::hosted_local_model::resource_bytes(&resource),
         ));
     }
     SOURCE

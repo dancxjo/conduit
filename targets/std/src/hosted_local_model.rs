@@ -2,6 +2,16 @@
 
 use conduit_core::PlannedGear;
 
+/// Minimum physical byte budget for an offer returned by resource_offers.
+pub fn resource_bytes(resource: &conduit_core::ResourceOffer) -> u64 {
+    let scale = match resource.class_id.as_str() {
+        conduit_ai::LOCAL_MODEL_MEMORY_RESOURCE => 1024 * 1024,
+        conduit_ai::LOCAL_MODEL_QUEUE_KIB_RESOURCE => 1024,
+        _ => 1,
+    };
+    u64::from(resource.capacity_units) * scale
+}
+
 mod cost_observation;
 mod ollama;
 mod runtime_state;

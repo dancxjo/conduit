@@ -16,11 +16,7 @@ use conduit_host_make::{
     build_default_host_image, check_host_configuration, parse_host_configuration_conduit,
     BuildInputs,
 };
-use conduit_std_host::{
-    hosted_local_model::{resource_offers, HostedLocalModelAdapter},
-    StdHost, StdHostConfig,
-};
-use conduit_std_offers::installed_model as model;
+use conduit_std_host::{StdHost, StdHostConfig};
 use std::time::{Duration, Instant};
 
 fn prepare(
@@ -65,49 +61,26 @@ fn prepare(
     let selected_model::Change::Replace(selection) = selected_model::change(model).unwrap() else {
         panic!("explicit model selection")
     };
-    let adapter = selection.initialize().unwrap();
-    let offer = adapter.offer();
-    let mut equipment = format!(
-        "  base = {{kind: {:?}, implementation: {:?}, initialization: {{model_content_identity: {:?}}}}}\n  capability = {{kind: {:?}, pinned_implementation: {:?}}}\n",
-        model::BASE, model::LOCAL_MODEL_IMPLEMENTATION, offer.identity.model_content_identity,
-        model::LLM_STREAM_GENERATE_TURNS_KIND, model::LOCAL_MODEL_IMPLEMENTATION,
-    );
-    for resource in resource_offers(&offer.limits) {
-        let scale = match resource.class_id.as_str() {
-            model::LOCAL_MODEL_MEMORY_RESOURCE => 1024 * 1024,
-            model::LOCAL_MODEL_QUEUE_KIB_RESOURCE => 1024,
-            _ => 1,
-        };
-        equipment.push_str(&format!(
-            "  need = {{id: {:?}, class: {:?}, slots: {}, bytes: {}}}\n",
-            resource.pool_id.as_str(),
-            resource.class_id.as_str(),
-            resource.capacity_units,
-            u64::from(resource.capacity_units) * scale
-        ));
-    }
-    for capability in conduit_std_offers::resident_chat_processing_offers()
-        .into_iter()
-        .chain([
-            conduit_std_offers::resident_chat_face_offer(),
-            conduit_std_offers::body_conversation_context_std_offer(),
-        ])
-    {
-        equipment.push_str(&format!(
-            "  capability = {{kind: {:?}, pinned_implementation: {:?}}}\n",
-            capability.kind_id.as_str(),
-            capability.implementation.implementation_id.as_str()
-        ));
-    }
     let source = include_str!("../../../../targets/std/profiles/linux-ambient.host.conduit")
         .replace(
             "127.0.0.1:18309",
             &weather.local_addr().unwrap().to_string(),
         )
-        .replace("slots: 1, bytes: 1}", "slots: 2, bytes: 2}")
-        .replace("  limits =", &format!("{equipment}  limits ="));
+        .replace("slots: 1, bytes: 1}", "slots: 2, bytes: 2}");
     let catalog = conduit_workspace_make::catalog();
     let packages = conduit_workspace_make::package_set();
+    let template = check_host_configuration(
+        parse_host_configuration_conduit(&source).unwrap(),
+        &catalog,
+        &packages,
+    )
+    .unwrap();
+    let source = crate::durable_host::selected_host_configuration::construction::source_for_offer(
+        &template,
+        selection.reviewed_offer(),
+        true,
+    )
+    .unwrap();
     let checked = check_host_configuration(
         parse_host_configuration_conduit(&source).unwrap(),
         &catalog,
@@ -124,7 +97,7 @@ fn prepare(
         },
     )
     .unwrap();
-    drop(adapter);
+
     let path = root.join("installation.json");
     let mut installation = read_installation(&path).unwrap();
     installation.selected_model = Some(*selection);

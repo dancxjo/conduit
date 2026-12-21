@@ -84,14 +84,9 @@ impl InitialLocalModel {
             let budget = budgets
                 .next()
                 .ok_or("IMAGE model resource pool is missing")?;
-            let bytes_per_unit = match resource.class_id.as_str() {
-                model::LOCAL_MODEL_MEMORY_RESOURCE => 1024 * 1024,
-                model::LOCAL_MODEL_QUEUE_KIB_RESOURCE => 1024,
-                _ => 1,
-            };
             if budgets.next().is_some()
                 || budget.slots != resource.capacity_units
-                || budget.bytes < u64::from(budget.slots) * bytes_per_unit
+                || budget.bytes < crate::hosted_local_model::resource_bytes(resource)
             {
                 return Err(format!(
                     "IMAGE model resource pool differs for {}",
