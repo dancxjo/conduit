@@ -253,7 +253,11 @@ fn assert_unadmitted_stays_closed(
     };
     let mut reader =
         host::spoken_face_mask::SpokenFaceSession::new(face.clone(), show.clone()).unwrap();
-    for (sequence, text) in [(7, "An unrelated remark."), (8, "Pete, discuss this idea.")] {
+    for (sequence, text) in [
+        (7, "An unrelated remark."),
+        (8, "Pete, discuss this idea."),
+        (9, "Pete, continue."),
+    ] {
         let input = super::controlled::controlled_turn(text, sequence);
         let turn = input.qualified_turn();
         let observation = SpokenObservation {
@@ -282,6 +286,19 @@ fn assert_unadmitted_stays_closed(
         {
             OwnerSpokenRoute::PerceptionOnly if sequence == 7 => {}
             OwnerSpokenRoute::Chat(_pending) if sequence == 8 => {}
+            OwnerSpokenRoute::Chat(pending) if sequence == 9 => {
+                let mut stale = show.clone();
+                stale.face_revision += 1;
+                assert!(pending
+                    .submit(
+                        &owner.session,
+                        owner.current_chat_contribution().unwrap().unwrap(),
+                        face,
+                        &stale,
+                        owner.runtime_chat.as_ref().unwrap(),
+                    )
+                    .is_err());
+            }
             _ => panic!("unexpected admission for {text}"),
         }
         assert!(
