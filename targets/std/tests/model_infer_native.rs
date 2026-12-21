@@ -251,3 +251,99 @@ fn resource_reference_without_authority_leaves_native_call_capacity_untouched() 
         serde_json::json!({"proof":"native-reference-without-authority","proof_class":"direct production prepared Host Call boundary","plan":plan.plan_id.as_str(),"back_profile":inspection.back_profile_identity,"tensor_read_authority":false,"reference_refused_without_output":true,"single_native_call_remained_available":true,"capacity_then_refused_without_output":true,"parent_host_boundary_allocation_calls":0,"parent_host_boundary_requested_bytes":0})
     );
 }
+
+#[test]
+#[ignore = "explicit installed runtime required; cargo xtask check model-native-inference"]
+fn native_pair_swaps_distinct_named_inputs_in_one_ordinary_play() {
+    let (mut host, plan) = common::host_plan(
+        include_str!("fixtures/model-pair-f32.conduit"),
+        |signature| {
+            let model = fixture::imported(
+                signature,
+                include_bytes!("fixtures/model-pair-f32.onnx"),
+                "model/pair-swap@1",
+                "bounded-pair-swap",
+                &[("left", "a", "c"), ("right", "b", "d")],
+            );
+            let prepared = prepare_native_model(
+                model,
+                fixture::worker(),
+                fixture::profile(),
+                fixture::grant(),
+            )
+            .unwrap();
+            assert_eq!(
+                prepared.runtime_identity().provider_name,
+                "CPUExecutionProvider"
+            );
+            Box::new(prepared)
+        },
+    );
+    let placement = &plan.fragments[0].placements[0];
+    let inspection = ImportedModelInspection::from_planned_gear(placement).unwrap();
+    assert_eq!(
+        inspection.back_profile_identity,
+        "std/ort-cpu-inline-pair-f32@1"
+    );
+    assert_eq!(inspection.inputs.len(), 2);
+    assert_eq!(inspection.outputs.len(), 2);
+    for (index, (name, input, output)) in [("left", "a", "c"), ("right", "b", "d")]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(inspection.inputs[index].semantic_port, name);
+        assert_eq!(inspection.outputs[index].semantic_port, name);
+        assert_eq!(inspection.inputs[index].graph_name, input);
+        assert_eq!(inspection.outputs[index].graph_name, output);
+    }
+    assert_eq!(placement.host_calls.len(), 1);
+    let bundle = |left: f32, right: f32| {
+        NamedTensorBundle::from_values(
+            [("left", left), ("right", right)]
+                .into_iter()
+                .map(|(name, value)| {
+                    let mut tensor = fixture::scalar(value.to_bits()).get()[0].clone();
+                    tensor.name = name.into();
+                    tensor
+                })
+                .collect(),
+        )
+        .unwrap()
+    };
+    let inputs = [ExternalForeInput {
+        front_port_id: "inputs".into(),
+        track: ConnectionTrack::Payload,
+        bytes: bundle(3.5, -17.25).encode().unwrap(),
+    }];
+    let mut sink = allocation::Sink::new();
+    let mut probe = allocation::Probe::default();
+    let mut events = Vec::new();
+    let report = host.run_external_plot_to(
+        plan.fragments[0].clone(),
+        &inputs,
+        &mut sink,
+        &mut events,
+        &mut probe,
+    );
+    allocation::stop();
+    let report = report.unwrap();
+    assert_eq!(probe.phases, 2);
+    assert_eq!((probe.calls, probe.bytes), (0, 0));
+    assert_eq!(sink.calls, 1);
+    assert!(matches!(
+        report.observations.last().map(|v| &v.kind),
+        Some(ObservationKind::PlanTerminal {
+            disposition: TerminalDisposition::Completed
+        })
+    ));
+    let kernel = report.kernel.unwrap();
+    assert_eq!(kernel.active_play.plan_id, plan.plan_id);
+    assert_eq!(
+        kernel.value_allocation_capacity_before,
+        kernel.value_allocation_capacity_after
+    );
+    assert_eq!(
+        NamedTensorBundle::decode(&sink.bytes[..sink.length]).unwrap(),
+        bundle(-17.25, 3.5)
+    );
+}
