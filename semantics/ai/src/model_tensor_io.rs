@@ -299,11 +299,12 @@ fn validate_bound_ports(
         let mut bytes = tensor.inline_bytes();
         if let (Some(resources), Tensor::Borrowed(value)) = (resources, &tensor) {
             if let TensorBackingView::Resource { encoded, .. } = value.backing {
-                let resource = resources
+                let mut bindings = resources
                     .iter()
-                    .find(|resource| resource.port == value.name)
-                    .ok_or(R::ResourceBinding)?;
-                if resource.encoded_reference != encoded {
+                    .filter(|resource| resource.port == value.name);
+                let resource = bindings.next().ok_or(R::ResourceBinding)?;
+                // Never select one of two competing bindings by list order.
+                if bindings.next().is_some() || resource.encoded_reference != encoded {
                     return Err(R::ResourceBinding);
                 }
                 if resource.bytes.len() as u64 != value.byte_count() {
