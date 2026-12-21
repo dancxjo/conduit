@@ -143,7 +143,8 @@ pub trait HostedLocalModelAdapter: Send {
     fn cancel_stream(&mut self) {}
 }
 
-pub(crate) fn resource_offers(
+/// Exact pools required by the reviewed local model at IMAGE preparation.
+pub fn resource_offers(
     limits: &conduit_ai::LocalModelLimits,
 ) -> Vec<conduit_core::ResourceOffer> {
     vec![

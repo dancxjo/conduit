@@ -256,3 +256,7 @@ fn prepared_boot_workset_commit_uses_retained_cas_and_preserves_part() {
     assert_eq!(state::load(&root).unwrap().unwrap(), current);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[cfg(target_os = "linux")]
+#[path = "resident_conversation_tests.rs"]
+mod resident_conversation;
