@@ -33,6 +33,11 @@ impl ExternalForeOutputAdapter for Clips {
 
 #[test]
 fn installed_endpoint_emits_two_clips_in_one_pcm_flow() {
+    assert_eq!(run_endpoint(""), 70 * 160);
+    assert_eq!(run_endpoint("(trailing-silence-frames = 50)"), 80 * 160);
+}
+
+fn run_endpoint(configuration: &str) -> u32 {
     let mut host = StdHost::new();
     host.advertisement
         .capabilities
@@ -53,9 +58,15 @@ fn installed_endpoint_emits_two_clips_in_one_pcm_flow() {
         audio >> windows.frames
         windows.clips >> clips
     }"#;
-    let checked =
-        conduit_plot::check_syntax_document(&conduit_plot::parse_syntax_document(source), &startup)
-            .unwrap();
+    let source = source.replace(
+        "speech/endpoint-to-clips",
+        &format!("speech/endpoint-to-clips{configuration}"),
+    );
+    let checked = conduit_plot::check_syntax_document(
+        &conduit_plot::parse_syntax_document(&source),
+        &startup,
+    )
+    .unwrap();
     let authored =
         conduit_plot::expand_canonical_plot_for_authoring(&checked, "endpoint", &profiles).unwrap();
     let ads = [host.advertisement().clone()];
@@ -149,4 +160,30 @@ fn installed_endpoint_emits_two_clips_in_one_pcm_flow() {
         kernel.value_allocation_capacity_before,
         kernel.value_allocation_capacity_after
     );
+    output.0[0].3
+}
+
+#[test]
+fn utterance_source_checks_with_bounded_silence() {
+    let mut startup = conduit_plot::StartupCatalog::new();
+    let mut profiles = conduit_plot::ProfileCatalog::new();
+    conduit_tongues::install_speech_recognition_catalog(&mut startup, &mut profiles).unwrap();
+    let source = include_str!("../../../../plots/live-transcript/utterances.conduit");
+    let expand = |text: &str| {
+        let checked = conduit_plot::check_syntax_document(
+            &conduit_plot::parse_syntax_document(text),
+            &startup,
+        )
+        .unwrap();
+        conduit_plot::expand_canonical_plot_for_authoring(
+            &checked,
+            "recognize-utterances",
+            &profiles,
+        )
+    };
+    expand(source).unwrap();
+    for frames in [39, 121] {
+        let invalid = source.replace("frames = 40", &format!("frames = {frames}"));
+        assert!(expand(&invalid).is_err());
+    }
 }

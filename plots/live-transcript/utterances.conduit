@@ -13,7 +13,7 @@ plot recognize-utterances (
     >> audio: audio/pcm-frames@1...|
     results: speech/recognition-result@2...| <= 4096B >>
 ) {
-    windows: speech/endpoint-to-clips
+    windows: speech/endpoint-to-clips(trailing-silence-frames = 40)
     recognize: activate(maximum-items = 64) recognize-english-utterance()
     audio >> windows.frames
     windows.clips >> recognize.clip

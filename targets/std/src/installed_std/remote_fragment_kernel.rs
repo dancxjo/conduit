@@ -174,7 +174,7 @@ impl InstalledRemoteFragment {
         let scheduler = tables.install(drivers, values, signs)?;
         let recognized_turn_commit_hosts =
             super::recognized_turn_commit_back::prepare_hosts(fragment);
-        let speech_endpoint_hosts = super::speech_endpoint_back::prepare_hosts(fragment);
+        let speech_endpoint_hosts = super::speech_endpoint_back::prepare_hosts(fragment)?;
         let speech_window_hosts =
             super::speech_recognition_adapter_back::prepare_window_hosts(fragment);
         let speech_result_stream_hosts =

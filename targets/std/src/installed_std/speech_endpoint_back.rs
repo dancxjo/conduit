@@ -20,11 +20,12 @@ pub(super) struct SpeechEndpointHost {
 }
 
 impl SpeechEndpointHost {
-    fn new() -> Self {
-        Self {
-            endpoint: QueuedEnergyEndpoint::new(40).expect("reviewed trailing silence bound"),
+    fn new(gear: &PlannedGear) -> Result<Self, String> {
+        Ok(Self {
+            endpoint: QueuedEnergyEndpoint::new(trailing_frames(gear)?)
+                .ok_or("unsupported endpoint silence interval")?,
             encoded: vec![0; OUTPUT_BYTES].into_boxed_slice(),
-        }
+        })
     }
 
     pub(super) fn execute(&mut self, input: &[u8]) -> Result<Option<&[u8]>, String> {
@@ -56,11 +57,11 @@ pub(super) struct SpeechWindowHosts {
 }
 
 impl SpeechWindowHosts {
-    pub(super) fn prepare(fragment: &PlanFragment) -> Self {
-        Self {
+    pub(super) fn prepare(fragment: &PlanFragment) -> Result<Self, String> {
+        Ok(Self {
             finite: super::speech_recognition_adapter_back::prepare_window_hosts(fragment),
-            continuous: prepare_hosts(fragment),
-        }
+            continuous: prepare_hosts(fragment)?,
+        })
     }
 
     pub(super) fn execute(
@@ -98,14 +99,20 @@ fn selected(gear: &PlannedGear) -> bool {
     gear.implementation_id.as_str() == conduit_std_offers::SPEECH_ENDPOINT_STD_IMPLEMENTATION
 }
 
-pub(super) fn prepare_hosts(fragment: &PlanFragment) -> Vec<Option<SpeechEndpointHost>> {
+pub(super) fn prepare_hosts(
+    fragment: &PlanFragment,
+) -> Result<Vec<Option<SpeechEndpointHost>>, String> {
     if !fragment.placements.iter().any(selected) {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     fragment
         .placements
         .iter()
-        .map(|gear| selected(gear).then(SpeechEndpointHost::new))
+        .map(|gear| {
+            selected(gear)
+                .then(|| SpeechEndpointHost::new(gear))
+                .transpose()
+        })
         .collect()
 }
 
@@ -130,7 +137,25 @@ pub(super) fn owned_backing_bytes(fragment: &PlanFragment) -> Result<usize, Stri
         .ok_or_else(|| "speech endpoint backing overflow".into())
 }
 
+fn trailing_frames(placement: &PlannedGear) -> Result<usize, String> {
+    use conduit_tongues::{
+        DEFAULT_TRAILING_SILENCE_FRAMES, MAX_TRAILING_SILENCE_FRAMES, MIN_TRAILING_SILENCE_FRAMES,
+        TRAILING_SILENCE_FRAMES,
+    };
+    match placement.configuration.as_slice() {
+        [] => Ok(DEFAULT_TRAILING_SILENCE_FRAMES as usize),
+        [field] if field.key == TRAILING_SILENCE_FRAMES => match field.value {
+            conduit_core::ConfigurationValue::U64(
+                count @ MIN_TRAILING_SILENCE_FRAMES..=MAX_TRAILING_SILENCE_FRAMES,
+            ) => Ok(count as usize),
+            _ => Err("endpoint trailing silence outside admitted bounds".into()),
+        },
+        _ => Err("invalid endpoint configuration".into()),
+    }
+}
+
 fn validate(placement: &PlannedGear) -> Result<(), String> {
+    trailing_frames(placement)?;
     let offer = conduit_std_offers::speech_endpoint_std_offer();
     if placement.kind_id != offer.kind_id
         || placement.kind_contract_revision != offer.kind_contract_revision
@@ -140,7 +165,6 @@ fn validate(placement: &PlannedGear) -> Result<(), String> {
         || placement.implementation_id != offer.implementation.implementation_id
         || placement.artifact_id != offer.implementation.artifact_id
         || placement.host_calls != offer.host_calls
-        || !placement.configuration.is_empty()
     {
         return Err("planned speech endpoint differs from installed realization".into());
     }
