@@ -12,7 +12,7 @@ pub(super) fn submit_question(
     sequence: u64,
 ) -> Result<String, String> {
     let show = face_fixture::available_mask_show(face);
-    let action = controlled::controlled_action(face, &show, text, sequence)?;
+    let action = controlled::controlled_turn(text, sequence).action(face, &show, sequence)?;
     let unstarted = BodyLiveForeQueue::for_local_unseeded_flow_fragment(
         committed.scope().fragment,
         "human",

@@ -104,16 +104,54 @@ fn checked_image_binds_only_the_exact_retained_streaming_model_and_pools() {
 #[test]
 #[ignore = "requires the selected local Ollama model"]
 fn two_generated_chat_turns_close_in_one_funded_wake() {
-    run_chat_turns(false);
+    run_chat_turns(None);
 }
 
 #[test]
 #[ignore = "requires the selected local Ollama model"]
 fn recognized_follow_up_retains_its_turn_in_one_funded_wake() {
-    run_chat_turns(true);
+    run_chat_turns(Some(interactions::controlled::controlled_turn(
+        "What are you doing right now?",
+        1,
+    )));
 }
 
-fn run_chat_turns(recognized_follow_up: bool) {
+#[test]
+#[ignore = "requires local Ollama, Whisper equipment and a 16 kHz mono S16LE activity question"]
+fn whisper_follow_up_retains_its_turn_in_one_funded_wake() {
+    use crate::hosted_speech_recognition::{
+        read_language_coverage, WhisperDiscovery, WhisperLimits,
+    };
+    let root = std::path::PathBuf::from(std::env::var_os("CONDUIT_PROOF_WHISPER_DIR").unwrap());
+    let mut adapter =
+        WhisperDiscovery::inspect(&root.join("whisper-cli"), &root.join("ggml-tiny.en.bin"))
+            .unwrap()
+            .declare_language_coverage(read_language_coverage(&root.join("coverage.bin")).unwrap())
+            .unwrap()
+            .initialize(WhisperLimits::clip_recognition(
+                4,
+                std::time::Duration::from_secs(10),
+            ))
+            .unwrap();
+    let bytes = std::fs::read(std::env::var_os("CONDUIT_PROOF_ACTIVITY_PCM").unwrap()).unwrap();
+    assert!(bytes.len().is_multiple_of(2));
+    let samples: Vec<_> = bytes
+        .chunks_exact(2)
+        .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
+        .collect();
+    let language = crate::hosted_language::tests::request("language/english");
+    // Prepare the recorded turn outside the observer. This measures the adapter
+    // separately and never waits for a child process in the Body scheduler.
+    let turn = interactions::controlled::prepare(&samples, 1, |clip| {
+        let start = std::time::Instant::now();
+        let result = adapter.recognize_clip(clip, &language, || false).unwrap();
+        eprintln!("Whisper clip recognized in {:?}", start.elapsed());
+        result
+    });
+    run_chat_turns(Some(turn));
+}
+
+fn run_chat_turns(recognized_follow_up: Option<interactions::controlled::PreparedTurn>) {
     use crate::body_execution::{BodyRunRequest, BodyStartedAcknowledgment};
     use conduit_body::{
         Body, BodyConversationContext, BodyPlan, BodyPlotPlan, HostPresenceClock,
