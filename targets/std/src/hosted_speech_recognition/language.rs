@@ -72,7 +72,7 @@ impl PreparedLanguage {
         Self::new(selected_digest, request.provider_argument(coverage)?)
     }
 
-    fn as_str(&self) -> &str {
+    pub(super) fn as_str(&self) -> &str {
         core::str::from_utf8(&self.argument[..usize::from(self.len)])
             .expect("prepared ASCII provider Language argument")
     }

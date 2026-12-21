@@ -1,4 +1,5 @@
 //! Exact bounded installed executable and model identity, before adapter preparation.
+pub(super) mod verification;
 use super::WhisperFailure;
 use sha2::{Digest, Sha256};
 use std::{
