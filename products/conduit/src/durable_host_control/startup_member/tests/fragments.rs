@@ -354,7 +354,7 @@ fn authenticated_context_commit_publishes_exact_retained_play() {
         f.runtime
             .startup_member_command(Command::CommitFragments {
                 session_id: id,
-                receipt,
+                receipt: receipt.clone(),
                 biography: Box::new(evidence.clone()),
             })
             .unwrap(),
@@ -366,4 +366,38 @@ fn authenticated_context_commit_publishes_exact_retained_play() {
         conduit_std_host::BodyConversationContextReplacement::Coalesced
     );
     assert_eq!(f.runtime.host.advertisement(), &ad);
+    #[cfg(unix)]
+    {
+        assert!(matches!(
+            f.runtime
+                .startup_member_command(Command::AdvanceFragmentCords {
+                    session_id: id,
+                    receipt: receipt.clone(),
+                })
+                .unwrap(),
+            Reply::FragmentCordProgress { ready: true, .. }
+        ));
+        // The selected Plot has only one Gear, the context Source.
+        for _ in 0..8 {
+            let reply = f
+                .runtime
+                .startup_member_command(Command::DriveFragments {
+                    session_id: id,
+                    receipt: receipt.clone(),
+                })
+                .unwrap();
+            assert!(matches!(reply, Reply::FragmentRunProgress { .. }));
+            let actor = f.runtime.startup_member.as_ref().unwrap();
+            let signs = actor.active_fragments.as_ref().unwrap()[0]
+                .runtime()
+                .kernel_signs();
+            if signs
+                .events()
+                .any(|e| e.kind == conduit_kernel::KernelEventKind::HostCallCompleted)
+            {
+                return;
+            }
+        }
+        panic!("the committed context Source never completed its Host Call");
+    }
 }
