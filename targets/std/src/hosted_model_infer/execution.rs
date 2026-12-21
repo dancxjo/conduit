@@ -227,7 +227,10 @@ impl Completion<'_> {
                     || inputs.tensor_bytes() != self.requirement.input_bytes
                     || result.checkpoint_identity.is_some()
                     || self.signature_io.validate_inputs(&inputs).is_err()
-                    || self.signature_io.validate_outputs(&outputs).is_err()
+                    // Produced carries canonical descriptors alone. No resource
+                    // bytes are in custody here, even when IEEE policy permits
+                    // every bit pattern. Only inline values can be published.
+                    || self.signature_io.validate_outputs_with_resources(&outputs, &[]).is_err()
                     || symbols.outputs(&outputs).is_err()
                     || outputs.tensor_bytes() > self.requirement.output_bytes
                 {

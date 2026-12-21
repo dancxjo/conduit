@@ -123,53 +123,49 @@ pub(super) fn nodes(
         }
         let input_cords = [None; FIXED_KERNEL_STORAGE_PORTS_PER_NODE];
         let maximum_step_fuel = step_work::maximum_step_fuel(placement)?;
-        let terminal_transductions = placement
-            .terminal_transductions
-            .iter()
-            .map(|profile| {
-                let input = inputs
-                    .iter()
-                    .find(|port| port.port_id == profile.input_port_id)
-                    .map(|port| port.port)
-                    .ok_or_else(|| {
-                        LoweringError::InvalidTerminalTransduction(placement.placement_id.clone())
-                    })?;
-                let output = outputs
-                    .iter()
-                    .find(|port| port.port_id == profile.output_port_id)
-                    .map(|port| port.port)
-                    .ok_or_else(|| {
-                        LoweringError::InvalidTerminalTransduction(placement.placement_id.clone())
-                    })?;
-                let cancellation_input = if matches!(
-                    profile.cancellation,
-                    conduit_core::CancellationTransduction::Request { .. }
-                ) {
-                    Some(
-                        inputs
-                            .iter()
-                            .find(|port| {
-                                port.value_kind.as_str()
-                                    == conduit_core::CANCELLATION_REQUEST_INFO_ID
-                            })
-                            .map(|port| port.port)
-                            .ok_or_else(|| {
-                                LoweringError::InvalidTerminalTransduction(
-                                    placement.placement_id.clone(),
-                                )
-                            })?,
-                    )
-                } else {
-                    None
-                };
-                Ok(LoweredTerminalTransduction {
-                    input,
-                    output,
-                    cancellation_input,
-                    profile: profile.clone(),
-                })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut terminal_transductions = Vec::with_capacity(placement.terminal_transductions.len());
+        for profile in &placement.terminal_transductions {
+            let input = inputs
+                .iter()
+                .find(|port| port.port_id == profile.input_port_id)
+                .map(|port| port.port)
+                .ok_or_else(|| {
+                    LoweringError::InvalidTerminalTransduction(placement.placement_id.clone())
+                })?;
+            let output = outputs
+                .iter()
+                .find(|port| port.port_id == profile.output_port_id)
+                .map(|port| port.port)
+                .ok_or_else(|| {
+                    LoweringError::InvalidTerminalTransduction(placement.placement_id.clone())
+                })?;
+            let cancellation_input = if matches!(
+                profile.cancellation,
+                conduit_core::CancellationTransduction::Request { .. }
+            ) {
+                Some(
+                    inputs
+                        .iter()
+                        .find(|port| {
+                            port.value_kind.as_str() == conduit_core::CANCELLATION_REQUEST_INFO_ID
+                        })
+                        .map(|port| port.port)
+                        .ok_or_else(|| {
+                            LoweringError::InvalidTerminalTransduction(
+                                placement.placement_id.clone(),
+                            )
+                        })?,
+                )
+            } else {
+                None
+            };
+            terminal_transductions.push(LoweredTerminalTransduction {
+                input,
+                output,
+                cancellation_input,
+                profile: profile.clone(),
+            });
+        }
         identity_ports.extend(
             inputs
                 .iter()

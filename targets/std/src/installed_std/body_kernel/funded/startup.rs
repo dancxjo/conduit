@@ -42,6 +42,9 @@ pub(super) fn backing_bytes(
             )?;
             Ok(bytes)
         }
+        conduit_std_offers::FLOW_MERGE_TEXT_IMPLEMENTATION => {
+            Ok(conduit_std_offers::FLOW_MERGE_TEXT_MAXIMUM_BYTES as usize)
+        }
         // The sink state is inline in the funded scheduler.
         conduit_std_offers::PATCHBAY_INTERACTION_IMPLEMENTATION => Ok(0),
         conduit_std_offers::COMMITTED_CHAT_TURNS_FACE_IMPLEMENTATION => {

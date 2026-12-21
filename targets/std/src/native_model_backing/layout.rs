@@ -1,10 +1,15 @@
-//! Closed set of digest-pinned scalar port layouts. No layout comes from the wire.
+//! Closed set of digest-pinned port layouts. No layout comes from the wire.
 use super::NativeBackingRefusal;
 use conduit_data::TensorElement;
 use sha2::{Digest, Sha256};
 use std::ffi::CStr;
 
 pub(crate) const MAX_PAYLOAD: usize = 16;
+pub(super) const MAX_WIRE: usize = MAX_PAYLOAD + 1;
+const SEQUENCE_DIGEST: [u8; 32] = [
+    28, 124, 97, 154, 237, 101, 232, 189, 13, 82, 144, 139, 162, 221, 120, 232, 134, 0, 143, 56,
+    224, 91, 2, 14, 247, 228, 193, 0, 85, 75, 22, 97,
+];
 const MIXED_DIGEST: [u8; 32] = [
     75, 224, 165, 56, 208, 218, 67, 93, 119, 217, 96, 70, 95, 123, 146, 243, 112, 16, 13, 2, 80,
     109, 206, 135, 245, 94, 202, 148, 132, 124, 120, 139,
@@ -20,6 +25,7 @@ pub(crate) enum Layout {
     Scalar,
     Pair,
     Mixed,
+    Sequence,
 }
 impl Layout {
     pub(crate) fn identify(graph: &[u8]) -> Result<Self, NativeBackingRefusal> {
@@ -39,6 +45,7 @@ impl Layout {
                             Self::Scalar => super::profile::MODEL_SHA256,
                             Self::Pair => PAIR_DIGEST,
                             Self::Mixed => MIXED_DIGEST,
+                            Self::Sequence => SEQUENCE_DIGEST,
                         }
             })
             .ok_or(NativeBackingRefusal::IdentityMismatch)
@@ -48,11 +55,13 @@ impl Layout {
             Self::Scalar => 77,
             Self::Pair => 115,
             Self::Mixed => 116,
+            Self::Sequence => 94,
         }
     }
     pub(super) fn backing_profile(self) -> &'static str {
         match self {
             Self::Scalar => super::profile::PROFILE,
+            Self::Sequence => "std/linux-x86_64-glibc/ort-1.23.2-cpu-bounded-i64@1",
             Self::Mixed => "std/linux-x86_64-glibc/ort-1.23.2-cpu-mixed-pair@1",
             Self::Pair => "std/linux-x86_64-glibc/ort-1.23.2-cpu-f32-pair-swap@1",
         }
@@ -60,46 +69,105 @@ impl Layout {
     pub(crate) fn names(self) -> &'static [&'static str] {
         match self {
             Self::Scalar => &["scalar"],
+            Self::Sequence => &["input"],
             Self::Pair | Self::Mixed => &["left", "right"],
         }
     }
     pub(crate) fn inputs(self) -> &'static [&'static CStr] {
         match self {
-            Self::Scalar => &[c"x"],
+            Self::Scalar | Self::Sequence => &[c"x"],
             Self::Pair | Self::Mixed => &[c"a", c"b"],
         }
     }
     pub(crate) fn outputs(self) -> &'static [&'static CStr] {
         match self {
-            Self::Scalar => &[c"y"],
+            Self::Scalar | Self::Sequence => &[c"y"],
             Self::Pair | Self::Mixed => &[c"c", c"d"],
         }
     }
     pub(crate) fn count(self) -> usize {
         self.names().len()
     }
-    pub(super) const ALL: [Self; 3] = [Self::Scalar, Self::Pair, Self::Mixed];
+    pub(super) const ALL: [Self; 4] = [Self::Scalar, Self::Pair, Self::Mixed, Self::Sequence];
     pub(crate) fn elements(self) -> &'static [TensorElement] {
         use TensorElement::*;
         match self {
             Self::Scalar => &[F32],
             Self::Pair => &[F32, F32],
             Self::Mixed => &[I64, F32],
+            Self::Sequence => &[I64],
         }
     }
+    pub(crate) fn widths(self) -> &'static [usize] {
+        match self {
+            Self::Sequence => &[1, 2],
+            _ => &[1],
+        }
+    }
+    pub(crate) fn rank(self) -> usize {
+        usize::from(self == Self::Sequence)
+    }
     pub(crate) fn range(self, index: usize) -> std::ops::Range<usize> {
+        self.active_range(index, *self.widths().last().unwrap())
+    }
+    pub(crate) fn active_range(self, index: usize, width: usize) -> std::ops::Range<usize> {
         let start: usize = self.elements()[..index]
             .iter()
             .map(|e| e.byte_width() as usize)
             .sum();
-        start..start + self.elements()[index].byte_width() as usize
+        start..start + width * self.elements()[index].byte_width() as usize
     }
     pub(crate) fn bytes(self) -> usize {
         self.range(self.count() - 1).end
     }
+    pub(super) fn wire_bytes(self) -> usize {
+        self.bytes() + usize::from(self == Self::Sequence)
+    }
+    pub(crate) fn payload_bytes(self, width: usize) -> usize {
+        self.active_range(self.count() - 1, width).end
+    }
+    pub(super) fn width_for(self, bytes: usize) -> Result<usize, NativeBackingRefusal> {
+        self.widths()
+            .iter()
+            .copied()
+            .find(|&width| self.payload_bytes(width) == bytes)
+            .ok_or(NativeBackingRefusal::InvalidInput)
+    }
+    // Fixed-size envelopes keep allocation and read bounds independent of the peer.
+    // Only a prepared width may select a shorter prefix. Padding must be zero.
+    pub(super) fn pack(self, payload: &[u8], frame: &mut [u8]) -> Result<(), NativeBackingRefusal> {
+        if frame.len() != self.wire_bytes() {
+            return Err(NativeBackingRefusal::Protocol);
+        }
+        let width = self.width_for(payload.len())?;
+        frame.fill(0);
+        frame[..payload.len()].copy_from_slice(payload);
+        if self == Self::Sequence {
+            frame[self.bytes()] = width as u8;
+        }
+        Ok(())
+    }
+    pub(super) fn unpack(self, frame: &[u8]) -> Result<&[u8], NativeBackingRefusal> {
+        if frame.len() != self.wire_bytes() {
+            return Err(NativeBackingRefusal::Protocol);
+        }
+        let width = if self == Self::Sequence {
+            usize::from(frame[self.bytes()])
+        } else {
+            1
+        };
+        if !self.widths().contains(&width) {
+            return Err(NativeBackingRefusal::InvalidInput);
+        }
+        let n = self.payload_bytes(width);
+        if frame[n..self.bytes()].iter().any(|&b| b != 0) {
+            return Err(NativeBackingRefusal::Protocol);
+        }
+        Ok(&frame[..n])
+    }
     pub(super) fn source_index(self, output: usize) -> usize {
         match self {
-            Self::Scalar | Self::Mixed => output,
+            Self::Scalar | Self::Mixed | Self::Sequence => output,
             Self::Pair => 1 - output,
         }
     }

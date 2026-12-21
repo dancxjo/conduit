@@ -1,10 +1,10 @@
 //! Owns one prepared native reservation; replies become visible only after checks.
+use super::{layout::MAX_WIRE, Layout, MAX_PAYLOAD};
 use super::{
     protocol::{self, Bootstrap, Prepared},
     worker::{file_digest, Snapshot},
     BackingLedger, NativeBackingGrant, NativeBackingRefusal, NativeCpuProfile,
 };
-use super::{Layout, MAX_PAYLOAD};
 use conduit_ai::imported_onnx::ImportedOnnxResource;
 use std::{
     io::{Read, Write},
@@ -174,20 +174,20 @@ impl PreparedNativeModel {
         if self.current.is_some() {
             return Err(NativeBackingRefusal::Capacity);
         }
-        let mut request = [0u8; 5 + MAX_PAYLOAD];
+        let mut request = [0u8; 5 + MAX_WIRE];
         request[0] = 2;
         request[1..5].copy_from_slice(&self.next.to_le_bytes());
         self.input
             .as_mut()
             .ok_or(NativeBackingRefusal::ProviderLost)?
-            .write_all(&request[..5 + self.layout.bytes()])
+            .write_all(&request[..5 + self.layout.wire_bytes()])
             .map_err(|_| NativeBackingRefusal::Io)?;
-        let mut reply = [0u8; 4 + MAX_PAYLOAD];
+        let mut reply = [0u8; 4 + MAX_WIRE];
         let result = self
             .output
             .as_mut()
             .ok_or(NativeBackingRefusal::ProviderLost)?
-            .read_exact(&mut reply[..4 + self.layout.bytes()]);
+            .read_exact(&mut reply[..4 + self.layout.wire_bytes()]);
         self.failed = true;
         let status = self.child.wait().map_err(|_| NativeBackingRefusal::Io)?;
         use std::os::unix::process::ExitStatusExt;

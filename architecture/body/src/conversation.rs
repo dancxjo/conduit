@@ -7,7 +7,8 @@ use conduit_core::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Body, BodyId, BodyState, HostPresenceState, HostPresenceTable, Wake, WakeId, WakePlanState,
+    Body, BodyId, BodyPlan, BodyState, HostPresenceState, HostPresenceTable, Wake, WakeId,
+    WakePlanState,
 };
 
 pub const BODY_CONVERSATION_CONTEXT_VALUE_KIND: &str = "body/conversation-context@2";
@@ -70,6 +71,36 @@ pub enum BodyConversationContextRefusal {
     InvalidLine,
 }
 
+enum CurrentPlan<'a> {
+    Plot(&'a Plan),
+    Body(&'a BodyPlan),
+}
+
+impl<'a> CurrentPlan<'a> {
+    fn id(&self) -> &PlanId {
+        match self {
+            Self::Plot(plan) => &plan.plan_id,
+            Self::Body(plan) => &plan.plan_id,
+        }
+    }
+
+    fn plot_plans(self) -> impl Iterator<Item = &'a Plan> {
+        let (single, plots, masks) = match self {
+            Self::Plot(plan) => (Some(plan), &[][..], &[][..]),
+            Self::Body(plan) => (None, plan.plots.as_slice(), plan.mask_topologies.as_slice()),
+        };
+        single
+            .into_iter()
+            .chain(plots.iter().map(|plot| &plot.plan))
+            .chain(
+                masks
+                    .iter()
+                    .flat_map(|topology| &topology.chains)
+                    .map(|chain| &chain.plan),
+            )
+    }
+}
+
 impl BodyConversationContext {
     pub fn from_current_truth(
         display_name: &str,
@@ -104,8 +135,30 @@ impl BodyConversationContext {
             body,
             wake,
             Some(presence),
-            plan.map(|p| &p.plan_id),
-            plan.into_iter(),
+            plan.map(CurrentPlan::Plot),
+            line_availability,
+            revision,
+        )
+    }
+
+    /// Project current conversation facts from the Wake's sealed Body Plan.
+    pub fn from_current_body_plan_truth(
+        display_name: &str,
+        body: &Body,
+        wake: &Wake,
+        presence: &HostPresenceTable,
+        plan: &BodyPlan,
+        line_availability: &[LineAvailabilitySign],
+        revision: u64,
+    ) -> Result<Self, BodyConversationContextRefusal> {
+        plan.validate_for_borrowed(wake)
+            .map_err(|_| BodyConversationContextRefusal::WrongPlan)?;
+        Self::project(
+            display_name,
+            body,
+            wake,
+            Some(presence),
+            Some(CurrentPlan::Body(plan)),
             line_availability,
             revision,
         )
@@ -131,32 +184,23 @@ impl BodyConversationContext {
             .iter()
             .filter(|event| matches!(event, crate::WakeLifecycleEvent::PlayStarted { .. }))
             .count() as u64;
-        let plans = plan.plots.iter().map(|part| &part.plan).chain(
-            plan.mask_topologies
-                .iter()
-                .flat_map(|topology| &topology.chains)
-                .map(|chain| &chain.plan),
-        );
         Self::project(
             &evidence.friendly_name,
             &evidence.body,
             wake,
             None,
-            Some(&plan.plan_id),
-            plans,
+            Some(CurrentPlan::Body(plan)),
             &[],
             revision,
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn project<'a>(
+    fn project(
         display_name: &str,
         body: &Body,
         wake: &Wake,
         presence: Option<&HostPresenceTable>,
-        plan_id: Option<&PlanId>,
-        plans: impl Iterator<Item = &'a Plan>,
+        plan: Option<CurrentPlan<'_>>,
         line_availability: &[LineAvailabilitySign],
         revision: u64,
     ) -> Result<Self, BodyConversationContextRefusal> {
@@ -188,21 +232,18 @@ impl BodyConversationContext {
             .plans
             .iter()
             .find(|candidate| candidate.state == WakePlanState::Playing);
-        let (current_plan_id, active_play_id) = match (playing, plan_id) {
-            (Some(current), Some(id)) if &current.plan_id == id => {
-                (Some(id.clone()), current.active_play_id.clone())
+        let (current_plan_id, active_play_id) = match (playing, plan.as_ref()) {
+            (Some(current), Some(plan)) if &current.plan_id == plan.id() => {
+                (Some(plan.id().clone()), current.active_play_id.clone())
             }
             (None, None) => (None, None),
             _ => return Err(BodyConversationContextRefusal::WrongPlan),
         };
-        if plan_id.is_none() && !line_availability.is_empty() {
-            return Err(BodyConversationContextRefusal::InvalidLine);
-        }
         let mut lines = Vec::new();
-        for plan in plans {
+        if let Some(plan) = plan {
             for admitted in plan
-                .fragments
-                .iter()
+                .plot_plans()
+                .flat_map(|plot| &plot.fragments)
                 .flat_map(|fragment| fragment.connections.iter())
                 .flat_map(|connection| connection.admitted_lines.iter())
             {
@@ -227,6 +268,8 @@ impl BodyConversationContext {
                     availability_sign_id: availability.map(|sign| sign.sign_id.clone()),
                 });
             }
+        } else if !line_availability.is_empty() {
+            return Err(BodyConversationContextRefusal::InvalidLine);
         }
         let mut signs: Vec<_> = wake
             .sign_ids
@@ -317,6 +360,69 @@ mod tests {
         .unwrap();
         assert_eq!(context.wake_sequence, 4);
         assert_eq!(context.active_plots, vec!["source/roseau"]);
+    }
+
+    #[test]
+    fn projection_binds_the_committed_body_plan_instead_of_an_individual_plot() {
+        use crate::{BodyPlayIdentity, BodyPlotPlan};
+
+        let (body, wake, presence) = awake("roseau");
+        let resident = wake.workset.plots()[0].clone();
+        let child = conduit_core::seal_plan(
+            conduit_core::PlotIdentity {
+                source_document_id: resident.source_document_id.clone(),
+                checked_plot_id: resident.checked_plot_id.clone(),
+                expanded_plot_id: "expanded/roseau".into(),
+            },
+            vec![],
+        );
+        let aggregate = BodyPlan::seal(
+            &wake,
+            vec![BodyPlotPlan {
+                plot: resident,
+                plan: child.clone(),
+            }],
+        )
+        .unwrap();
+        let waiting = wake
+            .body_plan_ready(&aggregate, "sign/planned".into())
+            .unwrap();
+        let play = BodyPlayIdentity::bind(&aggregate, 1);
+        let playing = waiting
+            .body_play_started(&aggregate, &play, "sign/playing".into())
+            .unwrap();
+        assert_eq!(
+            BodyConversationContext::from_current_truth(
+                "Roseau",
+                &body,
+                &playing,
+                &presence,
+                Some(&child),
+                &[],
+            ),
+            Err(BodyConversationContextRefusal::WrongPlan)
+        );
+        let project = |plan| {
+            BodyConversationContext::from_current_body_plan_truth(
+                "Roseau",
+                &body,
+                &playing,
+                &presence,
+                plan,
+                &[],
+                7,
+            )
+        };
+        let context = project(&aggregate).unwrap();
+        assert_eq!(context.current_plan_id.as_ref(), Some(&aggregate.plan_id));
+        assert_eq!(context.active_play_id.as_ref(), Some(&play.active_play_id));
+        assert_eq!(context.basis.revision, 7);
+        let mut foreign = aggregate.clone();
+        foreign.wake_id = awake("other").1.wake_id;
+        assert_eq!(
+            project(&foreign),
+            Err(BodyConversationContextRefusal::WrongPlan)
+        );
     }
 
     #[test]

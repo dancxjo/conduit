@@ -1,7 +1,10 @@
 //! Borrowed requested-allocation accounting for the common local materializer.
 //! This is storage shape, not Plan verification or allocator confinement.
 use super::*;
-use conduit_core::PlannedConnection;
+use conduit_core::{
+    AbnormalTerminalTransduction, CancellationTransduction, NormalCloseTransduction,
+    PlannedConnection,
+};
 use core::mem::size_of;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,9 +38,8 @@ impl Bytes {
 }
 
 /// No heap allocation, validation bypass, or borrowed status-as-authority.
-/// Retired State/fusion/pool, remote connections, resource transfer with nested payloads and terminal-profile layouts
-/// remain available through the ordinary entrances but have no funded receipt
-/// here until their nested owners are accounted independently.
+/// State, fusion, pool and resource layouts with unaccounted nested owners
+/// remain outside this funded entrance.
 pub fn fragment_lowering_layout(
     fragment: &PlanFragment,
 ) -> Result<FragmentLoweringLayout, LoweringError> {
@@ -62,10 +64,9 @@ fn owned_layout(
         || !fragment.execution_fusions.is_empty()
         || !fragment.execution_regions.is_empty()
         || fragment.placements.iter().any(|p| {
-            !p.terminal_transductions.is_empty()
-                || p.resources
-                    .iter()
-                    .any(|r| r.protected.is_some() || (allow_remote && r.compute.is_some()))
+            p.resources
+                .iter()
+                .any(|r| r.protected.is_some() || (allow_remote && r.compute.is_some()))
         })
         || fragment.connections.iter().any(|c| {
             c.resource.as_ref().is_some_and(|resource| {
@@ -164,6 +165,17 @@ fn owned_layout(
                         .ok_or(LoweringError::CapacityOverflow)?,
                 );
             }
+        }
+        bytes.table::<LoweredTerminalTransduction>(p.terminal_transductions.len())?;
+        for profile in &p.terminal_transductions {
+            if profile.normal_close != NormalCloseTransduction::PropagateWhenAllClose
+                || profile.abnormal != AbnormalTerminalTransduction::NotAccepted
+                || profile.cancellation != CancellationTransduction::NotCancellable
+            {
+                return Err(LoweringError::UnsupportedOwnedLayout);
+            }
+            bytes.add(profile.input_port_id.as_str().len())?;
+            bytes.add(profile.output_port_id.as_str().len())?;
         }
         bytes.table::<LoweredHostCall>(p.host_calls.len())?;
         bytes.table::<(NodeId, HostCallId, HostCallContractId)>(p.host_calls.len())?;
