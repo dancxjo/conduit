@@ -1,5 +1,6 @@
 //! Exercise the installed owner's combined IMAGE entrance with a real local model.
 mod continuous;
+mod encounter;
 mod events;
 mod interaction;
 mod terminal;
@@ -208,6 +209,7 @@ fn run_joint_reading(
         answered: false,
         reader: None,
         read: false,
+        encounter: encounter::Encounter::selected(),
     };
     let (done, end) = std::sync::mpsc::sync_channel(1);
     let outcome = std::thread::scope(|scope| {
@@ -292,6 +294,7 @@ struct JointFace<'a> {
     terminal: AttachedReader,
     reader: Option<crate::spoken_face_mask::SpokenFaceSession>,
     read: bool,
+    encounter: encounter::Encounter,
 }
 impl JointFace<'_> {
     fn contribute(&mut self, frame: CommittedFaceContribution) {
