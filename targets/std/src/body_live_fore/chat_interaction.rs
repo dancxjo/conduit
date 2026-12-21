@@ -1,7 +1,11 @@
 //! Admit one current Chat action from any acknowledged Mask of the committed Face.
-use super::{BodyLiveForeAdmission, BodyLiveForeQueue};
+use super::{BodyLiveForeAdmission, BodyLiveForeQueue, QueuePlayBinding};
+use crate::body_execution::CommittedFaceContribution;
 use conduit_chat::{CHAT_MESSAGE_INPUT, CHAT_MESSAGE_TARGET, CHAT_SEND_ACTION};
-use conduit_face::{Face, FaceInteraction, MaskShow, FACE_VALUE_KIND, UTF8_TEXT_VALUE_KIND};
+use conduit_face::{
+    Face, FaceInteraction, FacePropertyValue, FaceRelationshipKind, MaskShow, FACE_VALUE_KIND,
+    UTF8_TEXT_VALUE_KIND,
+};
 use conduit_tongues::{
     encode_committed_user_message, CommittedUserMessage, CHAT_MESSAGE_VALUE_KIND,
 };
@@ -16,6 +20,57 @@ impl BodyLiveForeQueue {
         interaction: &FaceInteraction,
     ) -> Result<BodyLiveForeAdmission, String> {
         let text = self.checked_chat_text(committed, show, interaction)?;
+        self.submit_typed_chat_message(interaction, text)
+    }
+
+    /// Is this selected resident Chat input attached to the Play that
+    /// published the contribution, with an open bounded staging queue?
+    pub fn admits_resident_chat(&self, committed: &CommittedFaceContribution) -> bool {
+        let scope = committed.scope();
+        if scope.is_retired()
+            || self.control.stop_requested()
+            || self.port().value_kind.as_str() != CHAT_MESSAGE_VALUE_KIND
+            || self.plan_id != *scope.partition_plan()
+            || self.fragment_id.as_ref() != Some(scope.fragment())
+        {
+            return false;
+        }
+        let state = self.state.lock().expect("live Fore queue lock poisoned");
+        matches!(
+            state.play.as_ref(),
+            Some(QueuePlayBinding::Body(active))
+                if active.as_slice() == scope.body_play().active_play_id.as_str().as_bytes()
+        ) && !state.close_requested
+            && !state.kernel_closed
+            && !state.play_terminal
+            && state.submitted < self.maximum_items
+    }
+
+    /// The installed owner supplies its current composed Face and Show.
+    /// The opaque publication can authorize only its own exact Chat action.
+    pub fn submit_resident_chat_action(
+        &self,
+        committed: &CommittedFaceContribution,
+        current_face: &Face,
+        show: &MaskShow,
+        interaction: &FaceInteraction,
+    ) -> Result<BodyLiveForeAdmission, String> {
+        if !self.admits_resident_chat(committed)
+            || !has_resident_chat_source(current_face, committed)
+        {
+            return Err(
+                "resident Chat action has no matching current input and publication".into(),
+            );
+        }
+        let text = checked_chat_text(current_face, show, interaction)?;
+        self.submit_typed_chat_message(interaction, text)
+    }
+
+    fn submit_typed_chat_message(
+        &self,
+        interaction: &FaceInteraction,
+        text: &[u8],
+    ) -> Result<BodyLiveForeAdmission, String> {
         self.submit_chat_message(&CommittedUserMessage {
             turn_identity: format!("face-interaction/{}/turn", interaction.identity.as_str()),
             role: "user".into(),
@@ -60,20 +115,7 @@ impl BodyLiveForeQueue {
         }
         let face: Face = serde_json::from_slice(committed.bytes())
             .map_err(|why| format!("committed Chat Face refused: {why}"))?;
-        interaction
-            .validate_against(&face, show)
-            .map_err(|why| format!("current Chat interaction refused: {why:?}"))?;
-        let [argument] = interaction.arguments.as_slice() else {
-            return Err("Chat action needs one text argument".into());
-        };
-        if interaction.action_id != CHAT_SEND_ACTION
-            || interaction.target != CHAT_MESSAGE_TARGET
-            || argument.name != CHAT_MESSAGE_INPUT
-            || argument.value_kind != UTF8_TEXT_VALUE_KIND
-        {
-            return Err("interaction does not select the ordinary Chat submission".into());
-        }
-        Ok(&argument.value)
+        checked_chat_text(&face, show, interaction)
     }
 
     fn submit_chat_message(
@@ -84,4 +126,65 @@ impl BodyLiveForeQueue {
             .map_err(|why| format!("committed Chat message refused: {why:?}"))?;
         self.submit(&encoded)
     }
+}
+
+fn checked_chat_text<'a>(
+    face: &Face,
+    show: &MaskShow,
+    interaction: &'a FaceInteraction,
+) -> Result<&'a [u8], String> {
+    interaction
+        .validate_against(face, show)
+        .map_err(|why| format!("current Chat interaction refused: {why:?}"))?;
+    let [argument] = interaction.arguments.as_slice() else {
+        return Err("Chat action needs one text argument".into());
+    };
+    if interaction.action_id != CHAT_SEND_ACTION
+        || interaction.target != CHAT_MESSAGE_TARGET
+        || argument.name != CHAT_MESSAGE_INPUT
+        || argument.value_kind != UTF8_TEXT_VALUE_KIND
+    {
+        return Err("interaction does not select the ordinary Chat submission".into());
+    }
+    Ok(&argument.value)
+}
+
+fn has_resident_chat_source(face: &Face, committed: &CommittedFaceContribution) -> bool {
+    let play = committed.scope().body_play();
+    if face.basis.body_id.as_ref() != Some(&play.body_id)
+        || face.basis.wake_id.as_ref() != Some(&play.wake_id)
+    {
+        return false;
+    }
+    let fragment = committed.fragment();
+    let Some(action) = fragment
+        .actions
+        .iter()
+        .find(|action| action.identity == CHAT_SEND_ACTION)
+    else {
+        return false;
+    };
+    if !face.actions.contains(action) {
+        return false;
+    }
+    face.relationships.iter().any(|relation| {
+        if relation.kind != FaceRelationshipKind::Describes || relation.target != action.target {
+            return false;
+        }
+        let identifies = |name: &str, expected: &str| {
+            face.properties.iter().any(|property| {
+                property.subject == relation.source
+                    && property.name == name
+                    && matches!(&property.value, FacePropertyValue::Identity(value) if value == expected)
+            })
+        };
+        identifies("checked-plot-id", fragment.basis.checked_plot_id.as_str())
+            && identifies("plan-id", play.plan_id.as_str())
+            && identifies("active-play-id", play.active_play_id.as_str())
+            && face.properties.iter().any(|property| {
+                property.subject == relation.source
+                    && property.name.starts_with("action/")
+                    && matches!(&property.value, FacePropertyValue::Identity(value) if value == CHAT_SEND_ACTION)
+            })
+    })
 }

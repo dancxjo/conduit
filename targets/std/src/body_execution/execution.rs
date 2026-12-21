@@ -398,7 +398,7 @@ impl StdHost {
                 owner.confirm_started(&self.advertisement, &play)?;
             }
             if let Some(queue) = live_queue {
-                queue.mark_play_started();
+                queue.mark_body_play_started(&play)?;
             }
             let terminal_sign = prepared_terminal_sign.unwrap_or_else(|| sign(2));
             let fore_output = if let Some((_, adapter)) = live {

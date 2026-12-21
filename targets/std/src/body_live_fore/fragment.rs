@@ -120,8 +120,7 @@ impl BodyLiveForeQueue {
                 close_requested: false,
                 kernel_closed: false,
                 play_terminal: false,
-                play_started: false,
-                fragment_play_sequence: None,
+                play: None,
                 started_at: None,
                 idle_stop: None,
             })),
@@ -136,8 +135,8 @@ impl BodyLiveForeQueue {
                 .state
                 .lock()
                 .expect("live Fore queue lock poisoned")
-                .fragment_play_sequence
-                == Some(scope.play.play_sequence)
+                .play
+                == Some(QueuePlayBinding::Fragment(scope.play.play_sequence))
     }
 
     pub(crate) fn matches_local_flow_fragment(
