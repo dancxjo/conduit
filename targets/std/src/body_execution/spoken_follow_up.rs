@@ -49,6 +49,9 @@ impl PreparedSpokenFollowUp {
 }
 
 impl ActiveSpokenFollowUp {
+    pub(super) fn play(&self) -> &ActivePlayId {
+        &self.play
+    }
     fn observe(&mut self, now: Instant) -> Result<(), FollowUpRefusal> {
         if self.observed.is_some_and(|prior| now < prior) {
             return Err(FollowUpRefusal::ClockRegression);
