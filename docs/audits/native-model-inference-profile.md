@@ -24,6 +24,14 @@ preparation. API 23 reports rank without a separate shape-presence flag, so
 the imported shape constraint and pinned graph digest remain essential.
 Four exact graph digests are admitted. Three require scalar shapes.
 
+Before warmup, the worker asks API 23 for the data pointer and logical
+byte length of each created input and output tensor. Both must match the
+assigned slice of the prefaulted page for that shape. For example, the
+one-element INT64 binding must report eight bytes even though the same
+page also holds a two-element binding. A null, relocated, truncated or
+padded binding fails preparation. These checks cover the caller-owned
+tensor regions. They do not measure ORT's internal working memory.
+
 ## Paired scalar profile
 
 `std/ort-cpu-inline-pair-f32@1` binds the 115-byte
@@ -124,7 +132,9 @@ CONDUIT_ORT_LIBRARY=/absolute/path/to/reviewed/libonnxruntime.so.1.23.2 \
   cargo +stable xtask check model-native-inference
 ```
 
-The entrance checks scalar eligibility, paired swap, mixed types and bounded
+The entrance runs the native backing tests, including graph identity,
+loaded signature, tensor region, ledger and transport checks. It also
+checks scalar eligibility, paired swap, mixed types and bounded
 sequence widths. It runs Source/Plan/Play for integer and IEEE-754 boundary
 payloads and verifies parent storage behavior.
 It also checks unsupported runtime/backing admission and an ungranted tensor
