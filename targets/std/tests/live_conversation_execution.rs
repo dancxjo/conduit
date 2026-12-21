@@ -116,9 +116,25 @@ fn checked_live_plot_executes_one_streaming_turn_with_fake_asr_model_and_tts() {
             conduit_core::kind_id(conduit_audio::AUDIO_PCM_INFO_ID),
         )
         .unwrap();
+    conduit_semantic_catalog::install_microphone_pcm_catalogs(&mut startup, &mut profile).unwrap();
     conduit_tongues::install_speech_recognition_catalog(&mut startup, &mut profile).unwrap();
     conduit_tongues::install_speech_catalogs(&mut startup, &mut profile).unwrap();
     conduit_chat::install_body_chat_catalog(&mut startup, &mut profile).unwrap();
+    conduit_chat::install_committed_chat_face_catalog(
+        &mut startup,
+        &mut profile,
+        conduit_tongues::CHAT_MESSAGE_VALUE_KIND,
+        conduit_tongues::SPEAKABLE_TEXT_VALUE_KIND,
+    )
+    .unwrap();
+    conduit_chat::install_committed_chat_turns_face_catalog(
+        &mut startup,
+        &mut profile,
+        conduit_tongues::CHAT_MESSAGE_VALUE_KIND,
+        conduit_tongues::COMMITTED_TURN_SPEECH_VALUE_KIND,
+    )
+    .unwrap();
+    conduit_face::install_mask_plot_value_aliases(&mut startup).unwrap();
     conduit_ai::install_llm_semantic_catalog(&mut startup, &mut profile).unwrap();
     conduit_ai::install_model_text_catalog(&mut startup, &mut profile).unwrap();
     conduit_semantic_catalog::install_audio_capture_push_to_talk_catalog(
@@ -142,9 +158,8 @@ fn checked_live_plot_executes_one_streaming_turn_with_fake_asr_model_and_tts() {
     let mut expected_kinds = vec![
         "speech/recognize-stream",
         "speech/commit-recognized-turn",
-        "speech/committed-turn-to-text",
         "body/conversation-context",
-        "body/chat-prompt",
+        "body/chat-turn-prompt",
         "llm/generate-stream",
         "llm/generated-chunk-to-text",
         "speech/commit-generated-text",
@@ -179,7 +194,9 @@ fn checked_live_plot_executes_one_streaming_turn_with_fake_asr_model_and_tts() {
 
     let encoded_context = conduit_chat::encode_body_conversation_context(&context()).unwrap();
     let mut chat = conduit_chat::BodyChatPromptState::new(&encoded_context, 4).unwrap();
-    let request = chat.request(user_text.as_bytes()).unwrap();
+    let request = chat
+        .request_for_turn(user_text.as_bytes(), &message.turn_identity)
+        .unwrap();
     assert_eq!(request.context_basis.revision, 3);
     assert!(request
         .encoded_request

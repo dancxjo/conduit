@@ -96,8 +96,10 @@ impl StdHost {
             &self.advertisement,
             self.playback.as_ref(),
             None,
-            None,
             &[],
+            &[],
+            None,
+            None,
             None,
         )?;
         kernel.require_supported_execution()?;

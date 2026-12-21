@@ -161,30 +161,46 @@ fn residence_distinguishes_absent_corrupt_incompatible_and_lost() {
 
 #[test]
 fn application_residence_admits_its_prepared_bound_without_widening_the_default_profile() {
-    let root =
-        std::env::temp_dir().join(format!("conduit-residence-profile-{}", std::process::id()));
-    std::fs::create_dir(&root).unwrap();
+    let root = tempfile::tempdir().unwrap();
     let mut selected = binding();
-    selected.maximum_value_bytes = 8192;
+    for limit in [4096, 8192, 16_384] {
+        selected.maximum_value_bytes = limit;
+        let residence = if limit == 4096 {
+            FileDurableStateResidence::open(root.path(), selected.clone()).unwrap()
+        } else {
+            assert!(matches!(
+                FileDurableStateResidence::open(root.path(), selected.clone()),
+                Err(DurableStateRefusal::InvalidBinding)
+            ));
+            FileDurableStateResidence::open_prepared(root.path(), selected.clone(), limit).unwrap()
+        };
+        let value = vec![b'x'; limit as usize];
+        residence.commit(1, &value).unwrap();
+        assert_eq!(
+            residence.commit(2, &vec![b'y'; limit as usize + 1]),
+            Err(DurableStateRefusal::ValueTooLarge)
+        );
+        assert_eq!(
+            residence.recover_value().unwrap(),
+            (
+                RecoveryDisposition::Recovered { generation: 1 },
+                Some(value)
+            )
+        );
+        selected.maximum_value_bytes = limit + 1;
+        assert!(matches!(
+            FileDurableStateResidence::open_prepared(root.path(), selected.clone(), limit),
+            Err(DurableStateRefusal::InvalidBinding)
+        ));
+        if limit == 4096 {
+            assert!(matches!(
+                FileDurableStateResidence::open(root.path(), selected.clone()),
+                Err(DurableStateRefusal::InvalidBinding)
+            ));
+        }
+    }
     assert!(matches!(
-        FileDurableStateResidence::open(&root, selected.clone()),
+        FileDurableStateResidence::open_prepared(root.path(), selected, 16_385),
         Err(DurableStateRefusal::InvalidBinding)
     ));
-    let residence =
-        FileDurableStateResidence::open_prepared(&root, selected.clone(), 8192).unwrap();
-    let value = vec![b'x'; 8192];
-    residence.commit(1, &value).unwrap();
-    assert_eq!(
-        residence.recover_value().unwrap(),
-        (
-            RecoveryDisposition::Recovered { generation: 1 },
-            Some(value)
-        )
-    );
-    selected.maximum_value_bytes = 8193;
-    assert!(matches!(
-        FileDurableStateResidence::open_prepared(&root, selected, 8193),
-        Err(DurableStateRefusal::InvalidBinding)
-    ));
-    std::fs::remove_dir_all(root).unwrap();
 }

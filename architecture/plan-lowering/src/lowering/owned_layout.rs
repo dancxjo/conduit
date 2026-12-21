@@ -65,7 +65,7 @@ fn owned_layout(
             !p.terminal_transductions.is_empty()
                 || p.resources
                     .iter()
-                    .any(|r| r.protected.is_some() || r.compute.is_some())
+                    .any(|r| r.protected.is_some() || (allow_remote && r.compute.is_some()))
         })
         || fragment.connections.iter().any(|c| {
             c.resource.as_ref().is_some_and(|resource| {
@@ -179,6 +179,12 @@ fn owned_layout(
         for resource in &p.resources {
             bytes.add(resource.pool_id.as_str().len())?;
             bytes.add(resource.class_id.as_str().len())?;
+            if let Some(compute) = &resource.compute {
+                let base = compute
+                    .shared_hosted_backing()
+                    .ok_or(LoweringError::UnsupportedOwnedLayout)?;
+                bytes.add(base.as_str().len())?;
+            }
             // The content residence is cloned once into the identity map;
             // the lowered kernel resource binding itself is entirely inline.
             if let Some(content) = &resource.content {

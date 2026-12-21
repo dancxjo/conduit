@@ -174,8 +174,9 @@ fn callback_stale_snapshot_and_episode_overflow_refusals_clear_both_outputs() {
     let mut overflow = fixture(2400);
     overflow.memory = EpisodeMemoryState::new(
         u64::MAX,
-        EpisodeRecall::new(BoundedSequence::new()).unwrap(),
+        EpisodeStoredRecall::new(BoundedSequence::new()).unwrap(),
         EpisodeMemoryOwner::bound("body/one".into(), "wake/one".into(), 3).unwrap(),
+        conduit_chat::EpisodeRetentionUpdate::Unknown,
     )
     .unwrap()
     .encode()

@@ -132,11 +132,24 @@ fn build_common_catalogs() -> Result<InstalledCatalogs, String> {
     conduit_semantic_catalog::install_face_composition_catalogs(&mut startup, &mut profile)?;
     conduit_chat::install_browser_chat_catalogs(&mut startup, &mut profile)?;
     conduit_chat::install_body_chat_catalog(&mut startup, &mut profile)?;
+    conduit_chat::install_committed_chat_face_catalog(
+        &mut startup,
+        &mut profile,
+        conduit_tongues::CHAT_MESSAGE_VALUE_KIND,
+        conduit_tongues::SPEAKABLE_TEXT_VALUE_KIND,
+    )?;
+    conduit_chat::install_committed_chat_turns_face_catalog(
+        &mut startup,
+        &mut profile,
+        conduit_tongues::CHAT_MESSAGE_VALUE_KIND,
+        conduit_tongues::COMMITTED_TURN_SPEECH_VALUE_KIND,
+    )?;
     conduit_ai::install_llm_semantic_catalog(&mut startup, &mut profile)?;
     conduit_ai::install_model_text_catalog(&mut startup, &mut profile)?;
     conduit_ai::install_model_work_catalog(&mut startup, &mut profile)?;
     conduit_tongues::install_house_conversation_catalog(&mut startup, &mut profile)?;
     conduit_tongues::install_house_conversation_plot_catalog(&mut startup, &mut profile)?;
+    conduit_semantic_catalog::install_microphone_pcm_catalogs(&mut startup, &mut profile)?;
     conduit_tongues::install_speech_recognition_catalog(&mut startup, &mut profile)?;
     conduit_tongues::install_speech_catalogs(&mut startup, &mut profile)?;
     conduit_semantic_catalog::install_audio_capture_push_to_talk_catalog(
@@ -318,15 +331,15 @@ mod conversation_tests {
     #[test]
     fn browser_workspace_can_check_and_expand_conversation_meaning_without_offering_it() {
         let (startup, profile) = catalogs().unwrap();
+        let live = include_str!("../../../../../plots/live-conversation/main.conduit");
         for (source, entry) in [
             (
                 include_str!("../../../../../plots/body-chat/main.conduit"),
                 "body-chat",
             ),
-            (
-                include_str!("../../../../../plots/live-conversation/main.conduit"),
-                "spoken-live-conversation",
-            ),
+            (live, "spoken-live-conversation"),
+            (live, "microphone-chat-face"),
+            (live, "resident-chat-turns"),
         ] {
             let syntax = conduit_plot::parse_syntax_document(source);
             assert!(syntax.diagnostics.is_empty());

@@ -14,15 +14,17 @@ pub(super) fn capture_command(executable: &Path) -> Command {
 pub(super) fn bounded_discovery(executable: &Path) -> Result<Vec<u8>, MicrophoneFailure> {
     let buffers =
         provider_io::CaptureBuffers::prepare(MAXIMUM_DISCOVERY_BYTES, MAXIMUM_DIAGNOSTIC_BYTES)?;
-    let child = capture_command(executable)
-        .arg("-l")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|_| MicrophoneFailure::DiscoveryFailed)?;
+    let spawn = |output| {
+        capture_command(executable)
+            .arg("-l")
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(output))
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|_| MicrophoneFailure::DiscoveryFailed)
+    };
     let (status, listing, diagnostics) =
-        provider_io::CapturePipes::attach(child, buffers, Instant::now(), DISCOVERY_TIMEOUT)
+        provider_io::CapturePipes::start(spawn, buffers, Instant::now(), DISCOVERY_TIMEOUT)
             .and_then(|pipes| pipes.finish(|| false))
             .map_err(|_| MicrophoneFailure::DiscoveryFailed)?;
     if !status.success() || listing.overflowed || diagnostics.overflowed {
@@ -67,6 +69,15 @@ impl AlsaMicrophoneDiscovery {
             executable,
             observations,
         })
+    }
+
+    #[cfg(all(
+        target_os = "linux",
+        target_endian = "little",
+        target_pointer_width = "64"
+    ))]
+    pub(crate) fn refresh(&self) -> Result<Self, MicrophoneFailure> {
+        Self::inspect_reviewed(&self.executable, &self.executable_sha256)
     }
 
     pub fn initialize(

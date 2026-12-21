@@ -25,9 +25,10 @@ uses the same `--serial-path` input; otherwise bodily readings remain unknown.
 
 Reuse the checkpoint directory in a later invocation to continue the Body, Wake,
 and episode count with a new Host Boot and Plan. Checkpoints use the resident
-memory cell's 8 KiB bound and at most four selected entries, with the same eviction
-policy. Previous 4 KiB journals are upgraded without changing retained evidence
-or outcomes. Evicted data cannot be recovered by migration. Source Signs and
+memory cell's 16 KiB bound and hold up to eight selected entries. The last update
+records which entries were evicted by the entry limit and which were evicted by
+the byte limit. Recovery upgrades older 4 KiB and 8 KiB journals while preserving
+retained evidence and outcomes. Earlier eviction history remains unknown. Source Signs and
 new model run identities distinguish separate Host sessions.
 
 Open the saved snapshot with the Workbench's `--replay-snapshot` argument. The

@@ -5,6 +5,7 @@ use conduit_kernel::{
     BoundedValueRef, Failure, FailureCode, HostCallDisposition, HostCallId, PortId, RequestId,
     ValueRef,
 };
+use sha2::{Digest, Sha256};
 
 pub(super) static FACTORY: BackFactory = BackFactory {
     implementation_id: conduit_std_offers::BODY_CHAT_PROMPT_STD_IMPLEMENTATION,
@@ -12,13 +13,23 @@ pub(super) static FACTORY: BackFactory = BackFactory {
     prepare,
 };
 
-// Lowering numbers Host Calls in contract order, independently of Fore ports.
+pub(super) static TURN_FACTORY: BackFactory = BackFactory {
+    implementation_id: conduit_std_offers::BODY_CHAT_TURN_PROMPT_STD_IMPLEMENTATION,
+    budget,
+    prepare,
+};
+
+// Fore order is message, response, context. Lowering numbers Host Calls
+// in canonical contract order, shared by both prompt implementations.
 const INPUT_HOST_CALLS: [HostCallId; 3] = [HostCallId(1), HostCallId(2), HostCallId(0)];
 
 pub(super) struct BodyChatPromptBack {
+    maximum_message_bytes: usize,
+    context_ready: bool,
     pending: Option<RequestId>,
     next_request: u32,
     queued_human: Option<ValueRef>,
+    forwarded_human: bool,
     emit_human: bool,
     closed: [bool; 3],
 }
@@ -31,18 +42,19 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
             }
             match (outcome.disposition, outcome.output, outcome.failure) {
                 (HostCallDisposition::Completed, Some(output), None) => {
-                    if self.queued_human.is_some() {
+                    if let Some(human) = self.queued_human {
                         if !io.output_ready(PortId(0)) || !io.output_ready(PortId(1)) {
                             return StepOutcome::Await;
                         }
-                        let human = self.queued_human.expect("queued human message");
                         io.consume_host_completion()
                             .expect("observed Body Chat prompt completion");
                         io.send(PortId(0), output.value)
                             .expect("ready Body Chat prompt output");
                         io.send(PortId(1), human)
                             .expect("ready Body Chat human-message output");
-                        self.queued_human = None;
+                        // Keep the pinned input until the kernel transfers it
+                        // to the outgoing Cord in the committed step.
+                        self.forwarded_human = true;
                     } else {
                         if !io.output_ready(PortId(2)) {
                             return StepOutcome::Await;
@@ -59,6 +71,7 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
                     io.consume_host_completion()
                         .expect("observed Body Chat state completion");
                     self.pending = None;
+                    self.context_ready = true;
                     return StepOutcome::Progress;
                 }
                 (HostCallDisposition::Denied, _, _) => {
@@ -68,15 +81,18 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
                 _ => return step_fail(FailureCode::HostCallFailed, 3),
             }
         }
-        for port in 0..3_u16 {
+        for port in [2_u16, 0, 1] {
+            if port != 2 && !self.context_ready {
+                break;
+            }
             let id = PortId(port);
             let Some(value) = io.input(id) else {
                 continue;
             };
-            let maximum = if port == 2 {
-                conduit_chat::MAXIMUM_BODY_CHAT_CONTEXT_BYTES
-            } else {
-                conduit_chat::BodyChatMessage::MAXIMUM_BYTES
+            let maximum = match port {
+                0 => self.maximum_message_bytes,
+                2 => conduit_chat::MAXIMUM_BODY_CHAT_CONTEXT_BYTES,
+                _ => conduit_chat::BodyChatMessage::MAXIMUM_BYTES,
             } as u32;
             let Ok(input) = BoundedValueRef::new(value, maximum) else {
                 return step_fail(FailureCode::InvalidInput, 1);
@@ -109,6 +125,13 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
         StepOutcome::Await
     }
 
+    fn step_committed(&mut self) {
+        if self.forwarded_human {
+            self.queued_human = None;
+            self.forwarded_human = false;
+        }
+    }
+
     fn retains_host_call_input(&self, _request: RequestId, value: ValueRef) -> bool {
         self.queued_human == Some(value)
     }
@@ -116,6 +139,7 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
     fn cancel(&mut self) {
         self.pending = None;
         self.queued_human = None;
+        self.forwarded_human = false;
         self.emit_human = false;
     }
 }
@@ -128,16 +152,28 @@ impl BodyChatPromptBack {}
 
 pub(super) struct BodyChatPromptHost {
     state: Option<conduit_chat::BodyChatPromptState>,
+    context_digest: Option<[u8; 32]>,
+    committed_turn: bool,
+    instruction: Option<String>,
     output: Vec<u8>,
 }
 
 impl BodyChatPromptHost {
-    fn new() -> Self {
+    fn new(committed_turn: bool) -> Self {
         Self {
             state: None,
+            context_digest: None,
+            committed_turn,
+            instruction: None,
             output: Vec::with_capacity(conduit_chat::MAXIMUM_BODY_CHAT_PROMPT_BYTES),
         }
     }
+    pub(super) fn from_placement(placement: &PlannedGear) -> Self {
+        let mut host = Self::new(uses_committed_turn(placement));
+        host.instruction = planned_instruction(placement).map(str::to_owned);
+        host
+    }
+
     pub(super) fn execute(
         &mut self,
         contract: &str,
@@ -145,6 +181,10 @@ impl BodyChatPromptHost {
     ) -> Result<Option<&[u8]>, String> {
         match contract {
             conduit_std_offers::BODY_CHAT_CONTEXT_OPERATION => {
+                let digest = Sha256::digest(input).into();
+                if self.context_digest == Some(digest) {
+                    return Ok(None);
+                }
                 if let Some(state) = &mut self.state {
                     state.replace_context(input)
                 } else {
@@ -158,17 +198,30 @@ impl BodyChatPromptHost {
                     Ok(())
                 }
                 .map_err(|error| format!("Body Chat context: {error:?}"))?;
+                self.context_digest = Some(digest);
                 Ok(None)
             }
             conduit_std_offers::BODY_CHAT_MESSAGE_OPERATION => {
-                let request = self
+                let state = self
                     .state
                     .as_mut()
-                    .ok_or_else(|| {
-                        "Body Chat message arrived before current body context".to_string()
-                    })?
-                    .request(input)
-                    .map_err(|error| format!("Body Chat message: {error:?}"))?;
+                    .ok_or("Body Chat message arrived before current body context")?;
+                let request = if self.committed_turn {
+                    let turn = conduit_tongues::decode_committed_user_message(input)
+                        .map_err(|error| format!("Body Chat turn: {error:?}"))?;
+                    if let Some(instruction) = self.instruction.as_deref() {
+                        state.request_for_turn_with_instruction(
+                            turn.text.as_bytes(),
+                            &turn.turn_identity,
+                            instruction,
+                        )
+                    } else {
+                        state.request_for_turn(turn.text.as_bytes(), &turn.turn_identity)
+                    }
+                } else {
+                    state.request(input)
+                }
+                .map_err(|error| format!("Body Chat message: {error:?}"))?;
                 self.output.clear();
                 self.output.extend_from_slice(&request.encoded_request);
                 Ok(Some(&self.output))
@@ -194,8 +247,11 @@ pub(super) fn prepare_hosts(
     fragment: &conduit_core::PlanFragment,
 ) -> Vec<Option<BodyChatPromptHost>> {
     let selected = |placement: &conduit_core::PlannedGear| {
-        placement.implementation_id.as_str()
-            == conduit_std_offers::BODY_CHAT_PROMPT_STD_IMPLEMENTATION
+        matches!(
+            placement.implementation_id.as_str(),
+            conduit_std_offers::BODY_CHAT_PROMPT_STD_IMPLEMENTATION
+                | conduit_std_offers::BODY_CHAT_TURN_PROMPT_STD_IMPLEMENTATION
+        )
     };
     if !fragment.placements.iter().any(selected) {
         return Vec::new();
@@ -203,31 +259,60 @@ pub(super) fn prepare_hosts(
     fragment
         .placements
         .iter()
-        .map(|placement| selected(placement).then(BodyChatPromptHost::new))
+        .map(|placement| selected(placement).then(|| BodyChatPromptHost::from_placement(placement)))
         .collect()
 }
 
-fn validate(placement: &PlannedGear) -> Result<(), String> {
-    let offer = conduit_std_offers::body_chat_prompt_std_offer();
+fn uses_committed_turn(placement: &PlannedGear) -> bool {
+    placement.implementation_id.as_str()
+        == conduit_std_offers::BODY_CHAT_TURN_PROMPT_STD_IMPLEMENTATION
+}
+
+fn planned_instruction(placement: &PlannedGear) -> Option<&str> {
+    let [entry] = placement.configuration.as_slice() else {
+        return None;
+    };
+    match (entry.key.as_str(), &entry.value) {
+        ("instruction", conduit_core::ConfigurationValue::Text(value)) => Some(value),
+        _ => None,
+    }
+}
+
+fn validate(placement: &PlannedGear) -> Result<usize, String> {
+    let offer = if uses_committed_turn(placement) {
+        conduit_std_offers::body_chat_turn_prompt_std_offer()
+    } else {
+        conduit_std_offers::body_chat_prompt_std_offer()
+    };
     if placement.kind_id != offer.kind_id
         || placement.kind_contract_revision != offer.kind_contract_revision
-        || placement.execution_profile_id.as_str()
-            != conduit_std_offers::BODY_CHAT_PROMPT_STD_PROFILE
-        || placement.artifact_id.as_str() != conduit_std_offers::BODY_CHAT_PROMPT_STD_ARTIFACT
+        || placement.execution_profile_id != offer.implementation.execution_profile_id
+        || placement.artifact_id != offer.implementation.artifact_id
         || placement.inputs != offer.inputs
         || placement.outputs != offer.outputs
         || placement.host_calls != offer.host_calls
     {
-        return Err("planned body Chat prompt identity does not match installation".into());
+        return Err("planned Body Chat prompt identity does not match installation".into());
     }
-    Ok(())
+    if uses_committed_turn(placement) {
+        if !placement.configuration.is_empty()
+            && !planned_instruction(placement).is_some_and(|text| {
+                !text.trim().is_empty()
+                    && text.len() <= conduit_chat::MAXIMUM_BODY_CHAT_INSTRUCTION_BYTES
+            })
+        {
+            return Err("planned Body Chat instruction exceeds its admitted text contract".into());
+        }
+    } else if !placement.configuration.is_empty() {
+        return Err("legacy Body Chat prompt has no configured instruction".into());
+    }
+    Ok(offer.host_calls[usize::from(INPUT_HOST_CALLS[0].0)].maximum_input_bytes as usize)
 }
 fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
-    validate(placement)?;
+    let maximum_message_bytes = validate(placement)?;
     Ok(BackBudget {
         value_items: 2,
-        value_bytes: (conduit_chat::MAXIMUM_BODY_CHAT_PROMPT_BYTES
-            + conduit_chat::BodyChatMessage::MAXIMUM_BYTES) as u32,
+        value_bytes: (conduit_chat::MAXIMUM_BODY_CHAT_PROMPT_BYTES + maximum_message_bytes) as u32,
         host_requests: 3,
         sign_items: 32,
         maximum_value_bytes: conduit_chat::MAXIMUM_BODY_CHAT_CONTEXT_BYTES as u32,
@@ -237,11 +322,14 @@ fn prepare(
     placement: &PlannedGear,
     _values: &mut conduit_kernel::HostedValueStore,
 ) -> Result<InstalledBack, String> {
-    validate(placement)?;
+    let maximum_message_bytes = validate(placement)?;
     Ok(InstalledBack::BodyChatPrompt(BodyChatPromptBack {
+        maximum_message_bytes,
+        context_ready: false,
         pending: None,
         next_request: 0,
         queued_human: None,
+        forwarded_human: false,
         emit_human: false,
         closed: [false; 3],
     }))
@@ -250,25 +338,40 @@ fn prepare(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn chat_inputs_dispatch_their_declared_operations() {
-        let offer = conduit_std_offers::body_chat_prompt_std_offer();
-        let operations =
-            INPUT_HOST_CALLS.map(|call| offer.host_calls[usize::from(call.0)].contract_id.as_str());
-        assert_eq!(
-            operations,
-            [
-                conduit_std_offers::BODY_CHAT_MESSAGE_OPERATION,
-                conduit_std_offers::BODY_CHAT_RESPONSE_OPERATION,
-                conduit_std_offers::BODY_CHAT_CONTEXT_OPERATION,
-            ]
-        );
-    }
     use conduit_body::{
         Body, BodyConversationContext, BodyConversationContextBasis, BodyConversationHost,
     };
     use conduit_core::{CheckedPlotId, HostId, SignId, SourceDocumentId};
+
+    #[test]
+    fn both_prompt_offers_dispatch_each_fore_to_its_canonical_operation() {
+        use conduit_std_offers::{
+            body_chat_prompt_std_offer, body_chat_turn_prompt_std_offer,
+            BODY_CHAT_CONTEXT_OPERATION, BODY_CHAT_MESSAGE_OPERATION, BODY_CHAT_RESPONSE_OPERATION,
+        };
+        for offer in [
+            body_chat_prompt_std_offer(),
+            body_chat_turn_prompt_std_offer(),
+        ] {
+            assert_eq!(offer.inputs.len(), INPUT_HOST_CALLS.len());
+            assert_eq!(offer.host_calls.len(), INPUT_HOST_CALLS.len());
+            assert!(offer
+                .host_calls
+                .windows(2)
+                .all(|pair| pair[0].contract_id.as_str() < pair[1].contract_id.as_str()));
+            let actual = INPUT_HOST_CALLS.into_iter().enumerate().map(|(i, call)| {
+                (
+                    offer.inputs[i].port_id.as_str(),
+                    offer.host_calls[usize::from(call.0)].contract_id.as_str(),
+                )
+            });
+            assert!(actual.eq([
+                ("message", BODY_CHAT_MESSAGE_OPERATION),
+                ("response", BODY_CHAT_RESPONSE_OPERATION),
+                ("context", BODY_CHAT_CONTEXT_OPERATION),
+            ]));
+        }
+    }
 
     fn context() -> Vec<u8> {
         let body = Body::born(
@@ -306,7 +409,7 @@ mod tests {
 
     #[test]
     fn installed_prompt_host_owns_bounded_history_across_stateless_model_requests() {
-        let mut host = BodyChatPromptHost::new();
+        let mut host = BodyChatPromptHost::new(false);
         assert!(host
             .execute(conduit_std_offers::BODY_CHAT_CONTEXT_OPERATION, &context())
             .unwrap()
