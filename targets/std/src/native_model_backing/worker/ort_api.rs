@@ -1,4 +1,5 @@
 //! Optional API23 bindings loaded from one caller-identified installed artifact.
+mod signature;
 use super::super::{NativeBackingRefusal, NativeCpuProfile};
 use ort_sys::*;
 use sha2::{Digest, Sha256};
@@ -109,6 +110,7 @@ impl NativeSession {
                     &mut session,
                 ),
             )?;
+            signature::verify(api, session)?;
             check(
                 api,
                 (api.CreateCpuMemoryInfo)(
@@ -125,7 +127,7 @@ impl NativeSession {
                     4,
                     ptr::null(),
                     0,
-                    ONNXTensorElementDataType::ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT,
+                    signature::ELEMENT,
                     &mut input,
                 ),
             )?;
@@ -137,7 +139,7 @@ impl NativeSession {
                     4,
                     ptr::null(),
                     0,
-                    ONNXTensorElementDataType::ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT,
+                    signature::ELEMENT,
                     &mut output,
                 ),
             )?;
@@ -159,8 +161,8 @@ impl NativeSession {
         }
         let inputs = [self.input.cast_const()];
         let mut outputs = [self.output];
-        let input_names = [c"x".as_ptr()];
-        let output_names = [c"y".as_ptr()];
+        let input_names = [signature::INPUT.as_ptr()];
+        let output_names = [signature::OUTPUT.as_ptr()];
         unsafe {
             check(
                 self.api,
