@@ -55,6 +55,10 @@ pub enum ModelComputeAdapterTerminal<'a> {
 /// One finite semantic invocation boundary. Framework-specific methods and
 /// device handles remain behind implementations of this trait.
 pub trait ModelComputeAdapter {
+    /// Only a prepared provider with committed generation storage opts in.
+    fn output_residence(&self, _port: &str) -> Option<&crate::hosted_model_work::OutputResidence> {
+        None
+    }
     fn offer(&self) -> &ModelComputeOffer;
     /// Identity of the actual prepared provider session, before model loading.
     fn runtime_identity(&self) -> &ModelComputeRuntimeIdentity;

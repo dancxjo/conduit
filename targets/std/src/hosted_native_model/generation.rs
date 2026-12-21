@@ -6,7 +6,7 @@ use conduit_data::{
 };
 
 pub(super) struct Generation {
-    store: PreparedTensorGenerationStore,
+    pub(super) residence: crate::hosted_model_work::OutputResidence,
     writer: PreparedTensorGenerationOutput,
 }
 
@@ -44,7 +44,10 @@ impl Generation {
             }],
         )
         .map_err(|_| NativeBackingRefusal::BackingPreparation)?;
-        Ok(Self { store, writer })
+        Ok(Self {
+            residence: crate::hosted_model_work::OutputResidence::new(layout.names()[0], store),
+            writer,
+        })
     }
 
     pub(super) fn complete<'a>(
@@ -55,15 +58,16 @@ impl Generation {
         artifact: [u8; 32],
         state: &mut Option<PendingNative>,
     ) -> ModelComputeAdapterTerminal<'a> {
-        let candidate = match native.take_values(pending.token, |bytes| self.store.stage(bytes)) {
-            Ok(None) => return ModelComputeAdapterTerminal::Pending,
-            Ok(Some(candidate)) => candidate,
-            Err(_) => {
-                *state = None;
-                session.provider_lost();
-                return ModelComputeAdapterTerminal::ProviderLost;
-            }
-        };
+        let candidate =
+            match native.take_values(pending.token, |bytes| self.residence.store.stage(bytes)) {
+                Ok(None) => return ModelComputeAdapterTerminal::Pending,
+                Ok(Some(candidate)) => candidate,
+                Err(_) => {
+                    *state = None;
+                    session.provider_lost();
+                    return ModelComputeAdapterTerminal::ProviderLost;
+                }
+            };
         *state = None;
         if session.finish().is_err() {
             return ModelComputeAdapterTerminal::Failed;
