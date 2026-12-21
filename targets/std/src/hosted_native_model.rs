@@ -94,6 +94,7 @@ pub fn prepare_native_model_for_provider(
         .private_bytes
         .checked_add(ledger.image_mapping_bytes)
         .and_then(|v| v.checked_add(ledger.other_mapping_bytes))
+        .and_then(|v| v.checked_add(native.reply_capacity()))
         .ok_or(NativeModelPrepareRefusal::Compute(
             ModelComputeRefusal::ResourceBoundExceeded,
         ))?;

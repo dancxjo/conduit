@@ -5,6 +5,7 @@ mod ledger;
 mod profile;
 mod proof;
 mod protocol;
+mod regions;
 mod supervisor;
 mod worker;
 pub use ledger::{BackingLedger, BackingRole, BackingSpan, SharedPoolUse};

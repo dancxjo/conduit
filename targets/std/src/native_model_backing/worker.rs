@@ -115,25 +115,9 @@ fn prepare_and_run(context: &WorkerContext) -> Result<(), NativeBackingRefusal> 
     {
         return Err(NativeBackingRefusal::UnsupportedProfile);
     }
-    let io = unsafe {
-        libc::mmap(
-            std::ptr::null_mut(),
-            4096,
-            libc::PROT_READ | libc::PROT_WRITE,
-            libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
-            -1,
-            0,
-        )
-    };
-    if io == libc::MAP_FAILED {
-        return Err(NativeBackingRefusal::BackingPreparation);
-    }
-    let io_span = BackingSpan {
-        start: io as u64,
-        end: io as u64 + 4096,
-        role: BackingRole::FixedIo,
-    };
     let layout = context.layout;
+    let regions = layout.tensor_regions()?;
+    let (io, io_span) = regions.map_for_worker()?;
     let mut native = unsafe {
         ort_api::NativeSession::prepare(
             &context.bootstrap.profile,
@@ -225,13 +209,16 @@ fn prepare_and_run(context: &WorkerContext) -> Result<(), NativeBackingRefusal> 
         }
         let payload = layout.unpack(&request[5..])?;
         let result = native.infer(payload)?;
-        let mut reply = [0u8; 4 + MAX_WIRE];
-        reply[..4].copy_from_slice(&u32::from(sequence).to_le_bytes());
-        layout.pack(result, &mut reply[4..4 + layout.wire_bytes()])?;
-        output
-            .write_all(&reply[..4 + layout.wire_bytes()])
-            .and_then(|()| output.flush())
-            .map_err(|_| NativeBackingRefusal::Io)?;
+        let mut trailer = [0; MAX_WIRE];
+        let padding = layout
+            .wire_bytes()
+            .checked_sub(result.len())
+            .ok_or(NativeBackingRefusal::InvalidOutput)?;
+        let tail = trailer
+            .get_mut(..padding)
+            .ok_or(NativeBackingRefusal::InvalidOutput)?;
+        layout.write_trailer(result.len(), tail)?;
+        protocol::reply::send(&mut output, u32::from(sequence), result, tail)?;
         input
             .read_exact(&mut ack)
             .map_err(|_| NativeBackingRefusal::Io)?;

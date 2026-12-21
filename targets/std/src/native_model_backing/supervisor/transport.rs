@@ -15,20 +15,24 @@ pub(super) struct Exchange {
     phase: Phase,
     layout: Layout,
     request: [u8; 5 + MAX_WIRE],
-    reply: [u8; 4 + MAX_WIRE],
+    reply: Vec<u8>,
     sent: usize,
     received: usize,
 }
 impl Exchange {
-    pub(super) fn new(layout: Layout) -> Self {
-        Self {
+    pub(super) fn prepare(layout: Layout) -> Result<Self, NativeBackingRefusal> {
+        let reply = crate::native_model_backing::protocol::reply::prepare(layout.wire_bytes())?;
+        Ok(Self {
             phase: Phase::Idle,
             layout,
             request: [0; 5 + MAX_WIRE],
-            reply: [0; 4 + MAX_WIRE],
+            reply,
             sent: 0,
             received: 0,
-        }
+        })
+    }
+    pub(super) fn reply_capacity(&self) -> usize {
+        self.reply.capacity()
     }
     pub(super) fn begin(
         &mut self,
@@ -42,7 +46,7 @@ impl Exchange {
             .pack(values, &mut self.request[5..5 + self.layout.wire_bytes()])?;
         self.request[0] = 1;
         self.request[1..5].copy_from_slice(&sequence.to_le_bytes());
-        self.reply.fill(0);
+        // Completion requires every byte to be overwritten for this request.
         self.sent = 0;
         self.received = 0;
         self.phase = Phase::Pending;
@@ -73,17 +77,13 @@ impl Exchange {
                 return Ok(false);
             }
         }
-        match output.read(&mut self.reply[self.received..4 + self.layout.wire_bytes()]) {
-            Ok(0) => return Err(NativeBackingRefusal::ProviderLost),
-            Ok(n) => self.received += n,
-            Err(error) if pending(&error) => return Ok(false),
-            Err(_) => return Err(NativeBackingRefusal::Io),
-        }
-        if self.received < 4 + self.layout.wire_bytes() {
+        if !crate::native_model_backing::protocol::reply::poll(
+            output,
+            self.request[1..5].try_into().unwrap(),
+            &mut self.reply,
+            &mut self.received,
+        )? {
             return Ok(false);
-        }
-        if self.reply[..4] != self.request[1..5] {
-            return Err(NativeBackingRefusal::Protocol);
         }
         if self.layout == Layout::Sequence
             && self.request[5 + self.layout.bytes()] != self.reply[4 + self.layout.bytes()]
@@ -108,7 +108,7 @@ impl Exchange {
             return Ok(None);
         }
         // Only lend the checked payload. Padding and the width tag stay in
-        // the transport, and the next begin or revoke clears the whole frame.
+        // the transport, and reuse requires a complete overwrite before another borrow.
         let value = self
             .layout
             .unpack(&self.reply[4..4 + self.layout.wire_bytes()])?;
