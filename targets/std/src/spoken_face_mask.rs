@@ -29,6 +29,7 @@ mod command_validation;
 mod commands;
 mod committed_chat;
 mod reader_contract;
+mod reply_delivery;
 use reader_contract::{check_show, reading_refusal, Reading};
 pub use reader_contract::{
     ProjectionSpeech, ReaderCommand, ReaderProjection, ReaderResult, SpokenFaceRefusal,
@@ -58,7 +59,7 @@ pub struct SpokenFaceSession {
     cancel_requested: bool,
     turn: u64,
     chat_reply: Option<ChatReplyPosition>,
-    reply_cursor: Option<committed_chat::ReplyCursor>,
+    reply_cursor: Option<reply_delivery::ReplyCursor>,
     sequence: u32,
     batch: u32,
 }
@@ -463,7 +464,7 @@ impl SpokenFaceSession {
     fn finish_turn_receipt(&mut self, outcome: SpokenTurnOutcome) -> SpokenTurnReceipt {
         let chat_reply = self.chat_reply.take();
         if let Some(position) = chat_reply {
-            use committed_chat::ReplyCursor;
+            use reply_delivery::ReplyCursor;
             self.reply_cursor = Some(match &outcome {
                 SpokenTurnOutcome::Completed => ReplyCursor::Delivered(position),
                 SpokenTurnOutcome::Cancelled | SpokenTurnOutcome::Failed(_) => {
