@@ -353,6 +353,7 @@ fn resident_chat() -> conduit_plot::ExpandedAuthoringPlot {
         .unwrap()
 }
 
+#[cfg(target_os = "linux")]
 mod clock_chat;
 
 fn chat_equipment(memory: usize, slots: u32) -> String {

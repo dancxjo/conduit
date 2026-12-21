@@ -273,3 +273,21 @@ mismatched model identity. The candidate owner binary compiled with the
 same admission path. These checks exercise IMAGE initialization. The
 standing workset still needs a checked IMAGE and authorized Chat
 revision before testing generation in an installed Body Wake.
+
+### Joint clock and Chat proof (#7403)
+
+On Forebrain, the native test
+`clock_and_chat_share_the_selected_face_base` initialized one checked
+Linux IMAGE with an Ollama provider, a clock worker, and two resident
+Face slots. It ran the clock and Chat Plots in one Body Play and projected
+their committed fragments into the same Body Face. After a second clock
+observation, the spoken reader stayed silent, refused the previous Show,
+and answered “Pete, what time is it?” from the refreshed `local-time`
+property. The test checked the exact minute, the available Chat Send
+action, the common Play identity and retirement of both contributions.
+
+The clock sampled real time. The weather peer ran on loopback. The
+question entered as text and the Show came from the Mask test fixture.
+This proof stops at the spoken segment. It leaves physical playback,
+capture, graphical presentation and adoption by the standing owner open.
+The separate generated-turn test exercises model inference.
