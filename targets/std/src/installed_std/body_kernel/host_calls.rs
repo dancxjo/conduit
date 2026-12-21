@@ -97,6 +97,13 @@ impl BodyKernel<'_> {
                 .ok_or("Body speech-commit call has no prepared route")?
                 .dispatch(&mut self.scheduler, operation, request);
         }
+        if chat_prompt::handles(operation) {
+            return self
+                .chat_prompt
+                .as_mut()
+                .ok_or("Body Chat prompt call has no prepared route")?
+                .dispatch(&mut self.scheduler, operation, request);
+        }
         if scalar_math::complete(operation, request, &mut self.scheduler)? {
             return Ok(());
         }

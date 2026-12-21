@@ -68,6 +68,11 @@ impl<'a> BodyKernel<'a> {
         if kernel.speech_commit.is_none() && kernel.operations.iter().any(speech_commit::handles) {
             return Err("funded Body has no exact speech commitment route".into());
         }
+        kernel.chat_prompt =
+            chat_prompt::ChatPrompt::prepare(partitions, &kernel.partitions, context)?;
+        if kernel.chat_prompt.is_none() && kernel.operations.iter().any(chat_prompt::handles) {
+            return Err("funded Body has no exact Chat prompt route".into());
+        }
         kernel.prepare_startup_outputs(partitions, selected_playback)?;
         Ok(kernel)
     }

@@ -68,6 +68,7 @@ pub(crate) struct BodyKernel<'a> {
     body_context: super::body_conversation_context_back::BodyConversationContextHost<'a>,
     generation: Option<generation::Generation<'a>>,
     speech_commit: Option<speech_commit::SpeechCommit>,
+    chat_prompt: Option<chat_prompt::ChatPrompt>,
     residences: residence::BodyResidences<'a>,
     #[cfg(target_os = "linux")]
     recording_observer:
@@ -95,6 +96,7 @@ pub(crate) struct BodyKernel<'a> {
     todo_checkpoint_read: Option<crate::todo_checkpoint_read_call::TodoCheckpointReadHost>,
 }
 
+mod chat_prompt;
 mod generation;
 mod residence;
 mod result;

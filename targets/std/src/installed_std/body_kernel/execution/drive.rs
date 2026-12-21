@@ -185,6 +185,7 @@ impl BodyKernel<'_> {
                 conduit_std_offers::BODY_CONVERSATION_CONTEXT_OPERATION
                     | conduit_ai::LOCAL_MODEL_OPERATION
             ) || speech_commit::handles(operation)
+                || chat_prompt::handles(operation)
             {
                 if operation.contract_id.as_str() == conduit_ai::LOCAL_MODEL_OPERATION {
                     self.generation
@@ -196,7 +197,9 @@ impl BodyKernel<'_> {
                         .as_mut()
                         .ok_or("Body cancellation lost its speech commitment route")?
                         .cancel(cancellation.node)?;
-                } else {
+                } else if operation.contract_id.as_str()
+                    == conduit_std_offers::BODY_CONVERSATION_CONTEXT_OPERATION
+                {
                     self.body_context.cancel();
                 }
                 self.scheduler

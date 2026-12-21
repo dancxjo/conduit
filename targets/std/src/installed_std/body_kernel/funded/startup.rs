@@ -53,6 +53,9 @@ pub(super) fn backing_bytes(
         _ if super::super::speech_commit::supports(gear) => {
             super::super::speech_commit::backing_bytes(gear)
         }
+        _ if super::super::chat_prompt::supports(gear) => {
+            Ok(super::super::chat_prompt::backing_bytes())
+        }
         _ => Err("selected IMAGE receipt has no owned accounting for this Back".into()),
     }
 }

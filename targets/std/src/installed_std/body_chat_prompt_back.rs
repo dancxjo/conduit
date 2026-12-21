@@ -5,6 +5,7 @@ use conduit_kernel::{
     BoundedValueRef, Failure, FailureCode, HostCallDisposition, HostCallId, PortId, RequestId,
     ValueRef,
 };
+use sha2::{Digest, Sha256};
 
 pub(super) static FACTORY: BackFactory = BackFactory {
     implementation_id: conduit_std_offers::BODY_CHAT_PROMPT_STD_IMPLEMENTATION,
@@ -149,6 +150,7 @@ impl BodyChatPromptBack {}
 
 pub(super) struct BodyChatPromptHost {
     state: Option<conduit_chat::BodyChatPromptState>,
+    context_digest: Option<[u8; 32]>,
     committed_turn: bool,
     instruction: Option<String>,
     output: Vec<u8>,
@@ -158,11 +160,18 @@ impl BodyChatPromptHost {
     fn new(committed_turn: bool) -> Self {
         Self {
             state: None,
+            context_digest: None,
             committed_turn,
             instruction: None,
             output: Vec::with_capacity(conduit_chat::MAXIMUM_BODY_CHAT_PROMPT_BYTES),
         }
     }
+    pub(super) fn from_placement(placement: &PlannedGear) -> Self {
+        let mut host = Self::new(uses_committed_turn(placement));
+        host.instruction = planned_instruction(placement).map(str::to_owned);
+        host
+    }
+
     pub(super) fn execute(
         &mut self,
         contract: &str,
@@ -170,6 +179,10 @@ impl BodyChatPromptHost {
     ) -> Result<Option<&[u8]>, String> {
         match contract {
             conduit_std_offers::BODY_CHAT_CONTEXT_OPERATION => {
+                let digest = Sha256::digest(input).into();
+                if self.context_digest == Some(digest) {
+                    return Ok(None);
+                }
                 if let Some(state) = &mut self.state {
                     state.replace_context(input)
                 } else {
@@ -183,6 +196,7 @@ impl BodyChatPromptHost {
                     Ok(())
                 }
                 .map_err(|error| format!("Body Chat context: {error:?}"))?;
+                self.context_digest = Some(digest);
                 Ok(None)
             }
             conduit_std_offers::BODY_CHAT_MESSAGE_OPERATION => {
@@ -243,13 +257,7 @@ pub(super) fn prepare_hosts(
     fragment
         .placements
         .iter()
-        .map(|placement| {
-            selected(placement).then(|| {
-                let mut host = BodyChatPromptHost::new(uses_committed_turn(placement));
-                host.instruction = planned_instruction(placement).map(str::to_owned);
-                host
-            })
-        })
+        .map(|placement| selected(placement).then(|| BodyChatPromptHost::from_placement(placement)))
         .collect()
 }
 
