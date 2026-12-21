@@ -371,7 +371,10 @@ impl JointFace<'_> {
             let show = self.terminal.present(&face);
             let reader = self.reader.as_mut().unwrap();
             reader.refresh_silently(face.clone(), show.clone()).unwrap();
-            while let Some(position) = reader.begin_next_body_reply(&face, &show).unwrap() {
+            while let Some(position) = reader
+                .begin_next_body_reply_for_turn(&face, &show, turn)
+                .unwrap()
+            {
                 assert_eq!(usize::from(position.index), self.readout.len());
                 let text = reader.take_text_readout().unwrap().unwrap();
                 assert_eq!(text.show_id, show.show_id.as_str());

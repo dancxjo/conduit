@@ -11,6 +11,7 @@ use crate::{
     BodyChatReplySegment, ChatStateRefusal,
 };
 
+pub const CHAT_REPLY_TO_TURN_PROPERTY: &str = "chat/reply-to-turn";
 pub const CHAT_MESSAGE_AUTHOR_PROPERTY: &str = "chat/author";
 pub const CHAT_REPLY_SEGMENT_PROPERTY: &str = "chat/committed-reply";
 pub const CHAT_CLOSED_BODY_REPLY_TURN_PROPERTY: &str = "chat/closed-body-reply-turn";
@@ -116,5 +117,46 @@ pub fn committed_chat_replies(face: &Face) -> Result<Vec<BodyChatReplySegment>, 
     }) {
         return Err(ChatStateRefusal::ReplyOutOfOrder);
     }
+    Ok(segments)
+}
+
+/// Project only Body segments citing this exact admitted human turn. The
+/// human row may already have left the bounded history. An old uncorrelated
+/// reply remains readable as history but cannot answer a new interaction.
+pub fn committed_chat_replies_for_turn(
+    face: &Face,
+    identity: &str,
+) -> Result<Vec<BodyChatReplySegment>, ChatStateRefusal> {
+    use ChatStateRefusal::InvalidFace;
+    crate::interactive_state::validate_turn_identity(identity)?;
+    let mut segments = committed_chat_replies(face)?;
+    let mut selected = None;
+    let mut previous = None;
+    for segment in &segments {
+        let subject = reply_segment_subject(segment);
+        let mut citations = face
+            .properties
+            .iter()
+            .filter(|p| p.subject == subject && p.name == CHAT_REPLY_TO_TURN_PROPERTY);
+        let citation = match citations.next().map(|p| &p.value) {
+            None => None,
+            Some(FacePropertyValue::Identity(id)) => {
+                crate::interactive_state::validate_turn_identity(id).map_err(|_| InvalidFace)?;
+                Some(id.as_str())
+            }
+            _ => return Err(InvalidFace),
+        };
+        let turn = *segment.turn();
+        if citations.next().is_some()
+            || matches!(previous, Some((prior, value)) if prior == turn && value != citation)
+        {
+            return Err(InvalidFace);
+        }
+        previous = Some((turn, citation));
+        if citation == Some(identity) && selected.replace(turn).is_some_and(|prior| prior != turn) {
+            return Err(InvalidFace);
+        }
+    }
+    segments.retain(|segment| Some(*segment.turn()) == selected);
     Ok(segments)
 }

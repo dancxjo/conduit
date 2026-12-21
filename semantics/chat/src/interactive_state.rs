@@ -412,7 +412,7 @@ impl ChatFaceState {
                         segment.text().clone(),
                         in_reply_to
                             .as_ref()
-                            .map(|turn| ("chat/reply-to-turn", turn)),
+                            .map(|turn| (crate::CHAT_REPLY_TO_TURN_PROPERTY, turn)),
                     )
                 }
             };
@@ -532,7 +532,7 @@ fn empty_basis() -> FaceBasis {
     }
 }
 
-fn validate_turn_identity(identity: &str) -> Result<(), ChatStateRefusal> {
+pub(crate) fn validate_turn_identity(identity: &str) -> Result<(), ChatStateRefusal> {
     if identity.is_empty() || identity.len() > conduit_face::MAX_FACE_ID_BYTES {
         return Err(ChatStateRefusal::MalformedMessage);
     }
