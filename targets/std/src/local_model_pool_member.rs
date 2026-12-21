@@ -134,7 +134,7 @@ impl StdHost {
                 || "selected pool realization is absent".to_string(),
             )?))
             .ok_or_else(|| "selected pool realization is outside the plan".to_string())?;
-        let advertisement = self.advertisement().clone();
+        let advertisement = &self.advertisement;
         if realization.host_id != advertisement.host_id
             || realization.boot_id != advertisement.boot_id
             || realization.offer_generation != advertisement.offer_generation
@@ -247,7 +247,7 @@ impl StdHost {
         };
         let measurement = completion::MeasurementSlot::admit(&placement);
         let reservation = self.kernel_resources.reserve_pool_member(
-            &advertisement,
+            advertisement,
             plan.plan_id.clone(),
             &realization.capability_id,
             &realization.resources,
