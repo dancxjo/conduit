@@ -110,6 +110,26 @@ impl PreparedModelTensorIo {
         )
     }
 
+    /// Commit a single resource-backed result only after every output passes
+    /// the signature and content checks. Other outputs must be inline. The
+    /// caller owns admission and must check request and runtime identity first.
+    pub fn publish_tensor_output<'a>(
+        &self,
+        values: &NamedTensorBundleView<'_>,
+        port: &str,
+        candidate: conduit_data::TensorGenerationCandidate<'a>,
+    ) -> Result<&'a [u8], ModelTensorIoRefusal> {
+        self.validate_outputs_with_resources(
+            values,
+            &[ModelOutputResource {
+                port,
+                encoded_reference: candidate.encoded_reference(),
+                bytes: candidate.bytes(),
+            }],
+        )?;
+        Ok(candidate.publish())
+    }
+
     pub fn validate_owned_outputs(
         &self,
         values: &NamedTensorBundle,
