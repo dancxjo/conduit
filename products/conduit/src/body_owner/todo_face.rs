@@ -301,7 +301,7 @@ impl Owner {
         let routes = home
             .into_iter()
             .chain(patchbay.as_ref())
-            .chain(chat)
+            .chain(chat.map(|contribution| contribution.fragment()))
             .map(|fragment| &fragment.basis)
             .collect::<Vec<_>>();
         let inspection = if self.patchbay_inspection {
