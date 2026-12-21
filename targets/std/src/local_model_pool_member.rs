@@ -128,6 +128,15 @@ impl StdHost {
                     .find(|pool| pool.pool_id == selection.pool_id)
             })
             .ok_or_else(|| "selected shared pool is absent from the plan".to_string())?;
+        // Capacity fallback still selects a worker for the same checked request.
+        // A missing cost never authorizes provider defaults for a different demand.
+        if pool.selection_policy
+            == conduit_core::SharedPoolSelectionPolicy::MinimumPredictedCompletionThenCapacity
+            && demand.is_none()
+            && bound.is_none()
+        {
+            return Err("cost-aware local-model selection requires a bound request".into());
+        }
         let realization = pool
             .realization_envelope
             .get(usize::from(selection.selected_realization.ok_or_else(

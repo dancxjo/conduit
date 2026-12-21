@@ -166,9 +166,9 @@ fn inspect_terminal(terminal: LocalModelAdapterTerminal) {
             HostedSharedPool::<1, 256, 32>::new(&plan, 0, pool_id.clone(), NodeId(10), 1).unwrap();
         let dispatch = pool
             .admit_new_operation_with_costs(
-                operation,
+                operation.clone(),
                 MemberKey([7; 32]),
-                &[observation],
+                std::slice::from_ref(&observation),
                 "fixture/inspection-selection".into(),
                 [7; 32],
                 &[prepared.cost],
@@ -205,7 +205,61 @@ fn inspect_terminal(terminal: LocalModelAdapterTerminal) {
         account.source.kind_id = "fixture/different-kind".into();
         assert!(bind(&account, demand).is_err());
         account.source.kind_id = original_kind;
-        let binding = bind(&account, demand).unwrap();
+        let original_source = account.source.clone();
+        account.source.boot_id = "fixture/wrong-boot".into();
+        let wrong_boot = bind(&account, demand);
+        account.source = original_source.clone();
+        account.source.calibration_revision += 1;
+        let wrong_revision = bind(&account, demand);
+        account.source = original_source;
+        let unbound = host.prepare_local_model_pool_member(
+            &plan,
+            dispatch.account.evidence.clone(),
+            &consumer,
+        );
+        assert_eq!(
+            (
+                wrong_boot.is_err(),
+                wrong_revision.is_err(),
+                unbound.is_err()
+            ),
+            (true, true, true),
+            "foreign Boot, changed calibration, and unbound selection must each refuse"
+        );
+        let forecasts = std::slice::from_ref(&account);
+        assert!(
+            LocalModelPoolDemand::from_dispatch(&plan, &dispatch, forecasts, [8; 32], demand)
+                .is_err()
+        );
+        assert!(
+            LocalModelPoolDemand::from_dispatch(&plan, &dispatch, &[], [7; 32], demand).is_err()
+        );
+        let binding =
+            LocalModelPoolDemand::from_dispatch(&plan, &dispatch, forecasts, [7; 32], demand)
+                .unwrap();
+        let mut fallback_pool =
+            HostedSharedPool::<1, 256, 32>::new(&plan, 0, pool_id.clone(), NodeId(10), 1).unwrap();
+        let fallback = fallback_pool
+            .admit_new_operation_with_costs(
+                operation,
+                MemberKey([7; 32]),
+                &[observation],
+                "fixture/inspection-selection".into(),
+                [7; 32],
+                &[],
+                &evaluations,
+            )
+            .unwrap();
+        assert_eq!(
+            fallback.account.choice,
+            Some(PoolCostChoiceBasis::CapacityReference)
+        );
+        let fallback_binding =
+            LocalModelPoolDemand::from_dispatch(&plan, &fallback, &[], [7; 32], demand).unwrap();
+        assert_eq!(
+            serde_json::to_vec(&binding).unwrap(),
+            serde_json::to_vec(&fallback_binding).unwrap()
+        );
         let mut member = host
             .prepare_local_model_pool_member_for_bound_request(
                 &plan,
