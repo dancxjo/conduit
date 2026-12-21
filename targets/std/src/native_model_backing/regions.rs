@@ -15,9 +15,8 @@ pub(super) struct TensorRegions {
 
 impl Layout {
     pub(super) fn tensor_regions(self) -> Result<TensorRegions, R> {
-        // The currently admitted identity and swap graphs have matching
-        // packed extents. Use maximum shapes across all warm bindings.
-        TensorRegions::new(self.bytes(), self.bytes())
+        // Reserve the maximum prepared extent independently in each direction.
+        TensorRegions::new(self.bytes(), self.output_bytes())
     }
 }
 

@@ -21,7 +21,7 @@ pub(super) struct Exchange {
 }
 impl Exchange {
     pub(super) fn prepare(layout: Layout) -> Result<Self, NativeBackingRefusal> {
-        let reply = crate::native_model_backing::protocol::reply::prepare(layout.wire_bytes())?;
+        let reply = crate::native_model_backing::protocol::reply::prepare(layout.reply_bytes())?;
         Ok(Self {
             phase: Phase::Idle,
             layout,
@@ -92,8 +92,16 @@ impl Exchange {
         }
         for i in 0..self.layout.count() {
             let src = self.layout.range(self.layout.source_index(i));
-            let dst = self.layout.range(i);
-            if self.reply[4..][dst] != self.request[5..][src] {
+            let dst = self.layout.active_range(
+                i,
+                self.layout
+                    .output_width(*self.layout.widths().last().unwrap()),
+            );
+            let expected = &self.request[5..][src];
+            if self.reply[4..][dst]
+                .chunks_exact(expected.len())
+                .any(|v| v != expected)
+            {
                 return Err(NativeBackingRefusal::InvalidOutput);
             }
         }
@@ -109,9 +117,11 @@ impl Exchange {
         }
         // Only lend the checked payload. Padding and the width tag stay in
         // the transport, and reuse requires a complete overwrite before another borrow.
-        let value = self
-            .layout
-            .unpack(&self.reply[4..4 + self.layout.wire_bytes()])?;
+        let value = if self.layout == Layout::Expand {
+            &self.reply[4..]
+        } else {
+            self.layout.unpack(&self.reply[4..])?
+        };
         match input.write(b"C") {
             Ok(1) => {}
             Ok(_) => return Err(NativeBackingRefusal::Io),

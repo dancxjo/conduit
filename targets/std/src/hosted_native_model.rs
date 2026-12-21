@@ -1,5 +1,6 @@
 //! One admitted native CPU Back behind the existing named-inference boundary.
 //! One pending operation retains its exact transport generation until take or retirement.
+mod generation;
 mod profile;
 use crate::{
     hosted_model_compute::{
@@ -41,7 +42,18 @@ pub struct NativeCpuModelAdapter {
 struct PreparedShape {
     width: usize,
     requirement: ModelComputeRequirement,
-    output: PreparedNamedTensorBundleOutput,
+    output: Output,
+}
+enum Output {
+    Inline(PreparedNamedTensorBundleOutput),
+    Generation(Box<generation::Generation>),
+}
+impl Output {
+    fn reset(&mut self) {
+        if let Self::Inline(value) = self {
+            value.reset();
+        }
+    }
 }
 #[derive(Clone, Copy)]
 struct PendingNative {
@@ -87,14 +99,41 @@ pub fn prepare_native_model_for_provider(
         ));
     }
     let model = Arc::new(model);
+    let calls = usize::from(native_profile.maximum_calls);
     let native = PreparedNativeModel::prepare(executable, native_profile, grant, model.clone())
         .map_err(NativeModelPrepareRefusal::Native)?;
     let ledger = native.ledger();
+    let retained = if layout == Layout::Expand {
+        layout
+            .output_bytes()
+            .checked_mul(calls)
+            .ok_or(NativeModelPrepareRefusal::Native(
+                NativeBackingRefusal::Capacity,
+            ))? as u64
+    } else {
+        0
+    };
+    let private_required = ledger
+        .private_bytes
+        .checked_add(retained)
+        .and_then(|n| n.checked_add(native.reply_capacity()))
+        .ok_or(NativeModelPrepareRefusal::Native(
+            NativeBackingRefusal::Capacity,
+        ))?;
+    if private_required > grant.maximum_private_bytes {
+        return Err(NativeModelPrepareRefusal::Native(
+            NativeBackingRefusal::InsufficientBacking {
+                private_required,
+                fixed_mapping_required: ledger.image_mapping_bytes + ledger.other_mapping_bytes,
+            },
+        ));
+    }
     let bytes = ledger
         .private_bytes
         .checked_add(ledger.image_mapping_bytes)
         .and_then(|v| v.checked_add(ledger.other_mapping_bytes))
         .and_then(|v| v.checked_add(native.reply_capacity()))
+        .and_then(|v| v.checked_add(retained))
         .ok_or(NativeModelPrepareRefusal::Compute(
             ModelComputeRefusal::ResourceBoundExceeded,
         ))?;
@@ -109,10 +148,22 @@ pub fn prepare_native_model_for_provider(
         .map(|&width| {
             let mut exact = requirement.clone();
             exact.input_bytes = layout.payload_bytes(width) as _;
-            let template = profile::output_template(layout, width);
-            let output = PreparedNamedTensorBundleOutput::prepare(&template).map_err(|_| {
-                NativeModelPrepareRefusal::Compute(ModelComputeRefusal::UnsupportedShape)
-            })?;
+            let output = if layout == Layout::Expand {
+                Output::Generation(Box::new(
+                    generation::Generation::prepare(
+                        layout,
+                        calls,
+                        &ledger.shared_pool.pool_identity,
+                    )
+                    .map_err(NativeModelPrepareRefusal::Native)?,
+                ))
+            } else {
+                let template = profile::output_template(layout, width);
+                let output = PreparedNamedTensorBundleOutput::prepare(&template).map_err(|_| {
+                    NativeModelPrepareRefusal::Compute(ModelComputeRefusal::UnsupportedShape)
+                })?;
+                Output::Inline(output)
+            };
             Ok(PreparedShape {
                 width,
                 requirement: exact,
@@ -162,7 +213,7 @@ impl ModelComputeAdapter for NativeCpuModelAdapter {
     ) -> Result<Option<conduit_data::NamedTensorBundle>, ModelComputeRefusal> {
         // The outer single template is valid only for fixed geometry.
         // Each variable output already has its own admitted canonical writer.
-        Ok((self.layout.rank() == 0).then(|| profile::output_template(self.layout, 1)))
+        Ok((self.layout.output_rank() == 0).then(|| profile::output_template(self.layout, 1)))
     }
     fn execute(
         &mut self,
@@ -263,13 +314,27 @@ impl ModelComputeAdapter for NativeCpuModelAdapter {
             Ok(true) => {}
             Err(error) => return self.fail(error),
         }
-        let shape = &mut self.shapes[self.active];
         let layout = self.layout;
+        if layout == Layout::Expand {
+            let Output::Generation(generation) = &mut self.shapes[self.active].output else {
+                unreachable!()
+            };
+            return generation.complete(
+                native,
+                &mut self.session,
+                pending,
+                self.artifact,
+                &mut self.pending,
+            );
+        }
+        let shape = &mut self.shapes[self.active];
+        let Output::Inline(output) = &mut shape.output else {
+            unreachable!()
+        };
         let written = match native.take_values(pending.token, |value| {
             value.len() == layout.payload_bytes(shape.width)
                 && layout.names().iter().enumerate().all(|(index, name)| {
-                    shape
-                        .output
+                    output
                         .write(name, &value[layout.active_range(index, shape.width)])
                         .is_ok()
                 })
@@ -282,7 +347,10 @@ impl ModelComputeAdapter for NativeCpuModelAdapter {
         if self.session.finish().is_err() || !written {
             return self.fail(NativeBackingRefusal::InvalidOutput);
         }
-        let Ok(outputs) = self.shapes[self.active].output.view() else {
+        let Output::Inline(output) = &self.shapes[self.active].output else {
+            unreachable!()
+        };
+        let Ok(outputs) = output.view() else {
             return ModelComputeAdapterTerminal::Failed;
         };
         ModelComputeAdapterTerminal::Produced(ModelComputeExecution {
