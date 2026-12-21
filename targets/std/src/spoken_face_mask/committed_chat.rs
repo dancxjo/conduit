@@ -28,27 +28,6 @@ impl SpokenFaceSession {
         committed_chat_replies(&self.face).map_err(|_| SpokenFaceRefusal::InvalidValue)
     }
 
-    /// Begin the next eligible segment, skipping any interrupted turn.
-    /// A later segment of the current reply cannot skip an unacknowledged index.
-    pub fn begin_next_body_reply(
-        &mut self,
-        current_face: &Face,
-        current_show: &MaskShow,
-    ) -> Result<Option<ChatReplyPosition>, SpokenFaceRefusal> {
-        let next = self
-            .committed_body_replies(current_face, current_show)?
-            .into_iter()
-            .find(|segment| match self.reply_cursor {
-                None => true,
-                Some(ReplyCursor::Consumed(previous)) => {
-                    (*segment.turn(), *segment.index()) > (previous.turn, previous.index)
-                }
-                Some(ReplyCursor::Interrupted(previous)) => *segment.turn() > previous.turn,
-            });
-        next.map(|segment| self.begin_published_reply(segment))
-            .transpose()
-    }
-
     /// Begin exact text delivery for one committed segment on the current Show.
     pub fn begin_body_reply(
         &mut self,
@@ -155,6 +134,8 @@ impl SpokenFaceSession {
         .map_err(SpokenFaceRefusal::Interaction)
     }
 }
+
+mod selection;
 
 #[cfg(test)]
 mod text_readout_tests;
