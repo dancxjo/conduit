@@ -90,6 +90,7 @@ fn package_catalog() -> PackageCatalogContribution {
             conduit_std_offers::environment_recording_pair_history_offer()
                 .expect("shipped paired recording Source descriptor"),
             conduit_std_offers::resident_chat_face_offer(),
+            conduit_std_offers::body_conversation_context_std_offer(),
             conduit_std_offers::quantity_observation_face_offer()
                 .expect("shipped reported quantity Face descriptor"),
             conduit_std_offers::reported_generation_face_offer()

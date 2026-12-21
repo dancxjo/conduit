@@ -307,3 +307,59 @@ fn checked_image_binds_only_the_exact_retained_streaming_model_and_pools() {
         .all(|pool| selected.advertisement().resources.contains(pool)));
     assert!(prepare(&source.replace(identity, "wrong-model"), discover()).is_err());
 }
+
+#[test]
+fn image_context_is_bound_to_the_retained_body_before_the_offer_is_published() {
+    let offer = conduit_std_offers::body_conversation_context_std_offer();
+    let source = SOURCE.replace(
+        "  need =",
+        &format!(
+            "  capability = {{kind: {:?}, pinned_implementation: {:?}}}\n  need =",
+            offer.kind_id.as_str(),
+            offer.implementation.implementation_id.as_str()
+        ),
+    );
+    let config = StdHostConfig {
+        host_id: "host/image-context".into(),
+        boot_id: "boot/image-context".into(),
+        offer_generation: OfferGeneration(1),
+    };
+    let catalog = conduit_workspace_make::catalog();
+    let checked = check_host_configuration(
+        parse_host_configuration_conduit(&source).unwrap(),
+        &catalog,
+        &conduit_workspace_make::package_set(),
+    )
+    .unwrap();
+    let selected = image(&source);
+    let body = conduit_body::BodyId::from("body/retained");
+    let foreign = conduit_body::BodyId::from("body/foreign");
+    assert!(host(&selected, "boot/missing-context").is_err());
+    let mut unselected = host(&image(SOURCE), "boot/no-context").unwrap();
+    assert!(unselected.prepare_body_conversation_context(&body).is_err());
+    let memory = crate::kernel_preparation::StagedImageMemory::verified(
+        &config, &selected, &checked, &catalog,
+    )
+    .unwrap();
+    let context = crate::BodyConversationContextSource::prepare_for_image(&body, &memory).unwrap();
+    let mut initialized = StdHost::from_selected_initial_bases(
+        config,
+        &selected,
+        &catalog,
+        InitialBases {
+            conversation_context: Some(context),
+            memory: Some(memory),
+            ..InitialBases::default()
+        },
+    )
+    .unwrap();
+    let published = initialized.advertisement().clone();
+    assert!(published.capabilities.contains(&offer));
+    initialized
+        .prepare_body_conversation_context(&body)
+        .unwrap();
+    assert!(initialized
+        .prepare_body_conversation_context(&foreign)
+        .is_err());
+    assert_eq!(initialized.advertisement(), &published);
+}

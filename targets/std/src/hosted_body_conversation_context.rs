@@ -18,6 +18,7 @@ struct SourceState {
     staging: Box<[u8]>,
     fingerprint: [u8; 32],
     lost: bool,
+    _image_memory: Option<crate::kernel_preparation::ImageMemoryLease>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -71,6 +72,24 @@ impl BodyConversationContextSource {
     }
 
     pub(crate) fn prepare_for_body(body: &conduit_body::BodyId) -> Self {
+        Self::allocate(body, None)
+    }
+
+    pub(crate) fn prepare_for_image(
+        body: &conduit_body::BodyId,
+        memory: &crate::kernel_preparation::StagedImageMemory<'_>,
+    ) -> Result<Self, String> {
+        let bytes = 2 * conduit_chat::MAXIMUM_BODY_CHAT_CONTEXT_BYTES
+            + core::mem::size_of::<Mutex<SourceState>>()
+            + 2 * core::mem::size_of::<usize>()
+            + crate::kernel_preparation::ImageMemoryLease::owned_backing_bytes();
+        Ok(Self::allocate(body, Some(memory.reserve(bytes)?)))
+    }
+
+    fn allocate(
+        body: &conduit_body::BodyId,
+        image_memory: Option<crate::kernel_preparation::ImageMemoryLease>,
+    ) -> Self {
         Self {
             shared: Arc::new(Mutex::new(SourceState {
                 body_sha256: Sha256::digest(body.as_str().as_bytes()).into(),
@@ -80,6 +99,7 @@ impl BodyConversationContextSource {
                 staging: vec![0; conduit_chat::MAXIMUM_BODY_CHAT_CONTEXT_BYTES].into_boxed_slice(),
                 fingerprint: [0; 32],
                 lost: false,
+                _image_memory: image_memory,
             })),
         }
     }
@@ -214,6 +234,9 @@ impl crate::StdHost {
         &mut self,
         source: BodyConversationContextSource,
     ) -> Result<(), String> {
+        if self.image_identity().is_some() {
+            return Err("checked IMAGE did not initialize this Body conversation context".into());
+        }
         let offer = conduit_std_offers::body_conversation_context_std_offer();
         let newly_offered = !self
             .advertisement

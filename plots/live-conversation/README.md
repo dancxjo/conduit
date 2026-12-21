@@ -266,6 +266,10 @@ Forebrain's release executable checked the resident Chat source with no
 diagnostics. The subsequent selected-IMAGE regression confirmed that the
 Chat prompt, generated speech commitment and committed turn projection
 are advertised when pinned in the checked IMAGE. The identical timer
-IMAGE without those selections advertised none of them. The installed
-owner currently refuses an IMAGE combined with a retained Ollama
-selection, so this regression did not execute generation in a Body Wake.
+IMAGE without those selections advertised none of them. A subsequent
+Forebrain test bound the live `gemma3:latest` Ollama provider to a checked
+headless IMAGE, matched its five explicit resource pools, and refused a
+mismatched model identity. The candidate owner binary compiled with the
+same admission path. These checks exercise IMAGE initialization. The
+standing workset still needs a checked IMAGE and authorized Chat
+revision before testing generation in an installed Body Wake.

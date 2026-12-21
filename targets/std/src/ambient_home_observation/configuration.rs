@@ -101,6 +101,13 @@ impl<'a> CheckedAmbientHomeSource<'a> {
     }
 }
 
+/// Explicit retained conversation equipment for a checked headless owner IMAGE.
+#[derive(Default)]
+pub struct AmbientConversationEquipment {
+    pub local_model: Option<Box<dyn crate::hosted_local_model::HostedLocalModelAdapter>>,
+    pub body: Option<conduit_body::BodyId>,
+}
+
 impl crate::StdHost {
     /// Starts a selected Ambient worker over the checked provider endpoint and
     /// an independently prepared photograph source.
@@ -188,7 +195,7 @@ impl crate::StdHost {
         F: FnOnce() -> Result<crate::ambient_wallpaper::observation::WallpaperPreparation, String>,
     {
         unsafe {
-            Self::from_selected_ambient_owner_image_with_model(
+            Self::from_selected_ambient_owner_image_with_conversation(
                 config,
                 image,
                 catalog,
@@ -199,7 +206,7 @@ impl crate::StdHost {
                 compiler,
                 cpu,
                 creche,
-                None,
+                AmbientConversationEquipment::default(),
             )
         }
     }
@@ -211,7 +218,7 @@ impl crate::StdHost {
     /// Same Root and finite Source preparation obligations as
     /// [Self::from_selected_ambient_owner_image].
     #[allow(clippy::too_many_arguments)]
-    pub unsafe fn from_selected_ambient_owner_image_with_model<F>(
+    pub unsafe fn from_selected_ambient_owner_image_with_conversation<F>(
         config: crate::StdHostConfig,
         image: &conduit_host_make::HostImage,
         catalog: &conduit_host_make::MakeCatalog,
@@ -222,7 +229,7 @@ impl crate::StdHost {
         compiler: Option<crate::ImageImmediateSource<'_>>,
         cpu: Option<crate::SelectedCpuWorkspace>,
         creche: Option<crate::ImageCrecheSlot<'_>>,
-        local_model: Option<Box<dyn crate::hosted_local_model::HostedLocalModelAdapter>>,
+        conversation: AmbientConversationEquipment,
     ) -> Result<Self, String>
     where
         F: FnOnce() -> Result<crate::ambient_wallpaper::observation::WallpaperPreparation, String>,
@@ -232,9 +239,20 @@ impl crate::StdHost {
             kernel_preparation::StagedImageMemory,
         };
         let memory = StagedImageMemory::verified(&config, image, checked, catalog)?;
-        let local_model = local_model
+        let local_model = conversation
+            .local_model
             .map(|adapter| InitialLocalModel::prepare(&config, image, checked, adapter))
             .transpose()?;
+        let selects_context = image.manifest.implementations.iter().any(|implementation| {
+            implementation == conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION
+        });
+        let conversation_context = match (selects_context, conversation.body.as_ref()) {
+            (true, Some(body)) => Some(crate::BodyConversationContextSource::prepare_for_image(
+                body, &memory,
+            )?),
+            (false, None) => None,
+            _ => return Err("checked IMAGE context requires its exact retained Body".into()),
+        };
         let worker = stage_ambient_worker(&config, image, checked, grant, prepare_deck, &memory)?;
         let creche = creche
             .map(|selected| selected.stage(&config, image, &memory))
@@ -257,6 +275,7 @@ impl crate::StdHost {
             InitialBases {
                 worker: Some(worker),
                 local_model,
+                conversation_context,
                 compiler,
                 cpu,
                 creche,

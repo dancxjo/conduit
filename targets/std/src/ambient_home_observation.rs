@@ -13,7 +13,8 @@ use conduit_semantic_catalog::PreparedAmbientHomeComposition;
 #[cfg(all(target_os = "linux", feature = "linux-display"))]
 pub(crate) use configuration::stage_ambient_worker;
 pub use configuration::{
-    ambient_home_connection_limits, AmbientPhotoSource, CheckedAmbientHomeSource,
+    ambient_home_connection_limits, AmbientConversationEquipment, AmbientPhotoSource,
+    CheckedAmbientHomeSource,
 };
 use std::net::SocketAddr;
 

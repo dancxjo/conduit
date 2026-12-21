@@ -1,4 +1,6 @@
 //! Verify existing canonical Make artifacts and realize one selected IMAGE.
+#[path = "conversation.rs"]
+mod conversation;
 use super::*;
 use conduit_core::{BootId, OfferGeneration};
 use conduit_host_make::{verify_configuration_image, verify_image_binding, HostImage};
@@ -94,21 +96,7 @@ impl Selection {
     ) -> Result<StdHost, String> {
         let image = self.host_image.as_ref().ok_or("selected IMAGE is absent")?;
         let checked = self.checked()?;
-        let retained_model =
-            _installed.and_then(|(_, installation)| installation.selected_model.as_ref());
-        let image_model = checked.configuration().bases.iter().any(|base| {
-            base.kind == conduit_std_offers::installed_model::BASE && base.initialization.is_some()
-        });
-        if image_model != retained_model.is_some() {
-            return Err(
-                "selected IMAGE and retained Ollama equipment must both select the model".into(),
-            );
-        }
-        let local_model: Option<
-            Box<dyn conduit_std_host::hosted_local_model::HostedLocalModelAdapter>,
-        > = retained_model
-            .map(|selection| selection.initialize().map(|adapter| Box::new(adapter) as _))
-            .transpose()?;
+        let local_model = conversation::prepare_model(&checked, _installed)?;
         if checked
             .configuration()
             .bases
@@ -353,6 +341,7 @@ impl Selection {
             } else {
                 None
             };
+            let context_body = conversation::context_body(image, _installed)?;
             return super::ambient::initialize(
                 config,
                 image,
@@ -363,7 +352,11 @@ impl Selection {
                     compiler,
                     cpu,
                     creche,
-                    local_model,
+                    conversation:
+                        conduit_std_host::ambient_home_observation::AmbientConversationEquipment {
+                            local_model,
+                            body: context_body,
+                        },
                 },
             );
         }
