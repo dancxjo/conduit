@@ -17,6 +17,7 @@ pub use completion::{
     LocalModelCompletedWork, LocalModelCompletionCalibrationRefusal, LocalModelMeasurementRefusal,
     LocalModelPreparedCalibration, OwnedLocalModelCompletedWork,
 };
+pub use request_binding::LocalModelPoolDemand;
 
 pub struct AdmittedLocalModelPoolMember {
     sessions: PoolMemberSessions,
@@ -60,7 +61,13 @@ impl StdHost {
         selection: PoolSelectionEvidence,
         consumer_placement_id: &PlacementId,
     ) -> Result<AdmittedLocalModelPoolMember, String> {
-        self.prepare_local_model_pool_member_inner(plan, selection, consumer_placement_id, None)
+        self.prepare_local_model_pool_member_inner(
+            plan,
+            selection,
+            consumer_placement_id,
+            None,
+            None,
+        )
     }
 
     /// Carry the owner's admitted checked demand into this exact operation.
@@ -78,6 +85,25 @@ impl StdHost {
             selection,
             consumer_placement_id,
             Some(demand),
+            None,
+        )
+    }
+
+    /// Prepare a worker for a request bound by the installed control path.
+    /// Input bytes are checked when they arrive on the selected request Cord.
+    pub fn prepare_local_model_pool_member_for_bound_request(
+        &mut self,
+        plan: &Plan,
+        selection: PoolSelectionEvidence,
+        consumer_placement_id: &PlacementId,
+        binding: &LocalModelPoolDemand,
+    ) -> Result<AdmittedLocalModelPoolMember, String> {
+        self.prepare_local_model_pool_member_inner(
+            plan,
+            selection,
+            consumer_placement_id,
+            None,
+            Some(binding),
         )
     }
 
@@ -87,6 +113,7 @@ impl StdHost {
         selection: PoolSelectionEvidence,
         consumer_placement_id: &PlacementId,
         demand: Option<conduit_planner::resource_cost::CostDemand<'_>>,
+        bound: Option<&LocalModelPoolDemand>,
     ) -> Result<AdmittedLocalModelPoolMember, String> {
         selection
             .validate(plan)
@@ -179,6 +206,22 @@ impl StdHost {
                 )
             })
             .transpose()?;
+        let request_binding = match bound {
+            Some(binding) => {
+                let initialized = self
+                    .local_model
+                    .as_ref()
+                    .ok_or("selected local model is no longer initialized")?;
+                Some(binding.admit(
+                    &selection,
+                    &pool.member_front,
+                    capability,
+                    &initialized.offer().limits.work,
+                    &mut placement,
+                )?)
+            }
+            None => request_binding,
+        };
         let stream_flow = if placement.kind_id.as_str() == conduit_ai::LLM_STREAM_GENERATE_KIND {
             let initialized = self
                 .local_model

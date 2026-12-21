@@ -107,6 +107,7 @@ impl Snapshot {
     }
     pub fn ledger(
         &self,
+        layout: crate::native_model_backing::Layout,
         io: BackingSpan,
         stack: BackingSpan,
     ) -> Result<BackingLedger, NativeBackingRefusal> {
@@ -208,7 +209,7 @@ impl Snapshot {
             pool_hash.update(p.end.to_le_bytes());
         }
         Ok(BackingLedger {
-            profile: super::super::profile::PROFILE.into(),
+            profile: layout.backing_profile().into(),
             private_bytes: private,
             immutable_file_bytes: immutable,
             image_mapping_bytes: image,
@@ -342,7 +343,9 @@ mod tests {
                 file(0x200000),
             ],
         };
-        let ledger = snapshot.ledger(io, stack).unwrap();
+        let ledger = snapshot
+            .ledger(crate::native_model_backing::Layout::Scalar, io, stack)
+            .unwrap();
         assert_eq!(ledger.shared_pool.capacity_bytes, 4096);
         assert_eq!(ledger.immutable_file_bytes, 0x4000);
         assert_eq!(ledger.image_mapping_bytes, 0x8000);
@@ -353,7 +356,7 @@ mod tests {
         assert_ne!(
             ledger.shared_pool.pool_identity,
             other_domain
-                .ledger(io, stack)
+                .ledger(crate::native_model_backing::Layout::Scalar, io, stack)
                 .unwrap()
                 .shared_pool
                 .pool_identity

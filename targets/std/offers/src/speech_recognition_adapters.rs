@@ -57,6 +57,27 @@ pub fn speech_result_to_event_stream_std_offer() -> CapabilityOffer {
     )
 }
 
+pub const SPEECH_ENDPOINT_STD_IMPLEMENTATION: &str = "std/speech-endpoint@1";
+pub const SPEECH_ENDPOINT_OPERATION: &str = "conduit.host/speech-endpoint@1";
+
+pub fn speech_endpoint_std_offer() -> CapabilityOffer {
+    offer(
+        conduit_tongues::speech_endpoint_to_clips_semantic_contract(),
+        "std-speech-endpoint-v1",
+        "std/speech-endpoint-kernel@1",
+        SPEECH_ENDPOINT_STD_IMPLEMENTATION,
+        "conduit-std-host/speech-endpoint@1",
+        vec![HostCallRequirement {
+            contract_id: HostCallContractId::from(SPEECH_ENDPOINT_OPERATION),
+            target_kind: Some(kind_id(conduit_audio::AUDIO_PCM_INFO_ID)),
+            maximum_in_flight: 1,
+            maximum_input_bytes: conduit_audio::MAXIMUM_PCM_FRAME_BYTES
+                + conduit_audio::PCM_FRAME_HEADER_ENCODED_LEN as u32,
+            maximum_output_bytes: conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32,
+        }],
+    )
+}
+
 fn offer(
     contract: Kind,
     capability: &str,

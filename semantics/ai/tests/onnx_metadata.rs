@@ -43,8 +43,7 @@ fn altered_digest_duplicate_names_and_external_storage_refuse() {
             Err(OnnxMetadataRefusal::ExternalData)
         );
     }
-    // An attribute could contain nested graphs/tensors. This profile refuses
-    // the enclosing node instead of ignoring a hidden external resource.
+    // An attribute without a declared type and payload remains unsupported.
     assert_eq!(
         inspect(&model(&bytes(1, &bytes(5, &[])))),
         Err(OnnxMetadataRefusal::Unsupported)
@@ -109,5 +108,51 @@ fn explicit_scalar_shape_differs_from_missing_shape_and_zero_dimension() {
     assert_eq!(
         inspect(&model(&bytes(11, &port("zero", 7, number(1, 0))))),
         Err(OnnxMetadataRefusal::InvalidDimension)
+    );
+}
+
+#[test]
+fn node_attributes_admit_inline_values_and_reject_hidden_resources() {
+    let attribute = |kind, payload: Vec<u8>| {
+        model(&bytes(
+            1,
+            &bytes(5, &[bytes(1, b"axes"), number(20, kind), payload].concat()),
+        ))
+    };
+    assert!(inspect(&attribute(2, number(3, 1))).is_ok());
+    assert!(inspect(&attribute(6, bytes(7, &[0; 4]))).is_ok());
+    for (kind, payload) in [
+        (6, bytes(7, &[0; 3])),
+        (7, bytes(8, &[128])),
+        (7, bytes(8, &[255; 10])),
+        (7, [bytes(8, &[0; 65536]), number(8, 1)].concat()),
+    ] {
+        assert_eq!(
+            inspect(&attribute(kind, payload)),
+            Err(OnnxMetadataRefusal::Malformed)
+        );
+    }
+    assert!(inspect(&attribute(7, bytes(8, &[1, 2, 3]))).is_ok());
+    assert!(inspect(&attribute(7, [number(8, 1), number(8, 2)].concat())).is_ok());
+    assert_eq!(
+        inspect(&attribute(2, [number(3, 1), bytes(6, &[])].concat())),
+        Err(OnnxMetadataRefusal::Unsupported)
+    );
+    assert_eq!(
+        inspect(&attribute(4, bytes(5, &bytes(13, &bytes(1, b"location"))))),
+        Err(OnnxMetadataRefusal::ExternalData)
+    );
+    assert!(inspect(&attribute(4, bytes(5, &number(2, 1)))).is_ok());
+    assert_eq!(
+        inspect(&attribute(4, bytes(5, &number(14, 1)))),
+        Err(OnnxMetadataRefusal::ExternalData)
+    );
+    assert_eq!(
+        inspect(&attribute(5, bytes(6, &[]))),
+        Err(OnnxMetadataRefusal::Unsupported)
+    );
+    assert_eq!(
+        inspect(&attribute(2, bytes(5, &number(2, 1)))),
+        Err(OnnxMetadataRefusal::Unsupported)
     );
 }
