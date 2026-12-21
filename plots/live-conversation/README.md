@@ -1,0 +1,24 @@
+# Live conversation evidence
+
+The `chat-turn-stream` Plot sends ordered committed replies through the shared
+Chat Face for graphical and spoken Masks. Run the deterministic owner Face
+checks with `cargo xtask check owner-face`.
+
+## Selected-speaker run for #7407
+
+The native `live_mask_plays_two_replies_on_selected_speaker_in_one_wake` proof
+ran at `1e877df854` with controlled recognition input, Forebrain's Ollama,
+and the selected USB speaker on Motherbrain at 49% volume (−19 dB).
+The test dispatched both questions through the current acknowledged Chat
+action within one Wake and verified the canonical name property independently.
+
+| Reply acknowledged by the audio path | PCM frames | Reported underruns | Submission to playback acknowledgement |
+| --- | ---: | ---: | ---: |
+| “Pete Oakesworth.” | 58,582 | 0 | 2.05 s |
+| “I am currently awake and available to assist you.” | 130,989 | 0 | 3.49 s |
+
+Acknowledgement includes playback. These measurements do not establish
+time to first audible speech. The proof supplied the second recognized
+question after the first reply completed. Physical microphone continuity,
+in-room listening, and the standing owner's ambient clock were outside
+this run.
