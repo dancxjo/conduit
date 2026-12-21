@@ -94,13 +94,29 @@ impl Selection {
     ) -> Result<StdHost, String> {
         let image = self.host_image.as_ref().ok_or("selected IMAGE is absent")?;
         let checked = self.checked()?;
+        let retained_model =
+            _installed.and_then(|(_, installation)| installation.selected_model.as_ref());
+        let image_model = checked.configuration().bases.iter().any(|base| {
+            base.kind == conduit_std_offers::installed_model::BASE && base.initialization.is_some()
+        });
+        if image_model != retained_model.is_some() {
+            return Err(
+                "selected IMAGE and retained Ollama equipment must both select the model".into(),
+            );
+        }
+        let local_model: Option<
+            Box<dyn conduit_std_host::hosted_local_model::HostedLocalModelAdapter>,
+        > = retained_model
+            .map(|selection| selection.initialize().map(|adapter| Box::new(adapter) as _))
+            .transpose()?;
         if checked
             .configuration()
             .bases
             .iter()
             .any(|base| base.kind == "audio/microphone")
         {
-            if self.requires_scanout()?
+            if local_model.is_some()
+                || self.requires_scanout()?
                 || checked.configuration().bases.iter().any(|base| {
                     base.initialization.is_some()
                         && !matches!(base.kind.as_str(), "audio/microphone" | "audio/speaker")
@@ -163,6 +179,7 @@ impl Selection {
                     "audio/speaker"
                         | "display/scanout"
                         | "viewer/visual-preferences"
+                        | conduit_std_offers::installed_model::BASE
                         | conduit_std_offers::AMBIENT_HOME_SOURCE_BASE
                         | conduit_std_offers::QUANTITY_OBSERVATION_FACE_BASE
                         | conduit_std_offers::REPORTED_GENERATION_FACE_BASE
@@ -190,7 +207,11 @@ impl Selection {
             ) && base.initialization.is_some()
         });
         if quantity_selected {
-            if selected.is_some() || self.requires_scanout()? || ambient_selected {
+            if local_model.is_some()
+                || selected.is_some()
+                || self.requires_scanout()?
+                || ambient_selected
+            {
                 return Err("selected quantity projection does not support combined display, speaker or Ambient Bases".into());
             }
             #[cfg(target_os = "linux")]
@@ -217,6 +238,9 @@ impl Selection {
         }
         #[cfg(all(target_os = "linux", feature = "native-display"))]
         if let Some(output) = scanout {
+            if local_model.is_some() {
+                return Err("selected Ollama IMAGE requires the headless owner route".into());
+            }
             let parameters =
                 conduit_workspace_make::CheckedNativeMaskInitialization::from_configuration(
                     &checked,
@@ -339,10 +363,22 @@ impl Selection {
                     compiler,
                     cpu,
                     creche,
+                    local_model,
                 },
             );
         }
-        if let Some(selected) = selected {
+        if let Some(local_model) = local_model {
+            if selected.is_some() {
+                return Err("selected Ollama and speaker require the Ambient owner route".into());
+            }
+            StdHost::from_selected_timer_and_local_model_image(
+                config,
+                image,
+                &conduit_workspace_make::catalog(),
+                &checked,
+                local_model,
+            )
+        } else if let Some(selected) = selected {
             StdHost::from_selected_timer_and_playback_image(
                 config,
                 image,

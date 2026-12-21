@@ -187,11 +187,54 @@ impl crate::StdHost {
     where
         F: FnOnce() -> Result<crate::ambient_wallpaper::observation::WallpaperPreparation, String>,
     {
+        unsafe {
+            Self::from_selected_ambient_owner_image_with_model(
+                config,
+                image,
+                catalog,
+                checked,
+                playback,
+                grant,
+                prepare_deck,
+                compiler,
+                cpu,
+                creche,
+                None,
+            )
+        }
+    }
+
+    /// Stage owner equipment and an optional, independently checked model
+    /// before publishing the single initialized IMAGE advertisement.
+    ///
+    /// # Safety
+    /// Same Root and finite Source preparation obligations as
+    /// [Self::from_selected_ambient_owner_image].
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn from_selected_ambient_owner_image_with_model<F>(
+        config: crate::StdHostConfig,
+        image: &conduit_host_make::HostImage,
+        catalog: &conduit_host_make::MakeCatalog,
+        checked: &CheckedHostConfiguration,
+        playback: Option<&crate::hosted_audio::HostedPlaybackSelection>,
+        grant: conduit_core::AuthorityGrant,
+        prepare_deck: F,
+        compiler: Option<crate::ImageImmediateSource<'_>>,
+        cpu: Option<crate::SelectedCpuWorkspace>,
+        creche: Option<crate::ImageCrecheSlot<'_>>,
+        local_model: Option<Box<dyn crate::hosted_local_model::HostedLocalModelAdapter>>,
+    ) -> Result<Self, String>
+    where
+        F: FnOnce() -> Result<crate::ambient_wallpaper::observation::WallpaperPreparation, String>,
+    {
         use crate::{
-            image_initialization::{prepare_playback_on, InitialBases},
+            image_initialization::{prepare_playback_on, InitialBases, InitialLocalModel},
             kernel_preparation::StagedImageMemory,
         };
         let memory = StagedImageMemory::verified(&config, image, checked, catalog)?;
+        let local_model = local_model
+            .map(|adapter| InitialLocalModel::prepare(&config, image, checked, adapter))
+            .transpose()?;
         let worker = stage_ambient_worker(&config, image, checked, grant, prepare_deck, &memory)?;
         let creche = creche
             .map(|selected| selected.stage(&config, image, &memory))
@@ -213,6 +256,7 @@ impl crate::StdHost {
             catalog,
             InitialBases {
                 worker: Some(worker),
+                local_model,
                 compiler,
                 cpu,
                 creche,

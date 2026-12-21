@@ -205,7 +205,6 @@ fn prepare_runtime_with_composition(
     if image_selected
         && (todo.is_some()
             || thermostat.is_some()
-            || installation.selected_model.is_some()
             || installation.selected_speech.is_some()
             || installation.selected_todo_checkpoint.is_some())
     {
@@ -232,6 +231,11 @@ fn prepare_runtime_with_composition(
         }
         #[cfg(target_os = "linux")]
         if residence_selected {
+            if installation.selected_model.is_some() {
+                return Err(
+                    "selected local Source residence cannot initialize Ollama equipment".into(),
+                );
+            }
             let selection = installation.selected_host_configuration.as_ref().unwrap();
             let (host, selected) = selection.initialize_residence(config, state_dir)?;
             residence = Some(selected);

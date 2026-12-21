@@ -18,6 +18,7 @@ mod environment_recording_history_initialization;
 #[cfg(target_os = "linux")]
 mod linux_builder;
 mod microphone_initialization;
+mod model_initialization;
 mod playback_initialization;
 mod quantity_initialization;
 mod recognition_initialization;
@@ -227,7 +228,7 @@ fn package_catalog() -> PackageCatalogContribution {
             source_check_initialization::metadata(),
         ),
     ]);
-    microphone_initialization::with_finite_pcm(PackageCatalogContribution {
+    let mut catalog = microphone_initialization::with_finite_pcm(PackageCatalogContribution {
         initialization_contracts: BTreeMap::from([
             (
                 CPU_IMPLEMENTATION.into(),
@@ -316,7 +317,9 @@ fn package_catalog() -> PackageCatalogContribution {
             ),
         ]),
         ..Default::default()
-    })
+    });
+    model_initialization::contribute(&mut catalog);
+    catalog
 }
 
 fn maxima() -> HostBounds {
@@ -407,6 +410,7 @@ impl HostMakePackage for HostedMakePackage {
                 regional_initialization::offer(),
                 playback_initialization::offer(),
                 recognition_initialization::offer(),
+                model_initialization::offer(),
                 microphone_initialization::offer(),
                 microphone_initialization::converted_offer(),
                 offer("clock/monotonic", "hosted/monotonic-clock@1", "base-clock"),
