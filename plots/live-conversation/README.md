@@ -139,3 +139,17 @@ Forebrain Whisper executable and model. The failed Ryan follow-up therefore
 requires the room or capture path to reproduce. This fixture retains no raw
 room audio and uses eSpeak for the clock reply. It does not qualify Ryan
 through the installed spoken Mask.
+
+The exact second-cue gain shaping used by the room harness also produces
+“What time is it?” when submitted digitally to the pinned recognizer.
+The over-air onset loss therefore remains downstream of cue preparation.
+
+For the installed Ryan Back, [#5221](https://github.com/dancxjo/conduit/issues/5221)
+requires the shared admitted ORT execution path. The framed fixture calls
+Tongues' own `OnnxSpeechBackend`, which creates a session internally.
+The current native model worker prepares one scalar float input and output;
+the Ryan graph needs token, length, and scale tensors and a bounded variable
+waveform output. Wiring the fixture into the installed Mask would bypass the
+shared model requirement. The model execution prerequisites remain
+[#5219](https://github.com/dancxjo/conduit/issues/5219) and
+[#5220](https://github.com/dancxjo/conduit/issues/5220).
