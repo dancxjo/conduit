@@ -26,17 +26,12 @@ fn model_source(offer: &conduit_ai::LocalModelOffer, equipment: &str) -> String 
         model::LOCAL_MODEL_IMPLEMENTATION,
     );
     for resource in resource_offers(&offer.limits) {
-        let scale = match resource.class_id.as_str() {
-            model::LOCAL_MODEL_MEMORY_RESOURCE => 1024 * 1024,
-            model::LOCAL_MODEL_QUEUE_KIB_RESOURCE => 1024,
-            _ => 1,
-        };
         declarations.push_str(&format!(
             "  need = {{id: {:?}, class: {:?}, slots: {}, bytes: {}}}\n",
             resource.pool_id.as_str(),
             resource.class_id.as_str(),
             resource.capacity_units,
-            u64::from(resource.capacity_units) * scale,
+            crate::hosted_local_model::resource_bytes(&resource),
         ));
     }
     SOURCE
@@ -67,7 +62,7 @@ fn checked_image_binds_only_the_exact_retained_streaming_model_and_pools() {
     let source = model_source(&offer, "");
     let resources = resource_offers(&offer.limits);
     let catalog = conduit_workspace_make::catalog();
-    let check = |source| {
+    let check = |source: &str| {
         check_host_configuration(
             parse_host_configuration_conduit(source).unwrap(),
             &catalog,
@@ -75,7 +70,7 @@ fn checked_image_binds_only_the_exact_retained_streaming_model_and_pools() {
         )
         .unwrap()
     };
-    let prepare = |source, adapter| {
+    let prepare = |source: &str, adapter| {
         StdHost::from_selected_timer_and_local_model_image(
             StdHostConfig {
                 host_id: "proof/model-image".into(),
@@ -99,6 +94,24 @@ fn checked_image_binds_only_the_exact_retained_streaming_model_and_pools() {
     assert!(resources
         .iter()
         .all(|pool| selected.advertisement().resources.contains(pool)));
+    for class in [
+        model::LOCAL_MODEL_MEMORY_RESOURCE,
+        model::LOCAL_MODEL_QUEUE_KIB_RESOURCE,
+    ] {
+        let mut short = parse_host_configuration_conduit(&source).unwrap();
+        let budget = short
+            .resources
+            .iter_mut()
+            .find(|b| b.class == class)
+            .unwrap();
+        budget.bytes -= 1;
+        let short = conduit_host_make::canonical_host_configuration_conduit(&short).unwrap();
+        let Err(error) = prepare(&short, discover()) else {
+            panic!("accepted an underfunded {class} pool");
+        };
+        assert!(error.contains("model resource pool differs"), "{error}");
+        assert!(error.contains(class), "{error}");
+    }
     assert!(prepare(&source.replace(identity, "wrong-model"), discover()).is_err());
 }
 

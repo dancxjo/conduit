@@ -1,5 +1,5 @@
 mod host_service;
-pub(crate) use host_service::HostServiceCommand;
+pub(crate) use host_service::{ConfigureOptions, HostServiceCommand};
 #[cfg(target_os = "linux")]
 mod notebook;
 #[cfg(target_os = "linux")]

@@ -4,6 +4,30 @@ The `chat-turn-stream` Plot sends ordered committed replies through the shared
 Chat Face for graphical and spoken Masks. Run the deterministic owner Face
 checks with `cargo xtask check owner-face`.
 
+## Review streaming model equipment on each Host
+
+Start with checked Host Source for the running target. Provision the Face
+slots, runtime memory and other equipment for the intended workset in that
+input. For example, a Host serving both Ambient and Chat needs room for both
+Faces. With the model already present locally, run this on each provider:
+
+```sh
+conduit host service review-model my-host.conduit \
+  --selected-model gemma3:latest --model-endpoint http://127.0.0.1:11434 \
+  --model-memory-mib 4096 --model-profile stream-generate-turns \
+  --resident-chat > reviewed.host.conduit
+```
+
+Omit `--resident-chat` for a provider that only adds inference. Use a fresh
+output path. The command prints checked Host Source with the observed model
+content identity, pinned capabilities and five model budgets. It refuses
+conflicting pools or a second model Base. The memory allowance is an operator
+choice, not a measurement of available GPU memory.
+
+Review is read-only. It neither installs a model nor reserves resources.
+The endpoint stays in the separate model selection. Boot must still verify
+the selected provider against its IMAGE, and the Plan must admit the work.
+
 ## Selected-speaker run for #7407
 
 The native `live_mask_plays_two_replies_on_selected_speaker_in_one_wake` proof

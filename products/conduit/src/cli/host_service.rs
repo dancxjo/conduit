@@ -16,31 +16,43 @@ pub(crate) struct DisplayInstallOptions {
     pub(crate) display_image: Option<PathBuf>,
 }
 
+#[derive(Debug, clap::Args)]
+pub(crate) struct ConfigureOptions {
+    #[arg(required_unless_present = "clear", conflicts_with = "clear")]
+    pub(crate) configuration: Option<PathBuf>,
+    /// Existing canonical Make IMAGE matching this exact checked configuration.
+    #[arg(long, requires = "configuration", conflicts_with = "clear")]
+    pub(crate) image: Option<PathBuf>,
+    /// Explicit one-Plot State/JSON Source; prepare its IMAGE for the next Linux Boot.
+    #[arg(long, requires = "configuration", conflicts_with = "clear")]
+    pub(crate) residence_source: Option<PathBuf>,
+    /// Exact producer generation selection for an environmental Recorder residence.
+    /// Supply JSON with schema `conduit.environment/recording-producer@1`,
+    /// host_id, boot_id, plan_id, active_play_id, and samples.
+    #[arg(long, requires = "residence_source", conflicts_with = "clear")]
+    pub(crate) recording_producer: Option<PathBuf>,
+    /// Explicitly remove retained checked initialization.
+    #[arg(long)]
+    pub(crate) clear: bool,
+    #[arg(long)]
+    pub(crate) state_dir: PathBuf,
+}
+
 #[derive(Debug, Subcommand)]
 // This one-shot command keeps its reviewed speech and model selections explicit
 // for Clap's flattened arguments; the enum is not retained in a running Play.
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum HostServiceCommand {
     /// Retain checked Host initialization for the next Boot; requires a stopped service.
-    Configure {
-        #[arg(required_unless_present = "clear", conflicts_with = "clear")]
-        configuration: Option<PathBuf>,
-        /// Existing canonical Make IMAGE matching this exact checked configuration.
-        #[arg(long, requires = "configuration", conflicts_with = "clear")]
-        image: Option<PathBuf>,
-        /// Explicit one-Plot State/JSON Source; prepare its IMAGE for the next Linux Boot.
-        #[arg(long, requires = "configuration", conflicts_with = "clear")]
-        residence_source: Option<PathBuf>,
-        /// Exact producer generation selection for an environmental Recorder residence.
-        /// Supply JSON with schema `conduit.environment/recording-producer@1`,
-        /// host_id, boot_id, plan_id, active_play_id, and samples.
-        #[arg(long, requires = "residence_source", conflicts_with = "clear")]
-        recording_producer: Option<PathBuf>,
-        /// Explicitly remove retained checked initialization.
+    Configure(ConfigureOptions),
+    /// Print checked Source for a local streaming model without installing it.
+    ReviewModel {
+        configuration: PathBuf,
+        #[command(flatten)]
+        model: InstalledModelOptions,
+        /// Include the resident Chat processing, context and Face capabilities.
         #[arg(long)]
-        clear: bool,
-        #[arg(long)]
-        state_dir: PathBuf,
+        resident_chat: bool,
     },
     /// Select an immutable photo cache for the stopped joined display Host.
     ConfigureMaskCache {
@@ -217,11 +229,11 @@ mod tests {
                 .command,
             Some(Command::Host {
                 command: Some(HostCommand::Service {
-                    command: HostServiceCommand::Configure {
+                    command: HostServiceCommand::Configure(ConfigureOptions {
                         configuration: Some(_),
                         clear: false,
                         ..
-                    }
+                    })
                 })
             })
         ));
@@ -231,11 +243,11 @@ mod tests {
                 .command,
             Some(Command::Host {
                 command: Some(HostCommand::Service {
-                    command: HostServiceCommand::Configure {
+                    command: HostServiceCommand::Configure(ConfigureOptions {
                         configuration: None,
                         clear: true,
                         ..
-                    }
+                    })
                 })
             })
         ));

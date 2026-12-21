@@ -133,21 +133,16 @@ struct RuntimeStatus {
 
 pub(crate) fn dispatch(command: HostServiceCommand) -> Result<(), String> {
     match command {
-        HostServiceCommand::Configure {
+        HostServiceCommand::Configure(options) => {
+            selected_host_configuration::construction::configure(options)
+        }
+        HostServiceCommand::ReviewModel {
             configuration,
-            image,
-            residence_source,
-            recording_producer,
-            clear,
-            state_dir,
-        } => selected_host_configuration::configure_with_residence(
-            &state_dir,
-            configuration.as_deref(),
-            clear,
-            image.as_deref(),
-            residence_source.as_deref(),
-            recording_producer.as_deref(),
-        ),
+            model,
+            resident_chat,
+        } => {
+            selected_host_configuration::construction::review(&configuration, model, resident_chat)
+        }
         HostServiceCommand::ConfigureMaskCache {
             policy,
             clear,
