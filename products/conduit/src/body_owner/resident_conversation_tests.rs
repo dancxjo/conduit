@@ -231,7 +231,7 @@ fn three_residents_share_one_owner_wake() {
                     worker.request_lull().unwrap();
                 } else {
                     let face = owner.local_face_snapshot().unwrap();
-                    expected_turn = Some(send_recognition(&owner, &face));
+                    expected_turn = Some(send_recognition(&mut owner, &face));
                     spoken = true;
                 }
             }
@@ -357,19 +357,21 @@ fn read_clock(face: &conduit_face::Face, show: &conduit_face::MaskShow) {
 
 // Submit the second Chat turn through the same live Fore, preserving its
 // recognition identity all the way through the closed Body reply.
-fn send_recognition(owner: &Owner, face: &conduit_face::Face) -> String {
+fn send_recognition(owner: &mut Owner, face: &conduit_face::Face) -> String {
     let (mask, _execution) = present(face);
     let show = mask.show().unwrap();
     let input = controlled::controlled_turn("What are you doing right now?", 2);
     let action = input.action(face, show, 2).unwrap();
-    let committed = owner.current_chat_contribution().unwrap().unwrap();
-    let queue = owner.runtime_chat.as_ref().unwrap();
-    assert!(matches!(
-        action
-            .submit_to_resident_chat(committed, face, show, queue)
-            .unwrap(),
-        conduit_std_host::BodyLiveForeAdmission::Accepted { sequence: 1 }
-    ));
+    let receipt = owner.apply_runtime_chat_action(show, &action).unwrap();
+    assert_eq!(receipt["queue_sequence"], 1);
+    assert_eq!(
+        receipt["interaction_id"],
+        action.interaction().identity.as_str()
+    );
+    let advanced = owner.local_face_snapshot().unwrap().revision;
+    assert_ne!(advanced, face.revision);
+    assert!(owner.apply_runtime_chat_action(show, &action).is_err());
+    assert_eq!(owner.local_face_snapshot().unwrap().revision, advanced);
     action.message().turn_identity.clone()
 }
 

@@ -147,11 +147,30 @@ pub(super) fn run<W: Write, T: TimerAdapter>(
     )
 }
 
+/// Only the spoken Mask can pair an interaction with its qualified recognition.
+/// A plain interaction never acquires recognition provenance from its text.
+pub(crate) enum ResidentChatInput<'a> {
+    Typed(&'a conduit_face::FaceInteraction),
+    Recognized(&'a conduit_std_host::spoken_face_mask::SpokenChatAction),
+}
+
+impl<'a> From<&'a conduit_face::FaceInteraction> for ResidentChatInput<'a> {
+    fn from(action: &'a conduit_face::FaceInteraction) -> Self {
+        Self::Typed(action)
+    }
+}
+
+impl<'a> From<&'a conduit_std_host::spoken_face_mask::SpokenChatAction> for ResidentChatInput<'a> {
+    fn from(action: &'a conduit_std_host::spoken_face_mask::SpokenChatAction) -> Self {
+        Self::Recognized(action)
+    }
+}
+
 impl Owner {
-    pub(crate) fn apply_runtime_chat_action(
+    pub(crate) fn apply_runtime_chat_action<'a>(
         &mut self,
         show: &conduit_face::MaskShow,
-        interaction: &conduit_face::FaceInteraction,
+        input: impl Into<ResidentChatInput<'a>>,
     ) -> Result<serde_json::Value, String> {
         let face = self.local_face_snapshot()?;
         let next_revision = self
@@ -165,9 +184,17 @@ impl Owner {
         let committed = self
             .current_chat_contribution()?
             .ok_or("Chat has no current publication")?;
-        let BodyLiveForeAdmission::Accepted { sequence } =
-            queue.submit_resident_chat_action(committed, &face, show, interaction)?
-        else {
+        let (interaction, admission) = match input.into() {
+            ResidentChatInput::Typed(action) => (
+                action,
+                queue.submit_resident_chat_action(committed, &face, show, action)?,
+            ),
+            ResidentChatInput::Recognized(action) => (
+                action.interaction(),
+                action.submit_to_resident_chat(committed, &face, show, queue)?,
+            ),
+        };
+        let BodyLiveForeAdmission::Accepted { sequence } = admission else {
             return Err("resident Chat input queue is full".into());
         };
         self.runtime_face_updates = next_revision;
