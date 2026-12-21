@@ -5,6 +5,7 @@ fn prepared_sampling_and_request_hashing_do_not_allocate() {
     let mut measured = slot();
     let allocations = crate::allocation_probe::begin();
     measured.start(b"request");
+    measured.first_chunk_admitted();
     measured.finish(LocalModelAdapterTerminal::Produced, 5);
     assert_eq!(allocations.finish(), 0);
     assert!(measured.prepare_times().is_ok());
@@ -25,6 +26,7 @@ fn slot() -> MeasurementSlot {
         bounds: Some((8, 8)),
         started: None,
         completed: None,
+        first_chunk: None,
         input_bytes: 0,
         output_bytes: 0,
         input_digest: [0; 32],
@@ -158,5 +160,35 @@ fn characterize_measurement_processing() {
             assert_eq!(measured.input_bytes, bytes as u32);
             println!("MEASUREMENT_PROCESSING bytes={bytes} trial={trial} cycles={CYCLES} elapsed_ns={elapsed}");
         }
+    }
+}
+
+#[test]
+fn first_chunk_uses_the_same_interval_and_never_moves_on_later_chunks() {
+    let mut measured = slot();
+    measured.start(b"request");
+    measured.finish(LocalModelAdapterTerminal::Cancelled, 3);
+    measured.started = Some(100);
+    measured.completed = Some(150);
+    let (start, end, _, _) = measured.prepare_times().unwrap();
+    assert_eq!(measured.first_chunk_latency(&start, &end).unwrap(), None);
+    for ticks in [99, 151] {
+        measured.first_chunk = Some(ticks);
+        assert!(matches!(
+            measured.first_chunk_latency(&start, &end),
+            Err(LocalModelMeasurementRefusal::Clock(_))
+        ));
+    }
+    for ticks in [100, 116, 150] {
+        measured.first_chunk = Some(ticks);
+        measured.first_chunk_admitted();
+        assert_eq!(
+            measured
+                .first_chunk_latency(&start, &end)
+                .unwrap()
+                .unwrap()
+                .ticks(),
+            ticks - 100
+        );
     }
 }

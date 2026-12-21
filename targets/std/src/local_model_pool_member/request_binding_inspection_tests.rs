@@ -211,6 +211,7 @@ fn inspect_terminal(terminal: LocalModelAdapterTerminal) {
         assert!(report.contains(&format!("native_completion_outcome={terminal:?}")));
         assert!(report.contains("measured_scope=adapter-call"));
         assert!(report.contains("queue_latency=not-measured"));
+        assert!(report.contains("first_admitted_chunk_ticks=absent"));
         assert!(!report.contains("custody"));
         println!("\n{report}");
         let population = pool.population();
