@@ -164,6 +164,11 @@ impl SpokenFaceSession {
             }
             Reading::Message { text, offset } => vec![text[offset..].to_owned()],
         };
+        // Text is a terminal readout too. Advance only the selection cursor,
+        // without creating an audio receipt or claiming speaker delivery.
+        if let Some(position) = self.chat_reply.take() {
+            self.reply_cursor = Some(committed_chat::ReplyCursor::Consumed(position));
+        }
         Ok(Some(SpokenTextReadout {
             face_id: self.face.identity.as_str().into(),
             face_revision: self.face.revision,
@@ -466,7 +471,7 @@ impl SpokenFaceSession {
         if let Some(position) = chat_reply {
             use committed_chat::ReplyCursor;
             self.reply_cursor = Some(match &outcome {
-                SpokenTurnOutcome::Completed => ReplyCursor::Delivered(position),
+                SpokenTurnOutcome::Completed => ReplyCursor::Consumed(position),
                 SpokenTurnOutcome::Cancelled | SpokenTurnOutcome::Failed(_) => {
                     ReplyCursor::Interrupted(position)
                 }
