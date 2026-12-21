@@ -1,6 +1,6 @@
 //! Native Ollama evidence through a checked IMAGE and the funded Body kernel.
-mod recognition_worker;
 mod prompt_evidence;
+mod recognition_worker;
 use super::*;
 use crate::hosted_local_model::{
     resource_offers, HostedLocalModelAdapter, LocalModelKindProfile, OllamaDiscovery,

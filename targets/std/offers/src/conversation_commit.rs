@@ -36,7 +36,7 @@ pub const COMPLETED_TURN_TEXT_IMPLEMENTATION: &str = "std/completed-turns-to-tex
 
 pub fn completed_turn_text_offer() -> CapabilityOffer {
     BackOfferBuilder::new(
-        conduit_ai::generated_turns_to_text_contract().into_semantic_capability_contract(),
+        conduit_ai::generated_turns_to_text_contract(),
         Back {
             capability_id: "std-completed-turns-to-text-v1".into(),
             execution_profile_id: "std/completed-turns-to-text-kernel@1".into(),
