@@ -262,7 +262,7 @@ fn current_civil_clock_reading_preserves_the_resident_chat_action() {
         HostPresenceClockScale, HostPresenceTable, ResidentPlot,
     };
     use conduit_chat::{
-        resident_chat_fragment, ChatConnectionState, ChatFaceConfiguration, ChatFaceState,
+        decode_resident_chat_fragment, ChatConnectionState, ChatFaceConfiguration, ChatFaceState,
         CHAT_SEND_ACTION,
     };
     use conduit_face::{
@@ -343,6 +343,15 @@ fn current_civil_clock_reading_preserves_the_resident_chat_action() {
     state
         .set_connection(ChatConnectionState::Connected)
         .unwrap();
+    state
+        .receive_committed_human("speech/ask/turn", b"Hello?")
+        .unwrap();
+    state
+        .receive_reply_for_current_turn(
+            conduit_chat::BodyChatReplySegment::new(0, "I am listening.".into(), 1).unwrap(),
+        )
+        .unwrap();
+    state.finish_body_reply_stream().unwrap();
     let chat_face = state.face_for_body(&context).unwrap();
     let standalone_basis = chat_face.basis.clone();
     let chat_face = chat_face
@@ -352,16 +361,23 @@ fn current_civil_clock_reading_preserves_the_resident_chat_action() {
             ..standalone_basis
         })
         .unwrap();
+    let chat_bytes = serde_json::to_vec(&chat_face).unwrap();
+    const WORKSPACE: usize = 512 * 1024;
     let mut foreign_play = play.clone();
     foreign_play.wake_id = foreign_wake.wake_id;
-    assert!(resident_chat_fragment(
-        chat_face.clone(),
+    assert!(decode_resident_chat_fragment(
+        &chat_bytes,
         &foreign_play,
-        chat.checked_plot_id.clone()
+        chat.checked_plot_id.clone(),
+        WORKSPACE
     )
     .is_err());
+    assert!(
+        decode_resident_chat_fragment(&chat_bytes, &play, chat.checked_plot_id.clone(), 1).is_err()
+    );
     let chat_fragment =
-        resident_chat_fragment(chat_face, &play, chat.checked_plot_id.clone()).unwrap();
+        decode_resident_chat_fragment(&chat_bytes, &play, chat.checked_plot_id.clone(), WORKSPACE)
+            .unwrap();
     let projector = conduit_semantic_catalog::PreparedAmbientFaces::prepare().unwrap();
     let mut clock_wire =
         PreparedAmbientClockWire::prepare("America/Los_Angeles", "Weather unavailable").unwrap();

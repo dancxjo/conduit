@@ -95,7 +95,7 @@ mod interactive_state;
 mod resident_face;
 pub use committed_reply::*;
 pub use interactive_state::*;
-pub use resident_face::resident_chat_fragment;
+pub use resident_face::decode_resident_chat_fragment;
 mod interactive_catalog;
 pub use interactive_catalog::*;
 mod messaging;

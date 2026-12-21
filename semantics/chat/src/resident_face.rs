@@ -2,7 +2,10 @@
 use alloc::format;
 use conduit_body::BodyPlayIdentity;
 use conduit_core::CheckedPlotId;
-use conduit_face::{Face, FaceContributionBasis, FaceFragment, FaceRole};
+use conduit_face::{
+    json_model_preflight::{face_model_preparation_bytes, native_face_json_shape},
+    Face, FaceContributionBasis, FaceFragment, FaceRole,
+};
 
 use crate::{ChatFaceState, ChatStateRefusal, CHAT_MESSAGE_TARGET, CHAT_SEND_ACTION};
 
@@ -16,9 +19,28 @@ impl ChatFaceState {
     }
 }
 
-/// Convert a current standalone Chat Face at an admitted resident route.
-/// The caller authenticates the commit and supplies the exact Play and Plot.
-pub fn resident_chat_fragment(
+/// Decode one bounded Chat Fore after the caller authenticates the commit and
+/// admits its resident route. The selected workspace must already be funded.
+pub fn decode_resident_chat_fragment(
+    bytes: &[u8],
+    play: &BodyPlayIdentity,
+    plot: CheckedPlotId,
+    workspace_bytes: usize,
+) -> Result<FaceFragment, ChatStateRefusal> {
+    let invalid = ChatStateRefusal::InvalidFace;
+    if bytes.len() > crate::MAXIMUM_COMMITTED_CHAT_FACE_BYTES as usize {
+        return Err(invalid);
+    }
+    let shape = native_face_json_shape(bytes).map_err(|_| invalid)?;
+    let preparation_bytes = face_model_preparation_bytes(shape).ok_or(invalid)?;
+    if preparation_bytes > workspace_bytes {
+        return Err(invalid);
+    }
+    let face = serde_json::from_slice(bytes).map_err(|_| invalid)?;
+    resident_chat_fragment(face, play, plot)
+}
+
+fn resident_chat_fragment(
     mut face: Face,
     play: &BodyPlayIdentity,
     plot: CheckedPlotId,
