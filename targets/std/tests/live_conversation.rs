@@ -399,3 +399,29 @@ fn repeated_conversation_projects_turn_boundaries_on_the_same_chat_face() {
         PortTemporal::Flow { closes: true }
     );
 }
+
+#[test]
+fn resident_chat_routes_its_committed_face_to_owner_publication() {
+    let source = include_str!("../../../plots/live-conversation/main.conduit");
+    let (startup, profile) = catalogs();
+    let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
+    let plot =
+        expand_canonical_plot_for_authoring(&checked, "resident-chat-turns", &profile).unwrap();
+    assert!(plot.front.outputs().is_empty());
+    assert!(plot.expanded.gears.iter().any(|gear| {
+        gear.kind_id.as_str() == conduit_chat::RESIDENT_CHAT_FACE_PUBLICATION_KIND
+    }));
+    let publication = conduit_chat::resident_chat_face_publication_contract();
+    assert_eq!(
+        publication.inputs[0].value_kind.as_str(),
+        conduit_face::FACE_VALUE_KIND
+    );
+    assert_eq!(
+        publication.inputs[0].temporal,
+        PortTemporal::Flow { closes: true }
+    );
+    assert_eq!(
+        publication.limits.max_queue_bytes,
+        conduit_chat::MAXIMUM_COMMITTED_CHAT_FACE_BYTES
+    );
+}

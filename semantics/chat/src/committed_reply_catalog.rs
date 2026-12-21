@@ -106,5 +106,67 @@ pub fn install_committed_chat_turns_face_catalog(
             human_turn_kind,
             speech_event_kind,
         ))
-        .map_err(|why| alloc::format!("committed Chat turns: {why}"))
+        .map_err(|why| alloc::format!("committed Chat turns: {why}"))?;
+    install_resident_chat_face_publication(startup, profile)
+}
+
+pub const RESIDENT_CHAT_FACE_PUBLICATION_KIND: &str = "face/publish-resident-chat";
+
+/// Publish committed Chat Face revisions to the owner of the current Play.
+pub fn resident_chat_face_publication_contract() -> Kind {
+    use conduit_core::{
+        CheckedValueContract, FrontValueContract, FrontValueLocation, KindSemanticLaw,
+        KindTerminalBehavior,
+    };
+    let input = conduit_core::port_id("face");
+    let value_kind = kind_id(conduit_face::FACE_VALUE_KIND);
+    let contract = CheckedValueContract::new(
+        value_kind.clone(),
+        MAXIMUM_COMMITTED_CHAT_FACE_BYTES,
+        vec![],
+    )
+    .expect("resident Chat Face has a finite wire extent");
+    Kind {
+        kind_id: kind_id(RESIDENT_CHAT_FACE_PUBLICATION_KIND),
+        kind_contract_revision: "conduit.face/publish-resident-chat@1".into(),
+        startup_parameters: vec![],
+        shorthand: None,
+        inputs: vec![PortDescriptor {
+            port_id: input.clone(),
+            value_kind,
+            direction: PortDirection::Input,
+            temporal: PortTemporal::Flow { closes: true },
+            abnormal_kind: None,
+        }],
+        outputs: vec![],
+        configuration: vec![],
+        semantic_laws: vec![
+            KindSemanticLaw::ValueContracts(vec![FrontValueContract {
+                location: FrontValueLocation::Input(input),
+                contract,
+            }]),
+            KindSemanticLaw::Terminal(KindTerminalBehavior::CompletesWhenInputsClose),
+        ],
+        limits: CapabilityLimits {
+            max_active_instances: 1,
+            max_queue_items: 1,
+            max_queue_bytes: MAXIMUM_COMMITTED_CHAT_FACE_BYTES,
+        },
+    }
+}
+
+#[cfg(feature = "plot-catalog")]
+pub fn install_resident_chat_face_publication(
+    startup: &mut conduit_plot::StartupCatalog,
+    profile: &mut conduit_plot::ProfileCatalog,
+) -> Result<(), alloc::string::String> {
+    let kind = resident_chat_face_publication_contract();
+    startup.insert(conduit_plot::KindSignature {
+        kind: RESIDENT_CHAT_FACE_PUBLICATION_KIND.into(),
+        startup_parameters: vec![],
+    })?;
+    startup.insert_fore(RESIDENT_CHAT_FACE_PUBLICATION_KIND, kind.checked_front())?;
+    profile
+        .insert_kind(kind)
+        .map_err(|why| alloc::format!("resident Chat Face publication: {why}"))
 }

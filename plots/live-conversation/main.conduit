@@ -110,3 +110,14 @@ plot spoken-live-conversation {
     microphone.audio >> conversation.audio
     conversation.spoken >> speaker.audio
 }
+
+# Publish the same committed Chat Face to the owner of a resident Play.
+plot resident-chat-turns (
+    >> human: ChatMessage...|
+) {
+    conversation: chat-turn-stream
+    publish: face/publish-resident-chat
+
+    human >> conversation.human
+    conversation.face >> publish.face
+}
