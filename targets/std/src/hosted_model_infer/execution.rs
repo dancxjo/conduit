@@ -65,9 +65,25 @@ impl<A: ModelComputeAdapter + Send> HostedModelWorkAdapter for PreparedModelInfe
         let Ok(inputs) = self.input_reader.read(&self.pending_input) else {
             return ModelWorkTerminal::MalformedInput;
         };
-        if self.signature_io.validate_inputs(&inputs).is_err()
-            || self.model.input_symbols(&inputs).is_err()
+        let Ok(resource) = self
+            .input_generation
+            .as_ref()
+            .map(|owner| owner.borrow())
+            .transpose()
+        else {
+            return ModelWorkTerminal::Refused;
+        };
+        match self
+            .signature_io
+            .validate_inputs_with_resources(&inputs, resource.as_slice())
         {
+            Ok(()) => {}
+            Err(conduit_ai::ModelTensorIoRefusal::ResourceBinding) => {
+                return ModelWorkTerminal::Refused
+            }
+            Err(_) => return ModelWorkTerminal::MalformedInput,
+        }
+        if self.model.input_symbols(&inputs).is_err() {
             return ModelWorkTerminal::MalformedInput;
         }
         let bytes = inputs.tensor_bytes();
@@ -91,6 +107,7 @@ impl<A: ModelComputeAdapter + Send> HostedModelWorkAdapter for PreparedModelInfe
             checkpoint_identity: None,
             requirement: &self.requirement,
             inputs,
+            resource: resource.map(crate::hosted_model_compute::VerifiedModelInput),
         });
         let result = Completion {
             model: &self.model,
@@ -178,6 +195,7 @@ impl<A: ModelComputeAdapter> PreparedModelInfer<A> {
         self.pending_input.fill(0);
         self.pending_input.clear();
         let _ = self.adapter.unload();
+        self.input_generation = None;
     }
 }
 impl<A: ModelComputeAdapter> Drop for PreparedModelInfer<A> {

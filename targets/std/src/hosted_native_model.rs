@@ -13,7 +13,7 @@ use crate::{
     },
 };
 use conduit_ai::{imported_onnx::ImportedOnnxResource, *};
-use conduit_data::{PreparedNamedTensorBundleOutput, TensorBackingView};
+use conduit_data::PreparedNamedTensorBundleOutput;
 use std::{path::Path, sync::Arc};
 
 #[derive(Debug)]
@@ -197,7 +197,7 @@ impl ModelComputeAdapter for NativeCpuModelAdapter {
                 return ModelComputeAdapterTerminal::Refused(ModelComputeRefusal::UnsupportedShape);
             };
             // A reference alone grants no tensor-read authority.
-            let TensorBackingView::Inline(payload) = input.backing else {
+            let Some(payload) = invocation.input_bytes(input) else {
                 return ModelComputeAdapterTerminal::Refused(
                     ModelComputeRefusal::UnsupportedFormat,
                 );
