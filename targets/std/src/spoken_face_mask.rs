@@ -59,7 +59,7 @@ pub struct SpokenFaceSession {
     cancel_requested: bool,
     turn: u64,
     chat_reply: Option<ChatReplyPosition>,
-    completed_chat_reply: Option<ChatReplyPosition>,
+    reply_cursor: Option<committed_chat::ReplyCursor>,
     sequence: u32,
     batch: u32,
 }
@@ -86,7 +86,7 @@ impl SpokenFaceSession {
             cancel_requested: false,
             turn: 0,
             chat_reply: None,
-            completed_chat_reply: None,
+            reply_cursor: None,
             sequence: 0,
             batch: 0,
         })
@@ -202,7 +202,7 @@ impl SpokenFaceSession {
         if self.face.basis.body_id != face.basis.body_id
             || self.face.basis.wake_id != face.basis.wake_id
         {
-            self.completed_chat_reply = None;
+            self.reply_cursor = None;
         }
         self.face = face;
         self.show = show;
@@ -463,10 +463,14 @@ impl SpokenFaceSession {
     }
     fn finish_turn_receipt(&mut self, outcome: SpokenTurnOutcome) -> SpokenTurnReceipt {
         let chat_reply = self.chat_reply.take();
-        if outcome == SpokenTurnOutcome::Completed {
-            if let Some(position) = chat_reply {
-                self.completed_chat_reply = Some(position);
-            }
+        if let Some(position) = chat_reply {
+            use committed_chat::ReplyCursor;
+            self.reply_cursor = Some(match &outcome {
+                SpokenTurnOutcome::Completed => ReplyCursor::Delivered(position),
+                SpokenTurnOutcome::Cancelled | SpokenTurnOutcome::Failed(_) => {
+                    ReplyCursor::Interrupted(position)
+                }
+            });
         }
         SpokenTurnReceipt {
             chat_reply,

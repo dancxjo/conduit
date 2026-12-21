@@ -9,6 +9,14 @@ use conduit_face::{
     Face, FaceInteraction, FaceInteractionArgument, MaskShow, UTF8_TEXT_VALUE_KIND,
 };
 
+/// Passive publication must never retry an interrupted utterance. An explicit
+/// request may retry its exact segment while it remains on the current Face.
+#[derive(Clone, Copy)]
+pub(super) enum ReplyCursor {
+    Delivered(ChatReplyPosition),
+    Interrupted(ChatReplyPosition),
+}
+
 impl SpokenFaceSession {
     /// Read the current Face's committed Body reply before selecting acoustic effects.
     pub fn committed_body_replies(
@@ -20,21 +28,22 @@ impl SpokenFaceSession {
         committed_chat_replies(&self.face).map_err(|_| SpokenFaceRefusal::InvalidValue)
     }
 
-    /// Begin the first unacknowledged Body reply segment on the current Show.
+    /// Begin the next eligible segment, skipping any interrupted turn.
     /// A later segment of the current reply cannot skip an unacknowledged index.
     pub fn begin_next_body_reply(
         &mut self,
         current_face: &Face,
         current_show: &MaskShow,
     ) -> Result<Option<ChatReplyPosition>, SpokenFaceRefusal> {
-        let completed = self.completed_chat_reply;
         let next = self
             .committed_body_replies(current_face, current_show)?
             .into_iter()
-            .find(|segment| {
-                completed.is_none_or(|previous| {
+            .find(|segment| match self.reply_cursor {
+                None => true,
+                Some(ReplyCursor::Delivered(previous)) => {
                     (*segment.turn(), *segment.index()) > (previous.turn, previous.index)
-                })
+                }
+                Some(ReplyCursor::Interrupted(previous)) => *segment.turn() > previous.turn,
             });
         next.map(|segment| self.begin_published_reply(segment))
             .transpose()
@@ -75,9 +84,16 @@ impl SpokenFaceSession {
         if self.reading.is_some() || self.pending.is_some() || self.pending_batch.is_some() {
             return Err(SpokenFaceRefusal::SpeechPressure);
         }
-        let next = match self.completed_chat_reply {
-            Some(previous) if previous.turn == reply.turn => reply.index == previous.index + 1,
-            Some(previous) => reply.turn > previous.turn && reply.index == 0,
+        let next = match self.reply_cursor {
+            Some(ReplyCursor::Delivered(previous)) if previous.turn == reply.turn => {
+                previous.index.checked_add(1) == Some(reply.index)
+            }
+            Some(ReplyCursor::Interrupted(previous)) if previous.turn == reply.turn => {
+                reply == previous
+            }
+            Some(ReplyCursor::Delivered(previous) | ReplyCursor::Interrupted(previous)) => {
+                reply.turn > previous.turn && reply.index == 0
+            }
             None => reply.index == 0,
         };
         if !next {
@@ -190,6 +206,75 @@ mod tests {
             session.committed_body_replies(&chat.face().unwrap(), &show),
             Err(SpokenFaceRefusal::StaleFace),
         );
+    }
+
+    #[test]
+    fn interruption_stops_automatic_replay_but_keeps_the_next_turn_available() {
+        use crate::spoken_face_mask::{SpokenDelivery, SpokenTurnOutcome};
+        for (delivery, expected) in [
+            (SpokenDelivery::Cancelled, SpokenTurnOutcome::Cancelled),
+            (
+                SpokenDelivery::Failed("underrun".into()),
+                SpokenTurnOutcome::Failed("underrun".into()),
+            ),
+        ] {
+            let mut chat = ChatFaceState::new(ChatFaceConfiguration {
+                title: "Chat".into(),
+                history_label: "History".into(),
+                input_label: "Message".into(),
+                submit_label: "Send".into(),
+                status_label: "Connection".into(),
+                maximum_history_items: 16,
+                maximum_message_bytes: 256,
+            })
+            .unwrap();
+            chat.receive_reply_segment(BodyChatReplySegment::new(0, "First.".into(), 1).unwrap())
+                .unwrap();
+            let face = chat.face().unwrap();
+            let show = available_mask_show(&face);
+            let mut reader = SpokenFaceSession::new(face.clone(), show.clone()).unwrap();
+            let first = reader.begin_next_body_reply(&face, &show).unwrap().unwrap();
+            reader.next_segment().unwrap().unwrap();
+            let receipt = reader.acknowledge(delivery).unwrap().unwrap();
+            assert_eq!(receipt.outcome, expected);
+            assert_eq!(receipt.chat_reply, Some(first));
+            assert_eq!(receipt.completed_segments, 0);
+            assert_eq!(reader.begin_next_body_reply(&face, &show).unwrap(), None);
+            chat.receive_reply_segment(BodyChatReplySegment::new(1, "Late.".into(), 1).unwrap())
+                .unwrap();
+            let face = chat.face().unwrap();
+            let show = available_mask_show(&face);
+            reader.refresh_silently(face.clone(), show.clone()).unwrap();
+            assert_eq!(reader.begin_next_body_reply(&face, &show).unwrap(), None);
+            assert_eq!(
+                reader.begin_body_reply(&face, &show, ChatReplyPosition { turn: 1, index: 1 }),
+                Err(SpokenFaceRefusal::ChatReplyOutOfOrder)
+            );
+            reader.begin_body_reply(&face, &show, first).unwrap();
+            assert_eq!(
+                reader.next_segment().unwrap().unwrap().segment.text,
+                "First."
+            );
+            reader
+                .acknowledge(SpokenDelivery::Cancelled)
+                .unwrap()
+                .unwrap();
+            chat.receive_reply_segment(
+                BodyChatReplySegment::new(0, "Follow-up.".into(), 2).unwrap(),
+            )
+            .unwrap();
+            let face = chat.face().unwrap();
+            let show = available_mask_show(&face);
+            reader.refresh_silently(face.clone(), show.clone()).unwrap();
+            assert_eq!(
+                reader.begin_next_body_reply(&face, &show).unwrap(),
+                Some(ChatReplyPosition { turn: 2, index: 0 })
+            );
+            assert_eq!(
+                reader.next_segment().unwrap().unwrap().segment.text,
+                "Follow-up."
+            );
+        }
     }
 
     #[test]
