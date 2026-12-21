@@ -62,7 +62,7 @@ fn checked_image_binds_only_the_exact_retained_streaming_model_and_pools() {
     let source = model_source(&offer, "");
     let resources = resource_offers(&offer.limits);
     let catalog = conduit_workspace_make::catalog();
-    let check = |source| {
+    let check = |source: &str| {
         check_host_configuration(
             parse_host_configuration_conduit(source).unwrap(),
             &catalog,
@@ -70,7 +70,7 @@ fn checked_image_binds_only_the_exact_retained_streaming_model_and_pools() {
         )
         .unwrap()
     };
-    let prepare = |source, adapter| {
+    let prepare = |source: &str, adapter| {
         StdHost::from_selected_timer_and_local_model_image(
             StdHostConfig {
                 host_id: "proof/model-image".into(),
