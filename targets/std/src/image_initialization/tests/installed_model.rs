@@ -148,13 +148,36 @@ mod whisper;
 use whisper::{recorded_samples, whisper_adapter, whisper_turn};
 
 fn run_chat_turns(recognized_follow_up: Option<interactions::controlled::PreparedTurn>) {
+    run_chat_source(recognized_follow_up, resident_chat(), true);
+}
+
+#[test]
+#[ignore = "requires the selected local Ollama model"]
+fn source_alone_selects_whether_completed_answers_enter_the_next_prompt() {
+    let mut disconnected = CHAT_SOURCE.to_owned();
+    for line in [
+        "    completed: llm/completed-turns-to-text\n",
+        "    model.result >> completed.events\n",
+        "    completed.text >> conversation.response\n",
+    ] {
+        assert_eq!(disconnected.matches(line).count(), 1);
+        disconnected = disconnected.replace(line, "");
+    }
+    run_chat_source(None, checked_chat(&disconnected), false);
+    run_chat_source(None, resident_chat(), true);
+}
+
+fn run_chat_source(
+    recognized_follow_up: Option<interactions::controlled::PreparedTurn>,
+    authoring: conduit_plot::ExpandedAuthoringPlot,
+    expects_answer_history: bool,
+) {
     use crate::body_execution::{BodyRunRequest, BodyStartedAcknowledgment};
     use conduit_body::{
         Body, BodyConversationContext, BodyPlan, BodyPlotPlan, HostPresenceClock,
         HostPresenceClockScale, HostPresenceTable, ResidentPlot,
     };
 
-    let authoring = resident_chat();
     let resident = ResidentPlot::new(
         authoring.expanded.source_document_id.clone(),
         authoring.expanded.checked_plot_id.clone(),
@@ -286,7 +309,7 @@ fn run_chat_turns(recognized_follow_up: Option<interactions::controlled::Prepare
     );
     assert_eq!(observer.submitted, 2);
     assert_eq!(observer.closed, 2);
-    prompts.verify();
+    prompts.verify(expects_answer_history);
     assert!(
         observer.replies[0].contains("Pete Oakesworth"),
         "{:?}",
@@ -313,7 +336,13 @@ fn assert_activity_reply(reply: &str) {
     );
 }
 
+const CHAT_SOURCE: &str = include_str!("../../../../../plots/live-conversation/main.conduit");
+
 fn resident_chat() -> conduit_plot::ExpandedAuthoringPlot {
+    checked_chat(CHAT_SOURCE)
+}
+
+fn checked_chat(source: &str) -> conduit_plot::ExpandedAuthoringPlot {
     let mut startup = StartupCatalog::new();
     let mut profile = ProfileCatalog::new();
     conduit_text::install_text_catalogs(&mut startup, &mut profile).unwrap();
@@ -337,7 +366,6 @@ fn resident_chat() -> conduit_plot::ExpandedAuthoringPlot {
         conduit_tongues::COMMITTED_TURN_SPEECH_VALUE_KIND,
     )
     .unwrap();
-    let source = include_str!("../../../../../plots/live-conversation/main.conduit");
     let plot_source = |name: &str| {
         let (_, tail) = source.split_once(name).unwrap();
         let (body, _) = tail.split_once("\n}").unwrap();

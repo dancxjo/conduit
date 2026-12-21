@@ -33,7 +33,7 @@ pub(super) fn observe(host: &mut StdHost) -> Evidence {
 }
 
 impl Evidence {
-    pub(super) fn verify(self) {
+    pub(super) fn verify(self, expects_answer: bool) {
         let capture = self.0.lock().unwrap();
         let first: serde_json::Value = serde_json::from_slice(&capture.first).unwrap();
         let second: serde_json::Value = serde_json::from_slice(&capture.second).unwrap();
@@ -43,13 +43,16 @@ impl Evidence {
             second["source_turn_identity"]
         );
         assert!(!capture.answer.is_empty());
-        assert_eq!(
-            second["history"],
-            serde_json::json!([
-                {"role": conduit_chat::BodyChatRole::Human, "text": first["current_message"]},
-                {"role": conduit_chat::BodyChatRole::Body, "text": std::str::from_utf8(&capture.answer).unwrap()},
-            ])
-        );
+        let mut expected = vec![serde_json::json!({
+            "role": conduit_chat::BodyChatRole::Human, "text": first["current_message"]
+        })];
+        if expects_answer {
+            expected.push(serde_json::json!({
+                "role": conduit_chat::BodyChatRole::Body,
+                "text": std::str::from_utf8(&capture.answer).unwrap(),
+            }));
+        }
+        assert_eq!(second["history"].as_array().unwrap(), &expected);
     }
 }
 
