@@ -47,10 +47,60 @@ pub(in crate::durable_host) struct NativeRoute {
     raw: RawDocument,
 }
 
+pub(in crate::durable_host) enum NativeConnection {
+    Returned {
+        prior: MembershipCredential,
+        credential: MembershipCredential,
+    },
+    Ready(NativeRoute),
+}
+
 pub(in crate::durable_host) struct Snapshot {
     pub face: Face,
     pub route: RemoteOwnerMaskRouteSeal,
     pub interactions_admitted: bool,
+}
+
+/// Census the current immutable offer before copying it into the one in-flight
+/// connection. Bound its canonical representation before admitting the copy.
+pub(in crate::durable_host) fn offer_digest(
+    actual: &HostAdvertisement,
+) -> Result<[u8; 32], String> {
+    use sha2::{Digest, Sha256};
+
+    struct OfferDigest {
+        digest: Sha256,
+        bytes: usize,
+    }
+    impl std::io::Write for OfferDigest {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.bytes = self
+                .bytes
+                .checked_add(bytes.len())
+                .filter(|count| *count <= wire::MESSAGE)
+                .ok_or(std::io::ErrorKind::InvalidData)?;
+            self.digest.update(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut writer = OfferDigest {
+        digest: Sha256::new(),
+        bytes: 0,
+    };
+    serde_json::to_writer(&mut writer, actual)
+        .map_err(|_| "native connection offer exceeds its wire bound")?;
+    Ok(writer.digest.finalize().into())
+}
+
+pub(in crate::durable_host) fn connection_input_bytes(state: &Path) -> Result<usize, String> {
+    // The closed advertisement consists of strings and tables. Allow
+    // sixteen bytes of owning table backing per byte of framed inventory.
+    (16 * wire::MESSAGE)
+        .checked_add(state.as_os_str().len())
+        .ok_or_else(|| "native connection inputs exceed their finite bound".into())
 }
 
 impl NativeRoute {
@@ -61,23 +111,24 @@ impl NativeRoute {
     pub(in crate::durable_host) fn connect(
         state: &Path,
         actual: &HostAdvertisement,
-    ) -> Result<Self, String> {
+    ) -> Result<NativeConnection, String> {
         let contact = membership::selected_member_contact(state)?;
         let installation = durable_host::read_installation(&state.join("installation.json"))?;
-        let mut credential = membership::load_joined_credential(state, &installation)?;
+        let credential = membership::load_joined_credential(state, &installation)?;
         if actual.host_id != credential.host_id {
             return Err("native member Host differs from retained membership".into());
         }
         let mut raw = RawDocument::new();
-        let (mut line, mut encounter) = resolve(&contact, &credential, &mut raw)?;
+        let (mut line, encounter) = resolve(&contact, &credential, &mut raw)?;
         if credential.boot_id != actual.boot_id {
             let returned = return_on_line(state, &credential, actual, &mut line, &mut raw)?;
-            membership::retain_returned_membership(state, &credential, &returned, actual)?;
-            credential = returned;
             let _ = line.close();
-            // PartReturn and current-member authentication are distinct. A new
-            // resolution and Resume stay together on their own accepted line.
-            (line, encounter) = resolve(&contact, &credential, &mut raw)?;
+            // Retain this exact return on the service thread before a new
+            // resolution authenticates the current member.
+            return Ok(NativeConnection::Returned {
+                prior: credential,
+                credential: returned,
+            });
         }
         routed_join::resume_current_member_with_receiver(
             state,
@@ -113,7 +164,7 @@ impl NativeRoute {
         validate_grant(&grant, &request)?;
         let deadline = started + Duration::from_millis(u64::from(grant.remaining_millis));
         let _ = line.close();
-        Ok(Self {
+        Ok(NativeConnection::Ready(Self {
             owner: contact.owner,
             candidate: encounter.candidate.clone(),
             request,
@@ -124,7 +175,7 @@ impl NativeRoute {
             refreshes_left: 4,
             acknowledged: None,
             raw,
-        })
+        }))
     }
     pub(in crate::durable_host) fn check(&self) -> Result<(), String> {
         if Instant::now() >= self.deadline
