@@ -66,6 +66,17 @@ impl StdHost {
                 lowered,
                 play.identity().play_sequence,
                 retention,
+                match self.speech_recognition.as_ref() {
+                    Some(recognizer) => Some(recognizer.discovery()),
+                    None if fragment.placements.iter().any(|placement| {
+                        placement.implementation_id.as_str()
+                            == conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION
+                    }) =>
+                    {
+                        return Err("selected IMAGE recognition provider missing".into());
+                    }
+                    None => None,
+                },
             )?;
             let finite_microphone =
                 self.prepare_remote_finite_microphone(fragment, play.identity())?;
