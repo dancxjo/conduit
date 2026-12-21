@@ -1,7 +1,10 @@
 //! Checkpoint-local names bound to existing semantic model ports during preparation.
 
 use crate::{
-    onnx_metadata::{inspect_onnx, OnnxDimension, OnnxMetadata, OnnxMetadataRefusal, OnnxPort},
+    onnx_metadata::{
+        inspect_onnx_with_limit, inspected_onnx_operators, OnnxDimension, OnnxMetadata,
+        OnnxMetadataRefusal, OnnxOperator, OnnxPort, MAXIMUM_ONNX_BYTES,
+    },
     AdmittedModelResource, ModelDimensionConstraint, ModelPortConstraint, ModelValueConstraint,
 };
 use alloc::{string::String, vec::Vec};
@@ -55,6 +58,15 @@ impl ImportedOnnxResource {
         resource: AdmittedModelResource,
         sidecar: &OnnxSidecar,
     ) -> Result<Self, ImportedOnnxRefusal> {
+        Self::bind_with_inspection_budget(resource, sidecar, MAXIMUM_ONNX_BYTES)
+    }
+
+    /// Prepare an already admitted resource under the caller's explicit byte budget.
+    pub fn bind_with_inspection_budget(
+        resource: AdmittedModelResource,
+        sidecar: &OnnxSidecar,
+        maximum_graph_bytes: usize,
+    ) -> Result<Self, ImportedOnnxRefusal> {
         use ImportedOnnxRefusal as R;
         if resource.artifact().format_profile != ONNX_FORMAT_PROFILE {
             return Err(R::Format);
@@ -66,7 +78,9 @@ impl ImportedOnnxResource {
         if signature.semantic_digest().map_err(|_| R::Signature)? != sidecar.signature_identity {
             return Err(R::Signature);
         }
-        let metadata = inspect_onnx(resource.bytes(), sidecar.graph_sha256).map_err(R::Metadata)?;
+        let metadata =
+            inspect_onnx_with_limit(resource.bytes(), sidecar.graph_sha256, maximum_graph_bytes)
+                .map_err(R::Metadata)?;
         if metadata.graph_name != sidecar.graph_name {
             return Err(R::GraphName);
         }
@@ -110,6 +124,10 @@ impl ImportedOnnxResource {
     pub fn metadata(&self) -> &OnnxMetadata {
         &self.metadata
     }
+    pub(crate) fn operators(&self) -> Result<Vec<OnnxOperator>, OnnxMetadataRefusal> {
+        inspected_onnx_operators(self.resource.bytes())
+    }
+
     pub fn sidecar(&self) -> &OnnxSidecar {
         &self.sidecar
     }

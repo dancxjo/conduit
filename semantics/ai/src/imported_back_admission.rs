@@ -2,7 +2,7 @@
 //! A receipt does not grant execution authority or certify unreviewed graphs.
 use crate::{
     imported_onnx::ImportedOnnxResource,
-    onnx_metadata::{inspect_onnx_operators, OnnxMetadataRefusal, OnnxOperator},
+    onnx_metadata::{OnnxMetadataRefusal, OnnxOperator},
     ModelComputeRuntimeIdentity, MAXIMUM_MODEL_IDENTITY_BYTES,
 };
 use alloc::{string::String, vec::Vec};
@@ -215,8 +215,7 @@ pub fn admit_imported_back(
             });
         }
     }
-    let operators = inspect_onnx_operators(resource.resource().bytes(), metadata.sha256)
-        .map_err(R::Metadata)?;
+    let operators = resource.operators().map_err(R::Metadata)?;
     for operator in operators {
         if !metadata
             .opsets
