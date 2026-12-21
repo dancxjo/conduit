@@ -211,3 +211,14 @@ two calls before refusing the third. These are observed process limits
 for the probe inputs, not a worker admission profile or worst-case bounds.
 The observed abort also requires a supervisor terminal distinct from
 successful output or graceful refusal.
+
+The standing Victus owner reported Pete Oakesworth in Lulled state with no
+current realization. A non-adopting `body propose-workset` check against
+that installed executable rejected this branch's `resident-chat-turns`
+Source with “selected Source did not check.” The standing owner still
+retains the ambient resident, Patchbay and legacy renewable conversation.
+The passing two-question room fixture therefore cannot certify a Wake of the
+standing installation. The candidate owner must first check the resident
+Source with its matching catalog, admit Chat and Patchbay under the same
+selected Body Plan, and keep Motherbrain's microphone and speaker in that
+Play.
