@@ -361,3 +361,70 @@ fn relation_evidence_cannot_bypass_the_same_canonical_numeric_policy() {
         }
     }
 }
+
+#[cfg(target_has_atomic = "ptr")]
+#[test]
+fn finite_model_output_requires_exact_adopted_contents() {
+    use conduit_ai::fixed_numeric_preparation::TENSOR_READ_AUTHORITY;
+    use conduit_ai::fixed_tensor_resource::AdmittedFixedTensorResource;
+    use conduit_core::{ResourceReferenceAvailability, ResourceReferenceBinding};
+    use std::sync::Arc;
+
+    let owner = signature(TensorElement::F32, true, Policy::FiniteOnly);
+    for (sample, expected) in [(0.25_f32, Ok(())), (f32::NAN, Err(R::NonFinite))] {
+        let bytes = sample.to_le_bytes();
+        let inline = bundle("output", TensorElement::F32, true, &bytes);
+        let mut output = inline.get()[0].clone();
+        let reference = BoundedResourceRef {
+            identity: ResourceSemanticIdentity::from_digest(output.value.content_digest),
+            content_profile: output.value.resource_profile().into(),
+            access_class: "test/adopted-model-output".into(),
+            extent: ResourceExtent {
+                bytes: 4,
+                items: Some(1),
+            },
+            lifetime: ResourceLifetime {
+                version: ResourceVersionIdentity::from_digest([1; 32]),
+                expires_at: None,
+            },
+        };
+        let binding = ResourceReferenceBinding {
+            identity: reference.identity,
+            version: reference.lifetime.version,
+            content_profile: reference.content_profile.clone(),
+            access_class: reference.access_class.clone(),
+            handle: "test/output".into(),
+            authority_contract: TENSOR_READ_AUTHORITY.into(),
+            authority_grant: "test/read-output".into(),
+            maximum_bytes: 4,
+            maximum_items: Some(1),
+            availability: ResourceReferenceAvailability::Available,
+        };
+        output.value.backing = TensorBacking::Resource(reference.clone());
+        let custody = AdmittedFixedTensorResource::adopt(
+            Arc::new(output.value.clone()),
+            Arc::from(bytes),
+            &binding,
+        )
+        .unwrap();
+        let exact = NamedTensorBundle::from_values(vec![output.clone()]).unwrap();
+        let read = &[custody];
+        assert_eq!(
+            owner.validate_named_outputs_with_custody(&exact, read),
+            expected
+        );
+        assert_eq!(
+            owner.validate_named_outputs_with_custody(&exact, &[]),
+            Err(R::NumericPolicyUnverifiable)
+        );
+
+        let mut stale = reference;
+        stale.lifetime.version = ResourceVersionIdentity::from_digest([2; 32]);
+        output.value.backing = TensorBacking::Resource(stale);
+        let stale = NamedTensorBundle::from_values(vec![output]).unwrap();
+        assert_eq!(
+            owner.validate_named_outputs_with_custody(&stale, read),
+            Err(R::NumericPolicyUnverifiable)
+        );
+    }
+}

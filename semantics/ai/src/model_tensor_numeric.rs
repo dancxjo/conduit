@@ -1,4 +1,4 @@
-//! Actual inline numeric contents, after dtype/shape/byte validation.
+//! Actual numeric contents, after dtype/shape/byte validation.
 //! A descriptor grants no resource access and cannot prove finite float values.
 use crate::{ModelTensorIoRefusal, ModelTensorNumericPolicy};
 use conduit_data::TensorElement;
@@ -6,7 +6,7 @@ use conduit_data::TensorElement;
 pub(crate) fn validate(
     policy: ModelTensorNumericPolicy,
     element: TensorElement,
-    inline: Option<&[u8]>,
+    content: Option<&[u8]>,
 ) -> Result<(), ModelTensorIoRefusal> {
     match policy {
         ModelTensorNumericPolicy::Ieee => return Ok(()),
@@ -27,7 +27,7 @@ pub(crate) fn validate(
         | TensorElement::I64
         | TensorElement::U64 => return Ok(()),
     };
-    let bytes = inline.ok_or(ModelTensorIoRefusal::NumericPolicyUnverifiable)?;
+    let bytes = content.ok_or(ModelTensorIoRefusal::NumericPolicyUnverifiable)?;
     let mut chunks = bytes.chunks_exact(width);
     for chunk in &mut chunks {
         let bits = if width == 4 {

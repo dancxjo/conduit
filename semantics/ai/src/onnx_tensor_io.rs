@@ -1,4 +1,6 @@
 //! Preparation validation of actual tensor shapes against imported symbols.
+#[cfg(target_has_atomic = "ptr")]
+use crate::fixed_tensor_resource::AdmittedFixedTensorResource;
 use crate::{
     imported_onnx::{ImportedOnnxResource, ImportedPortBinding},
     onnx_metadata::{OnnxDimension, OnnxPort},
@@ -48,6 +50,33 @@ impl ImportedOnnxResource {
             .signature()
             .validate_named_outputs(outputs)
             .map_err(ImportedOnnxTensorRefusal::Semantic)?;
+        self.validate_output_symbols(inputs, outputs)
+    }
+
+    /// Validate output data under immutable tensor custody and then correlate
+    /// symbolic axes against the invocation inputs.
+    #[cfg(target_has_atomic = "ptr")]
+    pub fn validate_named_outputs_with_custody(
+        &self,
+        inputs: &NamedTensorBundle,
+        outputs: &NamedTensorBundle,
+        custody: &[AdmittedFixedTensorResource],
+    ) -> Result<(), ImportedOnnxTensorRefusal> {
+        let signature = self.resource().signature();
+        signature
+            .validate_named_inputs(inputs)
+            .map_err(ImportedOnnxTensorRefusal::Semantic)?;
+        signature
+            .validate_named_outputs_with_custody(outputs, custody)
+            .map_err(ImportedOnnxTensorRefusal::Semantic)?;
+        self.validate_output_symbols(inputs, outputs)
+    }
+
+    fn validate_output_symbols(
+        &self,
+        inputs: &NamedTensorBundle,
+        outputs: &NamedTensorBundle,
+    ) -> Result<(), ImportedOnnxTensorRefusal> {
         let mut values = [None; 256];
         let mut count = 0;
         symbols(
