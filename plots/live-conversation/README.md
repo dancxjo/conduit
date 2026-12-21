@@ -290,7 +290,7 @@ The original reader check used a fixture Show. The stronger check attaches
 a local terminal provider to an observer Host. For each revision it renders
 the Body Chat heading and exact civil time into a bounded terminal frame,
 checks the write acknowledgment against the Show identity, and closes the
-interaction without submitting input. The same Mask Plan produces a fresh
+terminal interaction without submitting a keyboard event. The same Mask Plan produces a fresh
 Play for the second revision. The spoken segment must identify that Show,
 Face and revision and cite the observed clock property.
 
@@ -301,7 +301,14 @@ echo-qualified committed recognition event. The latter used Whisper tiny.en
 on Forebrain with synthetic 16 kHz mono input. Two other synthetic voices
 transcribed as “Beat” and were unsuitable for proving a Pete vocative.
 No aliases were inferred. Recognition is prepared before the Wake, with no
-speaker reference in the projection. The terminal writes to memory and the
-reader stops at the spoken segment. This leaves physical playback, capture, graphical presentation,
-a protected remote Mask route and adoption by the standing owner open.
-The separate generated-turn test exercises model inference.
+speaker reference in the projection. The terminal writes to memory.
+
+The test cancels the pending spoken segment before any audio delivery.
+In the recorded case, the same reader then routes “What are you doing
+right now?” through the available Chat action without a second vocative.
+The resident Chat Fore must accept the original recognition identity, and
+the generated reply must close against that turn in the same Body Play.
+Forebrain returned “I'm chatting with you right now.” This checks a
+follow-up after interruption. It leaves live capture during a Wake,
+speaker playback, graphical presentation, a protected remote Mask route
+and adoption by the standing owner open.

@@ -1,26 +1,34 @@
 //! Exercise the installed owner's combined IMAGE entrance with a real local model.
+mod terminal;
 use super::*;
 use conduit_std_offers::{
     AmbientFaceProjection, AMBIENT_CLOCK_SOURCE_IMPLEMENTATION, AMBIENT_CLOCK_SOURCE_RESOURCE,
     AMBIENT_HOME_SOURCE_BASE, RESIDENT_CHAT_WORKSPACE_BYTES, TIME_EVERY_IMPLEMENTATION,
 };
+use terminal::AttachedReader;
 
 #[test]
 #[ignore = "requires the selected local Ollama model"]
 fn clock_and_chat_share_the_selected_face_base() {
-    run_joint_reading(interactions::controlled::controlled_turn(
-        "Pete, what time is it?",
-        1,
-    ));
+    run_joint_reading(
+        interactions::controlled::controlled_turn("Pete, what time is it?", 1),
+        None,
+    );
 }
 
 #[test]
-#[ignore = "requires local Ollama, Whisper equipment and an addressed 16 kHz mono S16LE time question"]
+#[ignore = "requires local Ollama, Whisper equipment and 16 kHz mono S16LE clock and activity questions"]
 fn whisper_clock_question_reaches_the_acknowledged_joint_face() {
-    run_joint_reading(whisper_turn("CONDUIT_PROOF_CLOCK_PCM"));
+    run_joint_reading(
+        whisper_turn("CONDUIT_PROOF_CLOCK_PCM", 1),
+        Some(whisper_turn("CONDUIT_PROOF_ACTIVITY_PCM", 2)),
+    );
 }
 
-fn run_joint_reading(question: interactions::controlled::PreparedTurn) {
+fn run_joint_reading(
+    question: interactions::controlled::PreparedTurn,
+    follow_up: Option<interactions::controlled::PreparedTurn>,
+) {
     let (endpoint, weather, start) =
         crate::ambient_home_observation::tests::weather_fixture_after_start();
     let adapter = discover();
@@ -160,6 +168,7 @@ fn run_joint_reading(question: interactions::controlled::PreparedTurn) {
     )
     .unwrap();
     let started = std::sync::OnceLock::new();
+    let expect_reply = follow_up.is_some();
     let mut observer = JointFace {
         body: &body,
         plan: &plan,
@@ -169,6 +178,10 @@ fn run_joint_reading(question: interactions::controlled::PreparedTurn) {
         chat: None,
         terminal: AttachedReader::prepare(),
         question,
+        ingress: &ingress,
+        follow_up,
+        awaiting: None,
+        answered: false,
         reader: None,
         read: false,
     };
@@ -211,6 +224,7 @@ fn run_joint_reading(question: interactions::controlled::PreparedTurn) {
         outcome.report().failure
     );
     assert!(observer.read, "{:?}", outcome.report().terminal);
+    assert_eq!(observer.answered, expect_reply);
     weather.join().unwrap();
     for frame in [observer.clock.unwrap(), observer.chat.unwrap()] {
         assert!(frame.scope().is_retired());
@@ -226,6 +240,10 @@ struct JointFace<'a> {
     control: &'a crate::RunControl,
     clock: Option<CommittedFaceContribution>,
     chat: Option<CommittedFaceContribution>,
+    ingress: &'a crate::BodyLiveForeQueue,
+    follow_up: Option<interactions::controlled::PreparedTurn>,
+    awaiting: Option<String>,
+    answered: bool,
     terminal: AttachedReader,
     question: interactions::controlled::PreparedTurn,
     reader: Option<crate::spoken_face_mask::SpokenFaceSession>,
@@ -256,6 +274,37 @@ impl crate::body_execution::BodyFaceContributionObserver for JointFace<'_> {
         };
         assert!(!clock.scope().is_retired() && !chat.scope().is_retired());
         assert_eq!(clock.scope().body_play(), chat.scope().body_play());
+        if self.read {
+            if let Some(turn) = self.awaiting.as_deref() {
+                let reply = chat.fragment();
+                let matches_turn = |p: &conduit_face::FaceProperty| matches!(&p.value, conduit_face::FacePropertyValue::Identity(id) if id == turn);
+                if reply.properties.iter().any(|p| {
+                    p.name == conduit_chat::CHAT_CLOSED_BODY_REPLY_TURN_PROPERTY && matches_turn(p)
+                }) {
+                    let response = reply
+                        .text
+                        .iter()
+                        .filter(|text| {
+                            reply.properties.iter().any(|p| {
+                                p.name == "chat/reply-to-turn"
+                                    && p.subject == text.subject
+                                    && matches_turn(p)
+                            })
+                        })
+                        .map(|t| t.text.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    assert_activity_reply(&response);
+                    eprintln!("Same-Wake activity reply: {response:?}");
+                    self.answered = true;
+                    self.awaiting = None;
+                    self.control
+                        .request_stop(crate::RunControlRequestId::new("joint-reply").unwrap())
+                        .unwrap();
+                }
+            }
+            return Ok(());
+        }
         let clock = clock.fragment();
         let chat = chat.fragment();
         assert_ne!(clock.basis.checked_plot_id, chat.basis.checked_plot_id);
@@ -284,7 +333,7 @@ impl crate::body_execution::BodyFaceContributionObserver for JointFace<'_> {
                 .any(|a| a.identity == conduit_chat::CHAT_SEND_ACTION
                     && a.availability.is_available())
         );
-        if self.reader.is_some() && (!is_clock || self.read) {
+        if self.reader.is_some() && !is_clock {
             return Ok(());
         }
         let show = self.terminal.present(&face);
@@ -348,79 +397,48 @@ impl crate::body_execution::BodyFaceContributionObserver for JointFace<'_> {
                 if minute.hour() < 12 { "AM" } else { "PM" }
             )
         );
-        self.terminal.retire();
+        // There is no audio sink in this proof. Interrupt the pending reading
+        // before admitting another user turn, without claiming PCM completion.
+        use crate::spoken_face_mask::{
+            SpokenDelivery, SpokenRecognitionInteraction, SpokenTurnOutcome,
+        };
+        let receipt = reader
+            .acknowledge(SpokenDelivery::Cancelled)
+            .unwrap()
+            .unwrap();
+        assert_eq!(receipt.outcome, SpokenTurnOutcome::Cancelled);
         self.read = true;
+        if let Some(follow_up) = self.follow_up.take() {
+            let input = follow_up.qualified_turn();
+            let SpokenRecognitionInteraction::Chat(action) = reader
+                .route_recognized_interaction(&face, &show, &input, Some(&names), 2)
+                .unwrap()
+            else {
+                panic!("expected Chat")
+            };
+            assert_eq!(
+                action.message().text.trim(),
+                "What are you doing right now?"
+            );
+            assert_eq!(
+                action
+                    .submit_to_resident_chat(
+                        self.chat.as_ref().unwrap(),
+                        &face,
+                        &show,
+                        self.ingress
+                    )
+                    .unwrap(),
+                crate::BodyLiveForeAdmission::Accepted { sequence: 0 }
+            );
+            self.awaiting = Some(action.message().turn_identity.clone());
+            self.terminal.retire();
+            return Ok(());
+        }
+        self.terminal.retire();
         self.control
             .request_stop(crate::RunControlRequestId::new("joint-read").unwrap())
             .unwrap();
         Ok(())
-    }
-}
-
-// The observer owns a local terminal provider. Only the attached Mask's
-// acknowledged Show can be used to read this revision of the Body Face.
-struct AttachedReader {
-    host: StdHost,
-    foreground: std::os::unix::net::UnixStream,
-    execution: crate::terminal_mask_execution::HostedTerminalMaskExecution,
-}
-
-impl AttachedReader {
-    fn prepare() -> Self {
-        let mut host = StdHost::new();
-        let (provider, foreground) = std::os::unix::net::UnixStream::pair().unwrap();
-        host.attach_terminal_mask(provider).unwrap();
-        let execution = host.prepare_terminal_mask_execution().unwrap();
-        Self {
-            host,
-            foreground,
-            execution,
-        }
-    }
-
-    fn retire(&mut self) {
-        use crate::terminal_face_mask::TerminalMaskExecution;
-        assert!(self.execution.has_pending_play());
-        self.execution.close_without_input().unwrap();
-        assert!(!self.execution.has_pending_play());
-    }
-
-    fn present(&mut self, face: &conduit_face::Face) -> conduit_face::MaskShow {
-        use crate::hosted_terminal_mask_host::receive_terminal_frame_and_ack;
-        use sha2::{Digest, Sha256};
-        if self.execution.has_pending_play() {
-            self.retire();
-        }
-        std::thread::scope(|scope| {
-            let foreground = &mut self.foreground;
-            let client = scope.spawn(move || {
-                let mut output = Vec::new();
-                let receipt = receive_terminal_frame_and_ack(foreground, &mut output).unwrap();
-                assert_eq!(receipt.bytes_written as usize, output.len());
-                let frame = std::str::from_utf8(&output).unwrap();
-                let clock = face
-                    .properties
-                    .iter()
-                    .find(|p| p.name == "local-time")
-                    .unwrap();
-                let conduit_face::FacePropertyValue::Text(time) = &clock.value else {
-                    panic!("expected the current civil clock");
-                };
-                assert!(frame.contains("Body Chat"));
-                assert!(frame.contains(time.as_str()));
-                receipt
-            });
-            let show = self
-                .host
-                .represent_attached_terminal_face_with_execution(face, &mut self.execution)
-                .unwrap();
-            let receipt = client.join().unwrap();
-            assert_eq!(
-                receipt.show_sha256,
-                <[u8; 32]>::from(Sha256::digest(show.show_id.as_str().as_bytes()))
-            );
-            show.validate(face).unwrap();
-            show
-        })
     }
 }
