@@ -261,3 +261,11 @@ eight Chat prompt tests, including escaped and multibyte inputs at the
 request bound. These checks establish individual contracts and candidate
 compilation. The retained workset still needs an authorized Chat revision
 and a two-turn proof through the installed owner.
+
+Forebrain's release executable checked the resident Chat source with no
+diagnostics. The subsequent selected-IMAGE regression confirmed that the
+Chat prompt, generated speech commitment and committed turn projection
+are advertised when pinned in the checked IMAGE. The identical timer
+IMAGE without those selections advertised none of them. The installed
+owner currently refuses an IMAGE combined with a retained Ollama
+selection, so this regression did not execute generation in a Body Wake.
