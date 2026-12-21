@@ -12,6 +12,8 @@ pub struct PlaybackEchoTurnLimits {
     pub minimum_projected_frames: u32,
     pub minimum_projected_power_permille: u16,
     pub maximum_residual_power_permille: u16,
+    /// A reviewed lower bound before overlapping speech can reach addressing.
+    pub minimum_addressing_residual_power_permille: u16,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +28,7 @@ pub enum PlaybackEchoTurnRefusal {
 pub enum PlaybackEchoTurnDisposition {
     NoSpeech,
     EchoCorrelated,
+    UnresolvedPlaybackOverlap,
     EligibleForAddressing,
 }
 
@@ -59,6 +62,9 @@ impl PlaybackEchoTurnLimits {
             || self.minimum_projected_frames > conduit_audio::MAXIMUM_PCM_CLIP_FRAMES
             || !(1..=1_000).contains(&self.minimum_projected_power_permille)
             || self.maximum_residual_power_permille >= self.minimum_projected_power_permille
+            || self.minimum_addressing_residual_power_permille
+                <= self.maximum_residual_power_permille
+            || self.minimum_addressing_residual_power_permille > 1_000
         {
             return Err(Refusal::InvalidLimits);
         }
@@ -71,6 +77,9 @@ impl PlaybackEchoTurnLimits {
             SpeechRecognitionResult::NoSpeech(_) => Disposition::NoSpeech,
             SpeechRecognitionResult::Recognized(_) if self.dominant_echo(echo) => {
                 Disposition::EchoCorrelated
+            }
+            SpeechRecognitionResult::Recognized(_) if self.unresolved_overlap(echo) => {
+                Disposition::UnresolvedPlaybackOverlap
             }
             SpeechRecognitionResult::Recognized(_) => Disposition::EligibleForAddressing,
         };
@@ -88,6 +97,13 @@ impl PlaybackEchoTurnLimits {
             disposition,
             user_event,
         })
+    }
+
+    fn unresolved_overlap(self, echo: PlaybackEchoSummary) -> bool {
+        echo.projected_frames > 0
+            && (echo.projected_frames < u64::from(self.minimum_projected_frames)
+                || 1_000 * echo.residual_energy
+                    < u64::from(self.minimum_addressing_residual_power_permille) * echo.raw_energy)
     }
 
     fn dominant_echo(self, echo: PlaybackEchoSummary) -> bool {

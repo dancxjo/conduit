@@ -113,12 +113,14 @@ fn route_result(
         minimum_projected_frames: 1_600,
         minimum_projected_power_permille: 950,
         maximum_residual_power_permille: 180,
+        minimum_addressing_residual_power_permille: 750,
     };
     let turn = limits.route(&result, bound).unwrap();
     assert!(std::ptr::eq(turn.recognition, result.as_slice()));
     let disposition = match turn.disposition {
         PlaybackEchoTurnDisposition::NoSpeech => "no-speech",
         PlaybackEchoTurnDisposition::EchoCorrelated => "echo-correlated",
+        PlaybackEchoTurnDisposition::UnresolvedPlaybackOverlap => "unresolved-playback-overlap",
         PlaybackEchoTurnDisposition::EligibleForAddressing => "eligible-for-addressing",
     };
     let committed = turn.user_event().map(|encoded| {

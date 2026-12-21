@@ -282,6 +282,7 @@ fn echo_correlated_recognition_stays_in_perception_and_independent_words_reach_c
         minimum_projected_frames: 1_600,
         minimum_projected_power_permille: 950,
         maximum_residual_power_permille: 180,
+        minimum_addressing_residual_power_permille: 750,
     };
     for (residual, qualified, words, expected) in [
         (
@@ -291,16 +292,16 @@ fn echo_correlated_recognition_stays_in_perception_and_independent_words_reach_c
             PlaybackEchoTurnDisposition::EchoCorrelated,
         ),
         (
-            2_000,
+            3_500,
             true,
             "What time is it?",
             PlaybackEchoTurnDisposition::EligibleForAddressing,
         ),
         (
-            2_000,
+            3_150,
             true,
             "My name is Pete Oakesworth.",
-            PlaybackEchoTurnDisposition::EligibleForAddressing,
+            PlaybackEchoTurnDisposition::UnresolvedPlaybackOverlap,
         ),
         (
             4_000,
