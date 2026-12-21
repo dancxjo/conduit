@@ -87,6 +87,18 @@ plot live-conversation-turns (
     conversation.face >> face
 }
 
+# One requested microphone window publishes the shared Chat Face.
+plot microphone-chat-face (
+    face: Face...| >>
+) {
+    microphone: media/capture-microphone-pcm
+    conversation: live-conversation-turns
+
+    "capture" >> microphone.request
+    microphone.pcm >> conversation.audio
+    conversation.face >> face
+}
+
 # An ordinary complete spoken turn. The reusable live-conversation Front above
 # remains the refined explicit-PCM pipeline; acquisition and playback are
 # separate portable meanings selected by the plan.

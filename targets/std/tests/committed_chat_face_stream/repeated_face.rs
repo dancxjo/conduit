@@ -45,6 +45,7 @@ fn run_repeated_face(speaker: bool) {
     conduit_ai::install_model_text_catalog(&mut startup, &mut profile).unwrap();
     conduit_tongues::install_speech_synthesis_catalog(&mut startup, &mut profile).unwrap();
     conduit_semantic_catalog::install_audio_play_catalog(&mut startup, &mut profile).unwrap();
+    conduit_semantic_catalog::install_microphone_pcm_catalogs(&mut startup, &mut profile).unwrap();
     conduit_semantic_catalog::install_audio_capture_push_to_talk_catalog(
         &mut startup,
         &mut profile,

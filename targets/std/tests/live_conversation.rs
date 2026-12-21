@@ -21,6 +21,7 @@ fn catalogs() -> (StartupCatalog, ProfileCatalog) {
             conduit_core::kind_id(conduit_audio::AUDIO_PCM_INFO_ID),
         )
         .unwrap();
+    conduit_semantic_catalog::install_microphone_pcm_catalogs(&mut startup, &mut profile).unwrap();
     conduit_tongues::install_speech_recognition_catalog(&mut startup, &mut profile).unwrap();
     conduit_tongues::install_speech_catalogs(&mut startup, &mut profile).unwrap();
     conduit_semantic_catalog::install_audio_capture_push_to_talk_catalog(
@@ -373,7 +374,7 @@ fn repeated_conversation_projects_turn_boundaries_on_the_same_chat_face() {
     let source = include_str!("../../../plots/live-conversation/main.conduit");
     let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
     let authored =
-        expand_canonical_plot_for_authoring(&checked, "live-conversation-turns", &profile).unwrap();
+        expand_canonical_plot_for_authoring(&checked, "microphone-chat-face", &profile).unwrap();
     let kinds = authored
         .expanded
         .gears
@@ -381,6 +382,8 @@ fn repeated_conversation_projects_turn_boundaries_on_the_same_chat_face() {
         .map(|gear| gear.kind_id.as_str())
         .collect::<Vec<_>>();
     for expected in [
+        conduit_semantic_catalog::MICROPHONE_PCM_SOURCE_KIND,
+        conduit_tongues::STREAMING_SPEECH_RECOGNIZE_KIND,
         conduit_tongues::COMMIT_RECOGNIZED_TURN_KIND,
         conduit_ai::LLM_STREAM_GENERATE_TURNS_KIND,
         conduit_tongues::SPEECH_COMMIT_TURNS_KIND,

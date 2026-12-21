@@ -116,6 +116,7 @@ fn checked_live_plot_executes_one_streaming_turn_with_fake_asr_model_and_tts() {
             conduit_core::kind_id(conduit_audio::AUDIO_PCM_INFO_ID),
         )
         .unwrap();
+    conduit_semantic_catalog::install_microphone_pcm_catalogs(&mut startup, &mut profile).unwrap();
     conduit_tongues::install_speech_recognition_catalog(&mut startup, &mut profile).unwrap();
     conduit_tongues::install_speech_catalogs(&mut startup, &mut profile).unwrap();
     conduit_chat::install_body_chat_catalog(&mut startup, &mut profile).unwrap();
