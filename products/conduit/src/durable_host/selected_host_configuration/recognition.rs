@@ -41,7 +41,7 @@ pub(super) fn initialize_worker(
     image: &conduit_host_make::HostImage,
     checked: &conduit_host_make::CheckedHostConfiguration,
     initialization: &BaseInitialization,
-    model: Option<Box<dyn conduit_std_host::hosted_local_model::HostedLocalModelAdapter>>,
+    conversation: conduit_std_host::ambient_home_observation::AmbientConversationEquipment,
 ) -> Result<conduit_std_host::StdHost, String> {
     conduit_std_host::StdHost::from_selected_recognition_worker_image(
         config,
@@ -49,7 +49,7 @@ pub(super) fn initialize_worker(
         &conduit_workspace_make::catalog(),
         checked,
         initialize(initialization)?,
-        model,
+        conversation,
     )
 }
 

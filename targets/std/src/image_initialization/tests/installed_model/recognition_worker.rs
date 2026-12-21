@@ -12,10 +12,12 @@ fn checked_worker_retains_recognizer_and_turn_model_in_one_image() {
     let coverage = root.join("coverage.bin");
     let digest = format!("{:x}", Sha256::digest(std::fs::read(&coverage).unwrap()));
     let implementation = conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION;
+    let context = conduit_std_offers::body_conversation_context_std_offer();
     let equipment = format!(
         r#"
   base = {{kind: "speech/recognizer", implementation: "{implementation}", initialization: {{executable: {:?}, executable_sha256: {:?}, model: {:?}, model_sha256: {:?}, model_bytes: {}, language_coverage: {coverage:?}, language_coverage_sha256: "{digest}", threads: 4, timeout_milliseconds: 10000}}}}
   capability = {{kind: "speech/recognize-clip", pinned_implementation: "{implementation}"}}
+  capability = {{kind: {:?}, pinned_implementation: {:?}}}
   need = {{id: "speech/whisper", class: "{}", slots: 1, bytes: 1}}
 "#,
         root.join("whisper-cli"),
@@ -23,6 +25,8 @@ fn checked_worker_retains_recognizer_and_turn_model_in_one_image() {
         root.join("ggml-tiny.en.bin"),
         d.model_sha256,
         d.model_bytes,
+        context.kind_id.as_str(),
+        context.implementation.implementation_id.as_str(),
         conduit_std_offers::WHISPER_PROCESS_RESOURCE_CLASS
     );
     let offer = model.offer().clone();
@@ -48,17 +52,35 @@ fn checked_worker_retains_recognizer_and_turn_model_in_one_image() {
         whisper_adapter()
     )
     .is_err());
-    let host = StdHost::from_selected_recognition_worker_image(
+    let body = |sequence| {
+        conduit_body::Body::born(
+            "source/worker".into(),
+            "checked/worker".into(),
+            sequence,
+            "sign/born".into(),
+        )
+        .unwrap()
+        .body_id
+    };
+    let mut host = StdHost::from_selected_recognition_worker_image(
         config,
         &image,
         &catalog,
         &checked,
         recognizer,
-        Some(Box::new(model)),
+        crate::ambient_home_observation::AmbientConversationEquipment {
+            local_model: Some(Box::new(model)),
+            body: Some(body(1)),
+        },
     )
     .unwrap();
     assert!(host.speech_recognition.is_some() && host.local_model.is_some());
+    let published = host.advertisement().clone();
+    assert!(published.capabilities.contains(&context));
+    host.prepare_body_conversation_context(&body(1)).unwrap();
+    assert!(host.prepare_body_conversation_context(&body(2)).is_err());
     let ad = host.advertisement();
+    assert_eq!(ad, &published);
     assert_eq!(ad.offer_generation, OfferGeneration(7));
     assert!(ad
         .capabilities

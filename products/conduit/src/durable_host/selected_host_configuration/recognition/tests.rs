@@ -206,8 +206,7 @@ fn changed_missing_or_foreign_recognition_equipment_never_spawns() {
     fs::remove_dir_all(root).unwrap();
 }
 
-#[test]
-fn checked_headless_image_retains_the_original_recognizer_offer_without_spawning() {
+fn worker_image(context: bool) -> (PathBuf, super::super::Selection) {
     use conduit_host_make::{
         build_default_host_image, canonical_host_configuration_conduit,
         parse_host_configuration_conduit, BuildInputs, CapabilityIntent, ResourceBudget,
@@ -244,6 +243,13 @@ fn checked_headless_image_retains_the_original_recognizer_offer_without_spawning
             bytes,
         });
     }
+    if context {
+        let offer = conduit_std_offers::body_conversation_context_std_offer();
+        config.capabilities.push(CapabilityIntent {
+            kind: offer.kind_id.as_str().into(),
+            pinned_implementation: Some(offer.implementation.implementation_id.as_str().into()),
+        });
+    }
     let mut selected = super::super::Selection::from_source(
         &canonical_host_configuration_conduit(&config).unwrap(),
         "std/x86_64/computer",
@@ -264,6 +270,12 @@ fn checked_headless_image_retains_the_original_recognizer_offer_without_spawning
         .unwrap()
         .0,
     );
+    (root, selected)
+}
+
+#[test]
+fn checked_headless_image_retains_the_original_recognizer_offer_without_spawning() {
+    let (root, selected) = worker_image(false);
     let boot = || {
         selected.initialize_image(
             conduit_std_host::StdHostConfig {
@@ -291,6 +303,54 @@ fn checked_headless_image_retains_the_original_recognizer_offer_without_spawning
     drop(host);
     fs::write(root.join("model.bin"), b"changed").unwrap();
     assert!(boot().is_err());
+    assert!(!root.join("spawned").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn joined_worker_boot_binds_only_the_checked_member_credential() {
+    use crate::durable_host;
+    let (root, selected) = worker_image(true);
+    let member = durable_host::startup_joined_fixture();
+    durable_host::complete_startup_joined_fixture(&member).unwrap();
+    let installed =
+        durable_host::read_installation(&member.root.join("installation.json")).unwrap();
+    assert!(installed.body_state.is_none());
+    let credential = &member.receipt.credential;
+    let boot = |host_id| {
+        selected.initialize_image(
+            conduit_std_host::StdHostConfig {
+                host_id,
+                boot_id: "boot/joined".into(),
+                offer_generation: conduit_core::OfferGeneration(4),
+            },
+            Some((&member.root, &installed)),
+            #[cfg(all(target_os = "linux", feature = "native-display"))]
+            None,
+            #[cfg(all(target_os = "linux", feature = "native-display"))]
+            None,
+        )
+    };
+    assert!(boot("host/foreign".into()).is_err());
+    let mut host = boot(credential.host_id.clone()).unwrap();
+    let ad = host.advertisement().clone();
+    assert!(ad
+        .capabilities
+        .contains(&conduit_std_offers::body_conversation_context_std_offer()));
+    host.prepare_body_conversation_context(&credential.body_id)
+        .unwrap();
+    assert_eq!(host.advertisement(), &ad);
+    drop(host);
+    fs::write(
+        &installed
+            .joined_body_state
+            .as_ref()
+            .unwrap()
+            .credential_path,
+        b"stale",
+    )
+    .unwrap();
+    assert!(boot(credential.host_id.clone()).is_err());
     assert!(!root.join("spawned").exists());
     fs::remove_dir_all(root).unwrap();
 }
