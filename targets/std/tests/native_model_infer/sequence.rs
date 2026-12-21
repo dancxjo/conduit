@@ -74,7 +74,7 @@ fn native_sequence_reuses_worker_without_publishing_padding() {
         );
         allocation::stop();
         if values.len() > 2 {
-            let error = result.err().expect("unadmitted width");
+            let error = result.expect_err("unadmitted width");
             assert!(
                 error.contains("code: InvalidInput") && error.contains("detail: 72"),
                 "{error}"
