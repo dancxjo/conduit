@@ -2,9 +2,9 @@
 
 use alloc::{collections::VecDeque, format, string::String, vec, vec::Vec};
 use conduit_face::{
-    Face, FaceAction, FaceActionAvailability, FaceBasis, FaceContributionBasis, FaceDisclosure,
-    FaceDisclosureLevel, FaceFragment, FaceProperty, FacePropertyValue, FaceRelationship,
-    FaceRelationshipKind, FaceRole, FaceSubject, FaceText,
+    Face, FaceAction, FaceActionAvailability, FaceBasis, FaceDisclosure, FaceDisclosureLevel,
+    FaceProperty, FacePropertyValue, FaceRelationship, FaceRelationshipKind, FaceRole, FaceSubject,
+    FaceText,
 };
 
 use crate::{
@@ -231,29 +231,6 @@ impl ChatFaceState {
 
     pub fn face(&self) -> Result<Face, ChatStateRefusal> {
         self.project_face(None)
-    }
-    /// The admitting owner supplies the route basis and projects the Body subject.
-    pub fn face_fragment(
-        &self,
-        basis: FaceContributionBasis,
-    ) -> Result<FaceFragment, ChatStateRefusal> {
-        let face = self.face()?;
-        let fragment = FaceFragment {
-            basis,
-            subjects: face.subjects,
-            relationships: face.relationships,
-            composition: face.composition,
-            properties: face.properties,
-            text: face.text,
-            actions: face.actions,
-            disclosures: face.disclosures,
-            temporal_references: face.temporal_references,
-            temporal_facts: face.temporal_facts,
-        };
-        fragment
-            .validate_bounds()
-            .map(|()| fragment)
-            .map_err(|_| ChatStateRefusal::InvalidFace)
     }
 
     pub fn face_for_body(

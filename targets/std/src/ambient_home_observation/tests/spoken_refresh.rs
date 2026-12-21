@@ -257,9 +257,13 @@ fn ambient_clock_and_wallpaper_refresh_silently() {
 
 #[test]
 fn current_civil_clock_reading_preserves_the_resident_chat_action() {
-    use conduit_body::{Body, BodyPlan, BodyPlayIdentity, BodyPlotPlan, ResidentPlot};
+    use conduit_body::{
+        Body, BodyConversationContext, BodyPlan, BodyPlayIdentity, BodyPlotPlan, HostPresenceClock,
+        HostPresenceClockScale, HostPresenceTable, ResidentPlot,
+    };
     use conduit_chat::{
-        ChatConnectionState, ChatFaceConfiguration, ChatFaceState, CHAT_SEND_ACTION,
+        resident_chat_fragment, ChatConnectionState, ChatFaceConfiguration, ChatFaceState,
+        CHAT_SEND_ACTION,
     };
     use conduit_face::{
         BodyFace, FaceContext, FaceContribution, FaceContributionRole, FaceFocus, FaceNames,
@@ -276,7 +280,29 @@ fn current_civil_clock_reading_preserves_the_resident_chat_action() {
     .unwrap()
     .admit_plot(clock.clone(), "sign/clock".into())
     .unwrap();
+    let (_, foreign_wake) = body.wake(3, "sign/other-wake".into()).unwrap();
     let (body, wake) = body.wake(2, "sign/wake".into()).unwrap();
+    let presence = HostPresenceTable::new(
+        body.body_id.clone(),
+        HostPresenceClock::new(
+            "clock/chat-fixture".into(),
+            HostPresenceClockScale::Milliseconds,
+            1,
+            0,
+        )
+        .unwrap(),
+        30_000,
+    )
+    .unwrap();
+    let context = BodyConversationContext::from_current_truth(
+        "Pete Oakesworth",
+        &body,
+        &wake,
+        &presence,
+        None,
+        &[],
+    )
+    .unwrap();
     let plans = [&chat, &clock]
         .into_iter()
         .map(|plot| BodyPlotPlan {
@@ -317,7 +343,25 @@ fn current_civil_clock_reading_preserves_the_resident_chat_action() {
     state
         .set_connection(ChatConnectionState::Connected)
         .unwrap();
-    let chat_fragment = state.face_fragment(basis(&chat)).unwrap();
+    let chat_face = state.face_for_body(&context).unwrap();
+    let standalone_basis = chat_face.basis.clone();
+    let chat_face = chat_face
+        .with_basis(FaceBasis {
+            body_id: Some(context.body_id.clone()),
+            wake_id: Some(context.wake_id.clone()),
+            ..standalone_basis
+        })
+        .unwrap();
+    let mut foreign_play = play.clone();
+    foreign_play.wake_id = foreign_wake.wake_id;
+    assert!(resident_chat_fragment(
+        chat_face.clone(),
+        &foreign_play,
+        chat.checked_plot_id.clone()
+    )
+    .is_err());
+    let chat_fragment =
+        resident_chat_fragment(chat_face, &play, chat.checked_plot_id.clone()).unwrap();
     let projector = conduit_semantic_catalog::PreparedAmbientFaces::prepare().unwrap();
     let mut clock_wire =
         PreparedAmbientClockWire::prepare("America/Los_Angeles", "Weather unavailable").unwrap();
