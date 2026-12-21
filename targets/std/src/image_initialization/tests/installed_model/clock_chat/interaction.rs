@@ -85,6 +85,7 @@ impl JointFace<'_> {
                 if minute.hour() < 12 { "AM" } else { "PM" }
             )
         );
+        eprintln!("Mask clock segment: {:?}", packet.segment.text);
         // There is no audio sink in this proof. Interrupt the pending reading
         // before admitting another user turn, without claiming PCM completion.
         use crate::spoken_face_mask::{

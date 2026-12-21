@@ -378,6 +378,7 @@ impl JointFace<'_> {
                 let [clause] = text.clauses.as_slice() else {
                     panic!("one committed segment")
                 };
+                eprintln!("Mask reply segment {}: {clause:?}", position.index);
                 self.readout.push(clause.clone());
             }
             self.terminal.retire();
