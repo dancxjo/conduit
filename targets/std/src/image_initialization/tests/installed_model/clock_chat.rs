@@ -1,4 +1,5 @@
 //! Exercise the installed owner's combined IMAGE entrance with a real local model.
+mod continuous;
 mod events;
 mod interaction;
 mod terminal;
