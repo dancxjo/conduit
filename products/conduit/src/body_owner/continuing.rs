@@ -121,7 +121,7 @@ impl Owner {
         } else {
             None
         };
-        self.plan_workset_for_wake(&borrowed, chime.as_ref())?;
+        resident_input::plan(self, &borrowed, chime.as_ref())?;
         // Source/catalog ownership is preparation-only; the one finite worker
         // receives the sealed complete Body Plan, never parser contexts.
         drop(borrowed);

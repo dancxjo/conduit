@@ -10,6 +10,66 @@ use conduit_std_host::{
 };
 use std::io::Write;
 
+pub(super) fn plan(
+    owner: &mut Owner,
+    sources: &[(
+        &crate::plot_source::CanonicalSource,
+        &conduit_plot::ExpandedAuthoringPlot,
+    )],
+    chime: Option<&conduit_core::AuthorityGrant>,
+) -> Result<(), String> {
+    let has_chat = sources.iter().any(|(_, plot)| {
+        plot.expanded
+            .gears
+            .iter()
+            .any(|gear| gear.kind_id.as_str() == conduit_chat::RESIDENT_CHAT_FACE_PUBLICATION_KIND)
+    });
+    if !has_chat {
+        return owner.plan_workset_for_wake(sources, chime);
+    }
+    let body = owner.session.evidence().body_id.clone();
+    owner.host.prepare_body_conversation_context(&body)?;
+    let prior = owner.session.clone();
+    owner.plan_workset_for_wake(sources, chime)?;
+    let result = publish_wake_context(owner);
+    if result.is_err() {
+        owner.session = prior;
+    }
+    result
+}
+
+fn publish_wake_context(owner: &mut Owner) -> Result<(), String> {
+    use conduit_body::{
+        BodyConversationContext, HostPresenceClock, HostPresenceClockScale, HostPresenceTable,
+    };
+    let evidence = owner.session.evidence();
+    let wake = &owner
+        .session
+        .realization()
+        .ok_or("Chat Wake was not proposed")?
+        .wake;
+    let clock = HostPresenceClock::new(
+        wake.wake_id.as_str().into(),
+        HostPresenceClockScale::Milliseconds,
+        1,
+        0,
+    )
+    .map_err(super::debug)?;
+    // Local planning has not admitted any carrier leases for this Wake.
+    let presence =
+        HostPresenceTable::new(evidence.body_id.clone(), clock, 30_000).map_err(super::debug)?;
+    let context = BodyConversationContext::from_current_truth(
+        &evidence.friendly_name,
+        &evidence.body,
+        wake,
+        &presence,
+        None,
+        &[],
+    )
+    .map_err(super::debug)?;
+    owner.host.install_body_conversation_context(&context)
+}
+
 pub(super) fn prepare_chat(
     host: &StdHost,
     plan: &BodyPlan,
