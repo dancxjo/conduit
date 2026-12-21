@@ -32,7 +32,7 @@ enum Capture {
 pub(crate) struct FiniteMicrophoneHost {
     capture: Capture,
     next: u32,
-    staged: Option<PcmFrameHeader>,
+    offered: bool,
     closing: bool,
     encoded: [u8; OUTPUT_BYTES],
 }
@@ -47,7 +47,7 @@ impl FiniteMicrophoneHost {
                 adapter.prepare_finite_pcm(clock, FINITE_MICROPHONE_PCM_BLOCK_FRAMES)?,
             ),
             next: 0,
-            staged: None,
+            offered: false,
             closing: false,
             encoded: [0; OUTPUT_BYTES],
         })
@@ -75,9 +75,6 @@ impl FiniteMicrophoneHost {
         if self.closing {
             return Ok(Pull::Complete);
         }
-        if let Some(header) = self.staged {
-            return Ok(Pull::Block(&self.encoded[..encoded_bytes(header)]));
-        }
         if matches!(self.capture, Capture::Prepared(_)) {
             let Capture::Prepared(prepared) =
                 std::mem::replace(&mut self.capture, Capture::Retired)
@@ -93,6 +90,9 @@ impl FiniteMicrophoneHost {
         let Capture::Running(stream) = &mut self.capture else {
             return Err(PullError::Identity);
         };
+        // The stream retains the same block until acknowledgement. Keep
+        // polling the provider so pressure cannot hide a deadline or overrun.
+        self.offered = false;
         match stream.poll(cancelled).map_err(PullError::Provider)? {
             MicrophonePcmPoll::Waiting => Ok(Pull::Pending),
             MicrophonePcmPoll::Complete => {
@@ -104,7 +104,7 @@ impl FiniteMicrophoneHost {
                 let length = encoded_bytes(header);
                 self.encoded[..PCM_FRAME_HEADER_ENCODED_LEN].copy_from_slice(&header.encode());
                 self.encoded[PCM_FRAME_HEADER_ENCODED_LEN..length].copy_from_slice(bytes);
-                self.staged = Some(header);
+                self.offered = true;
                 Ok(Pull::Block(&self.encoded[..length]))
             }
         }
@@ -129,21 +129,27 @@ impl FiniteMicrophoneHost {
         if self.closing {
             self.cancel();
         } else {
-            let (Capture::Running(stream), Some(header)) = (&mut self.capture, self.staged) else {
+            if !self.offered {
+                return false;
+            }
+            let Capture::Running(stream) = &mut self.capture else {
+                return false;
+            };
+            let Some((header, _)) = stream.pending() else {
                 return false;
             };
             if !stream.acknowledge(header) {
                 return false;
             }
-            self.staged = None;
         }
+        self.offered = false;
         self.next = next;
         true
     }
 
     pub(crate) fn cancel(&mut self) {
         self.capture = Capture::Retired;
-        self.staged = None;
+        self.offered = false;
         self.closing = false;
     }
 }
@@ -159,8 +165,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::time::{Duration, SystemTime};
 
-    #[test]
-    fn finite_pcm_host_reoffers_exact_bytes_and_refuses_stale_pull() {
+    fn fixture(timeout: Duration) -> (std::path::PathBuf, AlsaMicrophoneAdapter) {
         let nonce = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .unwrap()
@@ -171,20 +176,62 @@ mod tests {
         let executable = root.join("arecord");
         std::fs::write(
             &executable,
-            "#!/bin/sh\nif [ \"$2\" = '-l' ]; then\n  printf 'card 1: DSP [SOF DSP], device 7: DMIC [DMIC]\n'\n  exit 0\nfi\ndd if=/dev/zero bs=1280 count=1 status=none\nwhile [ ! -f \"$0.go\" ]; do sleep .01; done\ndd if=/dev/zero bs=32 count=1 status=none\n",
+            "#!/bin/sh\nif [ \"$2\" = '-l' ]; then\n  printf 'card 1: DSP [SOF DSP], device 7: DMIC [DMIC]\n'\n  exit 0\nfi\ndd if=/dev/zero bs=1280 count=1 status=none\nwhile [ ! -f \"$0.go\" ]; do sleep .01; done\nif [ -f \"$0.overrun\" ]; then echo 'fatal overrun:' >&2; exit 1; fi\ndd if=/dev/zero bs=32 count=1 status=none\n",
         ).unwrap();
         std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
         let discovery = AlsaMicrophoneDiscovery::inspect(&executable).unwrap();
         let selected = discovery.observations[0].clone();
-        let mut adapter = discovery
+        let adapter = discovery
             .initialize(
                 &selected,
                 MicrophoneLimits {
                     capture_milliseconds: 41,
-                    timeout: Duration::from_secs(2),
+                    timeout,
                 },
             )
             .unwrap();
+        (root, adapter)
+    }
+
+    #[test]
+    fn pressure_does_not_suspend_the_provider_deadline() {
+        let timeout = Duration::from_millis(500);
+        let (root, mut adapter) = fixture(timeout);
+        let mut host = FiniteMicrophoneHost::prepare(&adapter, 29).unwrap();
+        let _first = block(&mut host, &mut adapter, RequestId(0), OPEN_CAPTURE);
+        std::thread::sleep(timeout);
+        assert_eq!(
+            host.poll(&mut adapter, RequestId(0), OPEN_CAPTURE, || false),
+            Err(PullError::Provider(MicrophoneFailure::Timeout))
+        );
+        assert!(!host.acknowledge(RequestId(0)));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn overrun_revokes_the_unaccepted_block_under_pressure() {
+        let (root, mut adapter) = fixture(Duration::from_secs(2));
+        let mut host = FiniteMicrophoneHost::prepare(&adapter, 29).unwrap();
+        let first = block(&mut host, &mut adapter, RequestId(0), OPEN_CAPTURE);
+        std::fs::write(root.join("arecord.overrun"), b"").unwrap();
+        std::fs::write(root.join("arecord.go"), b"").unwrap();
+        let started = std::time::Instant::now();
+        loop {
+            match host.poll(&mut adapter, RequestId(0), OPEN_CAPTURE, || false) {
+                Err(PullError::Provider(MicrophoneFailure::CaptureDiscontinuity)) => break,
+                Ok(Pull::Block(bytes)) => assert_eq!(bytes, first),
+                other => panic!("unexpected capture outcome {other:?}"),
+            }
+            assert!(started.elapsed() < Duration::from_secs(2));
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(!host.acknowledge(RequestId(0)));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn finite_pcm_host_reoffers_exact_bytes_and_refuses_stale_pull() {
+        let (root, mut adapter) = fixture(Duration::from_secs(2));
         let mut host = FiniteMicrophoneHost::prepare(&adapter, 29).unwrap();
         assert_eq!(
             host.poll(&mut adapter, RequestId(1), OPEN_CAPTURE, || false),
@@ -223,7 +270,8 @@ mod tests {
             std::thread::sleep(Duration::from_millis(2));
         }
         assert_eq!(host.next, 1);
-        assert!(host.staged.is_none());
+        // Provider readiness alone is not an offered Host Call completion.
+        assert!(!host.acknowledge(RequestId(1)));
         let next_marker = super::super::finite_microphone_back::CONTINUE_CAPTURE;
         let tail = block(&mut host, &mut adapter, RequestId(1), next_marker);
         let (tail_header, _) = PcmFrameHeader::decode_frame(&tail).unwrap();
