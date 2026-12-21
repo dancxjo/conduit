@@ -39,7 +39,11 @@ The paired request has a one-byte opcode, four-byte sequence and eight payload
 bytes. The reply has the sequence and both outputs. Both results must match
 bit for bit before the parent acknowledges the request. The original
 single-port path still uses nine request bytes and eight reply bytes.
-An accelerator-only requirement is refused by the CPU offer. These graphs
+The paired test emits a receipt with the Source, Plan, Play, graph, sidecar,
+admission, runtime build, worker digest and both encoded bundle digests after
+checking the terminal outcome and decoded values. The CPU offer returns
+`UnsupportedComputeClass` for an accelerator-only requirement. Selection from
+that offer alone returns `ProviderUnavailable`. These graphs
 do not establish CUDA execution, mixed element types or waveform capacity.
 
 ## Storage and lifecycle

@@ -255,6 +255,7 @@ fn resource_reference_without_authority_leaves_native_call_capacity_untouched() 
 #[test]
 #[ignore = "explicit installed runtime required; cargo xtask check model-native-inference"]
 fn native_pair_swaps_distinct_named_inputs_in_one_ordinary_play() {
+    let mut runtime = None;
     let (mut host, plan) = common::host_plan(
         include_str!("fixtures/model-pair-f32.conduit"),
         |signature| {
@@ -276,6 +277,7 @@ fn native_pair_swaps_distinct_named_inputs_in_one_ordinary_play() {
                 prepared.runtime_identity().provider_name,
                 "CPUExecutionProvider"
             );
+            runtime = Some(prepared.runtime_identity().clone());
             Box::new(prepared)
         },
     );
@@ -345,5 +347,27 @@ fn native_pair_swaps_distinct_named_inputs_in_one_ordinary_play() {
     assert_eq!(
         NamedTensorBundle::decode(&sink.bytes[..sink.length]).unwrap(),
         bundle(-17.25, 3.5)
+    );
+    let runtime = runtime.unwrap();
+    println!(
+        "{}",
+        serde_json::json!({
+            "proof": "native-pair-source-plan-play",
+            "source": plan.source_document_id.as_str(),
+            "plan": plan.plan_id.as_str(),
+            "play": kernel.active_play_id.as_str(),
+            "admission": inspection.admission_identity,
+            "graph": inspection.checkpoint.graph,
+            "sidecar": inspection.checkpoint.sidecar,
+            "back_profile": inspection.back_profile_identity,
+            "provider": runtime.provider_name,
+            "runtime_build": runtime.runtime_build_identity,
+            "worker_sha256": Sha256::digest(std::fs::read(fixture::worker()).unwrap()).as_slice(),
+            "input_sha256": Sha256::digest(&inputs[0].bytes).as_slice(),
+            "output_sha256": Sha256::digest(&sink.bytes[..sink.length]).as_slice(),
+            "parent_play_allocations": probe.calls,
+            "parent_play_requested_bytes": probe.bytes,
+            "terminal": "completed"
+        })
     );
 }

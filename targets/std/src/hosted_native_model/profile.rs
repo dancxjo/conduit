@@ -195,7 +195,14 @@ mod tests {
         assert!(offer(Layout::Scalar, 4096).admits(&demand).is_err());
         assert!(pair.admits(&requirement(Layout::Scalar, 4096)).is_err());
         demand.compute_class = PortableComputeClass::Accelerator;
-        assert!(pair.admits(&demand).is_err());
+        assert_eq!(
+            pair.admits(&demand),
+            Err(ModelComputeRefusal::UnsupportedComputeClass)
+        );
+        assert_eq!(
+            select_model_compute_offer(&[pair], &demand),
+            Err(ModelComputeRefusal::ProviderUnavailable)
+        );
     }
     #[test]
     fn native_offer_cannot_select_other_tensor_geometry_precision_or_unreserved_memory() {
