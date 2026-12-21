@@ -37,3 +37,14 @@ acknowledgement.
 
 Both replies played in order with zero reported underruns. The follow-up
 acknowledgement includes time spent queued behind the first reply.
+
+## Three sentences and a distinct follow-up
+
+The selected-speaker test asks for three specific sentences and checks that
+each is independently acknowledged, in order. The first run played all three
+without reported underruns, then exposed a replay of the earlier request in
+the follow-up. With the Plot's current-message instruction, the selected
+speaker test acknowledged all three sentences and the distinct reply
+“Yes, I am awake and ready to respond.” The graphical follow-up proof also
+passed. Two other cases in that batch timed out at Ollama discovery over the
+SSH tunnel before they could start conversation.

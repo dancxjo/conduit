@@ -8,22 +8,49 @@ mod recognized_input;
 #[test]
 #[ignore = "requires an installed Ollama model and selected eSpeak installation"]
 fn live_mask_acknowledges_two_replies_in_one_wake() {
-    run_repeated_face(false, false);
+    run_repeated_face(false, false, NAME_QUESTION);
 }
 
 #[test]
 #[ignore = "requires an installed Ollama model, eSpeak installation, and selected ALSA speaker"]
 fn live_mask_plays_two_replies_on_selected_speaker_in_one_wake() {
-    run_repeated_face(true, false);
+    run_repeated_face(true, false, NAME_QUESTION);
 }
 
 #[test]
 #[ignore = "requires an installed Ollama model and selected eSpeak installation"]
 fn graphical_follow_up_reuses_the_same_conversation_play() {
-    run_repeated_face(false, true);
+    run_repeated_face(false, true, NAME_QUESTION);
 }
 
-fn run_repeated_face(speaker: bool, graphical_follow_up: bool) {
+const NAME_QUESTION: &str = "What is your full name? Answer with just your full name.";
+const THREE_SENTENCES: [&str; 3] = [
+    "My name is Pete Oakesworth.",
+    "I can answer questions.",
+    "We are having a conversation.",
+];
+
+#[test]
+#[ignore = "requires an installed Ollama model, eSpeak installation, and selected ALSA speaker"]
+fn live_mask_plays_three_sentences_and_a_follow_up_on_the_selected_speaker() {
+    let question = format!(
+        "Repeat exactly these three sentences: {}",
+        THREE_SENTENCES.join(" ")
+    );
+    let acknowledged = run_repeated_face(true, false, &question);
+    let spoken: Vec<_> = acknowledged
+        .iter()
+        .filter(|(position, _)| position.turn == 1)
+        .map(|(_, text)| text.trim())
+        .collect();
+    assert_eq!(spoken, THREE_SENTENCES);
+}
+
+fn run_repeated_face(
+    speaker: bool,
+    graphical_follow_up: bool,
+    first_question: &str,
+) -> Vec<(ChatReplyPosition, String)> {
     let endpoint = std::env::var("CONDUIT_PROOF_OLLAMA").unwrap();
     let model = std::env::var("CONDUIT_PROOF_OLLAMA_MODEL").unwrap();
     let memory_mib = std::env::var("CONDUIT_PROOF_OLLAMA_MEMORY_MIB")
@@ -89,12 +116,13 @@ fn run_repeated_face(speaker: bool, graphical_follow_up: bool) {
         first: None,
         follow_up: None,
         graphical_follow_up,
+        first_question,
         started: Instant::now(),
     };
-    let text = std::thread::scope(|scope| {
+    let (text, acknowledged) = std::thread::scope(|scope| {
         let mut reader = reader;
         let artifact_path = artifacts.path();
-        let playback = scope.spawn(move || -> Result<Vec<String>, String> {
+        let playback = scope.spawn(move || -> Result<Vec<(ChatReplyPosition, String)>, String> {
             let provider = selected_speech_provider();
             let mut mask = if speaker {
                 SpokenProof::selected_speaker(provider)
@@ -112,7 +140,7 @@ fn run_repeated_face(speaker: bool, graphical_follow_up: bool) {
                     committed.duration_since(submitted).as_secs_f64() * 1000.0,
                     submitted.elapsed().as_secs_f64() * 1000.0
                 );
-                acknowledged.push(text);
+                acknowledged.push((position, text));
             }
             Ok(acknowledged)
         });
@@ -150,9 +178,16 @@ fn run_repeated_face(speaker: bool, graphical_follow_up: bool) {
                 .collect::<Vec<_>>()
         );
         let acknowledged = playback.join().unwrap().unwrap();
-        assert_eq!(acknowledged.concat(), reader.text.concat());
+        for (index, expected) in reader.text.iter().enumerate() {
+            let actual: String = acknowledged
+                .iter()
+                .filter(|(position, _)| position.turn as usize == index + 1)
+                .map(|(_, text)| text.as_str())
+                .collect();
+            assert_eq!(&actual, expected);
+        }
         assert!(acknowledged.len() >= 2);
-        reader.text
+        (reader.text, acknowledged)
     });
     assert!(text[0].contains("Pete Oakesworth"), "{:?}", text);
     let follow_up = text[1].to_lowercase();
@@ -164,6 +199,7 @@ fn run_repeated_face(speaker: bool, graphical_follow_up: bool) {
         text
     );
     println!("same-Wake acknowledged speech: {:?}", text);
+    acknowledged
 }
 
 struct SpeechWork {
@@ -185,6 +221,7 @@ struct Replies<'a> {
     first: Option<String>,
     follow_up: Option<String>,
     graphical_follow_up: bool,
+    first_question: &'a str,
     started: Instant,
 }
 
@@ -222,7 +259,7 @@ impl ExternalForeOutputAdapter for Replies<'_> {
                 &committed,
                 &face,
                 self.ingress,
-                "What is your full name? Answer with just your full name.",
+                self.first_question,
                 0,
             )?);
             return Ok(());
