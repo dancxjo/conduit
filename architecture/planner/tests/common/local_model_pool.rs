@@ -18,16 +18,6 @@ use conduit_plot::{
 use std::collections::BTreeMap;
 
 const SOURCE: &str = r#"
-plot llm/generate (
-    maximum-input-bytes: Count = 4096
-    maximum-context-items: Count = 1
-    maximum-output-bytes: Count = 1024
-    maximum-work-units: Count = 4096
-    maximum-history-items: Count = 0
-    request: llm/generation-request@1 >> result: llm/generated-result@1
-) {
-}
-
 plot consumer (
     workers: Pool
 ) {
@@ -62,6 +52,7 @@ pub(super) fn catalogs() -> (StartupCatalog, ProfileCatalog) {
             configuration: vec![],
         })
         .unwrap();
+    conduit_ai::install_llm_semantic_catalog(&mut startup, &mut profile).unwrap();
     (startup, profile)
 }
 

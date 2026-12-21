@@ -340,8 +340,10 @@ pub fn install_llm_semantic_catalog(
             kind,
             startup_parameters,
         })?;
+        let kind = contract.into_capability_contract();
+        startup.insert_fore(kind.kind_id.as_str(), kind.checked_front())?;
         profile
-            .insert_kind(contract.into_capability_contract())
+            .insert_kind(kind)
             .map_err(|error| error.to_string())?;
     }
     fn parameter(name: &str, default: u64) -> StartupParameterSignature {

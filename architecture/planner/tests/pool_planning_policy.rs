@@ -217,3 +217,34 @@ fn completion_envelopes_accept_32_and_refuse_33_realizations() {
         }
     }
 }
+
+#[test]
+fn pool_source_uses_the_catalogued_streaming_fore_without_a_stub_plot() {
+    let (startup, profiles) = fixture::catalogs();
+    for kind in [
+        conduit_ai::LLM_STREAM_GENERATE_KIND,
+        conduit_ai::LLM_STREAM_GENERATE_TURNS_KIND,
+    ] {
+        let source = format!(
+            "plot service {{
+ pool workers: {kind}(size = 2)
+ observe: flow/pool-observe(workers)
+}}
+"
+        );
+        let checked = conduit_plot::check_syntax_document(
+            &conduit_plot::parse_syntax_document(&source),
+            &startup,
+        )
+        .unwrap();
+        let expanded = conduit_plot::expand_canonical_plot(&checked, "service", &profiles).unwrap();
+        expanded.validate_expansion().unwrap();
+        let expected = conduit_ai::llm_contract(kind)
+            .unwrap()
+            .into_capability_contract()
+            .checked_front();
+        assert_eq!(expanded.shared_pools[0].member_front, expected);
+        assert_eq!(expanded.gears.len(), 1);
+        assert_eq!(expanded.shared_pools[0].maximum_members, 2);
+    }
+}
