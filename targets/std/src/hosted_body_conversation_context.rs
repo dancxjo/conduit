@@ -1,4 +1,5 @@
 //! Supervisor-owned, bounded current body-context feed.
+mod image;
 mod started;
 
 use conduit_body::BodyConversationContext;
@@ -74,17 +75,6 @@ impl BodyConversationContextSource {
 
     pub(crate) fn prepare_for_body(body: &conduit_body::BodyId) -> Self {
         Self::allocate(body, None)
-    }
-
-    pub(crate) fn prepare_for_image(
-        body: &conduit_body::BodyId,
-        memory: &crate::kernel_preparation::StagedImageMemory<'_>,
-    ) -> Result<Self, String> {
-        let bytes = 2 * conduit_chat::MAXIMUM_BODY_CHAT_CONTEXT_BYTES
-            + core::mem::size_of::<Mutex<SourceState>>()
-            + 2 * core::mem::size_of::<usize>()
-            + crate::kernel_preparation::ImageMemoryLease::owned_backing_bytes();
-        Ok(Self::allocate(body, Some(memory.reserve(bytes)?)))
     }
 
     fn allocate(

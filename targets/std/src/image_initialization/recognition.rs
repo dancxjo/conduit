@@ -17,7 +17,12 @@ impl StdHost {
         recognizer: WhisperSpeechAdapter,
     ) -> Result<Self, String> {
         Self::from_selected_recognition_worker_image(
-            config, image, catalog, checked, recognizer, None,
+            config,
+            image,
+            catalog,
+            checked,
+            recognizer,
+            Default::default(),
         )
     }
 
@@ -28,20 +33,26 @@ impl StdHost {
         catalog: &MakeCatalog,
         checked: &conduit_host_make::CheckedHostConfiguration,
         recognizer: WhisperSpeechAdapter,
-        model: Option<Box<dyn crate::hosted_local_model::HostedLocalModelAdapter>>,
+        conversation: crate::ambient_home_observation::AmbientConversationEquipment,
     ) -> Result<Self, String> {
         bounded_image_preflight(&config, image)?;
         let selected = checked.configuration().bases.iter().any(|base| {
             base.kind == conduit_std_offers::installed_model::BASE && base.initialization.is_some()
         });
-        if selected != model.is_some() {
+        if selected != conversation.local_model.is_some() {
             return Err("recognition worker model differs from checked selection".into());
         }
         let memory = crate::kernel_preparation::StagedImageMemory::verified(
             &config, image, checked, catalog,
         )?;
+        let conversation_context = crate::BodyConversationContextSource::prepare_selected(
+            image,
+            conversation.body.as_ref(),
+            &memory,
+        )?;
         let recognition = InitialWhisper::prepare(&config, image, checked, recognizer)?;
-        let local_model = model
+        let local_model = conversation
+            .local_model
             .map(|adapter| InitialLocalModel::prepare(&config, image, checked, adapter))
             .transpose()?;
         Self::from_selected_initial_bases(
@@ -51,6 +62,7 @@ impl StdHost {
             InitialBases {
                 recognition: Some(recognition),
                 local_model,
+                conversation_context,
                 memory: Some(memory),
                 ..InitialBases::default()
             },

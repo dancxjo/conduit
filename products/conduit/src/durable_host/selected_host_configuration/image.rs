@@ -100,7 +100,12 @@ impl Selection {
         let recognizer = recognition::worker_selection(&checked, native)?;
         let local_model = conversation::prepare_model(&checked, _installed)?;
         if let Some(init) = recognizer {
-            return recognition::initialize_worker(config, image, &checked, init, local_model);
+            let conversation =
+                conduit_std_host::ambient_home_observation::AmbientConversationEquipment {
+                    local_model,
+                    body: conversation::context_body(image, _installed)?,
+                };
+            return recognition::initialize_worker(config, image, &checked, init, conversation);
         }
         let microphone_selected = checked
             .configuration()
