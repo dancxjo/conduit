@@ -16,6 +16,10 @@ use conduit_plot::{
 use serde::{Deserialize, Serialize};
 
 pub const PETE_MEMORY_RETAIN_KIND: &str = "pete/memory-retain";
+pub const PETE_MEMORY_PROJECT_KIND: &str = "pete/project-retention";
+pub const PETE_MEMORY_STORE_KIND: &str = "pete/store-selected-memory";
+pub const PETE_MEMORY_PROJECT_REVISION: &str = "conduit.pete/project-retention@1";
+pub const PETE_MEMORY_STORE_REVISION: &str = "conduit.pete/store-selected-memory@1";
 pub const PETE_MEMORY_REVISION: &str = "conduit.pete/memory-retain@1";
 pub const PETE_EXPERIENCE_CANDIDATE_KIND: &str = "pete/experience-candidate@1";
 pub const PETE_RETAINED_EXPERIENCE_KIND: &str = "pete/retained-experience@1";
@@ -73,6 +77,7 @@ pub struct RetainedExperience {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MemoryRefusal {
     NotSelected,
+    InvalidSelection,
     EmptyIdentity,
     EmptyContent,
     TooLarge,
@@ -127,6 +132,22 @@ impl BoundedAutobiography {
         candidate: ExperienceCandidate,
         write_authorized: bool,
     ) -> Result<&RetainedExperience, MemoryRefusal> {
+        let selected = candidate.explicit_remember
+            || matches!(
+                candidate.kind,
+                ExperienceKind::OperatorCorrection
+                    | ExperienceKind::EffectResult
+                    | ExperienceKind::BodyBiography
+            );
+        self.retain_with_selection(candidate, write_authorized, || Ok(selected))
+    }
+
+    pub(crate) fn retain_with_selection(
+        &mut self,
+        candidate: ExperienceCandidate,
+        write_authorized: bool,
+        selection: impl FnOnce() -> Result<bool, MemoryRefusal>,
+    ) -> Result<&RetainedExperience, MemoryRefusal> {
         if !self.provider_available {
             return Err(MemoryRefusal::ProviderUnavailable);
         }
@@ -134,14 +155,7 @@ impl BoundedAutobiography {
             return Err(MemoryRefusal::AuthorityRefused);
         }
         validate_experience_candidate(&candidate)?;
-        if !candidate.explicit_remember
-            && !matches!(
-                candidate.kind,
-                ExperienceKind::OperatorCorrection
-                    | ExperienceKind::EffectResult
-                    | ExperienceKind::BodyBiography
-            )
-        {
+        if !selection()? {
             return Err(MemoryRefusal::NotSelected);
         }
         if self.records.len() == self.capacity {
@@ -332,20 +346,81 @@ pub fn install_pete_memory_catalog(
     )?;
     startup
         .insert_value_kind_alias("RetainedExperience", kind_id(PETE_RETAINED_EXPERIENCE_KIND))?;
-    startup.insert(KindSignature {
-        kind: PETE_MEMORY_RETAIN_KIND.into(),
-        startup_parameters: vec![],
-    })?;
-    let contract = pete_memory_contract();
-    profile
-        .insert(KindProjection {
-            kind_id: contract.kind_id,
-            kind_contract_revision: contract.revision,
-            inputs: contract.inputs,
-            outputs: contract.outputs,
-            configuration: vec![],
-        })
-        .map_err(|error| error.to_string())
+    let request = crate::pete_memory_policy::retention_request_type()
+        .map_err(|why| format!("memory request: {why:?}"))?;
+    let decision = crate::pete_memory_policy::retention_decision_type()
+        .map_err(|why| format!("memory decision: {why:?}"))?;
+    let value_port = |name, value_kind, direction| PortDescriptor {
+        port_id: port_id(name),
+        value_kind,
+        direction,
+        temporal: PortTemporal::Value,
+        abnormal_kind: None,
+    };
+    let policy_port = |name, ty: conduit_core::StructuredInfoType, direction| {
+        Ok::<_, String>(value_port(
+            name,
+            ty.profile()
+                .map_err(|why| format!("memory policy Type: {why:?}"))?
+                .value_kind()
+                .clone(),
+            direction,
+        ))
+    };
+    let candidate = value_port(
+        "candidate",
+        kind_id(PETE_EXPERIENCE_CANDIDATE_KIND),
+        PortDirection::Input,
+    );
+    let retained = value_port(
+        "retained",
+        kind_id(PETE_RETAINED_EXPERIENCE_KIND),
+        PortDirection::Output,
+    );
+    let mut forwarded = candidate.clone();
+    forwarded.port_id = port_id("forwarded");
+    forwarded.direction = PortDirection::Output;
+    for (kind, revision, inputs, outputs) in [
+        (
+            PETE_MEMORY_RETAIN_KIND,
+            PETE_MEMORY_REVISION,
+            vec![candidate.clone()],
+            vec![retained.clone()],
+        ),
+        (
+            PETE_MEMORY_PROJECT_KIND,
+            PETE_MEMORY_PROJECT_REVISION,
+            vec![candidate.clone()],
+            vec![
+                forwarded,
+                policy_port("request", request, PortDirection::Output)?,
+            ],
+        ),
+        (
+            PETE_MEMORY_STORE_KIND,
+            PETE_MEMORY_STORE_REVISION,
+            vec![
+                candidate,
+                policy_port("decision", decision, PortDirection::Input)?,
+            ],
+            vec![retained],
+        ),
+    ] {
+        startup.insert(KindSignature {
+            kind: kind.into(),
+            startup_parameters: vec![],
+        })?;
+        profile
+            .insert(KindProjection {
+                kind_id: kind_id(kind),
+                kind_contract_revision: KindIdentity::from(revision),
+                inputs,
+                outputs,
+                configuration: vec![],
+            })
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

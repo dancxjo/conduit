@@ -1,6 +1,14 @@
 //! Fixed deterministic topology proving Pete workload planning and projection.
 
 #[cfg(test)]
+#[path = "authored_energy.rs"]
+mod authored_energy;
+
+#[cfg(test)]
+#[path = "authored_memory.rs"]
+mod authored_memory;
+
+#[cfg(test)]
 mod tests {
     use conduit_ai::{
         TemporalEvidenceIdentities, TemporalEvidenceIdentity, TemporalEvidenceSelection,
@@ -29,11 +37,23 @@ mod tests {
     use conduit_pete::{
         reviewed_pete_workload, BoundedAutobiography, CapabilityCondition, ExperienceCandidate,
         ExperienceKind, ExperienceProvenance, HomeostasisHostAdapter, HomeostasisKernelFactory,
-        HomeostaticInputs, MemoryQueryRefusal, PeteWorkloadRole, PowerCondition, PressureCondition,
+        HomeostasisPowerProjection, HomeostasisPowerProjectionFactory, HomeostaticInputs,
+        MemoryQueryRefusal, PeteWorkloadRole, PowerCondition, PressureCondition,
         ReviewedPeteWorkload, SafetyCondition, Sensitivity, ThermalCondition,
-        HOMEOSTASIS_IMPLEMENTATION, HOMEOSTASIS_POLICY_REVISION, HOMEOSTATIC_STATE_KIND,
+        HOMEOSTASIS_ASSEMBLY_IMPLEMENTATION, HOMEOSTASIS_ASSEMBLY_KIND, HOMEOSTASIS_IMPLEMENTATION,
+        HOMEOSTASIS_POLICY_REVISION, HOMEOSTASIS_POWER_PROJECTION_CALL,
+        HOMEOSTASIS_POWER_PROJECTION_IMPLEMENTATION, HOMEOSTASIS_POWER_PROJECTION_KIND,
+        HOMEOSTASIS_REDUCE_KIND, HOMEOSTATIC_STATE_KIND,
     };
-    use conduit_planner::{default_expanded_placements, plan_expanded_canonical};
+    use conduit_pete::{
+        MAXIMUM_MEMORY_RESULT_WIRE_BYTES, PETE_MEMORY_PROJECT_CALL,
+        PETE_MEMORY_PROJECT_IMPLEMENTATION, PETE_MEMORY_PROJECT_KIND, PETE_MEMORY_STORE_CALL,
+        PETE_MEMORY_STORE_IMPLEMENTATION, PETE_MEMORY_STORE_KIND,
+    };
+    use conduit_planner::{
+        default_expanded_placements, plan_expanded_canonical, plan_expanded_canonical_with_options,
+        PlanningOptions,
+    };
     use conduit_plot::rust_binding::BoundedSequence;
     use conduit_plot::{CompositeFrontTerminal, ExpandedAuthoringPlot};
     use conduit_std_host::StdHost;
@@ -221,19 +241,32 @@ mod tests {
         );
         let placements =
             default_expanded_placements(&resident.expanded, std::slice::from_ref(&host)).unwrap();
-        let plan = plan_expanded_canonical(
+        let plan = plan_expanded_canonical_with_options(
             &resident.expanded,
             &[host],
             &placements,
             &["conduit.base/local@1".into()],
+            PlanningOptions {
+                connection_bases: &Default::default(),
+                line_candidates: &Default::default(),
+                connection_item_capacity: 1,
+                connection_byte_capacity: 8_192,
+                authority_grants: &[],
+                protected_resource_grants: &[],
+                line_offers: &[],
+            },
         )
         .unwrap();
-        assert!(plan.fragments[0].placements[0]
-            .configuration
-            .iter()
-            .any(|entry| entry.key == "policy-revision"
-                && entry.value
-                    == conduit_core::ConfigurationValue::Text(HOMEOSTASIS_POLICY_REVISION.into())));
+        assert!(plan.fragments[0].placements.iter().any(|placement| {
+            placement.kind_id.as_str() == HOMEOSTASIS_ASSEMBLY_KIND
+                && placement.configuration.iter().any(|entry| {
+                    entry.key == "policy-revision"
+                        && entry.value
+                            == conduit_core::ConfigurationValue::Text(
+                                HOMEOSTASIS_POLICY_REVISION.into(),
+                            )
+                })
+        }));
         let workset = BodyWorkset::from_plots([resident.plot.clone()]).unwrap();
         let body =
             Body::born_with_plots(workset, 21, SignId::from("proof/pete-body-born")).unwrap();
@@ -256,7 +289,7 @@ mod tests {
         for (revision, source_inputs) in revisions.iter().enumerate() {
             let reduced_at = at(100 + revision as u64);
             let canonical_state =
-                execute_homeostasis(&resident.authoring, &plan, source_inputs, &reduced_at);
+                execute_homeostasis(&resident.authoring, &plan, source_inputs, &reduced_at, None);
             let reduction_sign = SignId::from(format!("proof/homeostasis/reduction/{revision}"));
             let observation = BodySelfObservation {
                 state_kind: conduit_core::kind_id(HOMEOSTATIC_STATE_KIND),
@@ -330,7 +363,7 @@ mod tests {
         assert_eq!(play.plan_id, body_plan.plan_id);
     }
 
-    fn at(ticks: u64) -> TemporalInstant {
+    pub(super) fn at(ticks: u64) -> TemporalInstant {
         TemporalInstant {
             ticks,
             scale: TemporalScale::Milliseconds,
@@ -354,7 +387,7 @@ mod tests {
         }
     }
 
-    fn inputs(
+    pub(super) fn inputs(
         ticks: u64,
         reserve: u16,
         charging: bool,
@@ -464,22 +497,25 @@ mod tests {
         .collect()
     }
 
-    fn execute_homeostasis(
+    pub(super) fn resident_composite(
         authored: &ExpandedAuthoringPlot,
         plan: &Plan,
-        inputs: &HomeostaticInputs,
-        reduced_at: &TemporalInstant,
-    ) -> Vec<u8> {
-        let placement = &plan.fragments[0].placements[0];
-        let bind =
-            |binding: &conduit_plot::AuthoringFrontBinding,
-             descriptor: &conduit_core::PortDescriptor| KernelCompositeFrontBinding {
+    ) -> KernelCompositeDefinition {
+        let placements = &plan.fragments[0].placements;
+        let bind = |binding: &conduit_plot::AuthoringFrontBinding,
+                    descriptor: &conduit_core::PortDescriptor| {
+            let target = placements
+                .iter()
+                .find(|placement| placement.gear_id == binding.gear_id)
+                .unwrap();
+            KernelCompositeFrontBinding {
                 external_port: descriptor.clone(),
-                internal_child: placement.host_id.clone(),
-                internal_placement_id: placement.placement_id.clone(),
+                internal_child: target.host_id.clone(),
+                internal_placement_id: target.placement_id.clone(),
                 internal_port_id: binding.gear_port_id.clone(),
                 terminal: CompositeFrontTerminal::Independent,
-            };
+            }
+        };
         let boundary = KernelCompositeBoundary {
             input_fronts: authored
                 .input_bindings
@@ -512,11 +548,11 @@ mod tests {
                 })
                 .collect(),
         };
-        let definition = KernelCompositeDefinition {
-            host_id: HostId::from("proof/homeostasis-composite"),
-            boot_id: BootId::from("proof/homeostasis-composite-boot"),
+        KernelCompositeDefinition {
+            host_id: HostId::from("proof/pete-resident-composite"),
+            boot_id: BootId::from("proof/pete-resident-composite-boot"),
             offer_generation: OfferGeneration(1),
-            profile: HostProfileId::from("proof/pete-homeostasis@1"),
+            profile: HostProfileId::from("proof/pete-resident@1"),
             external_capability: conduit_core::capability_offer_from_parts! {
                 semantic_contract: Default::default(),
                 startup_parameters: vec![],
@@ -527,7 +563,7 @@ mod tests {
                     "proof/pete-homeostasis-composite@1",
                 ),
                 implementation: ImplementationOffer {
-                    execution_profile_id: ExecutionProfileId::from("proof/pete-homeostasis@1"),
+                    execution_profile_id: ExecutionProfileId::from("proof/pete-resident@1"),
                     implementation_id: ImplementationId::from("proof/pete-homeostasis-composite@1"),
                     artifact_id: ArtifactId::from("proof/pete-homeostasis-composite-artifact@1"),
                 },
@@ -539,18 +575,53 @@ mod tests {
                 limits: CapabilityLimits {
                     max_active_instances: 1,
                     max_queue_items: 8,
-                    max_queue_bytes: 65_536,
+                    max_queue_bytes: 131_072,
                 },
             },
             internal_plan: plan.clone(),
             boundary,
             failure_translation: FailureReason::CompositeCapabilityFailed,
-        };
+        }
+    }
+
+    pub(super) fn execute_homeostasis(
+        authored: &ExpandedAuthoringPlot,
+        plan: &Plan,
+        inputs: &HomeostaticInputs,
+        reduced_at: &TemporalInstant,
+        energy: Option<ValuePayload>,
+    ) -> Vec<u8> {
+        let placements = &plan.fragments[0].placements;
+        let placement = placements
+            .iter()
+            .find(|gear| {
+                matches!(
+                    gear.kind_id.as_str(),
+                    HOMEOSTASIS_ASSEMBLY_KIND | HOMEOSTASIS_REDUCE_KIND
+                )
+            })
+            .unwrap();
+        let projection = placements
+            .iter()
+            .find(|gear| gear.kind_id.as_str() == HOMEOSTASIS_POWER_PROJECTION_KIND)
+            .map(HomeostasisPowerProjection::from_placement)
+            .transpose()
+            .unwrap();
+        let definition = resident_composite(authored, plan);
         let mut adapter = HomeostasisHostAdapter::from_placement(placement).unwrap();
         let mut registry = KernelOperationRegistry::new();
-        registry
-            .install(HomeostasisKernelFactory::default())
-            .unwrap();
+        let factory = if placement.kind_id.as_str() == HOMEOSTASIS_ASSEMBLY_KIND {
+            HomeostasisKernelFactory::authored_energy_assembly()
+        } else {
+            HomeostasisKernelFactory::default()
+        };
+        registry.install(factory).unwrap();
+        if projection.is_some() {
+            registry.install(HomeostasisPowerProjectionFactory).unwrap();
+            registry
+                .install(conduit_std_host::flow_activation::LocalExpressionFactory)
+                .unwrap();
+        }
         let mut host = KernelCompositeHost::prepare(definition, &registry).unwrap();
         host.start().unwrap();
         let types = conduit_pete::homeostasis_registered_types();
@@ -623,6 +694,10 @@ mod tests {
             host.admit_input(&conduit_core::port_id(port), 0, &value)
                 .unwrap();
         }
+        if let Some(value) = energy {
+            host.admit_input(&conduit_core::port_id("energy"), 0, &value)
+                .unwrap();
+        }
         for _ in 0..128 {
             host.step().unwrap();
             while let Some(request) = host.next_host_request() {
@@ -637,7 +712,14 @@ mod tests {
                     )
                     .unwrap();
                 let input = host.host_request_input(&request).unwrap().to_vec();
-                match adapter.handle(call, &input).unwrap() {
+                let result = if obligation.requirement.contract_id.as_str()
+                    == HOMEOSTASIS_POWER_PROJECTION_CALL
+                {
+                    Some(projection.as_ref().unwrap().project(&input).unwrap())
+                } else {
+                    adapter.handle(call, &input).unwrap()
+                };
+                match result {
                     Some(output) => host.complete_host_call_bytes(&request, &output).unwrap(),
                     None => host
                         .complete_host_call(
@@ -658,7 +740,7 @@ mod tests {
         panic!("executable homeostasis Gear produced no state")
     }
 
-    fn proof_host(
+    pub(super) fn proof_host(
         workload: &ReviewedPeteWorkload,
         host_id: &str,
         boot_id: &str,
@@ -674,6 +756,22 @@ mod tests {
             .flat_map(|item| &item.expanded.gears)
             .enumerate()
             .map(|(index, gear)| {
+                if (gear.gear_id.as_str().starts_with("pete-homeostasis/") || gear.gear_id.as_str().starts_with("pete-memory/"))
+                    && gear.kind_id.as_str().starts_with("conduitese/pure-expression/")
+                {
+                    let conduit_core::ConfigurationValue::Text(encoded) = &gear.configuration[0].value else {
+                        panic!("expected the checked Body policy expression");
+                    };
+                    let program = conduit_plot::PortableExpressionProgram::from_canonical_hex(encoded).unwrap();
+                    return conduit_std_host::flow_activation::pure_expression_local_offer(&program).unwrap();
+                }
+                let host_call = match gear.kind_id.as_str() {
+                    HOMEOSTASIS_POWER_PROJECTION_KIND => Some((HOMEOSTASIS_POWER_PROJECTION_CALL, 8_192)),
+                    HOMEOSTASIS_ASSEMBLY_KIND | HOMEOSTASIS_REDUCE_KIND => Some(("conduit.pete/homeostasis-reduce-host@1", 8_192)),
+                    PETE_MEMORY_PROJECT_KIND => Some((PETE_MEMORY_PROJECT_CALL, MAXIMUM_MEMORY_RESULT_WIRE_BYTES as u32)),
+                    PETE_MEMORY_STORE_KIND => Some((PETE_MEMORY_STORE_CALL, MAXIMUM_MEMORY_RESULT_WIRE_BYTES as u32)),
+                    _ => None,
+                };
                 conduit_core::capability_offer_from_parts! {
                     semantic_contract: gear.semantic_contract.clone(),
                     startup_parameters: gear.startup_parameters.clone(),
@@ -685,26 +783,23 @@ mod tests {
                     outputs: gear.outputs.clone(),
                     implementation: ImplementationOffer {
                         execution_profile_id: ExecutionProfileId::from("proof/pete-workload@1"),
-                        implementation_id: if gear.kind_id.as_str() == "pete/reduce-homeostasis" {
-                            ImplementationId::from(HOMEOSTASIS_IMPLEMENTATION)
-                        } else {
-                            ImplementationId::from(format!("proof/{host_id}/{index}@1"))
+                        implementation_id: match gear.kind_id.as_str() {
+                            HOMEOSTASIS_POWER_PROJECTION_KIND => ImplementationId::from(HOMEOSTASIS_POWER_PROJECTION_IMPLEMENTATION),
+                            HOMEOSTASIS_ASSEMBLY_KIND => ImplementationId::from(HOMEOSTASIS_ASSEMBLY_IMPLEMENTATION),
+                            HOMEOSTASIS_REDUCE_KIND => ImplementationId::from(HOMEOSTASIS_IMPLEMENTATION),
+                            PETE_MEMORY_PROJECT_KIND => ImplementationId::from(PETE_MEMORY_PROJECT_IMPLEMENTATION),
+                            PETE_MEMORY_STORE_KIND => ImplementationId::from(PETE_MEMORY_STORE_IMPLEMENTATION),
+                            _ => ImplementationId::from(format!("proof/{host_id}/{index}@1")),
                         },
                         artifact_id: ArtifactId::from("proof/pete-workload-fixture@1"),
                     },
-                    host_calls: if gear.kind_id.as_str() == "pete/reduce-homeostasis" {
-                        vec![HostCallRequirement {
-                            contract_id: HostCallContractId::from(
-                                "conduit.pete/homeostasis-reduce-host@1",
-                            ),
-                            target_kind: None,
-                            maximum_in_flight: 1,
-                            maximum_input_bytes: 8_192,
-                            maximum_output_bytes: 8_192,
-                        }]
-                    } else {
-                        Vec::new()
-                    },
+                    host_calls: host_call.into_iter().map(|(contract, maximum_bytes)| HostCallRequirement {
+                        contract_id: HostCallContractId::from(contract),
+                        target_kind: None,
+                        maximum_in_flight: 1,
+                        maximum_input_bytes: maximum_bytes,
+                        maximum_output_bytes: maximum_bytes,
+                    }).collect(),
                     resource_requirements: Vec::new(),
                     authority_requirements: Vec::new(),
                     limits: CapabilityLimits {

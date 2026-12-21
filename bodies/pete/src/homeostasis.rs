@@ -182,76 +182,135 @@ pub fn reduce_homeostasis(
     policy: &HomeostasisPolicy,
     inputs: &HomeostaticInputs,
 ) -> Result<HomeostaticState, HomeostasisRefusal> {
-    validate_policy(policy)?;
-    reference_at
-        .validate()
-        .map_err(|_| HomeostasisRefusal::InvalidObservation)?;
-    validate_observations(reference_at, inputs)?;
+    let snapshot = ValidatedHomeostaticInputs::new(reference_at, policy, inputs)?;
+    let energy = snapshot
+        .energy_thresholds()
+        .map(|(reserve, critical, low)| {
+            if reserve <= critical {
+                EnergyState::Critical
+            } else if reserve <= low {
+                EnergyState::Low
+            } else {
+                EnergyState::Nominal
+            }
+        });
+    snapshot.finish(energy)
+}
 
-    let facts = vec![
-        fact(&inputs.power),
-        fact(&inputs.thermal),
-        fact(&inputs.compute_pressure),
-        fact(&inputs.storage_pressure),
-        fact(&inputs.motion_safety),
-        fact(&inputs.important_capability),
-    ];
-    if facts.len() > MAXIMUM_HOMEOSTATIC_SOURCES {
-        return Err(HomeostasisRefusal::SourceCapacity);
+/// The exact observation frame from which a portable policy takes its inputs.
+/// The frame remains borrowed until its classification is assembled with the
+/// original source facts.
+pub struct ValidatedHomeostaticInputs<'a> {
+    reference_at: &'a TemporalInstant,
+    policy: &'a HomeostasisPolicy,
+    inputs: &'a HomeostaticInputs,
+}
+
+impl<'a> ValidatedHomeostaticInputs<'a> {
+    pub fn new(
+        reference_at: &'a TemporalInstant,
+        policy: &'a HomeostasisPolicy,
+        inputs: &'a HomeostaticInputs,
+    ) -> Result<Self, HomeostasisRefusal> {
+        validate_policy(policy)?;
+        reference_at
+            .validate()
+            .map_err(|_| HomeostasisRefusal::InvalidObservation)?;
+        validate_observations(reference_at, inputs)?;
+        Ok(Self {
+            reference_at,
+            policy,
+            inputs,
+        })
     }
-    Ok(HomeostaticState {
-        policy_revision: policy.revision.clone(),
-        policy_identity: policy.identity()?,
-        reduced_at: reference_at.clone(),
-        energy: present(&inputs.power)
-            .map(|value| {
-                if value.reserve_permille <= policy.energy_critical_permille {
-                    EnergyState::Critical
-                } else if value.reserve_permille <= policy.energy_low_permille {
-                    EnergyState::Low
-                } else {
-                    EnergyState::Nominal
-                }
-            })
-            .unwrap_or(EnergyState::Unknown),
-        charging: present(&inputs.power).map(|value| value.charging),
-        thermal: present(&inputs.thermal)
-            .map(|value| {
-                if value.milli_celsius >= policy.thermal_critical_milli_celsius {
-                    ThermalState::Critical
-                } else if value.milli_celsius >= policy.thermal_constrained_milli_celsius {
-                    ThermalState::Constrained
-                } else {
-                    ThermalState::Nominal
-                }
-            })
-            .unwrap_or(ThermalState::Unknown),
-        compute_pressure: pressure_state(&inputs.compute_pressure, policy),
-        storage_pressure: pressure_state(&inputs.storage_pressure, policy),
-        motion: present(&inputs.motion_safety)
-            .map(|value| {
-                if value.motion_available && !value.inhibited {
-                    MotionState::Available
-                } else if value.inhibited {
-                    MotionState::Inhibited
-                } else {
-                    MotionState::Unavailable
-                }
-            })
-            .unwrap_or(MotionState::Unknown),
-        important_capability: present(&inputs.important_capability)
-            .map(|value| {
-                if value.available {
-                    AvailabilityState::Available
-                } else {
-                    AvailabilityState::Unavailable
-                }
-            })
-            .unwrap_or(AvailabilityState::Unknown),
-        important_capability_identity: inputs.important_capability.subject_identity.clone(),
-        source_inputs: inputs.clone(),
-        source_observations: facts,
-    })
+
+    pub(crate) fn energy_reserve(&self) -> Option<u16> {
+        present(&self.inputs.power).map(|power| power.reserve_permille)
+    }
+
+    pub(crate) fn energy_policy(&self) -> (u16, u16) {
+        (
+            self.policy.energy_critical_permille,
+            self.policy.energy_low_permille,
+        )
+    }
+
+    fn energy_thresholds(&self) -> Option<(u16, u16, u16)> {
+        let (critical, low) = self.energy_policy();
+        self.energy_reserve()
+            .map(|reserve| (reserve, critical, low))
+    }
+
+    pub(crate) fn finish(
+        self,
+        energy: Option<EnergyState>,
+    ) -> Result<HomeostaticState, HomeostasisRefusal> {
+        let Self {
+            reference_at,
+            policy,
+            inputs,
+        } = self;
+        if energy == Some(EnergyState::Unknown)
+            || present(&inputs.power).is_some() != energy.is_some()
+        {
+            return Err(HomeostasisRefusal::InvalidObservation);
+        }
+
+        let facts = vec![
+            fact(&inputs.power),
+            fact(&inputs.thermal),
+            fact(&inputs.compute_pressure),
+            fact(&inputs.storage_pressure),
+            fact(&inputs.motion_safety),
+            fact(&inputs.important_capability),
+        ];
+        if facts.len() > MAXIMUM_HOMEOSTATIC_SOURCES {
+            return Err(HomeostasisRefusal::SourceCapacity);
+        }
+        Ok(HomeostaticState {
+            policy_revision: policy.revision.clone(),
+            policy_identity: policy.identity()?,
+            reduced_at: reference_at.clone(),
+            energy: energy.unwrap_or(EnergyState::Unknown),
+            charging: present(&inputs.power).map(|value| value.charging),
+            thermal: present(&inputs.thermal)
+                .map(|value| {
+                    if value.milli_celsius >= policy.thermal_critical_milli_celsius {
+                        ThermalState::Critical
+                    } else if value.milli_celsius >= policy.thermal_constrained_milli_celsius {
+                        ThermalState::Constrained
+                    } else {
+                        ThermalState::Nominal
+                    }
+                })
+                .unwrap_or(ThermalState::Unknown),
+            compute_pressure: pressure_state(&inputs.compute_pressure, policy),
+            storage_pressure: pressure_state(&inputs.storage_pressure, policy),
+            motion: present(&inputs.motion_safety)
+                .map(|value| {
+                    if value.motion_available && !value.inhibited {
+                        MotionState::Available
+                    } else if value.inhibited {
+                        MotionState::Inhibited
+                    } else {
+                        MotionState::Unavailable
+                    }
+                })
+                .unwrap_or(MotionState::Unknown),
+            important_capability: present(&inputs.important_capability)
+                .map(|value| {
+                    if value.available {
+                        AvailabilityState::Available
+                    } else {
+                        AvailabilityState::Unavailable
+                    }
+                })
+                .unwrap_or(AvailabilityState::Unknown),
+            important_capability_identity: inputs.important_capability.subject_identity.clone(),
+            source_inputs: inputs.clone(),
+            source_observations: facts,
+        })
+    }
 }
 
 fn validate_policy(policy: &HomeostasisPolicy) -> Result<(), HomeostasisRefusal> {

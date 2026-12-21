@@ -2,6 +2,7 @@
 use super::*;
 pub(super) const FACTORIES: &[&BackFactory] = &[
     &super::super::ambient_home_factory::FACTORY,
+    &super::super::resident_chat_route::FACTORY,
     &super::super::quantity_observation_factory::FACTORY,
     &super::super::reported_generation_factory::FACTORY,
     &super::super::reported_generation_factory::PAIR_FACTORY,
@@ -18,6 +19,8 @@ pub(super) const FACTORIES: &[&BackFactory] = &[
     &super::super::episode_retrieval_producer_back::FACTORY,
     &super::super::episode_retrieval_context_back::FACTORY,
     &super::super::episode_integration_back::FACTORY,
+    &super::super::committed_chat_face_back::FACTORY,
+    &super::super::committed_chat_face_back::TURN_FACTORY,
     &super::super::episode_loop_back::RETAIN_FACTORY,
     &super::super::episode_memory_back::MEMORY_FACTORY,
     &super::super::episode_memory_back::RESUMABLE_MEMORY_FACTORY,
@@ -177,6 +180,7 @@ pub(super) const FACTORIES: &[&BackFactory] = &[
     &VISION_EXPERIENCE_FACTORY,
     &MODEL_TEXT_FACTORY,
     &GENERATED_SPEECH_COMMIT_FACTORY,
+    &GENERATED_SPEECH_COMMIT_TURNS_FACTORY,
     &NAVIGATION_ROUTE_FACTORY,
     &NAVIGATION_TIME_FACTORY,
     &NAVIGATION_CONTROL_FACTORY,
@@ -242,6 +246,7 @@ pub(super) const FACTORIES: &[&BackFactory] = &[
     &EXTERNAL_WEBSOCKET_LISTENER_FACTORY,
     &HOUSE_PROMPT_FACTORY,
     &BODY_CHAT_PROMPT_FACTORY,
+    &BODY_CHAT_TURN_PROMPT_FACTORY,
     &BODY_CONVERSATION_CONTEXT_FACTORY,
     &HTTP_CLIENT_FACTORY,
     &HTTP_SERVER_FACTORY,

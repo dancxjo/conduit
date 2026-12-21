@@ -126,6 +126,23 @@ fn self_observation_feeds_experience_and_retains_every_exact_source_sign() {
 }
 
 #[test]
+fn unavailable_power_stays_unknown_and_retains_its_source() {
+    let mut values = inputs();
+    let sign = "sign/power-unavailable/8";
+    values.power = unavailable("create/battery", sign);
+    let state = reduce_homeostasis(&at(100), &HomeostasisPolicy::default(), &values).unwrap();
+
+    assert_eq!(state.energy, EnergyState::Unknown);
+    assert_eq!(state.charging, None);
+    assert_eq!(state.source_inputs.power, values.power);
+    assert!(state.source_observations.iter().any(|fact| {
+        fact.source_identity == "create/battery"
+            && fact.availability == SourceAvailability::Unavailable
+            && fact.observation_sign_id.as_ref() == Some(&SignId::from(sign))
+    }));
+}
+
+#[test]
 fn unavailable_is_witnessed_and_can_go_stale() {
     let mut values = inputs();
     values.storage_pressure.observed_at = Some(at(80));
@@ -159,5 +176,53 @@ fn state_is_observation_only_and_carries_no_action_or_authority() {
     let debug = format!("{state:?}");
     for forbidden in ["authority", "dock", "execute", "hungry", "anxious"] {
         assert!(!debug.to_lowercase().contains(forbidden));
+    }
+}
+
+#[test]
+fn authored_energy_result_updates_homeostasis_and_preserves_its_exact_observation() {
+    use conduit_plot::{
+        check_syntax_document, expand_canonical_plot_for_authoring, parse_syntax_document,
+        PortableExpressionProgram, ProfileCatalog, StartupCatalog,
+    };
+
+    let source = include_str!("../plots/energy-classification.conduit");
+    let changed = source.replace(
+        ".reserve.measured <= .critical_permille",
+        ".reserve.measured < .critical_permille",
+    );
+    let mut values = inputs();
+    values.power.value.as_mut().unwrap().reserve_permille = 100;
+    let policy = HomeostasisPolicy::default();
+    let reference = at(100);
+
+    for (source, expected) in [
+        (source, EnergyState::Critical),
+        (&changed, EnergyState::Low),
+    ] {
+        let checked =
+            check_syntax_document(&parse_syntax_document(source), &StartupCatalog::new()).unwrap();
+        let authored = expand_canonical_plot_for_authoring(
+            &checked,
+            "pete/classify-energy",
+            &ProfileCatalog::new(),
+        )
+        .unwrap();
+        let [gear] = authored.expanded.gears.as_slice() else {
+            panic!("expected one checked expression");
+        };
+        let conduit_core::ConfigurationValue::Text(encoded) = &gear.configuration[0].value else {
+            panic!("expected the checked policy");
+        };
+        let program = PortableExpressionProgram::from_canonical_hex(encoded).unwrap();
+        let snapshot = ValidatedHomeostaticInputs::new(&reference, &policy, &values).unwrap();
+        let request = snapshot.energy_policy_input(&program.input_type).unwrap();
+        let result = program.evaluate(&request).unwrap();
+        let state = snapshot
+            .finish_energy_policy(&program.output_type, &result)
+            .unwrap();
+        assert_eq!(state.energy, expected);
+        assert_eq!(state.source_inputs, values);
+        assert_eq!(state.charging, Some(false));
     }
 }

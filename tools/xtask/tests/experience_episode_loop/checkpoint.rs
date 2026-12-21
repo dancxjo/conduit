@@ -3,20 +3,33 @@ use super::*;
 
 #[test]
 fn pete_recalls_a_committed_checkpoint_in_a_replacement_play() {
-    assert_checkpoint_recall(false, false);
+    assert_checkpoint_recall(false, false, &[]);
 }
 #[test]
 fn pete_recalls_observation_after_provider_loss_and_checkpoint_recovery() {
-    assert_checkpoint_recall(true, false);
+    assert_checkpoint_recall(true, false, &[]);
 }
+
+const NEWER_OBSERVATIONS: &[&str] = &[
+    "The cedar bench is polished.",
+    "A cobalt latch arrived.",
+    "An amber lamp is nearby.",
+    "The maple table is smooth.",
+    "A paper lantern is folded.",
+];
 
 #[test]
 #[ignore = "requires a running loopback Ollama with gemma3:latest already installed"]
 fn live_pete_recalls_observation_retained_during_provider_loss() {
-    assert_checkpoint_recall(true, true);
+    assert_checkpoint_recall(true, true, NEWER_OBSERVATIONS);
 }
 
-fn assert_checkpoint_recall(provider_lost: bool, live_recovery: bool) {
+#[test]
+fn pete_recalls_a_relevant_episode_after_five_newer_retained_frames() {
+    assert_checkpoint_recall(true, false, NEWER_OBSERVATIONS);
+}
+
+fn assert_checkpoint_recall(provider_lost: bool, live_recovery: bool, later_observations: &[&str]) {
     use conduit_chat::{initial_episode_memory, EpisodeMemoryState};
     use conduit_std_host::episode_checkpoint::EpisodeCheckpointResidence;
     use conduit_std_host::{ExternalForeDelivery, ExternalForeOutputAdapter};
@@ -37,8 +50,9 @@ fn assert_checkpoint_recall(provider_lost: bool, live_recovery: bool) {
         }
     }
     let directory = std::env::temp_dir().join(format!(
-        "conduit-pete-checkpoint-{}-{provider_lost}-{live_recovery}",
-        std::process::id()
+        "conduit-pete-checkpoint-{}-{provider_lost}-{live_recovery}-{}",
+        std::process::id(),
+        later_observations.len(),
     ));
     std::fs::create_dir(&directory).unwrap();
     struct Cleanup(std::path::PathBuf);
@@ -63,6 +77,10 @@ fn assert_checkpoint_recall(provider_lost: bool, live_recovery: bool) {
         "The hallway switch label is COPPER KITE.",
         true,
     )));
+    for (offset, text) in later_observations.iter().enumerate() {
+        incoming.push(frame_input(frame(offset as u64 + 2, text, true)));
+    }
+    let completed_before_resume = later_observations.len() as u64 + 1;
     let mut collector = DurableOutput {
         journal: &journal,
         episodes: Vec::new(),
@@ -76,7 +94,8 @@ fn assert_checkpoint_recall(provider_lost: bool, live_recovery: bool) {
     .unwrap();
     assert_eq!(terminal(&first), &TerminalDisposition::Completed);
     let completed = records(&collector.episodes);
-    assert!(*completed[0].retained());
+    assert_eq!(completed.len() as u64, completed_before_resume);
+    assert!(completed.iter().all(|episode| *episode.retained()));
     assert_eq!(completed[0].response().is_none(), provider_lost);
     drop(collector);
     drop(journal);
@@ -85,9 +104,10 @@ fn assert_checkpoint_recall(provider_lost: bool, live_recovery: bool) {
     let restored = journal.recover_seed().unwrap();
     assert_eq!(
         *EpisodeMemoryState::decode(&restored).unwrap().completed(),
-        1
+        completed_before_resume
     );
     let saved = EpisodeMemoryState::decode(&restored).unwrap();
+    assert_eq!(saved.memories().get().len() as u64, completed_before_resume);
     assert_eq!(
         saved.memories().get()[0].response().is_none(),
         provider_lost
@@ -108,14 +128,14 @@ fn assert_checkpoint_recall(provider_lost: bool, live_recovery: bool) {
     );
     let mut incoming = inputs(&[]);
     incoming.push(frame_input(frame(
-        2,
+        completed_before_resume + 1,
         "What was the hallway switch label?",
         false,
     )));
     if live_recovery {
         incoming.push(frame_input(frame(
-            3,
-            "What was the earlier model provider outcome?",
+            completed_before_resume + 2,
+            "What was the model provider outcome for the hallway switch label observation?",
             false,
         )));
     }
@@ -140,11 +160,12 @@ fn assert_checkpoint_recall(provider_lost: bool, live_recovery: bool) {
         *EpisodeMemoryState::decode(&journal.recover_seed().unwrap())
             .unwrap()
             .completed(),
-        if live_recovery { 3 } else { 2 }
+        completed_before_resume + if live_recovery { 2 } else { 1 }
     );
     assert_eq!(episodes.len(), if live_recovery { 2 } else { 1 });
     let episode = &episodes[0];
-    assert_eq!(*episode.episode(), 2);
+    assert_eq!(*episode.episode(), completed_before_resume + 1);
+    assert_eq!(episode.recalled().get().len(), 1);
     assert_eq!(*episode.recalled().get()[0].episode(), 1);
     assert_eq!(
         episode.recalled().get()[0].response().is_none(),
@@ -256,7 +277,13 @@ fn pete_checkpoint_keeps_an_answering_experience_after_retaining_its_followup_qu
 }
 
 #[test]
-fn pete_checkpoint_upgrades_the_previous_current_schema_residence_without_losing_provenance() {
+fn pete_checkpoint_upgrades_a_four_record_residence_without_losing_provenance() {
+    use conduit_chat::{
+        decode_episode_checkpoint, episode_checkpoint_v3_type, EpisodeRecall,
+        EpisodeRetentionUpdate,
+    };
+    use conduit_core::{StructuredFieldValue, StructuredInfoValue, StructuredInfoValueShape};
+    use conduit_plot::rust_binding::BoundedSequence;
     use conduit_std_host::{
         episode_checkpoint::EpisodeCheckpointResidence,
         state_value::{DurableStateBinding, FileDurableStateResidence},
@@ -291,7 +318,37 @@ fn pete_checkpoint_upgrades_the_previous_current_schema_residence_without_losing
         .unwrap()
         .bytes
         .to_vec();
-    assert!(checkpoint.len() <= 4096);
+    let current = decode_episode_checkpoint(&checkpoint).unwrap();
+    let stored = EpisodeRecall::new(
+        BoundedSequence::try_from_iter(current.memories().get().iter().cloned()).unwrap(),
+    )
+    .unwrap()
+    .into_structured()
+    .unwrap();
+    let value = current.clone().into_structured().unwrap();
+    let StructuredInfoValueShape::Record(fields) = value.shape() else {
+        panic!("expected checkpoint record");
+    };
+    let previous_type = episode_checkpoint_v3_type();
+    let previous_checkpoint = StructuredInfoValue::record(
+        previous_type.clone(),
+        fields
+            .iter()
+            .filter(|field| field.name() != "retention")
+            .map(|field| {
+                let value = if field.name() == "memories" {
+                    stored.clone()
+                } else {
+                    field.value().clone()
+                };
+                StructuredFieldValue::new(field.name(), value).unwrap()
+            })
+            .collect(),
+    )
+    .unwrap()
+    .canonical_bytes()
+    .unwrap();
+    assert!(previous_checkpoint.len() <= 4_096);
     let context = common::context();
     let directory = std::env::temp_dir().join(format!(
         "conduit-episode-current-profile-upgrade-{}",
@@ -303,21 +360,19 @@ fn pete_checkpoint_upgrades_the_previous_current_schema_residence_without_losing
         DurableStateBinding {
             body: context.body_id.as_str().into(),
             state: format!("body/episode-checkpoint/{}", context.wake_id.as_str()).into(),
-            value_kind: conduit_chat::episode_memory_state_type()
-                .profile()
-                .unwrap()
-                .value_kind()
-                .clone(),
-            maximum_value_bytes: 4096,
+            value_kind: previous_type.profile().unwrap().value_kind().clone(),
+            maximum_value_bytes: 4_096,
         },
     )
     .unwrap();
-    previous.commit(1, &checkpoint).unwrap();
-    let current = EpisodeCheckpointResidence::open(&directory, &context).unwrap();
-    assert_eq!(current.recover_seed().unwrap(), checkpoint);
-    drop(current);
-    let reopened = EpisodeCheckpointResidence::open(&directory, &context).unwrap();
-    assert_eq!(reopened.recover_seed().unwrap(), checkpoint);
-    drop(reopened);
+    previous.commit(1, &previous_checkpoint).unwrap();
+    for _ in 0..2 {
+        let journal = EpisodeCheckpointResidence::open(&directory, &context).unwrap();
+        let restored = decode_episode_checkpoint(&journal.recover_seed().unwrap()).unwrap();
+        assert_eq!(restored.completed(), current.completed());
+        assert_eq!(restored.owner(), current.owner());
+        assert_eq!(restored.memories(), current.memories());
+        assert_eq!(restored.retention(), &EpisodeRetentionUpdate::Unknown);
+    }
     std::fs::remove_dir_all(directory).unwrap();
 }

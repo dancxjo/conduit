@@ -65,6 +65,10 @@ pub(crate) struct BodyKernel<'a> {
     creche: Option<CrecheRoute>,
     native_source: [Option<native_source::NativeSourceRoute<'a>>; 2],
     face_contribution_routes: Vec<super::face_contribution_route::InstalledFaceRoute>,
+    body_context: super::body_conversation_context_back::BodyConversationContextHost<'a>,
+    generation: Option<generation::Generation<'a>>,
+    speech_commit: Option<speech_commit::SpeechCommit>,
+    chat_prompt: Option<chat_prompt::ChatPrompt>,
     residences: residence::BodyResidences<'a>,
     #[cfg(target_os = "linux")]
     recording_observer:
@@ -92,8 +96,11 @@ pub(crate) struct BodyKernel<'a> {
     todo_checkpoint_read: Option<crate::todo_checkpoint_read_call::TodoCheckpointReadHost>,
 }
 
+mod chat_prompt;
+mod generation;
 mod residence;
 mod result;
+mod speech_commit;
 pub(crate) use result::BodyKernelResult;
 
 fn keyboard(contract: &conduit_core::HostCallContractId) -> bool {
@@ -185,6 +192,7 @@ impl<'a> BodyKernel<'a> {
             fore_inputs,
             sequential_fore,
             has_fore_output,
+            &[],
             None,
             None,
             #[cfg(target_os = "linux")]
@@ -216,8 +224,9 @@ impl<'a> BodyKernel<'a> {
             fore_inputs,
             sequential_fore,
             has_fore_output,
-            None,
+            &[],
             sources.as_ref(),
+            None,
             #[cfg(target_os = "linux")]
             selected_file,
             None,
@@ -251,8 +260,9 @@ impl<'a> BodyKernel<'a> {
             &[],
             true,
             true,
-            Some(queue),
+            &[queue],
             sources.as_ref(),
+            None,
             #[cfg(target_os = "linux")]
             selected_file,
             None,

@@ -21,7 +21,7 @@ impl StdHost {
             bool,
             &'a mut dyn BodyForeOutputAdapter,
         )>,
-        live: Option<(&BodyLiveForeQueue, &'a mut dyn BodyForeOutputAdapter)>,
+        live: Option<(&[&BodyLiveForeQueue], &'a mut dyn BodyForeOutputAdapter)>,
         checkpoint: Option<(&Path, crate::todo_durable_resource::CheckpointIdentity)>,
         terminal: Option<parsec_terminal::ParsecTerminalAttachment<'a>>,
         started: F,
@@ -66,7 +66,7 @@ impl StdHost {
             bool,
             &'a mut dyn BodyForeOutputAdapter,
         )>,
-        mut live: Option<(&BodyLiveForeQueue, &'a mut dyn BodyForeOutputAdapter)>,
+        mut live: Option<(&[&BodyLiveForeQueue], &'a mut dyn BodyForeOutputAdapter)>,
         checkpoint: Option<(&Path, crate::todo_durable_resource::CheckpointIdentity)>,
         terminal: Option<parsec_terminal::ParsecTerminalAttachment<'a>>,
         mut creche: Option<&mut crate::hosted_creche::CrecheHost<'_>>,
@@ -106,7 +106,8 @@ impl StdHost {
         if residence.is_some() {
             return Err("selected Body file residence requires Linux".into());
         }
-        let _live_guard = LiveForeTerminalGuard(live.as_ref().map(|(queue, _)| *queue));
+        let live_queues = live.as_ref().map_or(&[][..], |(queues, _)| *queues);
+        let _live_guard = LiveForeTerminalGuard(live_queues);
         let live_accepts_output = custody.is_some()
             && live
                 .as_ref()
@@ -123,10 +124,12 @@ impl StdHost {
             {
                 return Err("funded IMAGE supports direct Tick with bounded output only".into());
             }
-            if let Some((_, adapter)) = live.as_mut() {
-                if adapter.patchbay_interaction_host().is_none() {
+            if let Some((queues, adapter)) = live.as_mut() {
+                if queues.iter().any(|queue| !queue.is_resident_chat_input())
+                    && adapter.patchbay_interaction_host().is_none()
+                {
                     return Err(
-                        "funded live Fore requires an admitted Patchbay owner receiver".into(),
+                        "funded live Fore requires an admitted Patchbay receiver or resident Chat input".into(),
                     );
                 }
             }
@@ -138,7 +141,7 @@ impl StdHost {
                 fore.is_some() || live_accepts_output,
                 self.playback.as_ref(),
                 [self.native_source.as_ref(), self.native_source_compiler.as_ref()],
-                live.as_ref().map(|(queue, _)| *queue),
+                live_queues,
                 residence,
                 fore.as_ref().map_or(&[][..], |(inputs, _, _)| *inputs),
             )?;
@@ -205,7 +208,7 @@ impl StdHost {
         // Bind the prospective identity without consuming the sequence. The
         // exact child pool must be prepared and correlated before Play start;
         // a preparation refusal leaves the Host sequence untouched.
-        let live_queue = live.as_ref().map(|(queue, _)| *queue);
+
         if residence.is_some() {
             timer.observe_kernel_phase(crate::KernelTimingPhase::PreparationStarted);
         }
@@ -230,8 +233,12 @@ impl StdHost {
                         play: &prospective_play,
                     }
                 }),
-                live_queue,
+                live_queues,
                 fore_inputs,
+                self.body_conversation_context.as_ref(),
+                self.local_model
+                    .as_deref_mut()
+                    .map(|adapter| (request.plan.plots.as_slice(), adapter)),
                 residence
                     .map(|selection| -> Result<_, String> {
                         Ok(super::residence::ResidenceContext {
@@ -246,7 +253,10 @@ impl StdHost {
                     })
                     .transpose()?,
             )?
-        } else if let Some((queue, _)) = &live {
+        } else if let Some((queues, _)) = &live {
+            let [queue] = *queues else {
+                return Err("multiple live Fore queues require funded IMAGE execution".into());
+            };
             BodyKernel::prepare_live_on_host(
                 &request.plan.plots,
                 request.keyboard.is_some(),
@@ -381,7 +391,7 @@ impl StdHost {
             let acknowledgment: BodyStartedAcknowledgment = match started(&play, &wake_at_start) {
                 Ok(value) => value.into(),
                 Err(error) => {
-                    if let Some(queue) = live_queue {
+                    for queue in live_queues {
                         queue.mark_play_terminal();
                     }
                     return Err(error);
@@ -397,8 +407,8 @@ impl StdHost {
             if let Some(owner) = creche.as_deref_mut() {
                 owner.confirm_started(&self.advertisement, &play)?;
             }
-            if let Some(queue) = live_queue {
-                queue.mark_play_started();
+            for queue in live_queues {
+                queue.mark_body_play_started(&play)?;
             }
             let terminal_sign = prepared_terminal_sign.unwrap_or_else(|| sign(2));
             let fore_output = if let Some((_, adapter)) = live {
@@ -427,7 +437,7 @@ impl StdHost {
             if residence.is_some() {
                 timer.observe_kernel_phase(crate::KernelTimingPhase::PlayFinished);
             }
-            if let Some(queue) = live_queue {
+            for queue in live_queues {
                 queue.mark_play_terminal();
             }
             Ok(BodyRunReport {
@@ -452,7 +462,10 @@ impl StdHost {
                 each_output_completion_failed: result.each_output_completion_failed,
                 fore_deliveries: result.fore_deliveries,
                 fore_pending_output: result.fore_pending_output,
-                live_fore_status: live_queue.map(BodyLiveForeQueue::status),
+                live_fore_status: match live_queues {
+                    [queue] => Some(queue.status()),
+                    _ => None,
+                },
                 clock_observations: result.clock_observations,
                 clock_quality: result.clock_quality,
                 clock_execution_bounds: result.clock_execution_bounds,

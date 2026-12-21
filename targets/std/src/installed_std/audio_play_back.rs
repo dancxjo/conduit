@@ -124,8 +124,11 @@ impl AudioPlayBack {}
 fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
     validate(placement)?;
     Ok(BackBudget {
-        value_items: 1,
-        value_bytes: DRAIN_MARKER.len() as u32,
+        // The drain marker persists. A stalled speaker Host Call owns its
+        // input block independently of the refilled incoming Cord.
+        value_items: 2,
+        value_bytes: DRAIN_MARKER.len() as u32
+            + conduit_semantic_catalog::AUDIO_PLAY_ALSA_PCM_BLOCK_BYTES,
         host_requests: super::audio_stream_budget::AudioStreamBudget::from_placement(placement)?
             .blocks as usize
             + 1,
@@ -220,22 +223,23 @@ pub(super) fn prepare_session(
     crate::hosted_audio::PlaybackSession::resolved(selected.clone())
 }
 
-pub(super) fn execute(
+pub(super) fn poll(
     session: &mut crate::hosted_audio::PlaybackSession,
     input: &[u8],
-) -> conduit_kernel::HostCallOutcome {
-    let result = if input == DRAIN_MARKER {
-        session.drain()
+) -> Option<conduit_kernel::HostCallOutcome> {
+    let progress = if input == DRAIN_MARKER {
+        session.poll_drain()
     } else {
-        session.write_frame(input)
+        session.poll_write_frame(input)
     };
-    match result {
-        Ok(()) => conduit_kernel::HostCallOutcome {
+    match progress {
+        Ok(false) => None,
+        Ok(true) => Some(conduit_kernel::HostCallOutcome {
             disposition: HostCallDisposition::Completed,
             output: None,
             failure: None,
-        },
-        Err(error) => failure_outcome(error),
+        }),
+        Err(error) => Some(failure_outcome(error)),
     }
 }
 

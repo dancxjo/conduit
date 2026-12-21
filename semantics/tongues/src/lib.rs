@@ -19,6 +19,7 @@ pub use generated::{
 
 mod analysis;
 mod analysis_math;
+mod committed_turn_speech;
 mod contract;
 #[cfg(feature = "speech")]
 mod execution;
@@ -42,6 +43,7 @@ mod signs;
 #[cfg(feature = "speech")]
 mod specimen;
 mod speech_commit;
+pub use committed_turn_speech::*;
 mod speech_recognition;
 mod streaming_recognition;
 

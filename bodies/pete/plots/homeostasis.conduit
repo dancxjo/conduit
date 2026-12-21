@@ -1,5 +1,4 @@
-# Ordinary factual self-state reduction. Sources remain optional and typed;
-# the reducer owns no acquisition, effects, safety enforcement, or prose.
+# Assemble exact observations with a classification delivered from a checked policy.
 plot pete-homeostasis (
     policy-revision: Text = "conduit.pete/homeostasis-thresholds@1"
     energy-low-permille: Count = 250
@@ -17,8 +16,13 @@ plot pete-homeostasis (
     >> reduction-at: PeteReductionInstant...|
     state: PeteHomeostaticState >>
 ) {
-    reduce: pete/reduce-homeostasis(policy-revision = policy-revision, energy-low-permille = energy-low-permille, energy-critical-permille = energy-critical-permille, thermal-constrained-milli-celsius = thermal-constrained-milli-celsius, thermal-critical-milli-celsius = thermal-critical-milli-celsius, pressure-high-permille = pressure-high-permille, pressure-critical-permille = pressure-critical-permille)
-    power >> reduce.power
+    reduce: pete/assemble-homeostasis(policy-revision = policy-revision, energy-low-permille = energy-low-permille, energy-critical-permille = energy-critical-permille, thermal-constrained-milli-celsius = thermal-constrained-milli-celsius, thermal-critical-milli-celsius = thermal-critical-milli-celsius, pressure-high-permille = pressure-high-permille, pressure-critical-permille = pressure-critical-permille)
+    project: pete/project-homeostasis-power(energy-low-permille = energy-low-permille, energy-critical-permille = energy-critical-permille)
+    classify: pete/classify-energy
+    power >> project.power
+    project.observation >> reduce.power
+    project.request >> classify.observation
+    classify.state >> reduce.energy
     thermal >> reduce.thermal
     compute-pressure >> reduce.compute_pressure
     storage-pressure >> reduce.storage_pressure

@@ -181,6 +181,10 @@ pub fn install_speech_commit_catalog(
     startup: &mut StartupCatalog,
     profile: &mut ProfileCatalog,
 ) -> Result<(), String> {
+    startup.insert_value_kind_alias(
+        "CommittedSpeech",
+        conduit_core::kind_id(crate::SPEAKABLE_TEXT_VALUE_KIND),
+    )?;
     let contract = crate::speech_commit_contract();
     startup.insert(KindSignature {
         kind: contract.kind_id.as_str().into(),
@@ -188,7 +192,8 @@ pub fn install_speech_commit_catalog(
     })?;
     profile
         .insert_kind(crate::speech_commit_semantic_contract())
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    crate::install_speech_commit_turns_catalog(startup, profile)
 }
 
 pub fn install_speech_synthesis_catalog(
