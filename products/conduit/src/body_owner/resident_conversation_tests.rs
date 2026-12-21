@@ -189,6 +189,8 @@ fn three_residents_share_one_owner_wake() {
     let mut worker = owner.start_service_run(&root, 30_000, false, 0).unwrap();
     let until = Instant::now() + Duration::from_secs(40);
     let mut started = false;
+    let mut expected_turn = None;
+    let mut answered = false;
     while !worker.progress(&mut owner, &root).unwrap() {
         if let Ok((stream, _)) = weather.accept() {
             drop(stream);
@@ -213,12 +215,21 @@ fn three_residents_share_one_owner_wake() {
             assert_eq!(active.plan.plots.len(), 3);
             assert!(active.play.is_some());
             started = true;
-            worker.request_lull().unwrap();
+            expected_turn = Some(send(&mut owner, &face, "What are you doing right now?", 1));
+        }
+        if let Some(turn) = expected_turn.as_deref() {
+            if let Some(reply) = completed_reply(&owner, turn) {
+                assert!(!reply.trim().is_empty());
+                eprintln!("Closed Chat reply in resident Play: {reply:?}");
+                answered = true;
+                expected_turn = None;
+                worker.request_lull().unwrap();
+            }
         }
         assert!(Instant::now() < until);
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(started, "{:?}", owner.last_execution);
+    assert!(started && answered, "{:?}", owner.last_execution);
     assert!(owner.session.realization().is_none());
     assert!(owner.runtime_chat.is_none() && owner.runtime_patchbay.is_none());
     assert_eq!(
@@ -226,4 +237,114 @@ fn three_residents_share_one_owner_wake() {
         BodyState::Lulled
     );
     fs::remove_dir_all(root).unwrap();
+}
+
+fn send(owner: &mut Owner, face: &conduit_face::Face, text: &str, sequence: u64) -> String {
+    use conduit_face::{FaceInteraction, FaceInteractionArgument};
+    use conduit_std_host::terminal_face_mask::{TerminalFaceMask, TerminalMaskExecution};
+    use conduit_std_host::terminal_mask_execution::HostedTerminalMaskExecution;
+    let viewer = StdHost::new();
+    let mut execution = HostedTerminalMaskExecution::new(viewer.advertisement()).unwrap();
+    let mut mask = TerminalFaceMask::prepare(face.clone(), 100, 40).unwrap();
+    mask.present(&mut execution, &mut Vec::new()).unwrap();
+    let show = mask.show().unwrap();
+    read_clock(face, show);
+    let action = face
+        .actions
+        .iter()
+        .find(|a| a.identity == conduit_chat::CHAT_SEND_ACTION)
+        .unwrap();
+    let interaction = FaceInteraction::new(
+        face,
+        show,
+        &action.identity,
+        &action.target,
+        vec![FaceInteractionArgument {
+            name: action.arguments[0].name.clone(),
+            value_kind: action.arguments[0].contract.value_kind.as_str().into(),
+            value: text.as_bytes().to_vec(),
+        }],
+        sequence,
+    )
+    .unwrap();
+    let interaction = execution.interact(interaction).unwrap().interaction;
+    owner.apply_runtime_chat_action(show, &interaction).unwrap();
+    assert!(owner.apply_runtime_chat_action(show, &interaction).is_err());
+    format!("face-interaction/{}/turn", interaction.identity.as_str())
+}
+
+fn completed_reply(owner: &Owner, turn: &str) -> Option<String> {
+    let fragment = owner.current_chat_contribution().unwrap()?.fragment();
+    let matches = |p: &conduit_face::FaceProperty| matches!(&p.value, conduit_face::FacePropertyValue::Identity(id) if id == turn);
+    if !fragment
+        .properties
+        .iter()
+        .any(|p| p.name == conduit_chat::CHAT_CLOSED_BODY_REPLY_TURN_PROPERTY && matches(p))
+    {
+        return None;
+    }
+    Some(
+        fragment
+            .text
+            .iter()
+            .filter(|text| {
+                fragment.properties.iter().any(|p| {
+                    p.name == "chat/reply-to-turn" && p.subject == text.subject && matches(p)
+                })
+            })
+            .map(|t| t.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
+}
+
+// A controlled committed input exercises the spoken Mask without claiming a
+// microphone capture or acknowledging any speaker output.
+fn read_clock(face: &conduit_face::Face, show: &conduit_face::MaskShow) {
+    use conduit_std_host::spoken_face_mask::{
+        SpokenDelivery, SpokenFaceSession, SpokenTurnOutcome,
+    };
+    use conduit_tongues::{
+        committed_user_message, encode_committed_user_message, RecognitionEvent, SegmentId,
+        TextRole,
+    };
+    let mut reader = SpokenFaceSession::new(face.clone(), show.clone()).unwrap();
+    assert!(reader.next_segment().unwrap().is_none());
+    let message = committed_user_message(&RecognitionEvent::CommittedSegment {
+        role: TextRole::Recognition,
+        segment_id: SegmentId("fixture-clock-question".into()),
+        text: "Pete, what time is it?".into(),
+        words: Vec::new(),
+        language: None,
+        speaker_id: None,
+        confidence: None,
+    })
+    .unwrap()
+    .unwrap();
+    let names = conduit_text::AddressSet::new(&["Pete Oakesworth", "Pete"]).unwrap();
+    let encoded = encode_committed_user_message(&message).unwrap();
+    reader
+        .command_committed_reading(face, show, &encoded, Some(&names), 1)
+        .unwrap()
+        .unwrap();
+    let packet = reader.next_segment().unwrap().unwrap();
+    assert_eq!(packet.show_id, show.show_id.as_str());
+    assert_eq!(packet.face_revision, face.revision);
+    let Some(conduit_face::FaceUtteranceProvenance::Property(reference)) = packet.clause_provenance
+    else {
+        panic!("clock reading lacks property provenance")
+    };
+    assert_eq!(
+        face.properties[*reference.index() as usize].name,
+        "local-time"
+    );
+    eprintln!(
+        "Clock reading on the resident Face: {:?}",
+        packet.segment.text
+    );
+    let receipt = reader
+        .acknowledge(SpokenDelivery::Cancelled)
+        .unwrap()
+        .unwrap();
+    assert_eq!(receipt.outcome, SpokenTurnOutcome::Cancelled);
 }
