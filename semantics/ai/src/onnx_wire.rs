@@ -31,6 +31,17 @@ impl<'a> Fields<'a> {
         }
     }
 
+    pub(crate) fn consume_packed_integers(mut self) -> Result<usize, WireRefusal> {
+        while !self.bytes.is_empty() {
+            self.remaining = self
+                .remaining
+                .checked_sub(1)
+                .ok_or(WireRefusal::FieldBudget)?;
+            self.integer()?;
+        }
+        Ok(self.remaining)
+    }
+
     pub(crate) fn next(&mut self) -> Result<Option<(u32, Value<'a>)>, WireRefusal> {
         if self.bytes.is_empty() {
             return Ok(None);

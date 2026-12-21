@@ -113,9 +113,25 @@ fn explicit_scalar_shape_differs_from_missing_shape_and_zero_dimension() {
 
 #[test]
 fn node_attributes_admit_inline_values_and_reject_hidden_resources() {
-    let attribute =
-        |kind, payload: Vec<u8>| model(&bytes(1, &bytes(5, &[number(20, kind), payload].concat())));
+    let attribute = |kind, payload: Vec<u8>| {
+        model(&bytes(
+            1,
+            &bytes(5, &[bytes(1, b"axes"), number(20, kind), payload].concat()),
+        ))
+    };
     assert!(inspect(&attribute(2, number(3, 1))).is_ok());
+    assert!(inspect(&attribute(6, bytes(7, &[0; 4]))).is_ok());
+    for (kind, payload) in [
+        (6, bytes(7, &[0; 3])),
+        (7, bytes(8, &[128])),
+        (7, bytes(8, &[255; 10])),
+        (7, [bytes(8, &[0; 65536]), number(8, 1)].concat()),
+    ] {
+        assert_eq!(
+            inspect(&attribute(kind, payload)),
+            Err(OnnxMetadataRefusal::Malformed)
+        );
+    }
     assert!(inspect(&attribute(7, bytes(8, &[1, 2, 3]))).is_ok());
     assert!(inspect(&attribute(7, [number(8, 1), number(8, 2)].concat())).is_ok());
     assert_eq!(

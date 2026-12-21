@@ -164,11 +164,14 @@ fn inspect_inline_tensor(bytes: &[u8]) -> Result<(), Refusal> {
 }
 
 fn inspect_attribute(bytes: &[u8]) -> Result<(), Refusal> {
+    let mut name = None;
+    let mut remaining = MAXIMUM_ONNX_FIELDS;
     let mut attribute_type = None;
     let mut payload_type = None;
     visit(bytes, |field, value| {
         let kind = match (field, value) {
-            (1 | 13, Value::Bytes(_)) => return Ok(()),
+            (1, _) => return set(&mut name, text(value, false)?),
+            (13, Value::Bytes(_)) => return Ok(()),
             (20, Value::Integer(kind)) => return set(&mut attribute_type, kind),
             (2, Value::Fixed32) => 1,
             (3, Value::Integer(_)) => 2,
@@ -177,8 +180,25 @@ fn inspect_attribute(bytes: &[u8]) -> Result<(), Refusal> {
                 inspect_inline_tensor(tensor)?;
                 4
             }
-            (7, Value::Fixed32 | Value::Bytes(_)) => 6,
-            (8, Value::Integer(_) | Value::Bytes(_)) => 7,
+            (7, Value::Bytes(data)) => {
+                if !data.len().is_multiple_of(4) {
+                    return Err(Refusal::Malformed);
+                }
+                remaining = remaining
+                    .checked_sub(data.len() / 4)
+                    .ok_or(Refusal::Malformed)?;
+                6
+            }
+            (8, Value::Bytes(data)) => {
+                remaining = Fields::new(data, remaining)
+                    .consume_packed_integers()
+                    .map_err(|_| Refusal::Malformed)?;
+                7
+            }
+            (7, Value::Fixed32) | (8, Value::Integer(_)) => {
+                remaining = remaining.checked_sub(1).ok_or(Refusal::Malformed)?;
+                u64::from(field - 1)
+            }
             (9, Value::Bytes(_)) => 8,
             _ => return Err(Refusal::Unsupported),
         };
@@ -187,7 +207,7 @@ fn inspect_attribute(bytes: &[u8]) -> Result<(), Refusal> {
         }
         Ok(())
     })?;
-    if attribute_type.is_none() || payload_type != attribute_type {
+    if name.is_none() || attribute_type.is_none() || payload_type != attribute_type {
         return Err(Refusal::Unsupported);
     }
     Ok(())
