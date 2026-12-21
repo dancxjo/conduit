@@ -172,6 +172,7 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
                 0
             }
             conduit_std_offers::TICK_FACE_IMPLEMENTATION
+            | conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION
             | conduit_std_offers::TEXT_LITERAL_IMPLEMENTATION
             | conduit_std_offers::FINITE_MICROPHONE_PCM_IMPLEMENTATION
             | conduit_std_offers::CONVERTED_FINITE_MICROPHONE_PCM_IMPLEMENTATION
