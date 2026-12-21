@@ -18,11 +18,11 @@ and artifact against those selected Plan facts.
 
 Before creating the fixed I/O tensors or warming the session, the worker
 checks the loaded ORT signature. Each profile requires its exact input and
-output counts and names, no overridable initializers and rank-zero FLOAT
-tensor metadata for every port. It releases the temporary names and type information during
+output counts and names, no overridable initializers and the exact rank-zero tensor element type
+for every port. It releases the temporary names and type information during
 preparation. API 23 reports rank without a separate shape-presence flag, so
 the imported shape constraint and pinned graph digest remain essential.
-Only two exact graph digests are admitted. Neither accepts symbolic dimensions.
+Three exact graph digests are admitted. All require fixed scalar shapes.
 
 ## Paired scalar profile
 
@@ -48,8 +48,18 @@ an exact execution provider through `prepare_native_model_for_provider`.
 The paired test requests `CUDAExecutionProvider` with an absent worker path
 and requires `ProviderUnavailable` before launch. It then requests
 `CPUExecutionProvider` for the same graph and runs the installed worker.
-These graphs do not establish CUDA execution, mixed element types or
-waveform capacity.
+These graphs do not establish CUDA execution or waveform capacity.
+
+## Mixed scalar profile
+
+`std/ort-cpu-inline-mixed@1` binds the 116-byte `model-mixed.onnx` graph.
+The two Identity nodes preserve an INT64 on `left` and a FLOAT on `right`.
+The packed payload is twelve bytes in each direction. The worker validates
+both types against the loaded session and binds each port to an aligned
+range on the prefaulted I/O page. The parent verifies all twelve reply
+bytes before acknowledgment. The ordinary Play checks an integer outside
+the exact range of binary64 and the sign bit of floating-point zero.
+This profile has no variable axes, token sequence or audio output.
 
 ## Storage and lifecycle
 

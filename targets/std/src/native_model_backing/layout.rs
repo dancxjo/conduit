@@ -1,14 +1,14 @@
 //! Closed set of digest-pinned scalar port layouts. No layout comes from the wire.
 use super::NativeBackingRefusal;
 use conduit_data::TensorElement;
+use sha2::{Digest, Sha256};
+use std::ffi::CStr;
+
 pub(crate) const MAX_PAYLOAD: usize = 16;
 const MIXED_DIGEST: [u8; 32] = [
     75, 224, 165, 56, 208, 218, 67, 93, 119, 217, 96, 70, 95, 123, 146, 243, 112, 16, 13, 2, 80,
     109, 206, 135, 245, 94, 202, 148, 132, 124, 120, 139,
 ];
-use sha2::{Digest, Sha256};
-use std::ffi::CStr;
-
 pub(crate) const MAX_PORTS: usize = 2;
 const PAIR_DIGEST: [u8; 32] = [
     119, 205, 42, 187, 174, 18, 220, 46, 251, 165, 131, 80, 137, 161, 19, 240, 118, 178, 255, 35,
@@ -23,19 +23,25 @@ pub(crate) enum Layout {
 }
 impl Layout {
     pub(crate) fn identify(graph: &[u8]) -> Result<Self, NativeBackingRefusal> {
-        let layout = Self::ALL
-            .into_iter()
-            .find(|layout| layout.model_bytes() == graph.len())
-            .ok_or(NativeBackingRefusal::IdentityMismatch)?;
-        let expected = match layout {
-            Self::Scalar => super::profile::MODEL_SHA256,
-            Self::Pair => PAIR_DIGEST,
-            Self::Mixed => MIXED_DIGEST,
-        };
-        if Sha256::digest(graph).as_slice() != expected {
+        if !Self::ALL
+            .iter()
+            .any(|layout| layout.model_bytes() == graph.len())
+        {
             return Err(NativeBackingRefusal::IdentityMismatch);
         }
-        Ok(layout)
+        let digest: [u8; 32] = Sha256::digest(graph).into();
+        Self::ALL
+            .into_iter()
+            .find(|layout| {
+                layout.model_bytes() == graph.len()
+                    && digest
+                        == match layout {
+                            Self::Scalar => super::profile::MODEL_SHA256,
+                            Self::Pair => PAIR_DIGEST,
+                            Self::Mixed => MIXED_DIGEST,
+                        }
+            })
+            .ok_or(NativeBackingRefusal::IdentityMismatch)
     }
     pub(crate) fn model_bytes(self) -> usize {
         match self {

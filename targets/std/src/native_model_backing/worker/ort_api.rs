@@ -46,6 +46,16 @@ impl NativeSession {
         layout: Layout,
         io: *mut u8,
     ) -> Result<Self, NativeBackingRefusal> {
+        if io.is_null()
+            || layout.bytes() > MAX_PAYLOAD
+            || (0..layout.count()).any(|i| {
+                let range = layout.range(i);
+                !(io.addr() + range.start).is_multiple_of(range.len())
+                    || !MAX_PAYLOAD.is_multiple_of(range.len())
+            })
+        {
+            return Err(NativeBackingRefusal::BackingPreparation);
+        }
         // Pin the verified inode across loading; replacement of the configured path
         // cannot substitute an unchecked runtime between hashing and dlopen.
         let mut runtime =
@@ -171,7 +181,15 @@ impl NativeSession {
         // input and output regions. Only the exact packed payload crosses ORT.
         unsafe {
             ptr::copy_nonoverlapping(values.as_ptr(), self.io, bytes);
-            self.io.add(MAX_PAYLOAD).write_bytes(0xff, bytes);
+            // Pre-fill each Identity output with the complement of its expected
+            // bytes so an unwritten port cannot pass even for an all-ones input.
+            let output = std::slice::from_raw_parts_mut(self.io.add(MAX_PAYLOAD), bytes);
+            for i in 0..count {
+                let source = &values[self.layout.range(self.layout.source_index(i))];
+                for (dst, src) in output[self.layout.range(i)].iter_mut().zip(source) {
+                    *dst = !*src;
+                }
+            }
         }
         let inputs = self.input.map(|p| p.cast_const());
         let mut outputs = self.output;

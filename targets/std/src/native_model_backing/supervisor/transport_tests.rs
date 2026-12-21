@@ -196,3 +196,42 @@ fn pair_waits_for_both_outputs_and_rejects_a_corrupt_second_value_before_ack() {
         }
     }
 }
+
+#[test]
+fn mixed_reply_requires_every_integer_and_float_byte_before_ack() {
+    let payload = [
+        (i64::MIN + 37).to_le_bytes().as_slice(),
+        &(-0.0f32).to_le_bytes(),
+    ]
+    .concat();
+    for corrupt in [None, Some(7), Some(11)] {
+        let mut exchange = Exchange::new(Layout::Mixed);
+        let (mut sink, _) = pipes(1, 0.);
+        sink.chunk = 17;
+        assert_eq!(
+            exchange.begin(1, &payload[..8]),
+            Err(NativeBackingRefusal::InvalidInput)
+        );
+        exchange.begin(1, &payload).unwrap();
+        let mut reply = [1u32.to_le_bytes().as_slice(), &payload].concat();
+        if let Some(index) = corrupt {
+            reply[4 + index] ^= 0x80;
+        }
+        assert!(!exchange.poll(&mut sink, &mut &reply[..15]).unwrap());
+        assert_eq!(exchange.take(&mut sink).unwrap(), None);
+        assert_eq!(&sink.bytes[5..], payload.as_slice());
+        let result = exchange.poll(&mut sink, &mut &reply[15..]);
+        if corrupt.is_some() {
+            assert_eq!(result, Err(NativeBackingRefusal::InvalidOutput));
+            assert_eq!(exchange.take(&mut sink).unwrap(), None);
+            assert_eq!(sink.bytes.len(), 17);
+        } else {
+            assert_eq!(result, Ok(true));
+            assert_eq!(
+                &exchange.take(&mut sink).unwrap().unwrap()[..12],
+                payload.as_slice()
+            );
+            assert_eq!(&sink.bytes[17..], b"C");
+        }
+    }
+}
