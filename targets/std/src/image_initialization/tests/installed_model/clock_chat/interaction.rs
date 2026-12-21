@@ -13,10 +13,24 @@ impl JointFace<'_> {
         assert_eq!(face.revision, self.revision);
         let show = reader.show().clone();
         let names = conduit_text::AddressSet::new(&["Pete Oakesworth", "Pete"]).unwrap();
+        let turn = question.qualified_turn();
+        let Some(user_event) = turn.user_event() else {
+            assert!(!self.encounter.accepts(&names, None, self.read));
+            return;
+        };
+        let event = conduit_tongues::decode_recognition_event(user_event).unwrap();
+        let message = conduit_tongues::committed_user_message(&event)
+            .unwrap()
+            .unwrap();
+        if !self
+            .encounter
+            .accepts(&names, Some(&message.text), self.read)
+        {
+            return;
+        }
         if self.read {
-            let input = question.qualified_turn();
             let SpokenRecognitionInteraction::Chat(action) = reader
-                .route_recognized_interaction(&face, &show, &input, Some(&names), 2)
+                .route_recognized_interaction(&face, &show, &turn, Some(&names), 2)
                 .unwrap()
             else {
                 panic!("expected Chat")
@@ -40,18 +54,6 @@ impl JointFace<'_> {
             self.terminal.retire();
             return;
         }
-        let turn = question.qualified_turn();
-        let event = conduit_tongues::decode_recognition_event(turn.user_event().unwrap()).unwrap();
-        let message = conduit_tongues::committed_user_message(&event)
-            .unwrap()
-            .unwrap();
-        assert!(
-            matches!(
-                names.detect(&message.text).unwrap(),
-                conduit_text::AddressDetection::Addressed(_)
-            ),
-            "the recorded question must address this Body"
-        );
         let routed = reader
             .route_recognized_interaction(&face, &show, &turn, Some(&names), 1)
             .unwrap();

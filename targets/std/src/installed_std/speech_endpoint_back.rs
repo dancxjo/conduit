@@ -193,5 +193,7 @@ fn prepare(
 }
 
 #[cfg(test)]
+pub(crate) use tests::run_pcm_endpoint;
+#[cfg(test)]
 #[path = "speech_endpoint_tests.rs"]
 mod tests;
