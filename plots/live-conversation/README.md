@@ -67,3 +67,13 @@ packet took 200–262 ms from text submission (median 236 ms). Every run checked
 that a second request was refused while one was active, that an active request
 could be cancelled, and that dropping the worker cleaned it up. This probe
 measures synthesis only and uses no microphone, speaker, or live Body Play.
+
+A separate cold-path measurement on Motherbrain started Piper three times
+with the same model and voice settings. Each fresh process produced its
+first 256 raw PCM bytes in 995–1,015 ms. Independently reading and hashing
+the 249.8 MB runtime inventory took 1,056–1,066 ms. The inventory scan hashes
+files individually for timing and is separate from Conduit's canonical
+provider identity check. The current ordinary streaming Back rechecks the
+provider at segment entry and completion. Together, those measurements
+identify recurring work in the current route that the warm synthesis
+measurement excludes. Neither measurement opened the speaker.
