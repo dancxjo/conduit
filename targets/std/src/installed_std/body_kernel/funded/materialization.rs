@@ -9,7 +9,7 @@ impl<'a> BodyKernel<'a> {
         advertisement: &HostAdvertisement,
         selected_playback: Option<&crate::hosted_audio::HostedPlaybackSelection>,
         native: Option<native_source::NativeBodySource<'a, '_>>,
-        interaction: Option<&BodyLiveForeQueue>,
+        interaction: &[&BodyLiveForeQueue],
         inputs: &'a [ExternalForeInput],
         residence: Option<crate::body_execution::residence::ResidenceContext<'a, '_>>,
     ) -> Result<Self, String> {

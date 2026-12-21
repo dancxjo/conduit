@@ -185,7 +185,7 @@ impl StdHost {
     {
         self.run_selected_image_body_plan_with_live_input(
             request,
-            live.queue,
+            &[live.queue],
             live.output,
             output,
             timer,
@@ -219,7 +219,7 @@ impl StdHost {
         }
         self.run_selected_image_body_plan_with_live_input(
             request,
-            queue,
+            &[queue],
             &mut NoExternalOutput,
             output,
             timer,
@@ -228,11 +228,13 @@ impl StdHost {
         )
     }
 
+    /// Attach the complete set of owner-selected local input queues to one
+    /// funded Body Play. Each queue must match one sealed input of its Plot.
     #[allow(clippy::too_many_arguments)]
-    fn run_selected_image_body_plan_with_live_input<W: Write, T: TimerAdapter, F>(
+    pub fn run_selected_image_body_plan_with_live_input<W: Write, T: TimerAdapter, F>(
         &mut self,
         request: BodyRunRequest<'_>,
-        queue: &BodyLiveForeQueue,
+        queues: &[&BodyLiveForeQueue],
         receiver: &mut dyn BodyForeOutputAdapter,
         output: &mut W,
         timer: &mut T,
@@ -253,7 +255,7 @@ impl StdHost {
             None,
             None,
             None,
-            Some((queue, receiver)),
+            Some((queues, receiver)),
             None,
             None,
             None,

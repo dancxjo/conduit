@@ -134,7 +134,7 @@ impl StdHost {
     where
         F: FnMut(&BodyPlayIdentity, &Wake) -> Result<(), String>,
     {
-        let _live_guard = LiveForeTerminalGuard(Some(fore.queue));
+        let _live_guard = LiveForeTerminalGuard(&[fore.queue]);
         if fore.queue.initial().is_none() {
             return Err("waiting checkpoint requires an admitted current state".into());
         }
@@ -146,7 +146,7 @@ impl StdHost {
             None,
             None,
             None,
-            Some((fore.queue, fore.output)),
+            Some((&[fore.queue], fore.output)),
             Some((checkpoint.root, checkpoint.identity)),
             None,
             started,

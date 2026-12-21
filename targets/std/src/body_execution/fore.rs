@@ -67,7 +67,7 @@ impl StdHost {
             None,
             None,
             None,
-            Some((queue, fore_output)),
+            Some((&[queue], fore_output)),
             None,
             None,
             started,

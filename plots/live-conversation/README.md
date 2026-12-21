@@ -240,3 +240,9 @@ text in 5,450 ms cold and 217 ms warm. Forebrain reported 4,879 ms cold and
 2,875,520,450 bytes), so the installed defaults were not normalized for a
 hardware comparison. These direct calls do not prove Conduit placement
 or end-to-end response latency.
+
+The isolated Forebrain owner executable built from this branch revision
+`cd97f48565` accepted the two unmodified resident Chat declarations in
+`conduit check --json`, with no diagnostics. This verifies the candidate
+catalog resolves the startup signature refused by the standing checker.
+It does not establish Plan adoption or start a Body Play.

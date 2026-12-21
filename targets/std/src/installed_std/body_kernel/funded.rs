@@ -99,7 +99,7 @@ impl TickPreparationLayout {
             has_output,
             playback,
             [native, None],
-            interaction,
+            interaction.as_slice(),
             None,
             &[],
         )
@@ -115,7 +115,7 @@ impl TickPreparationLayout {
         has_output: bool,
         selected_playback: Option<&crate::hosted_audio::HostedPlaybackSelection>,
         native: [Option<&crate::selected_native_source::InitializedNativeSource>; 2],
-        interaction: Option<&BodyLiveForeQueue>,
+        interaction: &[&BodyLiveForeQueue],
         residence: Option<crate::body_execution::BodyExecutionResidence<'_>>,
         inputs: &[ExternalForeInput],
     ) -> Result<Self, String> {
@@ -134,8 +134,8 @@ impl TickPreparationLayout {
                 .iter()
                 .flat_map(|part| &part.plan.fragments),
         )?;
-        if let Some(queue) = interaction {
-            fore::validate_interaction(request, queue)?;
+        if !interaction.is_empty() {
+            fore::validate_interaction(request, interaction)?;
         }
         let first = &request.plan.plots[0].plan;
         let mut plans = [first; conduit_body::MAX_BODY_PLOTS];
@@ -178,7 +178,7 @@ impl TickPreparationLayout {
                 ) && !(residence.is_some() && residence::supports_back(gear))
                     && !(gear.implementation_id.as_str()
                         == super::super::patchbay_interaction_factory::IMPLEMENTATION
-                        && interaction.is_some_and(|queue| {
+                        && interaction.iter().any(|queue| {
                             queue.matches_plan(&part.plan, request.control)
                                 && queue.port().placement_id == gear.placement_id
                         }))
@@ -260,7 +260,7 @@ impl TickPreparationLayout {
                 add(&mut tick_vectors, backing)?;
             }
             for port in &part.plan.fragments[0].fore_ports {
-                if let Some(queue) = interaction.filter(|queue| queue.port() == port) {
+                if let Some(queue) = interaction.iter().find(|queue| queue.port() == port) {
                     items = items
                         .checked_add(port.item_capacity)
                         .ok_or("Tick Fore value items overflow")?;

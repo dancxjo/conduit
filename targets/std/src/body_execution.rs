@@ -146,11 +146,11 @@ pub struct WaitingPatchbayFore<'a> {
 
 /// Wake an external producer on every preparation, admission, and start
 /// refusal, including paths before the kernel has begun to run.
-struct LiveForeTerminalGuard<'a>(Option<&'a BodyLiveForeQueue>);
+struct LiveForeTerminalGuard<'a>(&'a [&'a BodyLiveForeQueue]);
 
 impl Drop for LiveForeTerminalGuard<'_> {
     fn drop(&mut self) {
-        if let Some(queue) = self.0 {
+        for queue in self.0 {
             queue.mark_play_terminal();
         }
     }

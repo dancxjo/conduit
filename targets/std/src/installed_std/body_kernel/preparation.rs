@@ -9,7 +9,7 @@ impl<'a> BodyKernel<'a> {
         fore_inputs: &'a [ExternalForeInput],
         sequential_fore: bool,
         has_fore_output: bool,
-        live: Option<&BodyLiveForeQueue>,
+        live: &[&BodyLiveForeQueue],
         parsec_sources: Option<&std::sync::Arc<crate::flow_activation::ParsecSourcePlans>>,
         #[cfg(target_os = "linux")] selected_file: Option<
             &'a crate::text_file::SelectedTextFileResidence,
@@ -57,10 +57,10 @@ impl<'a> BodyKernel<'a> {
             && !has_keyboard
             && sequential_fore
             && has_fore_output
-            && (live.is_some() || fore_inputs.len() <= 256)
+            && (!live.is_empty() || fore_inputs.len() <= 256)
             && fragments[0].placements[0].host_calls.is_empty();
         let supported_parsec_input_scan = has_keyboard
-            && live.is_some()
+            && !live.is_empty()
             && scans.len() == 1
             && partitions.len() == 1
             && parsec_sources.is_some();
@@ -84,10 +84,10 @@ impl<'a> BodyKernel<'a> {
             lower_local_fragment_set_from_plans(&plans, profile, funded::bounds())
         }
         .map_err(|error| format!("Body fragment lowering: {error:?}"))?;
-        let fore = if let Some(queue) = live {
+        let fore = if !live.is_empty() {
             BodyForeRoute::prepare_live(
                 &lowered.partitions,
-                queue,
+                live,
                 funding.is_none() || has_fore_output,
                 residence.map(|context| context.selection.current_output_capacity),
             )?
@@ -125,7 +125,7 @@ impl<'a> BodyKernel<'a> {
                     .any(|source| source.matches_call(operation.node, operation.call))
                 && !(funding.is_some() && face_contributions::is_face_contribution_call(operation))
                 && !(funding.is_some()
-                    && live.is_some()
+                    && !live.is_empty()
                     && operation.contract_id.as_str()
                         == super::super::patchbay_interaction_factory::OPERATION)
                 && operation.contract_id.as_str()
