@@ -1,5 +1,6 @@
 //! Native Ollama evidence through a checked IMAGE and the funded Body kernel.
 mod recognition_worker;
+mod prompt_evidence;
 use super::*;
 use crate::hosted_local_model::{
     resource_offers, HostedLocalModelAdapter, LocalModelKindProfile, OllamaDiscovery,
@@ -188,6 +189,7 @@ fn run_chat_turns(recognized_follow_up: Option<interactions::controlled::Prepare
     )
     .unwrap();
     let mut host = chat_host(&body.body_id);
+    let prompts = prompt_evidence::observe(&mut host);
     host.install_body_conversation_context(&context).unwrap();
     let plan = BodyPlan::seal(
         &wake,
@@ -284,6 +286,7 @@ fn run_chat_turns(recognized_follow_up: Option<interactions::controlled::Prepare
     );
     assert_eq!(observer.submitted, 2);
     assert_eq!(observer.closed, 2);
+    prompts.verify();
     assert!(
         observer.replies[0].contains("Pete Oakesworth"),
         "{:?}",
