@@ -100,6 +100,7 @@ fn package_catalog() -> PackageCatalogContribution {
             conduit_std_offers::body_wake_offer(),
             conduit_std_offers::patchbay_interaction_offer(),
             conduit_std_offers::startup_chime_offer(),
+            conduit_std_offers::audio_play_alsa_hw_offer(),
             conduit_std_offers::silent_startup_chime_offer(),
             conduit_std_offers::measurement_plot_std_offer(),
             conduit_std_offers::ambient_home_source_offer()
@@ -173,6 +174,9 @@ fn package_catalog() -> PackageCatalogContribution {
                 prerequisites.push(PrerequisiteNode::Base(
                     conduit_std_offers::AMBIENT_HOME_SOURCE_BASE.into(),
                 ));
+            }
+            if implementation == conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION {
+                prerequisites.push(PrerequisiteNode::Base("audio/speaker".into()));
             }
             prerequisites.sort();
             prerequisites.dedup();

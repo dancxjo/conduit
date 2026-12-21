@@ -114,7 +114,12 @@ impl StdHost {
                 || (id == conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION
                     && initial.conversation_context.is_some())
                 || initial.supports_native_implementation(id)
-                || (has_playback && matches!(id, conduit_std_offers::STARTUP_CHIME_IMPLEMENTATION))
+                || (has_playback
+                    && matches!(
+                        id,
+                        conduit_std_offers::STARTUP_CHIME_IMPLEMENTATION
+                            | conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION
+                    ))
         };
         if !manifest.target.starts_with("std/")
             || manifest.implementations.is_empty()
