@@ -9,11 +9,11 @@ use crate::{
     hosted_model_infer::{ImportedModelPrepareRefusal, PreparedModelInfer},
     native_model_backing::{
         Layout, NativeBackingGrant, NativeBackingRefusal, NativeCpuProfile, NativeRequestId,
-        PreparedNativeModel, MAX_PORTS,
+        PreparedNativeModel, MAX_PAYLOAD,
     },
 };
 use conduit_ai::{imported_onnx::ImportedOnnxResource, *};
-use conduit_data::{PreparedNamedTensorBundleOutput, TensorBackingView, TensorElement};
+use conduit_data::{PreparedNamedTensorBundleOutput, TensorBackingView};
 use std::{path::Path, sync::Arc};
 
 #[derive(Debug)]
@@ -53,13 +53,37 @@ pub fn prepare_native_model(
     native_profile: NativeCpuProfile,
     grant: NativeBackingGrant,
 ) -> Result<PreparedModelInfer<NativeCpuModelAdapter>, NativeModelPrepareRefusal> {
+    prepare_native_model_for_provider(
+        model,
+        executable,
+        native_profile,
+        grant,
+        profile::CPU_PROVIDER,
+    )
+}
+
+/// Require the exact execution provider during Host preparation. The pinned
+/// CPU worker cannot satisfy another provider by falling back to CPU. This
+/// constraint is Host equipment policy and never enters the portable Plot.
+pub fn prepare_native_model_for_provider(
+    model: ImportedOnnxResource,
+    executable: &Path,
+    native_profile: NativeCpuProfile,
+    grant: NativeBackingGrant,
+    required_provider: &str,
+) -> Result<PreparedModelInfer<NativeCpuModelAdapter>, NativeModelPrepareRefusal> {
     let layout =
         Layout::identify(model.resource().bytes()).map_err(NativeModelPrepareRefusal::Native)?;
     profile::validate_model(&model, layout).map_err(NativeModelPrepareRefusal::Compute)?;
+    let runtime = profile::runtime(layout, native_profile.runtime_sha256);
+    if runtime.provider_name != required_provider {
+        return Err(NativeModelPrepareRefusal::Compute(
+            ModelComputeRefusal::ProviderUnavailable,
+        ));
+    }
     let model = Arc::new(model);
-    let native =
-        PreparedNativeModel::prepare(executable, native_profile.clone(), grant, model.clone())
-            .map_err(NativeModelPrepareRefusal::Native)?;
+    let native = PreparedNativeModel::prepare(executable, native_profile, grant, model.clone())
+        .map_err(NativeModelPrepareRefusal::Native)?;
     let ledger = native.ledger();
     let bytes = ledger
         .private_bytes
@@ -69,7 +93,6 @@ pub fn prepare_native_model(
             ModelComputeRefusal::ResourceBoundExceeded,
         ))?;
     let offer = profile::offer(layout, bytes);
-    let runtime = profile::runtime(layout, native_profile.runtime_sha256);
     let exact = profile::exact(layout, &model, &runtime);
     let session = ModelComputeSession::discovered(offer.clone(), runtime)
         .map_err(NativeModelPrepareRefusal::Compute)?;
@@ -140,8 +163,8 @@ impl ModelComputeAdapter for NativeCpuModelAdapter {
             return ModelComputeAdapterTerminal::Refused(ModelComputeRefusal::ProviderUnavailable);
         }
         let mut inputs = invocation.inputs.values();
-        let mut values = [0.0; MAX_PORTS];
-        for (slot, expected) in values.iter_mut().zip(self.layout.names()) {
+        let mut values = [0; MAX_PAYLOAD];
+        for (index, expected) in self.layout.names().iter().enumerate() {
             let Some(input) = inputs.next() else {
                 return ModelComputeAdapterTerminal::Refused(ModelComputeRefusal::UnsupportedShape);
             };
@@ -152,13 +175,13 @@ impl ModelComputeAdapter for NativeCpuModelAdapter {
                 );
             };
             if input.name != *expected
-                || input.element != TensorElement::F32
+                || input.element != self.layout.elements()[index]
                 || !input.dimensions().is_empty()
-                || payload.len() != 4
+                || payload.len() != self.layout.range(index).len()
             {
                 return ModelComputeAdapterTerminal::Refused(ModelComputeRefusal::UnsupportedShape);
             }
-            *slot = f32::from_le_bytes(payload.try_into().expect("checked scalar width"));
+            values[self.layout.range(index)].copy_from_slice(payload);
         }
         if inputs.next().is_some() {
             return ModelComputeAdapterTerminal::Refused(ModelComputeRefusal::UnsupportedShape);
@@ -171,7 +194,7 @@ impl ModelComputeAdapter for NativeCpuModelAdapter {
             self.session.provider_lost();
             return ModelComputeAdapterTerminal::ProviderLost;
         };
-        let result = native.begin_values(&values[..self.layout.count()]);
+        let result = native.begin_values(&values[..self.layout.bytes()]);
         match result {
             Ok(token) => {
                 self.pending = Some(PendingNative {
@@ -213,12 +236,11 @@ impl ModelComputeAdapter for NativeCpuModelAdapter {
         };
         self.pending = None;
         if self.session.finish().is_err()
-            || self
-                .layout
-                .names()
-                .iter()
-                .zip(value)
-                .any(|(name, v)| self.output.write(name, &v.to_le_bytes()).is_err())
+            || self.layout.names().iter().enumerate().any(|(index, name)| {
+                self.output
+                    .write(name, &value[self.layout.range(index)])
+                    .is_err()
+            })
         {
             return self.fail(NativeBackingRefusal::InvalidOutput);
         }

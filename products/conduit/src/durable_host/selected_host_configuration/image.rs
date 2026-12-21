@@ -97,14 +97,14 @@ impl Selection {
         let image = self.host_image.as_ref().ok_or("selected IMAGE is absent")?;
         let checked = self.checked()?;
         let local_model = conversation::prepare_model(&checked, _installed)?;
-        if checked
+        let native = self.requires_scanout()?;
+        let microphone_selected = checked
             .configuration()
             .bases
             .iter()
-            .any(|base| base.kind == "audio/microphone")
-        {
+            .any(|base| base.kind == "audio/microphone");
+        if microphone_selected && !native {
             if local_model.is_some()
-                || self.requires_scanout()?
                 || checked.configuration().bases.iter().any(|base| {
                     base.initialization.is_some()
                         && !matches!(base.kind.as_str(), "audio/microphone" | "audio/speaker")
@@ -124,6 +124,11 @@ impl Selection {
             );
         }
         let ambient_selected = super::ambient::selected(&checked);
+        if microphone_selected && ambient_selected {
+            return Err(
+                "selected local Ambient IMAGE cannot initialize microphone equipment".into(),
+            );
+        }
         #[cfg(target_os = "linux")]
         let ambient_cache = _installed
             .map(|(state_dir, installation)| {
@@ -160,6 +165,9 @@ impl Selection {
                 if mask.input().is_some() && mask.picture_frame() {
                     continue;
                 }
+            }
+            if native && base.kind == "audio/microphone" {
+                continue;
             }
             if base.initialization.is_some()
                 && !matches!(

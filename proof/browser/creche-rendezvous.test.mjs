@@ -12,6 +12,14 @@ import {
   adaptProtectedRelayLine,
 } from "../../targets/browser/workspace/rendezvous-candidate-schedule.mjs";
 
+test("joined Host module fits its declared application resource", () => {
+  const root = new URL("../../targets/browser/workspace/", import.meta.url);
+  const template = JSON.parse(readFileSync(new URL("workspace.application.template.json", root), "utf8"));
+  const resource = template.resources.find(({ role }) => role === "creche-rendezvous");
+  const bytes = readFileSync(new URL(resource.path, root)).length;
+  assert.ok(bytes <= resource.maximum_bytes, `${bytes} exceeds ${resource.maximum_bytes} bytes`);
+});
+
 test("browser decodes the exact canonical Rust and ConduitOS rendezvous vector", () => {
   const hex = readFileSync(new URL("../../architecture/body/schemas/running-host-rendezvous-v1.hex", import.meta.url), "utf8").trim();
   const envelope = `conduit-rendezvous-v1:${Buffer.from(hex, "hex").toString("base64url")}`;
@@ -417,7 +425,7 @@ test("Workspace may retain the authenticated joined Line until explicit close", 
     selection: { plan_id: "plan/retained", disposition: "CapacityRefused" },
     consumerPlacementId: "placement/client",
   }), { code: "PoolMemberSelection" });
-  const poolPrepared = await join.line.preparePoolMember({
+  const poolRequest = {
     plan: { plan_id: "plan/pool" },
     selection: {
       plan_id: "plan/pool", pool_id: "pool/workers", operation_id: "request/1",
@@ -425,9 +433,36 @@ test("Workspace may retain the authenticated joined Line until explicit close", 
       disposition: "Selected", sign_id: "sign/selection/1",
     },
     consumerPlacementId: "placement/client",
-  });
+  };
+  const poolPrepared = await join.line.preparePoolMember(poolRequest);
   assert.equal(poolPrepared.identity.plan_id, "plan/pool");
   assert.equal(FakeWebSocket.last.sent.at(-1).kind, "prepare-pool-member");
+  assert.equal(Object.hasOwn(FakeWebSocket.last.sent.at(-1), "demand"), false);
+  await join.line.releaseRemote();
+  const boundRequest = {
+    ...poolRequest,
+    selection: { ...poolRequest.selection, operation_id: "request/2", sign_id: "sign/selection/2" },
+  };
+  const demand = {
+    plan: "plan/pool", pool: "pool/workers", operation: "request/2", realization: 0,
+    selection_sign: "sign/selection/2", kind: "model/generate", kind_revision: "model/generate@1",
+    input_port: "prompt", input_kind: "text", input_bytes: 24,
+    input_digest: Array.from({ length: 32 }, (_, index) => index), configuration: [],
+  };
+  const before = FakeWebSocket.last.sent.length;
+  for (const invalid of [
+    null, { plan: "plan/other" }, { pool: "pool/other" }, { operation: "request/stale" },
+    { realization: 1 }, { selection_sign: "sign/other" }, { input_bytes: -1 },
+    { input_digest: [1] }, { input_digest: Array(32).fill(256) },
+    { configuration: Array(17).fill({}) }, { prompt: "must stay on the request Cord" },
+  ]) {
+    await assert.rejects(() => join.line.preparePoolMember({
+      ...boundRequest, demand: invalid === null ? null : { ...demand, ...invalid },
+    }), { code: "PoolMemberDemand" });
+  }
+  assert.equal(FakeWebSocket.last.sent.length, before);
+  await join.line.preparePoolMember({ ...boundRequest, demand });
+  assert.deepEqual(FakeWebSocket.last.sent.at(-1).demand, demand);
   await join.line.releaseRemote();
   const remote = await join.line.prepareRemote({ plan_id: "plan/retained" });
   assert.equal(remote.identity.host_id, "host/test");

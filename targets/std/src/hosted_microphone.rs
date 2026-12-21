@@ -343,7 +343,10 @@ impl AlsaMicrophoneAdapter {
         );
         let samples = capture_frames(self.limits.capture_milliseconds).to_string();
         capture_command(&self.discovery.executable)
+            // Recovery may splice post-overrun PCM onto the same capture
+            // clock before the diagnostic pipe is drained. End this capture.
             .args([
+                "--fatal-errors",
                 "--device",
                 &device,
                 "--format",

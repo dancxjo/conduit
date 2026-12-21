@@ -5,7 +5,7 @@ use super::{
     protocol::{self, Bootstrap, Prepared},
     BackingRole, BackingSpan, NativeBackingRefusal,
 };
-use super::{Layout, MAX_PORTS};
+use super::{Layout, MAX_PAYLOAD};
 pub(super) use linux::Snapshot;
 pub(super) use ort_api::file_digest;
 use std::io::{Read, Write};
@@ -142,9 +142,12 @@ fn prepare_and_run(context: &WorkerContext) -> Result<(), NativeBackingRefusal> 
             io.cast(),
         )
     }?;
-    let warm = [1.25, -2.5];
-    let observed = native.infer(warm)?;
-    if (0..layout.count()).any(|i| observed[i].to_bits() != warm[layout.source_index(i)].to_bits())
+    let warm = [
+        0x15, 0x21, 0x80, 0x40, 0x37, 0x12, 0x20, 0xc0, 0x13, 0x67, 0x30, 0x40, 0, 0, 0, 0,
+    ];
+    let observed = native.infer(&warm[..layout.bytes()])?;
+    if (0..layout.count())
+        .any(|i| observed[layout.range(i)] != warm[layout.range(layout.source_index(i))])
     {
         return Err(NativeBackingRefusal::InvalidOutput);
     }
@@ -189,7 +192,7 @@ fn prepare_and_run(context: &WorkerContext) -> Result<(), NativeBackingRefusal> 
         unsafe { libc::_exit(2) }
     }
     for sequence in 1..=context.bootstrap.profile.maximum_calls {
-        let mut request = [0u8; 5 + 4 * MAX_PORTS];
+        let mut request = [0u8; 5 + MAX_PAYLOAD];
         let request = &mut request[..5 + layout.bytes()];
         input
             .read_exact(request)
@@ -215,16 +218,10 @@ fn prepare_and_run(context: &WorkerContext) -> Result<(), NativeBackingRefusal> 
         {
             unsafe { libc::_exit(3) }
         }
-        let mut values = [0.; MAX_PORTS];
-        for (slot, bytes) in values.iter_mut().zip(request[5..].as_chunks::<4>().0) {
-            *slot = f32::from_le_bytes(*bytes);
-        }
-        let result = native.infer(values)?;
-        let mut reply = [0u8; 4 + 4 * MAX_PORTS];
+        let result = native.infer(&request[5..])?;
+        let mut reply = [0u8; 4 + MAX_PAYLOAD];
         reply[..4].copy_from_slice(&u32::from(sequence).to_le_bytes());
-        for (slot, value) in reply[4..].as_chunks_mut::<4>().0.iter_mut().zip(result) {
-            slot.copy_from_slice(&value.to_le_bytes());
-        }
+        reply[4..].copy_from_slice(&result);
         output
             .write_all(&reply[..4 + layout.bytes()])
             .and_then(|()| output.flush())

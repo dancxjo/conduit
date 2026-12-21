@@ -169,3 +169,35 @@ impl OllamaDiscovery {
         Ok(adapter)
     }
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::super::generation_transport::test_support::{Response, Server};
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn discovery_binds_offer_to_the_selected_server_version() {
+        let server = Server::start([
+            Response::Json(r#"{"version":"fixture-version"}"#),
+            Response::Json(
+                r#"{"models":[{"name":"fixture:latest","digest":"fixture","size":4096,"details":{"family":"llama","parameter_size":"1B","quantization_level":"Q4"}}]}"#,
+            ),
+            Response::Json(
+                r#"{"model_info":{"llama.context_length":4096},"capabilities":["completion"]}"#,
+            ),
+        ]);
+        let discovery = OllamaDiscovery::discover_at(&server.endpoint, "fixture:latest").unwrap();
+        assert_eq!(
+            discovery.runtime_version,
+            "ollama version is fixture-version"
+        );
+        for path in ["/api/version", "/api/tags", "/api/show"] {
+            let request = server
+                .requests
+                .recv_timeout(Duration::from_secs(1))
+                .unwrap();
+            assert_eq!(request.split_whitespace().nth(1), Some(path));
+        }
+    }
+}
