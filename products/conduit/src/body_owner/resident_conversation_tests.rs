@@ -259,7 +259,7 @@ fn run_residents(recorded: Option<(std::sync::mpsc::SyncSender<u64>, Receiver<Pr
     let current = state::load(&root).unwrap().unwrap();
     assert_eq!(current.body_id, retained.body_id);
     assert_eq!(current.body.workset.len(), 3);
-    let mut prepared = Some(encounter::Encounter::new(&owner));
+    let mut prepared = Some(encounter::Encounter::new(&owner, "Pete", &[]));
     let mut worker = owner.start_service_run(&root, 30_000, false, 0).unwrap();
     let until = Instant::now() + Duration::from_secs(40);
     let mut encounter = None;

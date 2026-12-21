@@ -32,6 +32,28 @@ struct AddressDetectionValue {
 }
 
 impl AddressSet {
+    /// Prepare names for one encounter without guessing a given name from
+    /// display order. A single-name identity occupies only the primary slot.
+    /// Explicit aliases follow the primary and any distinct full name.
+    pub fn for_person(
+        given: &str,
+        full: &str,
+        aliases: &[&str],
+    ) -> Result<Self, AddressConfigurationError> {
+        let distinct = !given.eq_ignore_ascii_case(full);
+        let count = 1 + usize::from(distinct);
+        if aliases.len() > MAX_ADDRESS_NAMES - count {
+            return Err(AddressConfigurationError::TooManyNames);
+        }
+        let mut names = [""; MAX_ADDRESS_NAMES];
+        names[0] = given;
+        if distinct {
+            names[1] = full;
+        }
+        names[count..count + aliases.len()].copy_from_slice(aliases);
+        Self::new(&names[..count + aliases.len()])
+    }
+
     pub fn new(names: &[&str]) -> Result<Self, AddressConfigurationError> {
         if names.is_empty() {
             return Err(AddressConfigurationError::Empty);

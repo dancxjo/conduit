@@ -149,3 +149,31 @@ fn longest_complete_address_preserves_the_configured_index() {
         assert_eq!(names.detect(other).unwrap(), AddressDetection::NotAddressed);
     }
 }
+
+#[test]
+fn personal_addresses_use_explicit_given_name_and_only_selected_aliases() {
+    let names = AddressSet::for_person("Pete", "Pete Oakesworth", &[]).unwrap();
+    for other in ["Peter", "Oakesworth", "Buddy", "Beat"] {
+        assert_eq!(names.detect(other).unwrap(), AddressDetection::NotAddressed);
+    }
+    let names = AddressSet::for_person("Pete", "Pete Oakesworth", &["Buddy"]).unwrap();
+    let names = decode_address_set(&encode_address_set(&names).unwrap()).unwrap();
+    for (index, name) in ["Pete", "Pete Oakesworth", "Buddy"].iter().enumerate() {
+        assert_eq!(
+            names.detect(&format!("{name}, what time is it?")).unwrap(),
+            AddressDetection::addressed(index as u8, "what time is it?".into()).unwrap()
+        );
+    }
+    assert_eq!(
+        AddressSet::for_person("Pete", "PETE", &["Buddy"]),
+        AddressSet::new(&["Pete", "Buddy"])
+    );
+    assert_eq!(
+        AddressSet::for_person("Pete", "Pete Oakesworth", &["pete"]),
+        Err(AddressConfigurationError::DuplicateName)
+    );
+    assert_eq!(
+        AddressSet::for_person("Pete", "Pete Oakesworth", &["x"; MAX_ADDRESS_NAMES - 1]),
+        Err(AddressConfigurationError::TooManyNames)
+    );
+}

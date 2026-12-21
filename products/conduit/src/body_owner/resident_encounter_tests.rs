@@ -29,12 +29,12 @@ pub(super) struct Encounter<F> {
 }
 
 impl Encounter<PreparedSpokenFollowUp> {
-    pub(super) fn new(owner: &Owner) -> Self {
+    pub(super) fn new(owner: &Owner, given: &str, aliases: &[&str]) -> Self {
         let name = &owner.session.evidence().friendly_name;
         Self {
             policy: PreparedSpokenEncounter::prepare(&program(ENCOUNTER, "spoken-encounter"))
                 .unwrap(),
-            names: conduit_text::AddressSet::new(&["Pete", name.as_str()]).unwrap(),
+            names: conduit_text::AddressSet::for_person(given, name.as_str(), aliases).unwrap(),
             follow: PreparedSpokenFollowUp::prepare(&program(FOLLOW, "spoken-follow-up")).unwrap(),
         }
     }
