@@ -187,11 +187,16 @@ impl SpokenProof {
                 &mut self.speech_host,
             )
             .map_err(|why| format!("play selected speaker: {why:?}"))?;
+            let report = &execution.playback;
             println!(
-                "selected speaker reply {position:?}, plan {}, play {}, frames {}",
+                "selected speaker reply {position:?}, plan {}, play {}, frames {}, first commit {:?} us, reported underruns {}, text digest {}, PCM digest {}",
                 execution.playback_plan_id,
                 execution.playback_play_id,
-                execution.playback.metrics.frames_committed
+                report.metrics.frames_committed,
+                report.metrics.first_commit_micros,
+                report.metrics.underruns,
+                execution.source_segments_sha256,
+                report.committed_pcm_sha256,
             );
             execution.delivery()
         } else {
