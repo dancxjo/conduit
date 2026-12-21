@@ -53,6 +53,28 @@ receive the same external storage checks as initializers. Nested graphs and
 other tensor carriers refuse. No external data is
 opened, including otherwise valid relative paths.
 
+## External initializer preparation (#5219)
+
+On targets with pointer atomics, `onnx_metadata::external::materialize`
+accepts an admitted model and up to 32 ordered, independently admitted
+immutable tensors. The caller pins the raw SHA-256 of the original model,
+each tensor and the expected standalone model. Supply one whole tensor per
+unique location label and initializer name. Labels are single ASCII names.
+No path, network, offset, range or extra metadata is resolved. Attributes and
+nested graphs receive no external-data exception.
+
+The initializer's element type and concrete dimensions must match the held
+tensor. Preparation sizes the rewritten graph before allocating its output.
+The explicit byte limit, capped at 16 MiB, applies to the input model, total
+weight payload and output model individually. The original resources remain
+held by the caller. Unchanged wire fields are copied verbatim. Replaced
+initializers drop the external reference and storage flag and append raw
+tensor data. The enclosing lengths use minimal protobuf encodings.
+
+The returned bytes pass ordinary metadata inspection. They have their own
+identity and require fresh model admission, signature and sidecar checks
+before provider selection. The original grants confer no execution rights.
+
 ## Proof boundary
 
 Data owns one bounded `NamedTensorBundle` over existing `TensorValue` values.
