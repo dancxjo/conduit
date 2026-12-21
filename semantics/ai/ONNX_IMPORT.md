@@ -135,7 +135,7 @@ model signature exactly. An absent optional input is omitted from the existing
 named bundle; present values retain the same tensor checks. Owned and borrowed
 symbol tables bind only actual values in the current invocation, and output
 names remain mandatory. Nested optional types and optional outputs refuse.
-Initializer-defined defaults and approved external tensor data remain unsupported.
+Omitting a required input with a graph default and loading external tensor data remain unsupported.
 
 All possible input maxima still participate in preparation admission. A zero-byte
 actual inference invocation is allowed after that admission; other compute
@@ -158,6 +158,35 @@ The refreshed delivery preserves the feature code; Candidate and relevant
 post-merge Integration remain required on the delivered source. No ONNX checker,
 ORT execution, rendered Patchbay proof or parent #5219 completion is claimed.
 
+### Staging a large tensor output
+
+`PreparedTensorGenerationStore` reserves a fixed number of payload slots
+before execution. The owner budgets the full slot count times the maximum
+value size, plus metadata. The total retained-byte limit separately bounds
+publication. Use a distinct namespace per residence. The store has no file
+resolver, reader grant or cross-Host transport.
+
+Staging copies whole elements into the next unpublished slot and computes
+the tensor digest, item count and version from the actual result. After
+request, runtime and shape-symbol checks, the caller supplies the canonical
+output bundle and that candidate to
+`PreparedModelTensorIo::publish_tensor_output`. It accepts one staged
+resource alongside inline outputs. A failed check or cancellation before
+publication leaves the version unreadable. Published versions remain
+immutable until the store is dropped. Full storage refuses another result.
+
+For one resource output, `PreparedTensorGenerationOutput` prepares the port,
+dtype, axes and maximum shape once. Only the trailing dimension may vary.
+Each write binds the staged reference and digest, then checks the complete
+canonical descriptor against the actual extents. Writing grants no access
+and leaves publication to the checked caller.
+
+The tests use synthetic F32 payloads of 29,696 and 20,992 samples. The
+allocation probes cover staging through descriptor construction, validation
+and publication, plus subsequent lookup. An independent owned encoding
+outside the probe verifies byte equality. This local storage path does
+not yet supply a native ORT output buffer or an installed speech route.
+
 ### Checking outputs already in custody
 
 `PreparedModelTensorIo::validate_outputs_with_resources` checks an output
@@ -172,3 +201,20 @@ This operation opens no files and grants no access. A Host must independently
 admit the storage and keep the exact version alive through use. A descriptor
 alone still cannot establish finite floating-point contents. This check
 does not implement an ORT session or transfer ownership of output storage.
+
+## Inspecting graph-input defaults (#5219)
+
+For IR 4 and later, a dense initializer named by a required graph input can
+supply an inline `raw_data` default. Inspection records its concrete dimensions
+and raw SHA-256 separately from the graph input declaration. It checks the
+element type, rank, fixed and repeated dimensions, and exact byte count.
+Binding applies the semantic input's axis bounds and numeric policy.
+`ImportedOnnxResource::input_default` looks up a semantic input name through
+the checked sidecar and borrows the exact little-endian bytes from the
+admitted model. An ordinary weight or an output constant has no such binding.
+
+A graph default does not make a tensor into an ONNX optional value. The
+required input still needs an explicit value for every invocation. A supplied
+value can use any shape the signature and current invocation permit. Its
+symbolic dimensions are not pinned to the default. This profile declines
+typed-field defaults, segmented data, and defaults on optional inputs.
