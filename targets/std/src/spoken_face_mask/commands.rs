@@ -279,7 +279,7 @@ impl SpokenFaceSession {
                     ReaderCommand::ReadBodyName => FaceReadingCommand::ReadRoleProperty(
                         FaceRole::Body,
                         conduit_face::FaceDisclosureLevel::Primary,
-                        "canonical-name".into(),
+                        conduit_face::BODY_CANONICAL_NAME_PROPERTY.into(),
                     ),
                     ReaderCommand::ReadRole(role) => FaceReadingCommand::ReadRoleWording(
                         role,

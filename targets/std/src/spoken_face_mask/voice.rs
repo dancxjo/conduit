@@ -230,7 +230,12 @@ pub(super) fn civil_minute(face: &Face, clause: &FaceUtteranceClause) -> String 
 pub(super) fn body_name(face: &Face, clause: &FaceUtteranceClause) -> String {
     let name = face.basis.body_id.as_ref().and_then(|body| {
         let subject = format!("body/{}", body.as_str());
-        property_text(face, clause, "canonical-name", Some(&subject))
+        property_text(
+            face,
+            clause,
+            conduit_face::BODY_CANONICAL_NAME_PROPERTY,
+            Some(&subject),
+        )
     });
     match name {
         Some(name) => format!("My name is {name}."),

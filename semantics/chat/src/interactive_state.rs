@@ -230,6 +230,20 @@ impl ChatFaceState {
     }
 
     pub fn face(&self) -> Result<Face, ChatStateRefusal> {
+        self.project_face(None)
+    }
+
+    pub fn face_for_body(
+        &self,
+        context: &conduit_body::BodyConversationContext,
+    ) -> Result<Face, ChatStateRefusal> {
+        self.project_face(Some(context))
+    }
+
+    fn project_face(
+        &self,
+        body: Option<&conduit_body::BodyConversationContext>,
+    ) -> Result<Face, ChatStateRefusal> {
         let mut subjects = vec![
             subject(
                 "chat/document",
@@ -278,6 +292,24 @@ impl ChatFaceState {
                 value: FacePropertyValue::Count(self.configuration.maximum_message_bytes.into()),
             },
         ];
+        let mut disclosures = vec![FaceDisclosure {
+            subject: "chat/document".into(),
+            level: FaceDisclosureLevel::Primary,
+        }];
+        if let Some(body) = body {
+            let identity = format!("body/{}", body.body_id.as_str());
+            subjects.push(subject(&identity, FaceRole::Body, &body.display_name));
+            relationships.push(contains("chat/document", &identity));
+            properties.push(FaceProperty {
+                subject: identity.clone(),
+                name: conduit_face::BODY_CANONICAL_NAME_PROPERTY.into(),
+                value: FacePropertyValue::Text(body.display_name.clone()),
+            });
+            disclosures.push(FaceDisclosure {
+                subject: identity,
+                level: FaceDisclosureLevel::Primary,
+            });
+        }
         if let Some(turn) = self
             .latest_committed_human
             .as_ref()
@@ -379,10 +411,7 @@ impl ChatFaceState {
                     ChatConnectionState::Disconnected => unavailable("connection/disconnected"),
                 },
             }],
-            vec![FaceDisclosure {
-                subject: "chat/document".into(),
-                level: FaceDisclosureLevel::Primary,
-            }],
+            disclosures,
         )
         .map_err(|_| ChatStateRefusal::InvalidFace)
     }

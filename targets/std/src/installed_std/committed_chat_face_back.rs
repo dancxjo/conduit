@@ -105,7 +105,7 @@ impl<const PORTS: usize> StepBack<PORTS> for CommittedChatFaceBack {
             let mut sign_ids = context.recent_sign_ids;
             sign_ids.sort_unstable();
             sign_ids.dedup();
-            let Ok(face) = staged.chat.face().and_then(|face| {
+            let Ok(face) = staged.chat.face_for_body(&context).and_then(|face| {
                 face.with_basis(FaceBasis {
                     body_id: Some(context.body_id),
                     wake_id: Some(context.wake_id),
