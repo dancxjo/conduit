@@ -216,13 +216,13 @@ fn prepare_and_run(context: &WorkerContext) -> Result<(), NativeBackingRefusal> 
             unsafe { libc::_exit(3) }
         }
         let mut values = [0.; MAX_PORTS];
-        for (slot, bytes) in values.iter_mut().zip(request[5..].chunks_exact(4)) {
-            *slot = f32::from_le_bytes(bytes.try_into().unwrap());
+        for (slot, bytes) in values.iter_mut().zip(request[5..].as_chunks::<4>().0) {
+            *slot = f32::from_le_bytes(*bytes);
         }
         let result = native.infer(values)?;
         let mut reply = [0u8; 4 + 4 * MAX_PORTS];
         reply[..4].copy_from_slice(&u32::from(sequence).to_le_bytes());
-        for (slot, value) in reply[4..].chunks_exact_mut(4).zip(result) {
+        for (slot, value) in reply[4..].as_chunks_mut::<4>().0.iter_mut().zip(result) {
             slot.copy_from_slice(&value.to_le_bytes());
         }
         output

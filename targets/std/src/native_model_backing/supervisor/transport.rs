@@ -42,7 +42,12 @@ impl Exchange {
         }
         self.request[0] = 1;
         self.request[1..5].copy_from_slice(&sequence.to_le_bytes());
-        for (slot, value) in self.request[5..].chunks_exact_mut(4).zip(values) {
+        for (slot, value) in self.request[5..]
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(values)
+        {
             slot.copy_from_slice(&value.to_le_bytes());
         }
         self.reply.fill(0);
@@ -112,8 +117,8 @@ impl Exchange {
             Err(_) => return Err(NativeBackingRefusal::Io),
         }
         let mut value = [0.; MAX_PORTS];
-        for (slot, bytes) in value.iter_mut().zip(self.reply[4..].chunks_exact(4)) {
-            *slot = f32::from_le_bytes(bytes.try_into().unwrap());
+        for (slot, bytes) in value.iter_mut().zip(self.reply[4..].as_chunks::<4>().0) {
+            *slot = f32::from_le_bytes(*bytes);
         }
         self.phase = Phase::Idle;
         self.reply.fill(0);
