@@ -66,7 +66,10 @@ pub fn install_committed_chat_face_catalog(
         startup_parameters: vec![conduit_plot::StartupParameterSignature {
             name: "instruction".into(),
             value_type: "Text".into(),
-            default: Some(crate::body_chat::DEFAULT_BODY_CHAT_INSTRUCTION.into()),
+            default: Some(alloc::format!(
+                "{:?}",
+                crate::body_chat::DEFAULT_BODY_CHAT_INSTRUCTION
+            )),
         }],
     })?;
     profile
