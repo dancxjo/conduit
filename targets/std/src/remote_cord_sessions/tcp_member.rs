@@ -286,12 +286,19 @@ impl TcpMemberCord {
         local: &mut AdmittedRemoteFragment,
         timeout_millis: u32,
     ) -> Result<MemberCordEvent, MemberCordRefusal> {
-        self.cord.receive_and_apply_via(
+        let event = self.cord.receive_and_apply_via(
             local,
             &mut self.workspace,
             &mut self.carrier,
             timeout_millis,
-        )
+        )?;
+        // Direct, polled and retained receives share this protected transition.
+        if let MemberCordEvent::Delivered { sequence } = event {
+            local
+                .runtime_mut()
+                .retire_confirmed_egress_signs(self.cord.endpoint(), sequence)?;
+        }
+        Ok(event)
     }
 
     fn report_ingress(
@@ -329,6 +336,9 @@ impl TcpMemberCord {
         let sequence = evidence.sequence;
         self.send(local, SessionMessage::Delivered { sequence })?;
         self.delivery = None;
+        local
+            .runtime_mut()
+            .retire_confirmed_ingress_signs(self.cord.endpoint(), sequence)?;
         Ok(true)
     }
 
