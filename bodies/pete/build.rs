@@ -1,5 +1,5 @@
 use conduit_plot::rust_binding::{
-    generate_rust_bindings_with_forms_and_external_bindings,
+    generate_rust_bindings, generate_rust_bindings_with_forms_and_external_bindings,
     semantic_core::StructuredInfoTypeShape, ExternalNativeRustBinding, RustBindingOptions,
 };
 use conduit_plot::{check_syntax_document, parse_syntax_document, StartupCatalog};
@@ -43,5 +43,29 @@ fn main() {
     )
     .unwrap();
     let path = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("cognition_types.rs");
+    fs::write(path, generated.source).unwrap();
+
+    generate_policy_bindings(
+        "plots/energy-classification.conduit",
+        include_str!("plots/energy-classification.conduit"),
+        "energy_policy_types.rs",
+    );
+    generate_policy_bindings(
+        "../../plots/pete-memory/main.conduit",
+        include_str!("../../plots/pete-memory/main.conduit"),
+        "memory_policy_types.rs",
+    );
+}
+
+fn generate_policy_bindings(path: &str, source: &str, output: &str) {
+    println!("cargo:rerun-if-changed={path}");
+    let mut policy = parse_syntax_document(source);
+    // Bootstrap only the Types. Checking the complete Plot needs the catalog
+    // built from these bindings and is exercised by the resident workload.
+    policy.plots.clear();
+    let checked = check_syntax_document(&policy, &StartupCatalog::new()).unwrap();
+    let generated =
+        generate_rust_bindings(&checked.native_types, &RustBindingOptions::default()).unwrap();
+    let path = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join(output);
     fs::write(path, generated.source).unwrap();
 }

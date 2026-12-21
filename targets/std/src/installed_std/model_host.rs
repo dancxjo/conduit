@@ -105,7 +105,7 @@ pub(super) fn execute(
     {
         return Ok(ModelHostCompletion::Refused);
     }
-    if placement.kind_id.as_str() == conduit_ai::LLM_STREAM_GENERATE_KIND {
+    if conduit_ai::is_streaming_generation_kind(placement.kind_id.as_str()) {
         return Ok(finish_stream_step(
             adapter.execute_stream_step(placement, input),
             output,
@@ -134,6 +134,9 @@ pub(super) fn finish_stream_step(
             conduit_ai::GeneratedTextFlowTerminal::Cancelled => ModelHostCompletion::Cancelled,
             conduit_ai::GeneratedTextFlowTerminal::ProviderLost => {
                 ModelHostCompletion::ProviderLost
+            }
+            conduit_ai::GeneratedTextFlowTerminal::OutputBoundExhausted => {
+                ModelHostCompletion::ResponseBoundExceeded
             }
             _ => ModelHostCompletion::Failed,
         },
@@ -234,6 +237,23 @@ mod tests {
         assert_eq!(lost.disposition, HostCallDisposition::Failed);
         assert_eq!(malformed.failure.unwrap().detail, 55);
         assert_eq!(lost.failure.unwrap().detail, 54);
+    }
+
+    #[test]
+    fn stream_output_exhaustion_keeps_its_exact_failure_detail() {
+        let evidence = conduit_ai::GeneratedTextFlowEvidence::new(
+            0,
+            0,
+            conduit_ai::GeneratedTextFlowTerminal::OutputBoundExhausted,
+            false,
+        )
+        .unwrap();
+        let mut output = Vec::new();
+        let outcome =
+            finish_stream_step(LocalModelStreamStep::Terminal(evidence), &mut output).outcome(None);
+        assert_eq!(outcome.disposition, HostCallDisposition::Failed);
+        assert_eq!(outcome.failure.unwrap().detail, 57);
+        assert!(output.is_empty());
     }
 
     #[test]

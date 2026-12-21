@@ -71,7 +71,7 @@ impl<'a> BodyForeRoute<'a> {
         sequential: bool,
         has_output: bool,
     ) -> Result<Self, String> {
-        Self::prepare_with_live(partitions, supplied, sequential, has_output, None, None)
+        Self::prepare_with_live(partitions, supplied, sequential, has_output, &[], None)
     }
 
     pub(super) fn prepare_with_current(
@@ -86,25 +86,18 @@ impl<'a> BodyForeRoute<'a> {
             supplied,
             sequential,
             has_output,
-            None,
+            &[],
             current_capacity,
         )
     }
 
     pub(super) fn prepare_live(
         partitions: &[LoweredPlanFragment],
-        queue: &BodyLiveForeQueue,
+        queues: &[&BodyLiveForeQueue],
         has_output: bool,
         current_capacity: Option<u16>,
     ) -> Result<Self, String> {
-        Self::prepare_with_live(
-            partitions,
-            &[],
-            false,
-            has_output,
-            Some(queue),
-            current_capacity,
-        )
+        Self::prepare_with_live(partitions, &[], false, has_output, queues, current_capacity)
     }
 
     fn prepare_with_live(
@@ -112,7 +105,7 @@ impl<'a> BodyForeRoute<'a> {
         supplied: &'a [ExternalForeInput],
         sequential: bool,
         has_output: bool,
-        live: Option<&BodyLiveForeQueue>,
+        live: &[&BodyLiveForeQueue],
         current_capacity: Option<u16>,
     ) -> Result<Self, String> {
         let planned_inputs = partitions
@@ -120,8 +113,8 @@ impl<'a> BodyForeRoute<'a> {
             .flat_map(|part| &part.fore_ports)
             .filter(|port| port.direction == PortDirection::Input)
             .collect::<Vec<_>>();
-        let inputs = if let Some(queue) = live {
-            PreparedForeInputs::prepare_live(&planned_inputs, queue)?
+        let inputs = if !live.is_empty() {
+            PreparedForeInputs::prepare_live(&planned_inputs, live)?
         } else if current_capacity.is_some() {
             PreparedForeInputs::prepare_funded_single(&planned_inputs, supplied)?
         } else {
@@ -173,7 +166,10 @@ impl<'a> BodyForeRoute<'a> {
                 (Some(_), conduit_core::PortTemporal::Value) => 1,
                 _ => port.item_capacity.max(inputs.input_items()),
             })
-            .checked_add(live.map_or(0, BodyLiveForeQueue::initial_document_outputs))
+            .checked_add(
+                live.first()
+                    .map_or(0, |queue| queue.initial_document_outputs()),
+            )
             .ok_or("Body Fore initial document delivery capacity overflow")?;
             delivery_capacity = delivery_capacity
                 .checked_add(count)
@@ -446,7 +442,7 @@ mod tests {
                 .find(|port| port.direction == PortDirection::Output)
                 .unwrap();
             output.temporal = temporal;
-            let route = BodyForeRoute::prepare_live(&parts, &queue, true, Some(4)).unwrap();
+            let route = BodyForeRoute::prepare_live(&parts, &[&queue], true, Some(4)).unwrap();
             assert_eq!(route.output_slots[0].available.len(), capacity);
             assert_eq!(route.current_capacity, Some(4));
         }

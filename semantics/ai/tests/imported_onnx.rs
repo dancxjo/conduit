@@ -153,3 +153,23 @@ fn semantic_dtype_rank_and_dimension_must_match_the_import() {
         );
     }
 }
+
+#[test]
+fn explicit_graph_inspection_budget_is_exact() {
+    let signature = signature();
+    let sidecar = sidecar(&signature);
+    let admitted = resource(signature.clone());
+    let extent = admitted.bytes().len();
+    assert_eq!(
+        ImportedOnnxResource::bind_with_inspection_budget(admitted, &sidecar, extent - 1).err(),
+        Some(ImportedOnnxRefusal::Metadata(
+            onnx_metadata::OnnxMetadataRefusal::ByteBound
+        ))
+    );
+    assert!(ImportedOnnxResource::bind_with_inspection_budget(
+        resource(signature),
+        &sidecar,
+        extent
+    )
+    .is_ok());
+}

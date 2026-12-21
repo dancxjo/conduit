@@ -1,5 +1,8 @@
 //! Finite append-only conformance realization for immutable data publication.
 
+mod tensor;
+pub use tensor::{PreparedTensorGenerationStore, TensorGenerationCandidate};
+
 use alloc::vec::Vec;
 use conduit_core::{
     semantic_digest, BoundedResourceRef, KindId, ResourceExtent, ResourceLifetime,
@@ -191,8 +194,15 @@ impl PreparedDataGenerationStore {
         {
             return Err(DataGenerationRefusal::InvalidBounds);
         }
-        let mut generations = Vec::with_capacity(maximum_generations);
+        let mut generations = Vec::new();
+        generations
+            .try_reserve_exact(maximum_generations)
+            .map_err(|_| DataGenerationRefusal::InvalidBounds)?;
         for _ in 0..maximum_generations {
+            let mut encoded = Vec::new();
+            encoded
+                .try_reserve_exact(maximum_value_bytes)
+                .map_err(|_| DataGenerationRefusal::InvalidBounds)?;
             generations.push(PreparedGeneration {
                 published: false,
                 reference: BoundedResourceRef {
@@ -208,7 +218,7 @@ impl PreparedDataGenerationStore {
                         expires_at: None,
                     },
                 },
-                encoded: Vec::with_capacity(maximum_value_bytes),
+                encoded,
             });
         }
         Ok(Self {
@@ -231,19 +241,7 @@ impl PreparedDataGenerationStore {
         if value_kind != &self.content_kind {
             return Err(DataGenerationRefusal::WrongContentKind);
         }
-        if encoded.len() > self.maximum_value_bytes {
-            return Err(DataGenerationRefusal::ValueTooLarge);
-        }
-        if self.generation_count == self.generations.len() {
-            return Err(DataGenerationRefusal::GenerationCapacityExhausted);
-        }
-        let new_total = self
-            .retained_bytes
-            .checked_add(encoded.len())
-            .ok_or(DataGenerationRefusal::ByteCapacityExhausted)?;
-        if new_total > self.maximum_total_bytes {
-            return Err(DataGenerationRefusal::ByteCapacityExhausted);
-        }
+        let new_total = self.check_capacity(encoded.len())?;
         let required_reference_bytes =
             maximum_data_reference_encoded_bytes(self.content_kind.as_str())
                 .ok_or(DataGenerationRefusal::InvalidBounds)?;
@@ -256,9 +254,42 @@ impl PreparedDataGenerationStore {
             .ok()
             .and_then(|value| value.checked_add(1))
             .ok_or(DataGenerationRefusal::GenerationCapacityExhausted)?;
+        self.stage(encoded, content_digest, sequence, None, reference_output)?;
+        self.commit(new_total);
+        Ok(())
+    }
+
+    fn check_capacity(&self, length: usize) -> Result<usize, DataGenerationRefusal> {
+        if length > self.maximum_value_bytes {
+            return Err(DataGenerationRefusal::ValueTooLarge);
+        }
+        if self.generation_count == self.generations.len() {
+            return Err(DataGenerationRefusal::GenerationCapacityExhausted);
+        }
+        let new_total = self
+            .retained_bytes
+            .checked_add(length)
+            .ok_or(DataGenerationRefusal::ByteCapacityExhausted)?;
+        if new_total > self.maximum_total_bytes {
+            return Err(DataGenerationRefusal::ByteCapacityExhausted);
+        }
+        Ok(new_total)
+    }
+
+    fn stage(
+        &mut self,
+        encoded: &[u8],
+        content_digest: [u8; 32],
+        sequence: u64,
+        items: Option<u64>,
+        reference_output: &mut Vec<u8>,
+    ) -> Result<(), DataGenerationRefusal> {
         let generation = &mut self.generations[self.generation_count];
         generation.reference.identity = ResourceSemanticIdentity::from_digest(content_digest);
-        generation.reference.extent.bytes = encoded.len() as u64;
+        generation.reference.extent = ResourceExtent {
+            bytes: encoded.len() as u64,
+            items,
+        };
         generation.reference.lifetime.version = ResourceVersionIdentity::from_digest(
             generation_version(self.namespace, content_digest, sequence),
         );
@@ -268,15 +299,25 @@ impl PreparedDataGenerationStore {
             .reference
             .encode_into(reference_output)
             .map_err(|_| DataGenerationRefusal::ReferenceOutputCapacity)?;
-        generation.published = true;
+        Ok(())
+    }
+
+    fn commit(&mut self, new_total: usize) {
+        self.generations[self.generation_count].published = true;
         self.generation_count += 1;
         self.retained_bytes = new_total;
-        Ok(())
     }
 
     pub fn load_encoded(&self, encoded_reference: &[u8]) -> Result<&[u8], DataGenerationRefusal> {
         let reference = DataReference::validate_encoded_for(&self.content_kind, encoded_reference)
             .map_err(DataGenerationRefusal::Reference)?;
+        self.retained(reference)
+    }
+
+    fn retained(
+        &self,
+        reference: conduit_core::EncodedResourceReference<'_>,
+    ) -> Result<&[u8], DataGenerationRefusal> {
         let retained = self
             .generations
             .iter()

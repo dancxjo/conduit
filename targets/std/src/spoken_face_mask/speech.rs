@@ -4,6 +4,7 @@ use super::*;
 /// `segment` is a real Tongues value, not a flattened whole-view string.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpokenSegment {
+    pub chat_reply: Option<ChatReplyPosition>,
     pub face_id: String,
     pub face_revision: u64,
     pub show_id: String,
@@ -11,6 +12,13 @@ pub struct SpokenSegment {
     pub clause_provenance: Option<FaceUtteranceProvenance>,
     pub segment: SpeakableSegment,
     pub text_sha256: String,
+}
+
+/// Stable position in the Body-owned reply, scoped by the packet's source Face.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChatReplyPosition {
+    pub turn: u64,
+    pub index: u16,
 }
 
 impl SpokenSegment {
@@ -49,6 +57,7 @@ pub enum SpokenDelivery {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpokenTurnReceipt {
+    pub chat_reply: Option<ChatReplyPosition>,
     pub face_id: String,
     pub face_revision: u64,
     pub show_id: String,

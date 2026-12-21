@@ -67,11 +67,13 @@ impl Fixture {
                     .unwrap();
                 let request = read_request(&mut socket);
                 let first = request.lines().next().unwrap().to_owned();
-                let body = if first.starts_with("GET /api/tags ") {
+                let body = if observed.is_empty() && first.starts_with("GET /api/version ") {
+                    r#"{"version":"fixture-endpoint"}"#
+                } else if first.starts_with("GET /api/tags ") {
                     &tags
                 } else if first.starts_with("POST /api/show ") {
                     &show
-                } else if requests == 3 && first.starts_with("POST /api/generate ") {
+                } else if requests == 4 && first.starts_with("POST /api/generate ") {
                     &warmup
                 } else {
                     panic!("model invocation or unexpected request: {first}");
@@ -160,7 +162,7 @@ fn discovered_models_refuse_before_serial_or_inference_when_incompatible() {
                 true,
                 vec![],
                 "selected model is not already local",
-                1,
+                2,
             ),
             (
                 "selected:fixture",
@@ -171,7 +173,7 @@ fn discovered_models_refuse_before_serial_or_inference_when_incompatible() {
                     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
                 ],
                 "digest mismatch",
-                2,
+                3,
             ),
             (
                 "selected:fixture",
@@ -179,7 +181,7 @@ fn discovered_models_refuse_before_serial_or_inference_when_incompatible() {
                 true,
                 vec!["--model-memory-mib", "1"],
                 "local Ollama offer validation",
-                2,
+                3,
             ),
             (
                 "selected:fixture",
@@ -187,7 +189,7 @@ fn discovered_models_refuse_before_serial_or_inference_when_incompatible() {
                 false,
                 vec![],
                 "does not advertise completion",
-                2,
+                3,
             ),
         ] {
             let fixture = Fixture::inventory(name, bytes, completion, requests);
@@ -204,7 +206,7 @@ fn discovered_models_refuse_before_serial_or_inference_when_incompatible() {
 #[test]
 fn initialized_configuration_receipt_precedes_serial_acquisition() {
     for cadenced in [false, true] {
-        let fixture = Fixture::inventory("selected:fixture", 1, true, 3);
+        let fixture = Fixture::inventory("selected:fixture", 1, true, 4);
         let receipt = fixture.root.join("model.json");
         let output = fixture
             .command(cadenced)
@@ -238,6 +240,10 @@ fn initialized_configuration_receipt_precedes_serial_acquisition() {
             recorded["initialized_offer"]["limits"]["admitted_memory_mib"],
             1
         );
-        fixture.finish(3);
+        assert_eq!(
+            recorded["discovery"]["runtime_version"],
+            "ollama version is fixture-endpoint"
+        );
+        fixture.finish(4);
     }
 }

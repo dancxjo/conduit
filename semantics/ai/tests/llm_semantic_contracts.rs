@@ -127,6 +127,7 @@ fn machine_readable_semantic_contracts_have_exact_distinct_fronts() {
         LLM_JUDGE_KIND,
         LLM_PRESENT_KIND,
         LLM_STREAM_GENERATE_KIND,
+        conduit_ai::LLM_STREAM_GENERATE_TURNS_KIND,
     ];
     assert_eq!(contracts.len(), expected.len());
     for (contract, expected_kind) in contracts.iter().zip(expected) {
@@ -279,4 +280,51 @@ fn exact_revision_and_front_compatibility_rejects_mutation() {
     mutated.result_payload_kind = conduit_core::kind_id("llm/wrong-result@1");
     assert!(!expected.is_exactly_compatible_with(&mutated));
     assert!(expected.is_exactly_compatible_with(&expected));
+}
+
+#[test]
+fn repeated_generation_uses_an_ordered_turn_event_flow() {
+    use conduit_ai::{
+        decode_generated_turn_event, encode_generated_text_chunk, encode_generated_turn_event_into,
+        GeneratedTextChunk, GeneratedTurnEvent, GENERATED_TURN_EVENT_VALUE_KIND,
+        LLM_STREAM_GENERATE_TURNS_KIND, MAXIMUM_GENERATED_TURNS,
+        MAXIMUM_GENERATED_TURN_EVENT_BYTES,
+    };
+
+    let contract = llm_contract(LLM_STREAM_GENERATE_TURNS_KIND).unwrap();
+    assert_eq!(
+        contract.inputs[0].temporal,
+        PortTemporal::Flow { closes: true }
+    );
+    assert_eq!(
+        contract.outputs[0].temporal,
+        PortTemporal::Flow { closes: true }
+    );
+    assert_eq!(
+        contract.outputs[0].value_kind.as_str(),
+        GENERATED_TURN_EVENT_VALUE_KIND
+    );
+
+    let chunk = GeneratedTextChunk::new(0, "First words.".into()).unwrap();
+    let encoded = encode_generated_text_chunk(&chunk).unwrap();
+    let mut wire = [0; MAXIMUM_GENERATED_TURN_EVENT_BYTES];
+    let length = encode_generated_turn_event_into(2, Some(&encoded), &mut wire).unwrap();
+    let GeneratedTurnEvent::Chunk(event) = decode_generated_turn_event(&wire[..length]).unwrap()
+    else {
+        panic!("expected a chunk")
+    };
+    assert_eq!(*event.turn(), 2);
+    assert_eq!(event.delta(), &chunk);
+    let length = encode_generated_turn_event_into(2, None, &mut wire).unwrap();
+    let GeneratedTurnEvent::Completed(event) =
+        decode_generated_turn_event(&wire[..length]).unwrap()
+    else {
+        panic!("expected a normal turn completion")
+    };
+    assert_eq!(*event.turn(), 2);
+    assert!(
+        encode_generated_turn_event_into(MAXIMUM_GENERATED_TURNS + 1, None, &mut wire).is_err()
+    );
+    assert!(encode_generated_turn_event_into(2, Some(&[]), &mut wire).is_err());
+    assert!(decode_generated_turn_event(&[2, 0, 0]).is_err());
 }

@@ -63,14 +63,33 @@ pub(super) fn validate_wake(body: &Body, wake: Option<&Wake>) -> Result<(), Face
     }
 }
 
+pub(super) fn order_contributions(contributions: &mut [FaceContribution]) {
+    contributions.sort_by(|left, right| {
+        (
+            left.role.token(),
+            &left.active_play_id,
+            &left.checked_plot_id,
+        )
+            .cmp(&(
+                right.role.token(),
+                &right.active_play_id,
+                &right.checked_plot_id,
+            ))
+    });
+}
+
 pub(super) fn validate_contributions(
     body: &Body,
     wake: Option<&Wake>,
     context: &FaceContext,
     focus: &FaceFocus,
     contributions: &[FaceContribution],
-    committed: Option<CommittedFaceAdmission<'_>>,
+    admission: (
+        Option<CommittedFaceAdmission<'_>>,
+        &[&crate::FaceContributionBasis],
+    ),
 ) -> Result<(), FaceRefusal> {
+    let (committed, routes) = admission;
     if let Some(admission) = committed {
         admission
             .basis
@@ -123,10 +142,12 @@ pub(super) fn validate_contributions(
         {
             return Err(FaceRefusal::PlotNotResident);
         }
-        if contributions[index + 1..]
-            .iter()
-            .any(|other| other.active_play_id == contribution.active_play_id)
-        {
+        if contributions[index + 1..].iter().any(|other| {
+            other.active_play_id == contribution.active_play_id
+                && (other.checked_plot_id == contribution.checked_plot_id
+                    || !routes.contains(&&contribution.face.basis)
+                    || !routes.contains(&&other.face.basis))
+        }) {
             return Err(FaceRefusal::DuplicatePlay);
         }
         let current = play_is_current(wake, &contribution.plan_id, &contribution.active_play_id)

@@ -95,6 +95,8 @@ impl ReaderCommand {
             "what’s the current time",
             "can you tell me the time",
             "could you tell me the time",
+            "can you tell me what time it is",
+            "could you tell me what time it is",
         ]
         .iter()
         .any(|phrase| request.eq_ignore_ascii_case(phrase))
@@ -118,6 +120,7 @@ pub enum SpokenFaceRefusal {
     VoiceBound,
     SpeechPressure,
     SpeechReceipt,
+    ChatReplyOutOfOrder,
     Interaction(FaceInteractionRefusal),
 }
 
