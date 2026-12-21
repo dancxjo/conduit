@@ -4,6 +4,8 @@ use super::*;
 mod context;
 #[path = "resident_encounter_tests.rs"]
 mod encounter;
+#[path = "resident_reply_tests.rs"]
+mod reply;
 use conduit_std_host as host;
 #[path = "../../../../targets/std/tests/committed_chat_face_stream/controlled_action.rs"]
 mod controlled;
@@ -321,10 +323,15 @@ fn run_residents(recorded: Option<(std::sync::mpsc::SyncSender<u64>, Receiver<Pr
                 continue;
             }
             started = true;
-            expected_turn = Some(send(&mut owner, &face, "Hello, how are you?", 1));
+            expected_turn = Some(reply::Readout::new(send(
+                &mut owner,
+                &face,
+                "Hello, how are you?",
+                1,
+            )));
         }
-        if let Some(turn) = expected_turn.as_deref() {
-            if let Some(reply) = completed_reply(&owner, turn) {
+        if let Some(turn) = expected_turn.as_mut() {
+            if let Some(reply) = turn.progress(&owner) {
                 assert!(!reply.trim().is_empty());
                 eprintln!("Closed Chat reply in resident Play: {reply:?}");
                 expected_turn = None;
@@ -340,7 +347,9 @@ fn run_residents(recorded: Option<(std::sync::mpsc::SyncSender<u64>, Receiver<Pr
                 let current = encounter.as_mut().unwrap();
                 let turn = current.turn(&owner.session, Instant::now()).unwrap();
                 assert!(turn.current_follow_up);
-                expected_turn = Some(send_recognition(&mut owner, &face, &input, current));
+                expected_turn = Some(reply::Readout::new(send_recognition(
+                    &mut owner, &face, &input, current,
+                )));
                 spoken = true;
             }
         }
@@ -387,31 +396,6 @@ fn send(owner: &mut Owner, face: &conduit_face::Face, text: &str, sequence: u64)
         format!("face-interaction/{}/turn", interaction.identity.as_str())
     );
     receipt["turn_identity"].as_str().unwrap().to_owned()
-}
-
-fn completed_reply(owner: &Owner, turn: &str) -> Option<String> {
-    let fragment = owner.current_chat_contribution().unwrap()?.fragment();
-    let matches = |p: &conduit_face::FaceProperty| matches!(&p.value, conduit_face::FacePropertyValue::Identity(id) if id == turn);
-    if !fragment
-        .properties
-        .iter()
-        .any(|p| p.name == conduit_chat::CHAT_CLOSED_BODY_REPLY_TURN_PROPERTY && matches(p))
-    {
-        return None;
-    }
-    Some(
-        fragment
-            .text
-            .iter()
-            .filter(|text| {
-                fragment.properties.iter().any(|p| {
-                    p.name == "chat/reply-to-turn" && p.subject == text.subject && matches(p)
-                })
-            })
-            .map(|t| t.text.as_str())
-            .collect::<Vec<_>>()
-            .join(" "),
-    )
 }
 
 // Submit the second Chat turn through the same live Fore, preserving its
