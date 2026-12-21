@@ -1,5 +1,8 @@
 //! A temporary owner journal and a real explicitly selected model. No live installation writes.
 use super::*;
+use conduit_std_host as host;
+#[path = "../../../../targets/std/tests/committed_chat_face_stream/controlled_action.rs"]
+mod controlled;
 use conduit_host_make::{
     build_default_host_image, check_host_configuration, parse_host_configuration_conduit,
     BuildInputs,
@@ -191,6 +194,7 @@ fn three_residents_share_one_owner_wake() {
     let mut started = false;
     let mut expected_turn = None;
     let mut answered = false;
+    let mut spoken = false;
     while !worker.progress(&mut owner, &root).unwrap() {
         if let Ok((stream, _)) = weather.accept() {
             drop(stream);
@@ -215,15 +219,21 @@ fn three_residents_share_one_owner_wake() {
             assert_eq!(active.plan.plots.len(), 3);
             assert!(active.play.is_some());
             started = true;
-            expected_turn = Some(send(&mut owner, &face, "What are you doing right now?", 1));
+            expected_turn = Some(send(&mut owner, &face, "Hello, how are you?", 1));
         }
         if let Some(turn) = expected_turn.as_deref() {
             if let Some(reply) = completed_reply(&owner, turn) {
                 assert!(!reply.trim().is_empty());
                 eprintln!("Closed Chat reply in resident Play: {reply:?}");
-                answered = true;
-                expected_turn = None;
-                worker.request_lull().unwrap();
+                if spoken {
+                    answered = true;
+                    expected_turn = None;
+                    worker.request_lull().unwrap();
+                } else {
+                    let face = owner.local_face_snapshot().unwrap();
+                    expected_turn = Some(send_recognition(&owner, &face));
+                    spoken = true;
+                }
             }
         }
         assert!(Instant::now() < until);
@@ -241,12 +251,8 @@ fn three_residents_share_one_owner_wake() {
 
 fn send(owner: &mut Owner, face: &conduit_face::Face, text: &str, sequence: u64) -> String {
     use conduit_face::{FaceInteraction, FaceInteractionArgument};
-    use conduit_std_host::terminal_face_mask::{TerminalFaceMask, TerminalMaskExecution};
-    use conduit_std_host::terminal_mask_execution::HostedTerminalMaskExecution;
-    let viewer = StdHost::new();
-    let mut execution = HostedTerminalMaskExecution::new(viewer.advertisement()).unwrap();
-    let mut mask = TerminalFaceMask::prepare(face.clone(), 100, 40).unwrap();
-    mask.present(&mut execution, &mut Vec::new()).unwrap();
+    use conduit_std_host::terminal_face_mask::TerminalMaskExecution;
+    let (mask, mut execution) = present(face);
     let show = mask.show().unwrap();
     read_clock(face, show);
     let action = face
@@ -347,4 +353,37 @@ fn read_clock(face: &conduit_face::Face, show: &conduit_face::MaskShow) {
         .unwrap()
         .unwrap();
     assert_eq!(receipt.outcome, SpokenTurnOutcome::Cancelled);
+}
+
+// Submit the second Chat turn through the same live Fore, preserving its
+// recognition identity all the way through the closed Body reply.
+fn send_recognition(owner: &Owner, face: &conduit_face::Face) -> String {
+    let (mask, _execution) = present(face);
+    let show = mask.show().unwrap();
+    let input = controlled::controlled_turn("What are you doing right now?", 2);
+    let action = input.action(face, show, 2).unwrap();
+    let committed = owner.current_chat_contribution().unwrap().unwrap();
+    let queue = owner.runtime_chat.as_ref().unwrap();
+    assert!(matches!(
+        action
+            .submit_to_resident_chat(committed, face, show, queue)
+            .unwrap(),
+        conduit_std_host::BodyLiveForeAdmission::Accepted { sequence: 1 }
+    ));
+    action.message().turn_identity.clone()
+}
+
+fn present(
+    face: &conduit_face::Face,
+) -> (
+    conduit_std_host::terminal_face_mask::TerminalFaceMask,
+    conduit_std_host::terminal_mask_execution::HostedTerminalMaskExecution,
+) {
+    use conduit_std_host::terminal_face_mask::TerminalFaceMask;
+    use conduit_std_host::terminal_mask_execution::HostedTerminalMaskExecution;
+    let viewer = StdHost::new();
+    let mut execution = HostedTerminalMaskExecution::new(viewer.advertisement()).unwrap();
+    let mut mask = TerminalFaceMask::prepare(face.clone(), 100, 40).unwrap();
+    mask.present(&mut execution, &mut Vec::new()).unwrap();
+    (mask, execution)
 }
