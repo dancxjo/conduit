@@ -23,6 +23,7 @@ const PAIR_DIGEST: [u8; 32] = [
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Layout {
     Scalar,
+    Expand,
     Pair,
     Mixed,
     Sequence,
@@ -43,6 +44,11 @@ impl Layout {
                     && digest
                         == match layout {
                             Self::Scalar => super::profile::MODEL_SHA256,
+                            Self::Expand => [
+                                235, 54, 139, 79, 35, 96, 125, 166, 76, 181, 194, 170, 83, 193, 0,
+                                115, 168, 134, 67, 135, 127, 220, 193, 165, 110, 122, 194, 105, 99,
+                                41, 71, 193,
+                            ],
                             Self::Pair => PAIR_DIGEST,
                             Self::Mixed => MIXED_DIGEST,
                             Self::Sequence => SEQUENCE_DIGEST,
@@ -53,6 +59,7 @@ impl Layout {
     pub(crate) fn model_bytes(self) -> usize {
         match self {
             Self::Scalar => 77,
+            Self::Expand => 101,
             Self::Pair => 115,
             Self::Mixed => 116,
             Self::Sequence => 94,
@@ -61,6 +68,7 @@ impl Layout {
     pub(super) fn backing_profile(self) -> &'static str {
         match self {
             Self::Scalar => super::profile::PROFILE,
+            Self::Expand => "std/linux-x86_64-glibc/ort-1.23.2-cpu-expand-f32@1",
             Self::Sequence => "std/linux-x86_64-glibc/ort-1.23.2-cpu-bounded-i64@1",
             Self::Mixed => "std/linux-x86_64-glibc/ort-1.23.2-cpu-mixed-pair@1",
             Self::Pair => "std/linux-x86_64-glibc/ort-1.23.2-cpu-f32-pair-swap@1",
@@ -68,31 +76,37 @@ impl Layout {
     }
     pub(crate) fn names(self) -> &'static [&'static str] {
         match self {
-            Self::Scalar => &["scalar"],
+            Self::Scalar | Self::Expand => &["scalar"],
             Self::Sequence => &["input"],
             Self::Pair | Self::Mixed => &["left", "right"],
         }
     }
     pub(crate) fn inputs(self) -> &'static [&'static CStr] {
         match self {
-            Self::Scalar | Self::Sequence => &[c"x"],
+            Self::Scalar | Self::Expand | Self::Sequence => &[c"x"],
             Self::Pair | Self::Mixed => &[c"a", c"b"],
         }
     }
     pub(crate) fn outputs(self) -> &'static [&'static CStr] {
         match self {
-            Self::Scalar | Self::Sequence => &[c"y"],
+            Self::Scalar | Self::Expand | Self::Sequence => &[c"y"],
             Self::Pair | Self::Mixed => &[c"c", c"d"],
         }
     }
     pub(crate) fn count(self) -> usize {
         self.names().len()
     }
-    pub(super) const ALL: [Self; 4] = [Self::Scalar, Self::Pair, Self::Mixed, Self::Sequence];
+    pub(super) const ALL: [Self; 5] = [
+        Self::Expand,
+        Self::Scalar,
+        Self::Pair,
+        Self::Mixed,
+        Self::Sequence,
+    ];
     pub(crate) fn elements(self) -> &'static [TensorElement] {
         use TensorElement::*;
         match self {
-            Self::Scalar => &[F32],
+            Self::Scalar | Self::Expand => &[F32],
             Self::Pair => &[F32, F32],
             Self::Mixed => &[I64, F32],
             Self::Sequence => &[I64],
@@ -103,6 +117,23 @@ impl Layout {
             Self::Sequence => &[1, 2],
             _ => &[1],
         }
+    }
+    pub(crate) const EXPANDED: usize = 29_696;
+    pub(crate) fn output_width(self, width: usize) -> usize {
+        if self == Self::Expand {
+            Self::EXPANDED
+        } else {
+            width
+        }
+    }
+    pub(crate) fn output_bytes(self) -> usize {
+        self.payload_bytes(self.output_width(*self.widths().last().unwrap()))
+    }
+    pub(super) fn reply_bytes(self) -> usize {
+        self.output_bytes() + usize::from(self == Self::Sequence)
+    }
+    pub(crate) fn output_rank(self) -> usize {
+        usize::from(matches!(self, Self::Expand | Self::Sequence))
     }
     pub(crate) fn rank(self) -> usize {
         usize::from(self == Self::Sequence)
@@ -181,7 +212,7 @@ impl Layout {
     }
     pub(super) fn source_index(self, output: usize) -> usize {
         match self {
-            Self::Scalar | Self::Mixed | Self::Sequence => output,
+            Self::Scalar | Self::Expand | Self::Mixed | Self::Sequence => output,
             Self::Pair => 1 - output,
         }
     }

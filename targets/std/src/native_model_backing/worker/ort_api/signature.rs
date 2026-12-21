@@ -77,13 +77,15 @@ pub(super) unsafe fn verify(
     if allocator.is_null() {
         return Err(NativeBackingRefusal::BackingPreparation);
     }
-    for (expected, get_name, get_type) in [
+    for (output, expected, get_name, get_type) in [
         (
+            false,
             layout.inputs(),
             api.SessionGetInputName,
             api.SessionGetInputTypeInfo,
         ),
         (
+            true,
             layout.outputs(),
             api.SessionGetOutputName,
             api.SessionGetOutputTypeInfo,
@@ -105,7 +107,7 @@ pub(super) unsafe fn verify(
                 if info.is_null() {
                     return Err(NativeBackingRefusal::BackingPreparation);
                 }
-                let result = verify_tensor(api, info, element(layout, index), layout);
+                let result = verify_tensor(api, info, element(layout, index), layout, output);
                 (api.ReleaseTypeInfo)(info);
                 result?;
             }
@@ -119,6 +121,7 @@ unsafe fn verify_tensor(
     info: *const OrtTypeInfo,
     expected: ONNXTensorElementDataType,
     layout: Layout,
+    output: bool,
 ) -> Result<(), NativeBackingRefusal> {
     let mut tensor = ptr::null();
     let mut element = ONNXTensorElementDataType::ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
@@ -130,6 +133,20 @@ unsafe fn verify_tensor(
         }
         check(api, (api.GetTensorElementType)(tensor, &mut element))?;
         check(api, (api.GetDimensionsCount)(tensor, &mut rank))?;
+    }
+    if output && layout == Layout::Expand {
+        if rank != 1 || element != expected {
+            return Err(NativeBackingRefusal::IdentityMismatch);
+        }
+        let mut dimension = 0;
+        unsafe {
+            check(api, (api.GetDimensions)(tensor, &mut dimension, 1))?;
+        }
+        return if dimension == Layout::EXPANDED as i64 {
+            Ok(())
+        } else {
+            Err(NativeBackingRefusal::IdentityMismatch)
+        };
     }
     if layout == Layout::Sequence {
         if rank != 1 || element != expected {

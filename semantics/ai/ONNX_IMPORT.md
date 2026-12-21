@@ -263,3 +263,23 @@ required input still needs an explicit value for every invocation. A supplied
 value can use any shape the signature and current invocation permit. Its
 symbolic dimensions are not pinned to the default. This profile declines
 typed-field defaults, segmented data, and defaults on optional inputs.
+
+## Native output larger than inline storage (#5220)
+
+The pinned CPU Expand profile exercises the generation boundary with a real
+graph. The fixture in `targets/std/tests/fixtures/model-expand-f32.onnx`
+has one scalar F32 input `x`, an INT64 shape initializer containing 29,696,
+and one Expand node producing `y` with 29,696 F32 features. Both semantic
+ports require finite values. The profile admits only the pinned artifact
+and exact signature.
+
+Preparation reserves 118,784 bytes per admitted call for immutable outputs
+in addition to worker and reply storage. The parent checks the complete
+reply against the input before acknowledging it. Completion publishes a
+generation and returns its descriptor through the ordinary named output.
+The store belongs to the prepared provider. This proof covers neither
+independent reader access after teardown nor streaming partial waveforms.
+
+On a configured Linux x86-64 CPU Host, `cargo xtask check model-native-inference`
+checks the retention grant, two distinct output digests and versions, the
+parent allocation probe, and refusal without output beyond the call budget.

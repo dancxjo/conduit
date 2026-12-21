@@ -7,6 +7,7 @@ use conduit_plot::rust_binding::{BoundedBytes, BoundedSequence};
 
 pub(super) fn artifact(layout: Layout) -> &'static str {
     match layout {
+        Layout::Expand => "adapter/std-ort-1.23.2-cpu-expand-f32@1",
         Layout::Scalar => "adapter/std-ort-1.23.2-cpu-inline-scalar-f32@1",
         Layout::Pair => "adapter/std-ort-1.23.2-cpu-inline-pair-f32@1",
         Layout::Mixed => "adapter/std-ort-1.23.2-cpu-inline-mixed@1",
@@ -15,6 +16,7 @@ pub(super) fn artifact(layout: Layout) -> &'static str {
 }
 fn identity(layout: Layout) -> &'static str {
     match layout {
+        Layout::Expand => "std/ort-cpu-expand-f32@1",
         Layout::Scalar => "std/ort-cpu-inline-scalar-f32@1",
         Layout::Pair => "std/ort-cpu-inline-pair-f32@1",
         Layout::Mixed => "std/ort-cpu-inline-mixed@1",
@@ -23,6 +25,7 @@ fn identity(layout: Layout) -> &'static str {
 }
 fn determinism(layout: Layout) -> &'static str {
     match layout {
+        Layout::Expand => "deterministic/f32-expand@1",
         Layout::Scalar => "deterministic/ieee754-f32-identity@1",
         Layout::Pair => "deterministic/ieee754-f32-swap@1",
         Layout::Mixed => "deterministic/i64-f32-identity@1",
@@ -49,13 +52,15 @@ pub(super) fn validate_model(
     if model.resource().artifact().precision_profile != precision(layout) {
         return Err(ModelComputeRefusal::UnsupportedShape);
     }
-    for (ports, bindings, expected) in [
+    for (output, ports, bindings, expected) in [
         (
+            false,
             signature.inputs.get().as_slice(),
             &model.sidecar().inputs,
             layout.inputs(),
         ),
         (
+            true,
             signature.outputs.get().as_slice(),
             &model.sidecar().outputs,
             layout.outputs(),
@@ -74,13 +79,35 @@ pub(super) fn validate_model(
                 return Err(ModelComputeRefusal::UnsupportedShape);
             };
             let tensor = value.constraint();
+            let rank = if output {
+                layout.output_rank()
+            } else {
+                layout.rank()
+            };
+            let extent = if output && layout == Layout::Expand {
+                layout.output_bytes()
+            } else {
+                layout.range(index).len()
+            };
             if port.identity.get() != layout.names()[index]
                 || port.semantic_kind.get() != "data/tensor@1"
                 || port.presence != ModelPortPresence::Required
                 || tensor.elements.get().as_slice() != [layout.elements()[index]]
-                || tensor.axes.get().len()!=layout.rank()
-                || tensor.axes.get().iter().any(|axis| axis.role != TensorAxisRole::Feature || !matches!(&axis.dimension, ModelDimensionConstraint::Bounded(v) if *v.minimum()==1 && *v.maximum()==2))
-                || tensor.maximum_bytes != layout.range(index).len() as u64
+                || tensor.axes.get().len() != rank
+                || tensor.axes.get().iter().any(|axis| {
+                    axis.role != TensorAxisRole::Feature
+                        || !match &axis.dimension {
+                            ModelDimensionConstraint::Fixed(v) => {
+                                layout == Layout::Expand && *v.value() == Layout::EXPANDED as u64
+                            }
+                            ModelDimensionConstraint::Bounded(v) => {
+                                layout == Layout::Sequence && *v.minimum() == 1 && *v.maximum() == 2
+                            }
+                        }
+                })
+                || (layout == Layout::Expand
+                    && tensor.numeric_policy != ModelTensorNumericPolicy::FiniteOnly)
+                || tensor.maximum_bytes != extent as u64
             {
                 return Err(ModelComputeRefusal::UnsupportedShape);
             }
@@ -116,9 +143,9 @@ pub(super) fn offer(layout: Layout, bytes: u64) -> ModelComputeOffer {
             maximum_working_memory_bytes: bytes,
             maximum_device_memory_bytes: 0,
             maximum_input_bytes: layout.bytes() as _,
-            maximum_output_bytes: layout.bytes() as _,
+            maximum_output_bytes: layout.output_bytes() as _,
             maximum_batch_items: 1,
-            maximum_rank: layout.rank() as _,
+            maximum_rank: layout.output_rank() as _,
             maximum_in_flight: 1,
             maximum_queue_items: 1,
             maximum_queue_bytes: layout.bytes() as _,
@@ -139,12 +166,12 @@ pub(super) fn requirement(layout: Layout, bytes: u64) -> ModelComputeRequirement
         operation: ModelComputeOperation::Inference,
         model_format: ONNX_FORMAT_PROFILE.into(),
         elements: elements(layout),
-        rank: layout.rank() as _,
+        rank: layout.output_rank() as _,
         model_bytes: layout.model_bytes() as u64,
         working_memory_bytes: bytes,
         device_memory_bytes: 0,
         input_bytes: layout.bytes() as _,
-        output_bytes: layout.bytes() as _,
+        output_bytes: layout.output_bytes() as _,
         batch_items: 1,
         compute_class: PortableComputeClass::GeneralCpu,
         minimum_lanes: 1,
@@ -215,7 +242,12 @@ pub(super) fn exact(
         }],
         operators: vec![OnnxOperator {
             domain: "".into(),
-            name: "Identity".into(),
+            name: if layout == Layout::Expand {
+                "Expand"
+            } else {
+                "Identity"
+            }
+            .into(),
         }],
     }
 }

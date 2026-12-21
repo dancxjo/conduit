@@ -136,7 +136,6 @@ impl NativeSession {
             // Shape specializations share one I/O mapping. The worker has exactly
             // one in-flight call, and selects only one set of bindings per Run.
             for &width in layout.widths() {
-                let shape = [width as i64];
                 let mut input = [ptr::null_mut(); MAX_PORTS];
                 let mut output = [ptr::null_mut(); MAX_PORTS];
                 for (index, slot) in input.iter_mut().chain(output.iter_mut()).enumerate() {
@@ -144,7 +143,14 @@ impl NativeSession {
                         continue;
                     }
                     let port = index % MAX_PORTS;
-                    let range = layout.active_range(port, width);
+                    let is_output = index >= MAX_PORTS;
+                    let extent = if is_output {
+                        layout.output_width(width)
+                    } else {
+                        width
+                    };
+                    let shape = [extent as i64];
+                    let range = layout.active_range(port, extent);
                     let offset = regions.offset(
                         index >= MAX_PORTS,
                         range.clone(),
@@ -158,7 +164,11 @@ impl NativeSession {
                             region,
                             range.len(),
                             shape.as_ptr(),
-                            layout.rank(),
+                            if is_output {
+                                layout.output_rank()
+                            } else {
+                                layout.rank()
+                            },
                             signature::element(layout, port),
                             slot,
                         ),
@@ -189,6 +199,8 @@ impl NativeSession {
         }
         let bytes = values.len();
         let width = self.layout.width_for(bytes)?;
+        let output_width = self.layout.output_width(width);
+        let output_bytes = self.layout.payload_bytes(output_width);
         let binding = &self.bindings[self
             .layout
             .widths()
@@ -199,14 +211,14 @@ impl NativeSession {
         // input and output regions. Only the exact packed payload crosses ORT.
         unsafe {
             ptr::copy_nonoverlapping(values.as_ptr(), self.io, bytes);
-            // Pre-fill each Identity output with the complement of its expected
+            // Pre-fill each output with the complement of its expected
             // bytes so an unwritten port cannot pass even for an all-ones input.
-            let output = std::slice::from_raw_parts_mut(self.output_base, bytes);
+            let output = std::slice::from_raw_parts_mut(self.output_base, output_bytes);
             for i in 0..count {
                 let source = &values[self.layout.active_range(self.layout.source_index(i), width)];
-                for (dst, src) in output[self.layout.active_range(i, width)]
+                for (dst, src) in output[self.layout.active_range(i, output_width)]
                     .iter_mut()
-                    .zip(source)
+                    .zip(source.iter().cycle())
                 {
                     *dst = !*src;
                 }
@@ -236,7 +248,7 @@ impl NativeSession {
         // Preparation checked the pointer and exact extent for this width.
         // The worker owns the mapping for the session lifetime. Borrowing
         // the session prevents another Run while the reply is being packed.
-        Ok(unsafe { std::slice::from_raw_parts(self.output_base, bytes) })
+        Ok(unsafe { std::slice::from_raw_parts(self.output_base, output_bytes) })
     }
 }
 unsafe fn check(api: &OrtApi, status: OrtStatusPtr) -> Result<(), NativeBackingRefusal> {

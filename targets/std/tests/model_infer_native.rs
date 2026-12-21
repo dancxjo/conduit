@@ -9,6 +9,8 @@
 mod allocation;
 #[path = "common_model_infer/mod.rs"]
 mod common;
+#[path = "native_model_infer/expand.rs"]
+mod expand;
 #[path = "native_model_infer/fixture.rs"]
 mod fixture;
 #[path = "native_model_infer/planning_offer.rs"]
