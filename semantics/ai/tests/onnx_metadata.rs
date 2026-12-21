@@ -116,6 +116,16 @@ fn node_attributes_admit_inline_values_and_reject_hidden_resources() {
     let attribute =
         |kind, payload: Vec<u8>| model(&bytes(1, &bytes(5, &[number(20, kind), payload].concat())));
     assert!(inspect(&attribute(2, number(3, 1))).is_ok());
+    assert!(inspect(&attribute(7, bytes(8, &[1, 2, 3]))).is_ok());
+    assert!(inspect(&attribute(7, [number(8, 1), number(8, 2)].concat())).is_ok());
+    assert_eq!(
+        inspect(&attribute(2, [number(3, 1), bytes(6, &[])].concat())),
+        Err(OnnxMetadataRefusal::Unsupported)
+    );
+    assert_eq!(
+        inspect(&attribute(4, bytes(5, &bytes(13, &bytes(1, b"location"))))),
+        Err(OnnxMetadataRefusal::ExternalData)
+    );
     assert!(inspect(&attribute(4, bytes(5, &number(2, 1)))).is_ok());
     assert_eq!(
         inspect(&attribute(4, bytes(5, &number(14, 1)))),
