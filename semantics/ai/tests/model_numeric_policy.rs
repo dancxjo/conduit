@@ -12,18 +12,30 @@ mod allocation_probe;
 static ALLOCATOR: allocation_probe::Allocator = allocation_probe::Allocator;
 
 fn signature(element: TensorElement, scalar: bool, policy: Policy) -> ModelSignature {
+    bounded_signature(element, scalar, policy, 4)
+}
+fn bounded_signature(
+    element: TensorElement,
+    scalar: bool,
+    policy: Policy,
+    maximum: u64,
+) -> ModelSignature {
     let axes = if scalar {
         vec![]
     } else {
         vec![ModelAxisConstraint::new(
-            ModelDimensionConstraint::bounded(4, 1).unwrap(),
+            ModelDimensionConstraint::bounded(maximum, 1).unwrap(),
             TensorAxisRole::Feature,
         )
         .unwrap()]
     };
-    let constraint =
-        ModelTensorConstraint::from_parts(vec![element], axes, 4 * element.byte_width(), policy)
-            .unwrap();
+    let constraint = ModelTensorConstraint::from_parts(
+        vec![element],
+        axes,
+        maximum * element.byte_width(),
+        policy,
+    )
+    .unwrap();
     let port = |name: &str| {
         ModelPortConstraint::from_parts(
             name.into(),
@@ -257,6 +269,24 @@ fn floating_resource_descriptor_does_not_prove_finite_contents_or_grant_access()
                     prepared.validate_outputs(&ov),
                 )
             });
+            let TensorBackingView::Resource { encoded, .. } = ov.values().next().unwrap().backing
+            else {
+                panic!("expected a resource descriptor");
+            };
+            let data = [0; 8];
+            let held = ModelOutputResource {
+                port: "output",
+                encoded_reference: encoded,
+                bytes: &data[..element.byte_width() as usize],
+            };
+            assert_eq!(
+                prepared.validate_outputs_with_resources(&ov, &[held]),
+                Ok(())
+            );
+            assert_eq!(
+                prepared.validate_outputs_with_resources(&ov, &[]),
+                Err(R::ResourceBinding)
+            );
             assert_eq!(results, (expected.clone(), expected));
             assert_eq!((storage.allocations, storage.reallocations), (0, 0));
         }
@@ -359,5 +389,112 @@ fn relation_evidence_cannot_bypass_the_same_canonical_numeric_policy() {
                 Ok(RelationQueryOutcome::NoResult(RelationTerminal::Cancelled))
             );
         }
+    }
+}
+
+#[test]
+fn large_output_requires_exact_resource_and_checks_the_last_sample_without_allocating() {
+    const SAMPLES: u64 = 29_696;
+    let owner = bounded_signature(TensorElement::F32, false, Policy::FiniteOnly, SAMPLES);
+    let prepared = PreparedModelTensorIo::prepare(&owner).unwrap();
+    let reader = PreparedNamedTensorBundleView::prepare().unwrap();
+    for last in [0.25_f32, f32::INFINITY, f32::NAN] {
+        let mut bytes = vec![0; SAMPLES as usize * 4];
+        bytes
+            .last_chunk_mut::<4>()
+            .unwrap()
+            .copy_from_slice(&last.to_le_bytes());
+        let mut output = bundle("output", TensorElement::F32, false, &[0; 4]).get()[0].clone();
+        output.value.dimensions = BoundedSequence::try_from_iter([SAMPLES]).unwrap();
+        output.value.content_digest = tensor_content_digest(&bytes);
+        let mut reference = BoundedResourceRef {
+            identity: ResourceSemanticIdentity::from_digest(output.value.content_digest),
+            content_profile: output.value.resource_profile().into(),
+            access_class: "test/held-result".into(),
+            extent: ResourceExtent {
+                bytes: bytes.len() as u64,
+                items: Some(SAMPLES),
+            },
+            lifetime: ResourceLifetime {
+                version: ResourceVersionIdentity::from_digest([9; 32]),
+                expires_at: None,
+            },
+        };
+        output.value.backing = TensorBacking::Resource(reference.clone());
+        let encoded = NamedTensorBundle::from_values(vec![output])
+            .unwrap()
+            .encode()
+            .unwrap();
+        let view = reader.read(&encoded).unwrap();
+        let id = reference.encode().unwrap();
+        reference.lifetime.version = ResourceVersionIdentity::from_digest([8; 32]);
+        let stale = reference.encode().unwrap();
+        let held = ModelOutputResource {
+            port: "output",
+            encoded_reference: &id,
+            bytes: &bytes,
+        };
+        let validate = |resources: &[ModelOutputResource<'_>]| {
+            prepared.validate_outputs_with_resources(&view, resources)
+        };
+        assert_eq!(
+            prepared.validate_outputs(&view),
+            Err(R::NumericPolicyUnverifiable)
+        );
+        let (result, storage) = allocation_probe::observe(|| validate(&[held]));
+        assert_eq!((storage.allocations, storage.reallocations), (0, 0));
+        if !last.is_finite() {
+            assert_eq!(result, Err(R::NonFinite));
+            continue;
+        }
+        assert_eq!(result, Ok(()));
+        assert_eq!(validate(&[]), Err(R::ResourceBinding));
+        assert_eq!(validate(&[held, held]), Err(R::ResourceBinding));
+        assert_eq!(
+            validate(&[held; MAXIMUM_NAMED_TENSORS + 1]),
+            Err(R::ResourceBinding)
+        );
+        let inline = bundle("output", TensorElement::F32, false, &[0; 4])
+            .encode()
+            .unwrap();
+        let inline_view = reader.read(&inline).unwrap();
+        assert_eq!(
+            prepared.validate_outputs_with_resources(&inline_view, &[]),
+            Ok(())
+        );
+        assert_eq!(
+            prepared.validate_outputs_with_resources(&inline_view, &[held]),
+            Err(R::ResourceBinding)
+        );
+        assert_eq!(
+            validate(&[ModelOutputResource {
+                port: "input",
+                ..held
+            }]),
+            Err(R::ResourceBinding)
+        );
+        assert_eq!(
+            validate(&[ModelOutputResource {
+                encoded_reference: &stale,
+                ..held
+            }]),
+            Err(R::ResourceBinding)
+        );
+        assert_eq!(
+            validate(&[ModelOutputResource {
+                bytes: &bytes[4..],
+                ..held
+            }]),
+            Err(R::ByteBound)
+        );
+        let mut changed = bytes.clone();
+        changed[0] ^= 1;
+        assert_eq!(
+            validate(&[ModelOutputResource {
+                bytes: &changed,
+                ..held
+            }]),
+            Err(R::ResourceContentMismatch)
+        );
     }
 }
