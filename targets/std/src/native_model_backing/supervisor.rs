@@ -55,6 +55,7 @@ impl PreparedNativeModel {
         if file_digest(Path::new(&profile.runtime_library))? != profile.runtime_sha256 {
             return Err(NativeBackingRefusal::IdentityMismatch);
         }
+        let exchange = Exchange::prepare(layout)?;
         let mut command = Command::new(executable);
         command
             .env_clear()
@@ -136,7 +137,7 @@ impl PreparedNativeModel {
             output: Some(output),
             transport,
             layout,
-            exchange: Exchange::new(layout),
+            exchange,
             current: None,
             last: None,
             ledger,
@@ -145,6 +146,10 @@ impl PreparedNativeModel {
             maximum,
             failed: false,
         })
+    }
+    /// Parent-owned receive storage lies outside the child mapping ledger.
+    pub(crate) fn reply_capacity(&self) -> u64 {
+        self.exchange.reply_capacity() as u64
     }
     pub fn ledger(&self) -> &BackingLedger {
         &self.ledger

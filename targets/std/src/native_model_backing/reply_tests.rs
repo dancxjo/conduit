@@ -6,7 +6,10 @@ fn nonblocking_receiver_yields_between_chunks_and_preserves_next_frame() {
     let (mut worker, mut supervisor) = UnixStream::pair().unwrap();
     supervisor.set_nonblocking(true).unwrap();
     let payload: Vec<_> = (0..29_696).flat_map(|v| (v as f32).to_le_bytes()).collect();
-    let mut frame = vec![0; HEADER + payload.len()];
+    assert_eq!(prepare(0), Err(R::UnsupportedProfile));
+    assert_eq!(prepare(usize::MAX), Err(R::Capacity));
+    let mut frame = prepare(payload.len()).unwrap();
+    let address = frame.as_ptr();
     let mut received = 0;
     let name = 45u32.to_le_bytes();
     assert!(!poll(&mut supervisor, name, &mut frame, &mut received).unwrap());
@@ -35,6 +38,7 @@ fn nonblocking_receiver_yields_between_chunks_and_preserves_next_frame() {
         assert!(polls >= frame.len().div_ceil(CHUNK));
         sender.join().unwrap();
     });
+    assert_eq!(frame.as_ptr(), address);
     assert_eq!(&frame[HEADER..], payload);
     let mut next = [0; 14];
     supervisor.read_exact(&mut next).unwrap();

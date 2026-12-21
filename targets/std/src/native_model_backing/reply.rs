@@ -7,6 +7,18 @@ use std::io::{self, Read, Write};
 const HEADER: usize = 4;
 const CHUNK: usize = 4096;
 
+/// Only trusted layout metadata supplies this bound, before worker launch.
+pub(super) fn prepare(wire_bytes: usize) -> Result<Vec<u8>, R> {
+    if wire_bytes == 0 {
+        return Err(R::UnsupportedProfile);
+    }
+    let bytes = HEADER.checked_add(wire_bytes).ok_or(R::Capacity)?;
+    let mut frame = Vec::new();
+    frame.try_reserve_exact(bytes).map_err(|_| R::Capacity)?;
+    frame.resize(bytes, 0);
+    Ok(frame)
+}
+
 /// Send the request identity, exact borrowed bytes and optional shape trailer.
 /// Keep short replies in one write without a payload-sized stack allocation.
 pub(super) fn send(
