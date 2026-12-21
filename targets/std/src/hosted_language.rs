@@ -84,15 +84,16 @@ pub(crate) fn admit(placement: &PlannedGear) -> Result<LanguageRequest, HostedLa
     Ok(request)
 }
 
-pub(crate) fn coverage(placement: &PlannedGear) -> Result<LanguageCoverage, HostedLanguageRefusal> {
+pub(crate) fn exact_coverage_property(
+    placement: &PlannedGear,
+) -> Result<&StructuredConfigurationValue, HostedLanguageRefusal> {
     let [value] = placement.realization_properties.as_slice() else {
         return Err(HostedLanguageRefusal::Configuration);
     };
     if value.profile() != &language_coverage_profile() {
         return Err(HostedLanguageRefusal::Configuration);
     }
-    LanguageCoverage::decode(value.canonical_value())
-        .map_err(|_| HostedLanguageRefusal::Configuration)
+    Ok(value)
 }
 
 pub(crate) fn declare(
