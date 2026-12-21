@@ -183,8 +183,67 @@ impl StdHost {
     where
         F: FnMut(&BodyPlayIdentity, &Wake) -> Result<BodyStartedAcknowledgment, String>,
     {
+        self.run_selected_image_body_plan_with_live_input(
+            request,
+            live.queue,
+            live.output,
+            output,
+            timer,
+            observer,
+            started,
+        )
+    }
+
+    /// Attach the exact resident Chat input to a funded Play that publishes
+    /// through the owner Face observer. Input and publication share one Plan.
+    pub fn run_selected_image_body_plan_with_resident_chat_to<W: Write, T: TimerAdapter, F>(
+        &mut self,
+        request: BodyRunRequest<'_>,
+        queue: &BodyLiveForeQueue,
+        output: &mut W,
+        timer: &mut T,
+        observer: &mut dyn BodyFaceContributionObserver,
+        started: F,
+    ) -> Result<ImageBodyRunReport, String>
+    where
+        F: FnMut(&BodyPlayIdentity, &Wake) -> Result<BodyStartedAcknowledgment, String>,
+    {
+        if !queue.is_resident_chat_input() {
+            return Err("resident Chat execution requires its exact selected input queue".into());
+        }
+        struct NoExternalOutput;
+        impl BodyForeOutputAdapter for NoExternalOutput {
+            fn deliver(&mut self, _: &ExternalForeDelivery) -> Result<(), String> {
+                Err("resident Chat publishes only through its Face observer".into())
+            }
+        }
+        self.run_selected_image_body_plan_with_live_input(
+            request,
+            queue,
+            &mut NoExternalOutput,
+            output,
+            timer,
+            observer,
+            started,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_selected_image_body_plan_with_live_input<W: Write, T: TimerAdapter, F>(
+        &mut self,
+        request: BodyRunRequest<'_>,
+        queue: &BodyLiveForeQueue,
+        receiver: &mut dyn BodyForeOutputAdapter,
+        output: &mut W,
+        timer: &mut T,
+        observer: &mut dyn BodyFaceContributionObserver,
+        started: F,
+    ) -> Result<ImageBodyRunReport, String>
+    where
+        F: FnMut(&BodyPlayIdentity, &Wake) -> Result<BodyStartedAcknowledgment, String>,
+    {
         if !self.kernel_resources.has_image_bounds() {
-            return Err("selected Patchbay execution requires IMAGE-bound Host".into());
+            return Err("selected live input requires IMAGE-bound Host".into());
         }
         let mut custody = None;
         let report = self.run_body_plan_to_with_start_and_clock_and_creche(
@@ -194,7 +253,7 @@ impl StdHost {
             None,
             None,
             None,
-            Some((live.queue, live.output)),
+            Some((queue, receiver)),
             None,
             None,
             None,
@@ -205,7 +264,7 @@ impl StdHost {
         )?;
         Ok(ImageBodyRunReport {
             report,
-            _memory: custody.ok_or("selected Patchbay result lost its backing custody")?,
+            _memory: custody.ok_or("selected live input lost its backing custody")?,
         })
     }
 

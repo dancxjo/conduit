@@ -11,6 +11,59 @@ use conduit_tongues::{
 };
 
 impl BodyLiveForeQueue {
+    /// Reserve one staging slot for the authored resident Chat input.
+    pub fn for_resident_chat_plan(
+        plan: &conduit_core::Plan,
+        control: crate::RunControl,
+    ) -> Result<Self, String> {
+        if !conduit_core::verify_plan(plan) || !plan.activations.is_empty() {
+            return Err("resident Chat input requires a sealed ordinary Plan".into());
+        }
+        let [fragment] = plan.fragments.as_slice() else {
+            return Err("resident Chat input requires one local fragment".into());
+        };
+        let queue = Self::for_local_unseeded_flow_fragment(
+            fragment,
+            "human",
+            control,
+            1,
+            conduit_ai::MAXIMUM_GENERATED_TURNS,
+        )?;
+        if !queue.matches_resident_chat_plan(plan) {
+            return Err(
+                "resident Chat input differs from the selected publisher and prompt".into(),
+            );
+        }
+        Ok(queue)
+    }
+
+    pub(crate) fn is_resident_chat_input(&self) -> bool {
+        self.port().value_kind.as_str() == CHAT_MESSAGE_VALUE_KIND
+            && self.initial().is_none()
+            && self.maximum_items() == conduit_ai::MAXIMUM_GENERATED_TURNS
+            && self.fragment_id.is_some()
+    }
+
+    pub(crate) fn matches_resident_chat_plan(&self, plan: &conduit_core::Plan) -> bool {
+        let [fragment] = plan.fragments.as_slice() else {
+            return false;
+        };
+        self.is_resident_chat_input()
+            && self.plan_id == plan.plan_id
+            && self.fragment_id.as_ref() == Some(&fragment.fragment_id)
+            && fragment.fore_ports.contains(self.port())
+            && fragment.placements.iter().any(|placement| {
+                placement.placement_id == self.port().placement_id
+                    && placement.kind_id.as_str() == conduit_chat::BODY_CHAT_TURN_PROMPT_KIND
+                    && self.port().gear_port_id.as_str() == "message"
+            })
+            && fragment.placements.iter().any(|placement| {
+                placement.kind_id.as_str() == conduit_chat::RESIDENT_CHAT_FACE_PUBLICATION_KIND
+                    && placement.implementation_id.as_str()
+                        == conduit_std_offers::RESIDENT_CHAT_FACE_IMPLEMENTATION
+            })
+    }
+
     /// Stage a typed Chat action in the same Play that published its Face.
     /// Preserve the interaction identity as the source of the committed turn.
     pub fn submit_chat_action(

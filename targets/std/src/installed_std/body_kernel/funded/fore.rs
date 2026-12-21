@@ -57,7 +57,7 @@ pub(super) fn backing(
             add(
                 bytes,
                 queue
-                    .face_interaction_backing_bytes()
+                    .funded_interaction_backing_bytes()
                     .ok_or("Tick interaction backing overflow")?,
             )?;
             continue;
@@ -122,11 +122,10 @@ pub(super) fn validate_interaction(
     request: &BodyRunRequest<'_>,
     queue: &BodyLiveForeQueue,
 ) -> Result<(), String> {
-    let mut plans = request
-        .plan
-        .plots
-        .iter()
-        .filter(|part| queue.matches_plan(&part.plan, request.control));
+    let mut plans = request.plan.plots.iter().filter(|part| {
+        queue.matches_plan(&part.plan, request.control)
+            && (!queue.is_resident_chat_input() || queue.matches_resident_chat_plan(&part.plan))
+    });
     let inputs = request
         .plan
         .plots
@@ -138,9 +137,11 @@ pub(super) fn validate_interaction(
     if inputs != 1
         || plans.next().is_none()
         || plans.next().is_some()
-        || queue.face_interaction_backing_bytes().is_none()
+        || queue.funded_interaction_backing_bytes().is_none()
     {
-        return Err("funded interaction requires one exact local FaceInteraction Fore".into());
+        return Err(
+            "funded live input requires one exact local interaction or resident Chat Fore".into(),
+        );
     }
     Ok(())
 }

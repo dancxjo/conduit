@@ -50,7 +50,7 @@ impl<'a> PreparedForeInputs<'a> {
                 }
                 size_of::<LiveForeFeeder>()
                     .checked_add(target_bytes)?
-                    .checked_add(feeder.queue.face_interaction_backing_bytes()?)
+                    .checked_add(feeder.queue.funded_interaction_backing_bytes()?)
             }
             _ => None,
         }

@@ -95,7 +95,7 @@ fn face_interaction_plan_binds_chat_input_alongside_face_output() {
     let queue = prepare(&input.placement_id).unwrap();
     assert_eq!(queue.port(), input);
     assert_eq!(queue.status().queue_accepted, 0);
-    assert!(queue.face_interaction_backing_bytes().is_some());
+    assert!(queue.funded_interaction_backing_bytes().is_some());
 
     let face = connected_chat_face();
     let bytes = terminal_chat_interaction(&face);

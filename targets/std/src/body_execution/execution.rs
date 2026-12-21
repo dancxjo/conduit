@@ -123,10 +123,11 @@ impl StdHost {
             {
                 return Err("funded IMAGE supports direct Tick with bounded output only".into());
             }
-            if let Some((_, adapter)) = live.as_mut() {
-                if adapter.patchbay_interaction_host().is_none() {
+            if let Some((queue, adapter)) = live.as_mut() {
+                if !queue.is_resident_chat_input() && adapter.patchbay_interaction_host().is_none()
+                {
                     return Err(
-                        "funded live Fore requires an admitted Patchbay owner receiver".into(),
+                        "funded live Fore requires an admitted Patchbay receiver or resident Chat input".into(),
                     );
                 }
             }
