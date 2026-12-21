@@ -246,3 +246,10 @@ The isolated Forebrain owner executable built from this branch revision
 `conduit check --json`, with no diagnostics. This verifies the candidate
 catalog resolves the startup signature refused by the standing checker.
 It does not establish Plan adoption or start a Body Play.
+
+The candidate's Forebrain release test binary passed eight external Fore
+feeder tests, six live queue tests, and ten funded execution tests. The
+new two-queue regression refuses duplicate ports and a foreign Wake
+notifier and observes a pending value on the second queue even when the
+first is idle. These tests exercise queue preparation and kernel behavior.
+They do not exercise the installed owner's Send handler or room audio.
