@@ -1,12 +1,13 @@
 //! Dedicated finite native execution domain; no Conduit scheduler or Gear adapter.
 mod linux;
 mod ort_api;
+mod ort_session;
 use super::{
     protocol::{self, Bootstrap, Prepared},
     BackingRole, BackingSpan, NativeBackingRefusal,
 };
 pub(super) use linux::Snapshot;
-pub(super) use ort_api::file_digest;
+pub(super) use ort_session::file_digest;
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 pub fn worker_main() -> Result<(), NativeBackingRefusal> {
