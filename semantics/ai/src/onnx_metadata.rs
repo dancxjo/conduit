@@ -3,6 +3,9 @@
 //! The first profile admits primitive and inline tensor attributes. It excludes
 //! nested graphs, sparse tensors, local functions and training graphs.
 
+mod defaults;
+pub use defaults::OnnxInputDefault;
+
 use crate::{
     onnx_wire::{Fields, Value},
     ModelPortPresence,
@@ -50,6 +53,7 @@ pub struct OnnxMetadata {
     pub opsets: Vec<(String, u64)>,
     pub graph_name: String,
     pub inputs: Vec<OnnxPort>,
+    pub input_defaults: Vec<OnnxInputDefault>,
     pub outputs: Vec<OnnxPort>,
 }
 
@@ -115,10 +119,12 @@ pub(crate) fn inspect_onnx_with_limit(
         opsets,
         graph_name: String::new(),
         inputs: Vec::new(),
+        input_defaults: Vec::new(),
         outputs: Vec::new(),
     };
     let mut graph_name = None;
-    visit(graph.ok_or(Refusal::MissingField)?, |field, value| {
+    let graph = graph.ok_or(Refusal::MissingField)?;
+    visit(graph, |field, value| {
         match field {
             1 => visit(raw(value)?, |f, v| match f {
                 5 => inspect_attribute(raw(v)?),
@@ -151,6 +157,7 @@ pub(crate) fn inspect_onnx_with_limit(
     if result.inputs.is_empty() || result.outputs.is_empty() {
         return Err(Refusal::MissingField);
     }
+    defaults::inspect(bytes, graph, &mut result)?;
     Ok(result)
 }
 
@@ -271,7 +278,7 @@ fn port(bytes: &[u8], input: bool, ir: u64) -> Result<OnnxPort, Refusal> {
 }
 
 // Exactly one tensor alternative, or one dynamic Optional<Tensor> input.
-// No recursion/general Core Option decoder, initializer default or I/O is added.
+// No recursive Core Option decoder or I/O is added here.
 fn port_type(bytes: &[u8], input: bool, ir: u64) -> Result<(&[u8], ModelPortPresence), Refusal> {
     let mut choice = None;
     visit(bytes, |field, value| {

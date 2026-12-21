@@ -135,7 +135,7 @@ model signature exactly. An absent optional input is omitted from the existing
 named bundle; present values retain the same tensor checks. Owned and borrowed
 symbol tables bind only actual values in the current invocation, and output
 names remain mandatory. Nested optional types and optional outputs refuse.
-Initializer-defined defaults and approved external tensor data remain unsupported.
+Omitting a required input with a graph default and loading external tensor data remain unsupported.
 
 All possible input maxima still participate in preparation admission. A zero-byte
 actual inference invocation is allowed after that admission; other compute
@@ -172,3 +172,20 @@ This operation opens no files and grants no access. A Host must independently
 admit the storage and keep the exact version alive through use. A descriptor
 alone still cannot establish finite floating-point contents. This check
 does not implement an ORT session or transfer ownership of output storage.
+
+## Inspecting graph-input defaults (#5219)
+
+For IR 4 and later, a dense initializer named by a required graph input can
+supply an inline `raw_data` default. Inspection records its concrete dimensions
+and raw SHA-256 separately from the graph input declaration. It checks the
+element type, rank, fixed and repeated dimensions, and exact byte count.
+Binding applies the semantic input's axis bounds and numeric policy.
+`ImportedOnnxResource::input_default` looks up a semantic input name through
+the checked sidecar and borrows the exact little-endian bytes from the
+admitted model. An ordinary weight or an output constant has no such binding.
+
+A graph default does not make a tensor into an ONNX optional value. The
+required input still needs an explicit value for every invocation. A supplied
+value can use any shape the signature and current invocation permit. Its
+symbolic dimensions are not pinned to the default. This profile declines
+typed-field defaults, segmented data, and defaults on optional inputs.
