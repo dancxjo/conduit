@@ -51,6 +51,7 @@ pub const STEPS: &[Step] = &[
             "--lib",
             "installed_std::model_work_pending::",
             "--",
+            "remote_member_preparation::kernel_turn::model_inference_tests::",
             "--nocapture",
             "--test-threads=1",
         ],

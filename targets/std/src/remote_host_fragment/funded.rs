@@ -15,6 +15,11 @@ impl StdHost {
         scope: PreparedBodyFragment<'_>,
     ) -> Result<AdmittedRemoteFragment, String> {
         let fragment = scope.fragment();
+        if fragment.placements.iter().any(|p| {
+            p.implementation_id.as_str() == crate::hosted_model_infer::MODEL_INFER_IMPLEMENTATION
+        }) {
+            return Err("selected IMAGE member inference storage is not funded".into());
+        }
         if fragment.connections.iter().any(|cord| {
             cord.admitted_lines.iter().any(|line| {
                 line.contract.security != conduit_core::LineSecurity::AuthenticatedEncrypted
