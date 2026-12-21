@@ -96,8 +96,12 @@ impl Selection {
     ) -> Result<StdHost, String> {
         let image = self.host_image.as_ref().ok_or("selected IMAGE is absent")?;
         let checked = self.checked()?;
-        let local_model = conversation::prepare_model(&checked, _installed)?;
         let native = self.requires_scanout()?;
+        let recognizer = recognition::worker_selection(&checked, native)?;
+        let local_model = conversation::prepare_model(&checked, _installed)?;
+        if let Some(init) = recognizer {
+            return recognition::initialize_worker(config, image, &checked, init, local_model);
+        }
         let microphone_selected = checked
             .configuration()
             .bases

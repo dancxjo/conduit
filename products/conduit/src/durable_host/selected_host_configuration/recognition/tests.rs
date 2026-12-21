@@ -205,3 +205,92 @@ fn changed_missing_or_foreign_recognition_equipment_never_spawns() {
     assert!(!root.join("spawned").exists());
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn checked_headless_image_retains_the_original_recognizer_offer_without_spawning() {
+    use conduit_host_make::{
+        build_default_host_image, canonical_host_configuration_conduit,
+        parse_host_configuration_conduit, BuildInputs, CapabilityIntent, ResourceBudget,
+    };
+    let (root, init) = fixture();
+    let mut config = parse_host_configuration_conduit(
+        &source(init).replace("clock/monotonic", "timer/monotonic"),
+    )
+    .unwrap();
+    for (kind, implementation) in [
+        ("time/tick", conduit_std_offers::TICK_IMPLEMENTATION),
+        (
+            "speech/recognize-clip",
+            conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION,
+        ),
+    ] {
+        config.capabilities.push(CapabilityIntent {
+            kind: kind.into(),
+            pinned_implementation: Some(implementation.into()),
+        });
+    }
+    for (id, class, bytes) in [
+        ("timer/main", "conduit.resource/timer-slot@1", 512),
+        (
+            "speech/whisper",
+            conduit_std_offers::WHISPER_PROCESS_RESOURCE_CLASS,
+            1,
+        ),
+    ] {
+        config.resources.push(ResourceBudget {
+            id: id.into(),
+            class: class.into(),
+            slots: 1,
+            bytes,
+        });
+    }
+    let mut selected = super::super::Selection::from_source(
+        &canonical_host_configuration_conduit(&config).unwrap(),
+        "std/x86_64/computer",
+    )
+    .unwrap();
+    let checked = selected.checked().unwrap();
+    assert!(worker_selection(&checked, true).is_err());
+    selected.host_image = Some(
+        build_default_host_image(
+            checked.profile().clone(),
+            &conduit_workspace_make::catalog(),
+            &conduit_workspace_make::package_set(),
+            &BuildInputs {
+                source_identity: "fixture/recognition-worker".into(),
+                toolchain_available: true,
+            },
+        )
+        .unwrap()
+        .0,
+    );
+    let boot = || {
+        selected.initialize_image(
+            conduit_std_host::StdHostConfig {
+                host_id: "host/recognition".into(),
+                boot_id: "boot/recognition".into(),
+                offer_generation: conduit_core::OfferGeneration(3),
+            },
+            None,
+            #[cfg(all(target_os = "linux", feature = "native-display"))]
+            None,
+            #[cfg(all(target_os = "linux", feature = "native-display"))]
+            None,
+        )
+    };
+    let host = boot().unwrap();
+    assert_eq!(
+        host.advertisement().offer_generation,
+        conduit_core::OfferGeneration(3)
+    );
+    assert!(host.advertisement().capabilities.iter().any(|cap| cap
+        .implementation
+        .implementation_id
+        .as_str()
+        == conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION));
+    drop(host);
+    fs::write(root.join("model.bin"), b"changed").unwrap();
+    assert!(boot().is_err());
+    assert!(!root.join("spawned").exists());
+    fs::remove_dir_all(root).unwrap();
+}
