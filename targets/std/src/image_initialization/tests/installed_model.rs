@@ -353,8 +353,9 @@ fn resident_chat() -> conduit_plot::ExpandedAuthoringPlot {
         .unwrap()
 }
 
-fn chat_host(body: &conduit_body::BodyId) -> StdHost {
-    let adapter = discover();
+mod clock_chat;
+
+fn chat_equipment(memory: usize, slots: u32) -> String {
     let offers = conduit_std_offers::resident_chat_processing_offers()
         .into_iter()
         .chain([
@@ -363,11 +364,10 @@ fn chat_host(body: &conduit_body::BodyId) -> StdHost {
         ]);
     let ambient = conduit_std_offers::AMBIENT_HOME_FACE_BASE;
     let driver = conduit_std_offers::AMBIENT_HOME_FACE_DRIVER;
-    let memory = conduit_std_offers::RESIDENT_CHAT_WORKSPACE_BYTES;
     let mut equipment = format!(
         r#"  base = {{kind: "{ambient}", implementation: "{driver}"}}
   need = {{id: "face/memory", class: "conduit.resource/runtime-memory@1", slots: {memory}, bytes: {memory}}}
-  need = {{id: "face/current", class: "conduit.resource/face-slot@1", slots: 1, bytes: 1}}
+  need = {{id: "face/current", class: "conduit.resource/face-slot@1", slots: {slots}, bytes: {slots}}}
 "#
     );
     for offer in offers {
@@ -377,6 +377,12 @@ fn chat_host(body: &conduit_body::BodyId) -> StdHost {
             offer.implementation.implementation_id.as_str()
         ));
     }
+    equipment
+}
+
+fn chat_host(body: &conduit_body::BodyId) -> StdHost {
+    let adapter = discover();
+    let equipment = chat_equipment(conduit_std_offers::RESIDENT_CHAT_WORKSPACE_BYTES, 1);
     let source = model_source(adapter.offer(), &equipment);
     let catalog = conduit_workspace_make::catalog();
     let checked = check_host_configuration(
