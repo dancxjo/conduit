@@ -412,7 +412,7 @@ fn resident_chat_routes_its_committed_face_to_owner_publication() {
         gear.kind_id.as_str() == conduit_chat::RESIDENT_CHAT_FACE_PUBLICATION_KIND
     }));
     let unnamed = source.replace(
-        r#"face/publish-resident-chat(label = "Chat")"#,
+        r#"face/publish-resident-chat("Chat")"#,
         "face/publish-resident-chat",
     );
     assert_ne!(unnamed, source);
@@ -430,4 +430,35 @@ fn resident_chat_routes_its_committed_face_to_owner_publication() {
         publication.limits.max_queue_bytes,
         conduit_chat::MAXIMUM_COMMITTED_CHAT_FACE_BYTES
     );
+}
+
+#[test]
+fn resident_chat_accepts_an_authored_instruction_without_rewiring_the_stream() {
+    let source = include_str!("../../../plots/live-conversation/main.conduit");
+    let (startup, profile) = catalogs();
+    let changed = source.replace(
+        "conversation: chat-turn-stream\n",
+        "conversation: chat-turn-stream(\"Answer in one sentence.\")\n",
+    );
+    let expand = |text: &str| {
+        let checked = check_syntax_document(&parse_syntax_document(text), &startup).unwrap();
+        expand_canonical_plot_for_authoring(&checked, "resident-chat-turns", &profile)
+            .unwrap()
+            .expanded
+    };
+    let original = expand(source);
+    let revised = expand(&changed);
+    assert_eq!(original.connections, revised.connections);
+    assert_ne!(original.expanded_plot_id, revised.expanded_plot_id);
+    let prompt = revised
+        .gears
+        .iter()
+        .find(|gear| gear.kind_id.as_str() == conduit_chat::BODY_CHAT_TURN_PROMPT_KIND)
+        .unwrap();
+    assert!(prompt
+        .configuration
+        .iter()
+        .any(|entry| entry.key == "instruction"
+            && entry.value
+                == conduit_core::ConfigurationValue::Text("Answer in one sentence.".into())));
 }
