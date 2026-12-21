@@ -159,6 +159,7 @@ impl Fixture {
         let receipt = LocalModelCompletedWork {
             selection: &self.selection,
             realization: &self.placement,
+            first_chunk: None,
             elapsed: completed.elapsed_since(&started).unwrap(),
             started,
             completed,

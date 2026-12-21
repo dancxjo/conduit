@@ -85,6 +85,16 @@ impl LocalModelCompletedWork<'_> {
             self.started().ticks(), self.completed().ticks(), clock.resolution_ticks(),
             clock.uncertainty_ticks(), self.input_bytes(), self.output_bytes()
         ).map_err(|_| Extent)?;
+        match self.first_chunk_latency() {
+            Some(latency) => writeln!(
+                text,
+                "first_admitted_chunk_ticks={} scale={:?}",
+                latency.ticks(),
+                latency.scale()
+            ),
+            None => writeln!(text, "first_admitted_chunk_ticks=absent"),
+        }
+        .map_err(|_| Extent)?;
         Ok(text)
     }
 }
