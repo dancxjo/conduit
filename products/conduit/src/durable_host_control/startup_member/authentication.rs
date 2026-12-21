@@ -65,8 +65,7 @@ impl DurableHostRuntime {
             return Err("startup challenge nonce is invalid".into());
         }
         challenge.federation.nonce = nonce;
-        challenge.federation.expires_at_millis = now
-            .checked_add(30_000)
+        challenge.federation.expires_at_millis = StartupOwnerChallenge::expires_for_issuance(now)
             .ok_or("startup challenge expiry overflow")?;
         let challenge = Box::new(challenge.bind_session()?);
         let member_signature = crate::durable_host::sign_startup_member_challenge(

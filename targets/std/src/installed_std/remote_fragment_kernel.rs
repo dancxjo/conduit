@@ -135,7 +135,7 @@ impl InstalledRemoteFragment {
         }
         let lowered = lower_plan_fragment(fragment)
             .map_err(|error| format!("lower remote std fragment: {error:?}"))?;
-        Self::prepare_lowered(fragment, lowered, play_sequence, retention)
+        Self::prepare_lowered(fragment, lowered, play_sequence, retention, None)
     }
 
     pub(crate) fn prepare_lowered(
@@ -143,11 +143,17 @@ impl InstalledRemoteFragment {
         lowered: LoweredPlanFragment,
         play_sequence: u64,
         retention: RemoteSignRetention,
+        recognizer: Option<&crate::hosted_speech_recognition::WhisperDiscovery>,
     ) -> Result<Self, String> {
         super::finite_microphone_back::validate_fragment(fragment)?;
         validate_profile(&lowered)?;
-        let whisper_languages =
-            super::whisper_language::WhisperLanguages::prepare(fragment, &lowered.identity)?;
+        use super::whisper_language::WhisperLanguages;
+        let whisper_languages = match recognizer {
+            Some(discovery) => {
+                WhisperLanguages::prepare_selected(fragment, &lowered.identity, discovery)?
+            }
+            None => WhisperLanguages::prepare(fragment, &lowered.identity)?,
+        };
         let sessions = RemoteCordSessions::prepare(fragment, &lowered)?;
 
         let storage =

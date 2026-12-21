@@ -164,6 +164,7 @@ fn initialized_whisper_assembles_a_bounded_clip_in_one_ordinary_play() {
             timeout: Duration::from_secs(2),
         })
         .unwrap();
+    let selected = adapter.discovery().clone();
     let mut host = StdHost::new_with_whisper_clip_speech_recognition(
         StdHostConfig {
             host_id: HostId::from("whisper-clip-plan-play-host"),
@@ -226,6 +227,25 @@ fn initialized_whisper_assembles_a_bounded_clip_in_one_ordinary_play() {
         })
         .unwrap();
     assert_eq!(placement.resources.len(), 1);
+    // Exercise the funded path with a real planned request and declaration.
+    // The prepared mapping lives inline in a separately charged node slot.
+    use crate::hosted_speech_recognition::PreparedLanguage;
+    let probe = crate::allocation_probe::begin();
+    let prepared = PreparedLanguage::from_selected_placement(&selected, placement);
+    assert_eq!(probe.finish_bytes(), 0);
+    prepared.unwrap();
+    let mut absent = placement.clone();
+    absent.realization_properties.clear();
+    assert!(PreparedLanguage::from_selected_placement(&selected, &absent).is_err());
+    let foreign = crate::hosted_language::tests::fixture_coverage(
+        &selected.provider_identity(),
+        "fr",
+        "language/french",
+    );
+    let mut changed = placement.clone();
+    changed.realization_properties[0] =
+        conduit_language::language_coverage_property(foreign).unwrap();
+    assert!(PreparedLanguage::from_selected_placement(&selected, &changed).is_err());
     let report = host
         .run_fragment_to(
             plan.fragments[0].clone(),
