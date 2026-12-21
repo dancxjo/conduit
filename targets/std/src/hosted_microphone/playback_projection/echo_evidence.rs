@@ -30,6 +30,9 @@ pub struct PlaybackEchoSummary {
     pub playback_stream: u64,
     pub first_capture_frame: u64,
     pub capture_frames: u64,
+    /// Capture frames for which the caller supplied a playback reference,
+    /// including references refused during alignment or projection.
+    pub playback_reference_frames: u64,
     pub projected_frames: u64,
     pub raw_energy: u64,
     pub projected_raw_energy: u64,
@@ -87,6 +90,7 @@ impl PlaybackEchoEvidence {
                 capture_stream,
                 first_capture_frame,
                 capture_frames: 0,
+                playback_reference_frames: 0,
                 projected_frames: 0,
                 raw_energy: 0,
                 projected_raw_energy: 0,
@@ -168,6 +172,7 @@ impl PlaybackEchoEvidence {
         &mut self,
         raw: &[i16],
         derived: &[i16],
+        has_playback_reference: bool,
         outcome: &PlaybackProjectionOutcome,
     ) {
         let energy = |samples: &[i16]| {
@@ -185,6 +190,9 @@ impl PlaybackEchoEvidence {
             slot.copy_from_slice(&sample.to_le_bytes());
         }
         self.derived_digest.update(&bytes[..2 * derived.len()]);
+        if has_playback_reference {
+            self.summary.playback_reference_frames += raw.len() as u64;
+        }
         if matches!(
             outcome,
             PlaybackProjectionOutcome::Recognition(

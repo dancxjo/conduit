@@ -284,38 +284,45 @@ fn echo_correlated_recognition_stays_in_perception_and_independent_words_reach_c
         maximum_residual_power_permille: 180,
         minimum_addressing_residual_power_permille: 750,
     };
-    for (residual, qualified, words, expected) in [
+    for (residual, reference, projection, words, expected) in [
         (
             700_i16,
             true,
+            RecognitionProjectionOutcome::Projected,
             "My name is Pete Oakesworth.",
             PlaybackEchoTurnDisposition::EchoCorrelated,
         ),
         (
             3_500,
             true,
+            RecognitionProjectionOutcome::Projected,
             "What time is it?",
             PlaybackEchoTurnDisposition::EligibleForAddressing,
         ),
         (
             3_150,
             true,
+            RecognitionProjectionOutcome::Projected,
+            "My name is Pete Oakesworth.",
+            PlaybackEchoTurnDisposition::UnresolvedPlaybackOverlap,
+        ),
+        (
+            4_000,
+            true,
+            RecognitionProjectionOutcome::UncertainAlignment,
             "My name is Pete Oakesworth.",
             PlaybackEchoTurnDisposition::UnresolvedPlaybackOverlap,
         ),
         (
             4_000,
             false,
+            RecognitionProjectionOutcome::MissingReference,
             "What time is it?",
             PlaybackEchoTurnDisposition::EligibleForAddressing,
         ),
     ] {
         let mut evidence = PlaybackEchoEvidence::new(7, 8, 22).unwrap();
-        let outcome = PlaybackProjectionOutcome::Recognition(if qualified {
-            RecognitionProjectionOutcome::Projected
-        } else {
-            RecognitionProjectionOutcome::MissingReference
-        });
+        let outcome = PlaybackProjectionOutcome::Recognition(projection);
         let raw = [4_000; 160];
         let derived = [residual; 160];
         let mut pcm = Vec::new();
@@ -323,7 +330,7 @@ fn echo_correlated_recognition_stays_in_perception_and_independent_words_reach_c
             evidence
                 .check_block(7, 8, 22 + index * 160, raw.len())
                 .unwrap();
-            evidence.record(&raw, &derived, &outcome);
+            evidence.record(&raw, &derived, reference, &outcome);
             pcm.extend(derived.iter().flat_map(|sample| sample.to_le_bytes()));
         }
         let header = PcmFrameHeader::new(

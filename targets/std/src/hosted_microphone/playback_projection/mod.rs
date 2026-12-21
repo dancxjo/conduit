@@ -95,10 +95,11 @@ impl PreparedPlaybackProjection {
                 raw.len(),
             )
             .map_err(PlaybackProjectionEvidenceRefusal::Evidence)?;
+        let has_playback_reference = window.is_some();
         let outcome = self
             .project(self.capture_stream, capture_frame, raw, window, recognition)
             .map_err(PlaybackProjectionEvidenceRefusal::Projection)?;
-        evidence.record(raw, recognition, &outcome);
+        evidence.record(raw, recognition, has_playback_reference, &outcome);
         Ok(outcome)
     }
 

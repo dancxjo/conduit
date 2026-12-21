@@ -100,7 +100,7 @@ impl PlaybackEchoTurnLimits {
     }
 
     fn unresolved_overlap(self, echo: PlaybackEchoSummary) -> bool {
-        echo.projected_frames > 0
+        echo.playback_reference_frames > 0
             && (echo.projected_frames < u64::from(self.minimum_projected_frames)
                 || 1_000 * echo.residual_energy
                     < u64::from(self.minimum_addressing_residual_power_permille) * echo.raw_energy)
