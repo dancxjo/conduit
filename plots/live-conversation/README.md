@@ -79,3 +79,32 @@ provider identity check. The current ordinary streaming Back rechecks the
 provider at segment entry and completion. Together, those measurements
 identify recurring work in the current route that the warm synthesis
 measurement excludes. Neither measurement opened the speaker.
+
+## Rust Tongues Ryan probe on Forebrain
+
+Netherwick's `pete-mouth` selection in `f43ff13846b4` loads
+`tongues_tts::OnnxSpeechBackend` and sends an utterance plan to its streaming
+synthesis interface. A Rust probe exercised that interface at Tongues
+`b03702798db5`, with the existing Ryan Medium checkpoint and ONNX Runtime
+1.23.2. Both runs reused one model session for three independent utterances.
+The probe produced mono PCM at 22,050 Hz.
+
+| Stage | Two Forebrain runs |
+| --- | ---: |
+| Model load | 520–580 ms |
+| “My name is Pete Oakesworth.” to first PCM, including pronunciation | 190–192 ms |
+| “I am listening.” to first PCM, including pronunciation | 76–77 ms |
+| “We are having a conversation.” to first PCM, including pronunciation | 121–125 ms |
+
+The probe exited successfully on both runs and produced audio for every
+utterance. ONNX Runtime nevertheless emitted duplicate-schema diagnostics.
+The dynamic loader reported one ONNX Runtime library initializer on the
+second run. This evidence covers the Rust voice backend only. It leaves
+qualification of the runtime diagnostics and playback through the installed
+spoken Mask open.
+
+In a separate room rerun, Forebrain's speaker prompted the active clock
+fixture and Motherbrain spoke the first clock reading. Capture continued
+during and after the reply. The second clip reached the recognizer but failed
+the exact clock-question check, so that run did not demonstrate two successful
+room turns.
