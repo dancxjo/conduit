@@ -10,6 +10,7 @@ pub(super) fn artifact(layout: Layout) -> &'static str {
         Layout::Scalar => "adapter/std-ort-1.23.2-cpu-inline-scalar-f32@1",
         Layout::Pair => "adapter/std-ort-1.23.2-cpu-inline-pair-f32@1",
         Layout::Mixed => "adapter/std-ort-1.23.2-cpu-inline-mixed@1",
+        Layout::Sequence => "adapter/std-ort-1.23.2-cpu-bounded-i64@1",
     }
 }
 fn identity(layout: Layout) -> &'static str {
@@ -17,6 +18,7 @@ fn identity(layout: Layout) -> &'static str {
         Layout::Scalar => "std/ort-cpu-inline-scalar-f32@1",
         Layout::Pair => "std/ort-cpu-inline-pair-f32@1",
         Layout::Mixed => "std/ort-cpu-inline-mixed@1",
+        Layout::Sequence => "std/ort-cpu-bounded-i64@1",
     }
 }
 fn determinism(layout: Layout) -> &'static str {
@@ -24,11 +26,13 @@ fn determinism(layout: Layout) -> &'static str {
         Layout::Scalar => "deterministic/ieee754-f32-identity@1",
         Layout::Pair => "deterministic/ieee754-f32-swap@1",
         Layout::Mixed => "deterministic/i64-f32-identity@1",
+        Layout::Sequence => "deterministic/i64-sequence-identity@1",
     }
 }
 fn precision(layout: Layout) -> &'static str {
     match layout {
         Layout::Mixed => "tensor/i64-f32@1",
+        Layout::Sequence => "tensor/i64@1",
         _ => "tensor/f32@1",
     }
 }
@@ -74,8 +78,9 @@ pub(super) fn validate_model(
                 || port.semantic_kind.get() != "data/tensor@1"
                 || port.presence != ModelPortPresence::Required
                 || tensor.elements.get().as_slice() != [layout.elements()[index]]
-                || !tensor.axes.get().is_empty()
-                || tensor.maximum_bytes != layout.elements()[index].byte_width()
+                || tensor.axes.get().len()!=layout.rank()
+                || tensor.axes.get().iter().any(|axis| axis.role != TensorAxisRole::Feature || !matches!(&axis.dimension, ModelDimensionConstraint::Bounded(v) if *v.minimum()==1 && *v.maximum()==2))
+                || tensor.maximum_bytes != layout.range(index).len() as u64
             {
                 return Err(ModelComputeRefusal::UnsupportedShape);
             }
@@ -113,7 +118,7 @@ pub(super) fn offer(layout: Layout, bytes: u64) -> ModelComputeOffer {
             maximum_input_bytes: layout.bytes() as _,
             maximum_output_bytes: layout.bytes() as _,
             maximum_batch_items: 1,
-            maximum_rank: 0,
+            maximum_rank: layout.rank() as _,
             maximum_in_flight: 1,
             maximum_queue_items: 1,
             maximum_queue_bytes: layout.bytes() as _,
@@ -134,7 +139,7 @@ pub(super) fn requirement(layout: Layout, bytes: u64) -> ModelComputeRequirement
         operation: ModelComputeOperation::Inference,
         model_format: ONNX_FORMAT_PROFILE.into(),
         elements: elements(layout),
-        rank: 0,
+        rank: layout.rank() as _,
         model_bytes: layout.model_bytes() as u64,
         working_memory_bytes: bytes,
         device_memory_bytes: 0,
@@ -152,8 +157,8 @@ pub(super) fn requirement(layout: Layout, bytes: u64) -> ModelComputeRequirement
         requires_checkpoint_write: false,
     }
 }
-pub(super) fn output_template(layout: Layout) -> NamedTensorBundle {
-    let zeros = [0; 8];
+pub(super) fn output_template(layout: Layout, width: usize) -> NamedTensorBundle {
+    let zeros = [0; crate::native_model_backing::MAX_PAYLOAD];
     NamedTensorBundle::from_values(
         layout
             .names()
@@ -161,13 +166,23 @@ pub(super) fn output_template(layout: Layout) -> NamedTensorBundle {
             .enumerate()
             .map(|(index, name)| {
                 let element = layout.elements()[index];
-                let payload = &zeros[..element.byte_width() as usize];
+                let payload = &zeros[..layout.active_range(index, width).len()];
                 NamedTensor {
                     name: (*name).into(),
                     value: TensorValue {
                         element,
-                        dimensions: BoundedSequence::new(),
-                        axes: BoundedSequence::new(),
+                        dimensions: BoundedSequence::try_from_iter(
+                            (layout.rank() == 1).then_some(width as u64),
+                        )
+                        .unwrap(),
+                        axes: BoundedSequence::try_from_iter((layout.rank() == 1).then_some(
+                            TensorAxis {
+                                role: TensorAxisRole::Feature,
+                                identity: None,
+                                unit: None,
+                            },
+                        ))
+                        .unwrap(),
                         content_digest: tensor_content_digest(payload),
                         backing: TensorBacking::Inline(
                             BoundedBytes::new(payload).expect("fixed scalar"),
