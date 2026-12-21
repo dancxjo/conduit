@@ -63,9 +63,15 @@ impl SpokenProof {
             false,
         )
         .unwrap();
+        let mut boot_nonce = [0; 16];
+        getrandom::fill(&mut boot_nonce).expect("fresh speech proof Boot identity");
         let config = StdHostConfig {
             host_id: "proof/spoken-chat-mask".into(),
-            boot_id: "proof/spoken-chat-mask-boot".into(),
+            boot_id: format!(
+                "proof/spoken-chat-mask-boot/{:032x}",
+                u128::from_be_bytes(boot_nonce)
+            )
+            .into(),
             offer_generation: OfferGeneration(1),
         };
         let adapter = discovery
