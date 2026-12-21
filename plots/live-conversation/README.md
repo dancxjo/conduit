@@ -176,3 +176,15 @@ maximum was 1,024 token IDs and its proposed result maximum was 661,500
 samples. These are inspection budgets for that test, not measurements of
 the ORT allocator or confirmation of runtime output shape. This check
 exercised graph admission only, with no synthesis or playback.
+
+The pinned Tongues runtime reported actual Ryan output shapes
+`[1, 1, 1, 29696]`, `[1, 1, 1, 20992]`, and `[1, 1, 1, 35840]` for
+the three existing synthetic test utterances on Forebrain. The last axis
+held the samples in all three runs, despite the graph labeling the second
+axis `time`. The F32 payloads were 118,784, 83,968 and 143,360 bytes,
+each above the 64 KiB inline tensor limit. This makes bounded result
+custody a requirement even for short clauses. A finite-only resource-backed
+float result also needs its bytes validated during admitted custody:
+the current named-tensor numeric validator refuses a reference whose
+contents it cannot inspect. Neither the byte cap nor the finite-value
+check should be relaxed to accommodate speech.
