@@ -119,39 +119,55 @@ fn recognized_follow_up_retains_its_turn_in_one_funded_wake() {
 #[test]
 #[ignore = "requires local Ollama, Whisper equipment and a 16 kHz mono S16LE activity question"]
 fn whisper_follow_up_retains_its_turn_in_one_funded_wake() {
+    run_chat_turns(Some(whisper_turn(
+        &mut whisper_adapter(),
+        &recorded_samples("CONDUIT_PROOF_ACTIVITY_PCM"),
+        1,
+    )));
+}
+
+fn whisper_adapter() -> crate::hosted_speech_recognition::WhisperSpeechAdapter {
     use crate::hosted_speech_recognition::{
         read_language_coverage, WhisperDiscovery, WhisperLimits,
     };
     let root = std::path::PathBuf::from(std::env::var_os("CONDUIT_PROOF_WHISPER_DIR").unwrap());
-    let mut adapter =
-        WhisperDiscovery::inspect(root.join("whisper-cli"), root.join("ggml-tiny.en.bin"))
-            .unwrap()
-            .declare_language_coverage(read_language_coverage(&root.join("coverage.bin")).unwrap())
-            .unwrap()
-            .initialize(WhisperLimits::clip_recognition(
-                4,
-                std::time::Duration::from_secs(10),
-            ))
-            .unwrap();
-    let bytes = std::fs::read(std::env::var_os("CONDUIT_PROOF_ACTIVITY_PCM").unwrap()).unwrap();
+    WhisperDiscovery::inspect(root.join("whisper-cli"), root.join("ggml-tiny.en.bin"))
+        .unwrap()
+        .declare_language_coverage(read_language_coverage(&root.join("coverage.bin")).unwrap())
+        .unwrap()
+        .initialize(WhisperLimits::clip_recognition(
+            4,
+            std::time::Duration::from_secs(10),
+        ))
+        .unwrap()
+}
+
+fn recorded_samples(input: &str) -> Vec<i16> {
+    let bytes = std::fs::read(std::env::var_os(input).unwrap()).unwrap();
     assert!(bytes.len().is_multiple_of(2));
-    let samples: Vec<_> = bytes
+    bytes
         .as_chunks::<2>()
         .0
         .iter()
         .copied()
         .map(i16::from_le_bytes)
-        .collect();
+        .collect()
+}
+
+fn whisper_turn(
+    adapter: &mut crate::hosted_speech_recognition::WhisperSpeechAdapter,
+    samples: &[i16],
+    sequence: u64,
+) -> interactions::controlled::PreparedTurn {
     let language = crate::hosted_language::tests::request("language/english");
     // Prepare the recorded turn outside the observer. This measures the adapter
     // separately and never waits for a child process in the Body scheduler.
-    let turn = interactions::controlled::prepare(&samples, 1, |clip| {
+    interactions::controlled::prepare(samples, sequence, |clip| {
         let start = std::time::Instant::now();
         let result = adapter.recognize_clip(clip, &language, || false).unwrap();
         eprintln!("Whisper clip recognized in {:?}", start.elapsed());
         result
-    });
-    run_chat_turns(Some(turn));
+    })
 }
 
 fn run_chat_turns(recognized_follow_up: Option<interactions::controlled::PreparedTurn>) {
@@ -297,7 +313,16 @@ fn run_chat_turns(recognized_follow_up: Option<interactions::controlled::Prepare
         "{:?}",
         observer.replies
     );
-    let follow_up = observer.replies[1].to_lowercase();
+    assert_activity_reply(&observer.replies[1]);
+    assert_eq!(observer.play.as_ref(), Some(&execution.report().play));
+    assert!(matches!(
+        execution.report().terminal,
+        TerminalDisposition::Cancelled { .. }
+    ));
+}
+
+fn assert_activity_reply(reply: &str) {
+    let follow_up = reply.to_lowercase();
     assert!(
         ["convers", "talk", "chat", "answer", "respond", "speaking", "replying"]
             .iter()
@@ -307,11 +332,6 @@ fn run_chat_turns(recognized_follow_up: Option<interactions::controlled::Prepare
                 .any(|word| follow_up.contains(word)),
         "expected the current conversation, got {follow_up:?}"
     );
-    assert_eq!(observer.play.as_ref(), Some(&execution.report().play));
-    assert!(matches!(
-        execution.report().terminal,
-        TerminalDisposition::Cancelled { .. }
-    ));
 }
 
 fn resident_chat() -> conduit_plot::ExpandedAuthoringPlot {
@@ -353,8 +373,10 @@ fn resident_chat() -> conduit_plot::ExpandedAuthoringPlot {
         .unwrap()
 }
 
-fn chat_host(body: &conduit_body::BodyId) -> StdHost {
-    let adapter = discover();
+#[cfg(target_os = "linux")]
+mod clock_chat;
+
+fn chat_equipment(memory: usize, slots: u32) -> String {
     let offers = conduit_std_offers::resident_chat_processing_offers()
         .into_iter()
         .chain([
@@ -363,11 +385,10 @@ fn chat_host(body: &conduit_body::BodyId) -> StdHost {
         ]);
     let ambient = conduit_std_offers::AMBIENT_HOME_FACE_BASE;
     let driver = conduit_std_offers::AMBIENT_HOME_FACE_DRIVER;
-    let memory = conduit_std_offers::RESIDENT_CHAT_WORKSPACE_BYTES;
     let mut equipment = format!(
         r#"  base = {{kind: "{ambient}", implementation: "{driver}"}}
   need = {{id: "face/memory", class: "conduit.resource/runtime-memory@1", slots: {memory}, bytes: {memory}}}
-  need = {{id: "face/current", class: "conduit.resource/face-slot@1", slots: 1, bytes: 1}}
+  need = {{id: "face/current", class: "conduit.resource/face-slot@1", slots: {slots}, bytes: {slots}}}
 "#
     );
     for offer in offers {
@@ -377,6 +398,12 @@ fn chat_host(body: &conduit_body::BodyId) -> StdHost {
             offer.implementation.implementation_id.as_str()
         ));
     }
+    equipment
+}
+
+fn chat_host(body: &conduit_body::BodyId) -> StdHost {
+    let adapter = discover();
+    let equipment = chat_equipment(conduit_std_offers::RESIDENT_CHAT_WORKSPACE_BYTES, 1);
     let source = model_source(adapter.offer(), &equipment);
     let catalog = conduit_workspace_make::catalog();
     let checked = check_host_configuration(

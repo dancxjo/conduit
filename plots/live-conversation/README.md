@@ -273,3 +273,52 @@ mismatched model identity. The candidate owner binary compiled with the
 same admission path. These checks exercise IMAGE initialization. The
 standing workset still needs a checked IMAGE and authorized Chat
 revision before testing generation in an installed Body Wake.
+
+### Joint clock and Chat proof (#7403)
+
+On Forebrain, the native test
+`clock_and_chat_share_the_selected_face_base` initialized one checked
+Linux IMAGE with an Ollama provider, a clock worker, and two resident
+Face slots. It ran the clock and Chat Plots in one Body Play and projected
+their committed fragments into the same Body Face. After a second clock
+observation, the spoken reader stayed silent, refused the previous Show,
+and answered “Pete, what time is it?” from the refreshed `local-time`
+property. The test checked the exact minute, the available Chat Send
+action, the common Play identity and retirement of both contributions.
+
+The original reader check used a fixture Show. The stronger check attaches
+a local terminal provider to an observer Host. For each revision it renders
+the Body Chat heading and exact civil time into a bounded terminal frame,
+checks the write acknowledgment against the Show identity, and closes the
+terminal interaction without submitting a keyboard event. The same Mask Plan produces a fresh
+Play for the second revision. The spoken segment must identify that Show,
+Face and revision and cite the observed clock property.
+
+The clock samples real time. The weather peer runs on loopback. The
+controlled recognizer and the recorded-PCM test
+`whisper_clock_question_reaches_the_acknowledged_joint_face` both use the
+echo-qualified committed recognition event. The latter used Whisper tiny.en
+on Forebrain with synthetic 16 kHz mono input. Two other synthetic voices
+transcribed as “Beat” and were unsuitable for proving a Pete vocative.
+No aliases were inferred. The test prepares one Whisper adapter and two
+recorded clips before the Wake. It starts recognition only after the first
+acknowledged Show. The second clip starts after the reading is interrupted.
+Neither projection has a speaker reference. The terminal writes to memory.
+
+The proof harness runs the terminal and recognition outside the Body
+scheduler. A bounded channel delivers committed contributions and recognition
+completions to the reader in arrival order. A full or disconnected channel
+returns the original contribution to the kernel observer with an explicit
+refusal. The reader checks the current Show and source lifetimes when the
+recognition arrives, without waiting for another clock tick. This exercises
+a local observer and a test-owned recognizer. Remote scheduling remains open.
+
+The test cancels the pending spoken segment before any audio delivery.
+In the recorded case, the same reader then routes “What are you doing
+right now?” through the available Chat action without a second vocative.
+The resident Chat Fore must accept the original recognition identity, and
+the generated reply must close against that turn in the same Body Play.
+Forebrain returned “I'm chatting with you right now.” This checks a
+follow-up after interruption. It leaves live capture during a Wake,
+speaker playback, graphical presentation, a protected remote Mask route
+and adoption by the standing owner open.

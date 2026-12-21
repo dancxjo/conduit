@@ -227,7 +227,25 @@ fn ambient_plan(
     host: &crate::StdHost,
     projection: conduit_std_offers::AmbientFaceProjection,
 ) -> (conduit_body::Wake, conduit_body::BodyPlan) {
-    use conduit_body::{Body, BodyPlan, BodyPlotPlan, ResidentPlot};
+    use conduit_body::{Body, BodyPlan};
+    let selected = selected_ambient_plot(host, projection);
+    let body = Body::born(
+        selected.plot.source_document_id.clone(),
+        selected.plot.checked_plot_id.clone(),
+        1,
+        "sign/home-born".into(),
+    )
+    .unwrap();
+    let wake = body.wake(1, "sign/home-woke".into()).unwrap().1;
+    let plan = BodyPlan::seal(&wake, vec![selected]).unwrap();
+    (wake, plan)
+}
+
+pub(crate) fn selected_ambient_plot(
+    host: &crate::StdHost,
+    projection: conduit_std_offers::AmbientFaceProjection,
+) -> conduit_body::BodyPlotPlan {
+    use conduit_body::ResidentPlot;
     use conduit_plot::{
         check_syntax_document, expand_canonical_plot_for_authoring, parse_syntax_document,
         ProfileCatalog, StartupCatalog,
@@ -286,23 +304,10 @@ fn ambient_plan(
         plan.source_document_id.clone(),
         plan.checked_plot_id.clone(),
     );
-    let body = Body::born(
-        resident.source_document_id.clone(),
-        resident.checked_plot_id.clone(),
-        1,
-        "sign/home-born".into(),
-    )
-    .unwrap();
-    let wake = body.wake(1, "sign/home-woke".into()).unwrap().1;
-    let plan = BodyPlan::seal(
-        &wake,
-        vec![BodyPlotPlan {
-            plot: resident,
-            plan,
-        }],
-    )
-    .unwrap();
-    (wake, plan)
+    conduit_body::BodyPlotPlan {
+        plot: resident,
+        plan,
+    }
 }
 
 struct Capture {
