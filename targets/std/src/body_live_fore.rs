@@ -12,6 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod chat_interaction;
 mod document;
 mod face_interaction;
 mod fragment;

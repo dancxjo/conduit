@@ -44,23 +44,7 @@ impl SpokenChatAction {
         show: &MaskShow,
         ingress: &crate::BodyLiveForeQueue,
     ) -> Result<crate::BodyLiveForeAdmission, String> {
-        if ingress.port().value_kind.as_str() != conduit_tongues::CHAT_MESSAGE_VALUE_KIND {
-            return Err("selected Fore does not take committed Chat messages".into());
-        }
-        let scope = committed.scope();
-        if scope.fore.value_kind.as_str() != conduit_face::FACE_VALUE_KIND
-            || !ingress.matches_committed_fragment(scope)
-        {
-            return Err("Chat Face and input Fore belong to different Plays".into());
-        }
-        let face: Face = serde_json::from_slice(committed.bytes())
-            .map_err(|why| format!("committed Chat Face refused: {why}"))?;
-        self.interaction
-            .validate_against(&face, show)
-            .map_err(|why| format!("current Chat interaction refused: {why:?}"))?;
-        let encoded = conduit_tongues::encode_committed_user_message(&self.message)
-            .map_err(|why| format!("committed Chat message refused: {why:?}"))?;
-        ingress.submit(&encoded)
+        ingress.submit_recognized_chat_action(committed, show, &self.interaction, &self.message)
     }
 }
 

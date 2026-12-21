@@ -7,16 +7,22 @@ mod recognized_input;
 #[test]
 #[ignore = "requires an installed Ollama model and selected eSpeak installation"]
 fn live_mask_acknowledges_two_replies_in_one_wake() {
-    run_repeated_face(false);
+    run_repeated_face(false, false);
 }
 
 #[test]
 #[ignore = "requires an installed Ollama model, eSpeak installation, and selected ALSA speaker"]
 fn live_mask_plays_two_replies_on_selected_speaker_in_one_wake() {
-    run_repeated_face(true);
+    run_repeated_face(true, false);
 }
 
-fn run_repeated_face(speaker: bool) {
+#[test]
+#[ignore = "requires an installed Ollama model and selected eSpeak installation"]
+fn graphical_follow_up_reuses_the_same_conversation_play() {
+    run_repeated_face(false, true);
+}
+
+fn run_repeated_face(speaker: bool, graphical_follow_up: bool) {
     let endpoint = std::env::var("CONDUIT_PROOF_OLLAMA").unwrap();
     let model = std::env::var("CONDUIT_PROOF_OLLAMA_MODEL").unwrap();
     let memory_mib = std::env::var("CONDUIT_PROOF_OLLAMA_MEMORY_MIB")
@@ -82,6 +88,7 @@ fn run_repeated_face(speaker: bool) {
         closed: 0,
         first: None,
         follow_up: None,
+        graphical_follow_up,
         started: Instant::now(),
     };
     std::thread::scope(|scope| {
@@ -142,6 +149,7 @@ struct Replies<'a> {
     closed: usize,
     first: Option<String>,
     follow_up: Option<String>,
+    graphical_follow_up: bool,
     started: Instant,
 }
 
@@ -213,13 +221,13 @@ impl ExternalForeOutputAdapter for Replies<'_> {
             self.closed += 1;
             if self.closed == 1 {
                 self.started = Instant::now();
-                self.follow_up = Some(recognized_input::submit_question(
-                    &committed,
-                    &face,
-                    self.ingress,
-                    "Are you awake? Answer in one short sentence.",
-                    1,
-                )?);
+                const QUESTION: &str = "Are you awake? Answer in one short sentence.";
+                let next = if self.graphical_follow_up {
+                    submit_graphical_follow_up(&committed, &face, self.ingress, QUESTION)?
+                } else {
+                    recognized_input::submit_question(&committed, &face, self.ingress, QUESTION, 1)?
+                };
+                self.follow_up = Some(next);
                 self.ingress.close()?;
             } else {
                 let _ = self
@@ -229,4 +237,34 @@ impl ExternalForeOutputAdapter for Replies<'_> {
         }
         Ok(())
     }
+}
+
+fn submit_graphical_follow_up(
+    committed: &conduit_std_host::CommittedForeValue<'_>,
+    face: &Face,
+    ingress: &BodyLiveForeQueue,
+    text: &str,
+) -> Result<String, String> {
+    let show = face_fixture::available_mask_show(face);
+    let action = conduit_face::FaceInteraction::new(
+        face,
+        &show,
+        conduit_chat::CHAT_SEND_ACTION,
+        conduit_chat::CHAT_MESSAGE_TARGET,
+        vec![conduit_face::FaceInteractionArgument {
+            name: conduit_chat::CHAT_MESSAGE_INPUT.into(),
+            value_kind: conduit_face::UTF8_TEXT_VALUE_KIND.into(),
+            value: text.as_bytes().to_vec(),
+        }],
+        1,
+    )
+    .map_err(|why| format!("prepare graphical Chat action: {why:?}"))?;
+    assert_eq!(
+        ingress.submit_chat_action(committed, &show, &action)?,
+        BodyLiveForeAdmission::Accepted { sequence: 1 }
+    );
+    Ok(format!(
+        "face-interaction/{}/turn",
+        action.identity.as_str()
+    ))
 }

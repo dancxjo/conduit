@@ -104,6 +104,8 @@ impl SpokenFaceSession {
         self.check_current(current_face, current_show)?;
         let message = conduit_tongues::decode_committed_user_message(encoded_message)
             .map_err(|_| SpokenFaceRefusal::InvalidValue)?;
+        conduit_tongues::project_committed_turn_text(&message)
+            .map_err(|_| SpokenFaceRefusal::InvalidValue)?;
         self.submit_chat_message(current_face, current_show, &message, sequence)
     }
 
