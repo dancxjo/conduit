@@ -8,7 +8,7 @@ executable, the configured reviewed ORT library, and finite backing grants to
 `hosted_native_model::prepare_native_model`. The selected capability and native
 provider share the same immutable model owner and read custody.
 
-The single-port profile supports the reviewed 77-byte scalar F32 ONNX Identity graph,
+The scalar F32 profile supports the reviewed 77-byte scalar F32 ONNX Identity graph,
 ORT 1.23.2 CPU sequential execution, one required input/output named `scalar`,
 and graph-local names `x`/`y`. All scalar IEEE-754 bit patterns are valid,
 including signed zeros, infinities, NaN signs/payloads and subnormals. Selected
@@ -18,8 +18,8 @@ and artifact against those selected Plan facts.
 
 Before creating the fixed I/O tensors or warming the session, the worker
 checks the loaded ORT signature. Each profile requires its exact input and
-output counts and names, no overridable initializers and the exact rank-zero tensor element type
-for every port. It releases the temporary names and type information during
+output counts and names, no overridable initializers and the exact element
+type, rank and dimension contract for every port. It releases the temporary names and type information during
 preparation. API 23 reports rank without a separate shape-presence flag, so
 the imported shape constraint and pinned graph digest remain essential.
 Four exact graph digests are admitted. Three require scalar shapes.
@@ -104,8 +104,9 @@ Completed Plays may retain the same already warmed, immutable preparation.
 Runtime/model/precision/provider/profile/admission identities remain fixed;
 this is not a cross-artifact cache. Normal owner retirement explicitly unloads
 native dependencies. Parent pending canonical input and two metadata readers
-are prepared before Play; native framing remains fixed9/8bytes with one-byte
-acknowledgement. The preparation pipe handshake has one30-second Host deadline,
+are prepared before Play; native request/reply sizes are fixed per profile. They are 9/8 bytes for
+scalar, 13/12 for paired, 17/16 for mixed and 22/21 for bounded sequence.
+All use a one-byte acknowledgment. Preparation has one 30-second Host deadline,
 including Bootstrap, Ready and final admission ACK. That bounds pipe waiting,
 not arbitrary filesystem/spawn/kernel stalls or native execution time.
 
@@ -123,8 +124,9 @@ CONDUIT_ORT_LIBRARY=/absolute/path/to/reviewed/libonnxruntime.so.1.23.2 \
   cargo +stable xtask check model-native-inference
 ```
 
-The entrance checks typed scalar eligibility and the paired swap, executes actual Source/Plan/Play
-for finite and IEEE-754 boundary payloads, and verifies parent storage behavior.
+The entrance checks scalar eligibility, paired swap, mixed types and bounded
+sequence widths. It runs Source/Plan/Play for integer and IEEE-754 boundary
+payloads and verifies parent storage behavior.
 It also checks unsupported runtime/backing admission and an ungranted tensor
 reference against the production prepared Host Call owner. A single remaining
 native invocation must still succeed after reference refusal, then refuse on
