@@ -17,8 +17,8 @@ mod custody;
 use custody::*;
 pub const EPISODE_CONTEXT_BYTE_CHARGE_PROFILE: &str = "context/utf8-json-byte-charge@1";
 pub const EPISODE_SHARED_TERM_PROFILE: &str = "retrieval/shared-ascii-terms-best-item@1";
-const EPISODES: usize = 4;
-const ITEMS: usize = 32;
+const EPISODES: usize = crate::MAXIMUM_STORED_EPISODE_RECALL;
+const ITEMS: usize = super::episode_retrieval_window::MAXIMUM_EPISODE_TEMPORAL_CANDIDATES;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EpisodeRetrievalContextRefusal {
     UnsupportedAccounting,

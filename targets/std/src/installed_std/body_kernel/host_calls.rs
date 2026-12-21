@@ -83,6 +83,27 @@ impl BodyKernel<'_> {
                 .ok_or("Home Face call has no funded route")?;
             return route.dispatch(&mut self.scheduler, request);
         }
+        if operation.contract_id.as_str() == conduit_ai::LOCAL_MODEL_OPERATION {
+            return self
+                .generation
+                .as_mut()
+                .ok_or("Body model call has no prepared generation route")?
+                .dispatch(&mut self.scheduler, operation, request);
+        }
+        if speech_commit::handles(operation) {
+            return self
+                .speech_commit
+                .as_mut()
+                .ok_or("Body speech-commit call has no prepared route")?
+                .dispatch(&mut self.scheduler, operation, request);
+        }
+        if chat_prompt::handles(operation) {
+            return self
+                .chat_prompt
+                .as_mut()
+                .ok_or("Body Chat prompt call has no prepared route")?
+                .dispatch(&mut self.scheduler, operation, request);
+        }
         if scalar_math::complete(operation, request, &mut self.scheduler)? {
             return Ok(());
         }
@@ -98,6 +119,12 @@ impl BodyKernel<'_> {
                     format_args!("Body request value: {error:?}"),
                 )
             })?;
+        if operation.contract_id.as_str() == conduit_std_offers::BODY_CONVERSATION_CONTEXT_OPERATION
+        {
+            self.body_context.accept(request, input)?;
+            self.body_context.poll(&mut self.scheduler)?;
+            return Ok(());
+        }
         if operation.contract_id.as_str() == conduit_std_offers::STARTUP_CHIME_OPERATION {
             let Some(InstalledBack::StartupChime(back)) =
                 self.scheduler.drivers().get(usize::from(request.node.0))

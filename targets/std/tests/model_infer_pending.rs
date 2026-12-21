@@ -22,9 +22,11 @@ enum Outcome {
     StaleRequest,
     WrongRuntime,
     Lost,
+    LostImmediately,
 }
 #[derive(Default)]
 struct Counts {
+    calls: AtomicUsize,
     polls: AtomicUsize,
     cancels: AtomicUsize,
     unloads: AtomicUsize,
@@ -74,6 +76,10 @@ impl ModelComputeAdapter for Deferred {
         &mut self,
         invocation: ModelComputeInvocation<'_>,
     ) -> ModelComputeAdapterTerminal<'_> {
+        let first = self.counts.calls.fetch_add(1, Ordering::SeqCst) == 0;
+        if first && matches!(self.outcome, Outcome::LostImmediately) {
+            return ModelComputeAdapterTerminal::ProviderLost;
+        }
         self.request = invocation.request_identity;
         self.artifact = invocation.artifact_identity;
         self.inputs = invocation.inputs.semantic_digest();
@@ -86,6 +92,7 @@ impl ModelComputeAdapter for Deferred {
         if matches!(self.outcome, Outcome::Lost) {
             return ModelComputeAdapterTerminal::ProviderLost;
         }
+        self.output.reset();
         self.output.write("output", &[0; 8]).unwrap();
         let mut request = self.request;
         if matches!(self.outcome, Outcome::StaleRequest) {
@@ -218,4 +225,58 @@ fn explicit_retirement_and_drop_unload_once_and_fence_pending_results() {
     let (value, _, counts) = prepared(Outcome::Valid);
     drop(value);
     assert_eq!(counts.unloads.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn provider_loss_fences_new_requests_and_late_polls_until_reprepared() {
+    for outcome in [Outcome::LostImmediately, Outcome::Lost] {
+        let (mut value, placement, counts) = prepared(outcome);
+        let input = bundle(input([2., 3.])).encode().unwrap();
+        let mut output = Vec::with_capacity(MAXIMUM_STRUCTURED_CANONICAL_BYTES);
+        let mut result = value.execute(&placement, &input, &mut output);
+        if matches!(outcome, Outcome::Lost) {
+            assert_eq!(result, ModelWorkTerminal::Pending);
+            assert_eq!(value.poll(&mut output), ModelWorkTerminal::Pending);
+            result = value.poll(&mut output);
+        }
+        assert_eq!(result, ModelWorkTerminal::ProviderLost);
+        let polls = counts.polls.load(Ordering::SeqCst);
+        output.push(1);
+        assert_eq!(
+            value.execute(&placement, &input, &mut output),
+            ModelWorkTerminal::ProviderLost
+        );
+        assert!(output.is_empty());
+        value.cancel();
+        assert_eq!(value.poll(&mut output), ModelWorkTerminal::ProviderLost);
+        assert_eq!(counts.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(counts.polls.load(Ordering::SeqCst), polls);
+        assert_eq!(counts.cancels.load(Ordering::SeqCst), 0);
+        assert_eq!(counts.unloads.load(Ordering::SeqCst), 0);
+        value.unload();
+        drop(value);
+        assert_eq!(counts.unloads.load(Ordering::SeqCst), 1);
+    }
+}
+
+#[test]
+fn completed_request_keeps_the_same_preparation_available() {
+    let (mut value, placement, counts) = prepared(Outcome::Valid);
+    let mut output = Vec::with_capacity(MAXIMUM_STRUCTURED_CANONICAL_BYTES);
+    for samples in [[2., 3.], [3., 4.]] {
+        let bytes = bundle(input(samples)).encode().unwrap();
+        assert_eq!(
+            value.execute(&placement, &bytes, &mut output),
+            ModelWorkTerminal::Pending
+        );
+        assert!(output.is_empty());
+        let mut result = value.poll(&mut output);
+        if result == ModelWorkTerminal::Pending {
+            result = value.poll(&mut output);
+        }
+        assert_eq!(result, ModelWorkTerminal::Produced);
+        assert!(NamedTensorBundle::decode(&output).is_ok());
+    }
+    assert_eq!(counts.calls.load(Ordering::SeqCst), 2);
+    assert_eq!(counts.unloads.load(Ordering::SeqCst), 0);
 }

@@ -14,13 +14,15 @@ use serde_json::json;
 
 pub const DEFAULT_OLLAMA_ENDPOINT: &str = "http://127.0.0.1:11434";
 const MAXIMUM_INVENTORY_BYTES: usize = 16 * 1024 * 1024;
-const MAXIMUM_RUNTIME_IDENTITY_BYTES: usize = 4 * 1024;
 const REQUEST_TIMEOUT_SECONDS: &str = "120";
 const WARMUP_MAXIMUM_TOKENS: u64 = 8;
 
 mod discovery;
 mod generation_transport;
 mod generation_worker;
+#[cfg(all(test, unix))]
+#[path = "ollama/pool_health_tests.rs"]
+mod pool_health_tests;
 mod protocol;
 mod request;
 mod run_identity;
@@ -50,15 +52,12 @@ impl HostedLocalModelAdapter for OllamaLocalModelAdapter {
     }
 
     fn current_pool_health(&self) -> conduit_core::PoolRealizationHealth {
-        let current = curl_json(&self.endpoint, "/api/tags", None)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<TagsResponse>(&bytes).ok())
-            .is_some_and(|inventory| {
-                inventory.models.iter().any(|candidate| {
-                    model_names_match(&candidate.name, &self.model_name)
-                        && candidate.digest == self.offer.identity.model_content_identity
-                })
-            });
+        let current = runtime_state::current_inventory_matches(
+            &self.endpoint,
+            &self.model_name,
+            &self.offer.identity.model_content_identity,
+            &self.offer.identity.runtime_version,
+        );
         if current {
             conduit_core::PoolRealizationHealth::Ready
         } else {
@@ -414,7 +413,7 @@ impl HostedLocalModelAdapter for OllamaLocalModelAdapter {
         input: &[u8],
         sink: &mut dyn FnMut(&conduit_ai::GeneratedTextChunk) -> StreamingChunkDisposition,
     ) -> conduit_ai::GeneratedTextFlowEvidence {
-        if placement.kind_id.as_str() != conduit_ai::LLM_STREAM_GENERATE_KIND {
+        if !conduit_ai::is_streaming_generation_kind(placement.kind_id.as_str()) {
             return super::ollama_stream::empty(
                 conduit_ai::GeneratedTextFlowTerminal::ProviderLost,
             );

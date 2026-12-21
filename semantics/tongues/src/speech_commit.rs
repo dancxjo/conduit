@@ -137,12 +137,7 @@ impl StreamingSpeechCommitter {
     }
 
     pub fn push(&mut self, delta: &str) -> Result<Vec<SpeakableSegment>, SpeechCommitRefusal> {
-        if self.closed {
-            return Err(SpeechCommitRefusal::AlreadyClosed);
-        }
-        if delta.is_empty() {
-            return Err(SpeechCommitRefusal::EmptyDelta);
-        }
+        self.check_delta(delta)?;
         if self
             .segmenter
             .pending_text()
@@ -154,6 +149,37 @@ impl StreamingSpeechCommitter {
         }
         let segments = self.segmenter.push(delta);
         self.wrap(segments, SpeechCommitReason::TonguesBoundary)
+    }
+
+    /// A selected model may supply several complete clauses in one chunk.
+    /// Only the uncommitted remainder must fit the pending-text envelope.
+    pub fn push_generated_chunk(
+        &mut self,
+        delta: &str,
+    ) -> Result<Vec<SpeakableSegment>, SpeechCommitRefusal> {
+        self.check_delta(delta)?;
+        if delta.len() > conduit_ai::MAXIMUM_GENERATED_TEXT_CHUNK_BYTES {
+            return Err(SpeechCommitRefusal::PendingBoundExceeded);
+        }
+        // The temporary work is bounded by one checked model chunk plus the
+        // previous pending extent. Publish no prefix if the remainder refuses.
+        let segments = self.segmenter.push(delta);
+        if self.segmenter.pending_text().len() > MAXIMUM_PENDING_SPEECH_BYTES {
+            self.segmenter.cancel();
+            self.closed = true;
+            return Err(SpeechCommitRefusal::PendingBoundExceeded);
+        }
+        self.wrap(segments, SpeechCommitReason::TonguesBoundary)
+    }
+
+    fn check_delta(&self, delta: &str) -> Result<(), SpeechCommitRefusal> {
+        if self.closed {
+            return Err(SpeechCommitRefusal::AlreadyClosed);
+        }
+        if delta.is_empty() {
+            return Err(SpeechCommitRefusal::EmptyDelta);
+        }
+        Ok(())
     }
 
     pub fn close(&mut self) -> Result<Vec<SpeakableSegment>, SpeechCommitRefusal> {
@@ -332,6 +358,39 @@ mod tests {
         );
         assert_eq!(actual, expected);
         assert_eq!(actual.concat(), input);
+    }
+
+    #[test]
+    fn generated_chunk_may_cross_the_pending_bound_when_clauses_commit() {
+        let sentence = "The Body can listen while the clock stays on the shared Face. ";
+        let text = sentence.repeat(18);
+        assert!(text.len() > MAXIMUM_PENDING_SPEECH_BYTES);
+        let mut commit = StreamingSpeechCommitter::new("answer/stream").unwrap();
+        let segments = commit.push_generated_chunk(&text).unwrap();
+        assert_eq!(segments.len(), 18);
+        assert_eq!(
+            segments
+                .iter()
+                .map(|segment| segment.text.as_str())
+                .collect::<String>(),
+            text
+        );
+        assert!(commit.pending_text().is_empty());
+    }
+
+    #[test]
+    fn generated_chunk_with_an_overlong_tail_commits_no_prefix() {
+        let text = format!(
+            "First sentence. {}",
+            "x".repeat(MAXIMUM_PENDING_SPEECH_BYTES + 1)
+        );
+        let mut commit = StreamingSpeechCommitter::new("answer/stream").unwrap();
+        assert_eq!(
+            commit.push_generated_chunk(&text),
+            Err(SpeechCommitRefusal::PendingBoundExceeded)
+        );
+        assert_eq!(commit.evidence(None, None, 0).segment_count, 0);
+        assert_eq!(commit.close(), Err(SpeechCommitRefusal::AlreadyClosed));
     }
 
     #[test]

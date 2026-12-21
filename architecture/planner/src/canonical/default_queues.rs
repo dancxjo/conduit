@@ -4,21 +4,20 @@
 use super::*;
 use conduit_core::{DEFAULT_CONNECTION_BYTE_CAPACITY, DEFAULT_CONNECTION_ITEM_CAPACITY};
 
-fn required_value_bytes(
+/// Maximum of the two checked endpoint bounds. An absent bound is not a
+/// zero-byte value. Callers must supply a separate policy for unbounded ports.
+pub fn checked_connection_value_bytes(
     source: &conduit_core::CheckedFront,
     source_port: &conduit_core::PortId,
     sink: &conduit_core::CheckedFront,
     sink_port: &conduit_core::PortId,
     track: conduit_core::ConnectionTrack,
-) -> Result<u32, PlannerError> {
+) -> Option<u32> {
     let bound_at = |front: &conduit_core::CheckedFront,
                     location: conduit_core::FrontValueLocation| {
         front
-            .value_contracts()
-            .iter()
-            .find(|bound| bound.location == location)
-            .map(|contract| u64::from(contract.contract.maximum_bytes))
-            .unwrap_or_default()
+            .value_contract(&location)
+            .map(|contract| contract.maximum_bytes)
     };
     let source_location = match track {
         conduit_core::ConnectionTrack::AbnormalTerminal => {
@@ -26,12 +25,10 @@ fn required_value_bytes(
         }
         _ => conduit_core::FrontValueLocation::Output(source_port.clone()),
     };
-    let required = bound_at(source, source_location).max(bound_at(
+    bound_at(source, source_location).max(bound_at(
         sink,
         conduit_core::FrontValueLocation::Input(sink_port.clone()),
-    ));
-    u32::try_from(required)
-        .map_err(|_| PlannerError::InvalidConnectionBudget("value bound overflow".into()))
+    ))
 }
 
 pub fn plan_expanded_canonical(
@@ -67,13 +64,14 @@ pub fn plan_expanded_canonical(
             .ok_or_else(|| {
                 PlannerError::MissingPlacement(connection.sink_gear_id.as_str().to_string())
             })?;
-        let required_value_bytes = required_value_bytes(
+        let required_value_bytes = checked_connection_value_bytes(
             &source_gear.checked_front(),
             &connection.source_port_id,
             &sink_gear.checked_front(),
             &connection.sink_port_id,
             connection.track,
-        )?;
+        )
+        .unwrap_or_default();
         if [source, sink]
             .iter()
             .any(|offer| offer.limits.max_queue_items == 0 || offer.limits.max_queue_bytes == 0)
@@ -165,24 +163,24 @@ mod tests {
             ]);
 
         assert_eq!(
-            required_value_bytes(
+            checked_connection_value_bytes(
                 &source,
                 &port_id("work"),
                 &sink,
                 &port_id("explain"),
                 conduit_core::ConnectionTrack::AbnormalTerminal,
             ),
-            Ok(73)
+            Some(73)
         );
         assert_eq!(
-            required_value_bytes(
+            checked_connection_value_bytes(
                 &source,
                 &port_id("work"),
                 &sink,
                 &port_id("explain"),
                 conduit_core::ConnectionTrack::Payload,
             ),
-            Ok(8_192)
+            Some(8_192)
         );
     }
 }

@@ -283,13 +283,40 @@ fn swapped_request_refuses_before_effect_and_keeps_the_operation_consumed() {
         consumer,
         state,
     } = native_fixture();
-    with_demand(&gear, b"request", |demand| {
+    let input = b"fixture original prompt";
+    with_demand(&gear, input, |demand| {
+        let checked = LocalModelPoolDemand::from_checked(&selection, demand).unwrap();
+        let encoded = serde_json::to_vec(&checked).unwrap();
+        assert!(!encoded.windows(input.len()).any(|window| window == input));
+        let decoded: LocalModelPoolDemand = serde_json::from_slice(&encoded).unwrap();
+        for changed in [
+            PoolSelectionEvidence {
+                operation_id: "fixture/another-operation".into(),
+                ..selection.clone()
+            },
+            PoolSelectionEvidence {
+                disposition: PoolSelectionDisposition::ProviderLost,
+                ..selection.clone()
+            },
+        ] {
+            assert!(host
+                .prepare_local_model_pool_member_for_bound_request(
+                    &plan, changed, &consumer, &decoded,
+                )
+                .is_err());
+        }
         let mut member = host
-            .prepare_local_model_pool_member_with_demand(&plan, selection, &consumer, demand)
+            .prepare_local_model_pool_member_for_bound_request(
+                &plan, selection, &consumer, &decoded,
+            )
             .unwrap();
         let mut output = Vec::with_capacity(4096);
         assert_eq!(
-            host.execute_local_model_pool_member(&mut member, b"changed", &mut output),
+            host.execute_local_model_pool_member(
+                &mut member,
+                b"fixture modified prompt",
+                &mut output
+            ),
             LocalModelAdapterTerminal::Refused
         );
         assert_eq!(
@@ -297,7 +324,7 @@ fn swapped_request_refuses_before_effect_and_keeps_the_operation_consumed() {
             LocalModelAdapterTerminal::Refused
         );
         assert_eq!(
-            host.execute_local_model_pool_member(&mut member, b"request", &mut output),
+            host.execute_local_model_pool_member(&mut member, input, &mut output),
             LocalModelAdapterTerminal::Refused
         );
         assert_eq!(state.lock().unwrap().0, 0);
