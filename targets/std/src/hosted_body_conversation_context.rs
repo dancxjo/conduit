@@ -320,14 +320,24 @@ mod tests {
             BodyConversationContextPoll::<()>::Pending
         );
         let mut foreign = initial.clone();
-        foreign.body_id = conduit_body::Body::born(
+        let other = conduit_body::Body::born(
             conduit_core::SourceDocumentId::from("source/foreign"),
             conduit_core::CheckedPlotId::from("checked/foreign"),
             1,
             conduit_core::SignId::from("sign/foreign/born"),
         )
-        .unwrap()
-        .body_id;
+        .unwrap();
+        let (_, other_wake) = other
+            .wake(
+                initial.wake_sequence,
+                conduit_core::SignId::from("sign/foreign/wake"),
+            )
+            .unwrap();
+        foreign.body_id = other_wake.body_id.clone();
+        foreign.basis.body_id = other_wake.body_id;
+        foreign.wake_id = other_wake.wake_id.clone();
+        foreign.basis.wake_id = other_wake.wake_id;
+        assert!(BodyConversationContextSource::new(&foreign).is_ok());
         assert_eq!(
             source.replace(&foreign),
             Err(BodyConversationContextUpdateRefusal::DifferentBody)
