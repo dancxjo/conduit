@@ -48,3 +48,14 @@ speaker test acknowledged all three sentences and the distinct reply
 “Yes, I am awake and ready to respond.” The graphical follow-up proof also
 passed. Two other cases in that batch timed out at Ollama discovery over the
 SSH tunnel before they could start conversation.
+
+## Ryan ONNX on Motherbrain
+
+The same three-sentence proof can select the installed Ryan Medium runtime.
+On Motherbrain's USB output, Ryan played all three sentences and the distinct
+same-Wake follow-up in order with zero reported underruns. The first sentence
+reached the Chat Face at 174 ms and playback acknowledgement at 8.70 s. In the
+eSpeak rerun, the same sentence reached the Face at 230 ms and playback
+acknowledgement at 2.19 s. These are measured drain acknowledgements from
+individual runs and include provider preparation and playback. They do not
+establish the latency of a resident Ryan worker.

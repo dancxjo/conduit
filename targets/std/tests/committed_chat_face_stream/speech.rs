@@ -19,13 +19,52 @@ use conduit_std_host::{
 
 pub(super) fn selected_speech_provider() -> EspeakDiscovery {
     let required = |key| std::path::PathBuf::from(std::env::var_os(key).expect(key));
-    EspeakDiscovery::inspect(
+    match (
+        std::env::var_os("CONDUIT_PROOF_RYAN_PYTHON"),
+        std::env::var_os("CONDUIT_PROOF_RYAN_RUNTIME"),
+    ) {
+        (Some(python), Some(runtime)) => {
+            return EspeakDiscovery::inspect_ryan(
+                std::path::Path::new(&python),
+                std::path::Path::new(&runtime),
+            )
+            .unwrap()
+            .declare_ryan_english()
+            .unwrap();
+        }
+        (None, None) => {}
+        _ => panic!("select both CONDUIT_PROOF_RYAN_PYTHON and CONDUIT_PROOF_RYAN_RUNTIME"),
+    }
+    let discovery = EspeakDiscovery::inspect(
         &required("CONDUIT_PROOF_ESPEAK"),
         &required("CONDUIT_PROOF_ESPEAK_DATA"),
         "en-us",
         &[required("CONDUIT_PROOF_ESPEAK_ENGINE")],
     )
-    .unwrap()
+    .unwrap();
+    declare_espeak_english(discovery)
+}
+
+fn declare_espeak_english(discovery: EspeakDiscovery) -> EspeakDiscovery {
+    use conduit_plot::rust_binding::BoundedSequence;
+    let language = LanguageId::new("language/english".into()).unwrap();
+    let identity = discovery.provider_identity();
+    let mapping = LanguageMappingDeclaration::new(
+        LanguageExternalIdentity::new(identity.clone(), "en-us".into()).unwrap(),
+        language.clone(),
+        None,
+    )
+    .unwrap();
+    let coverage = LanguageCoverage::new(
+        identity,
+        BoundedSequence::try_from_iter([language.clone()]).unwrap(),
+        BoundedSequence::try_from_iter([mapping]).unwrap(),
+        "proof/english@1".into(),
+        BoundedSequence::try_from_iter([]).unwrap(),
+        false,
+    )
+    .unwrap();
+    discovery.declare_language_coverage(coverage).unwrap()
 }
 
 pub(super) struct SpokenProof {
@@ -45,24 +84,7 @@ impl SpokenProof {
     }
 
     fn prepare(discovery: EspeakDiscovery, artifacts: Option<&std::path::Path>) -> Self {
-        use conduit_plot::rust_binding::BoundedSequence;
         let language = LanguageId::new("language/english".into()).unwrap();
-        let identity = discovery.provider_identity();
-        let mapping = LanguageMappingDeclaration::new(
-            LanguageExternalIdentity::new(identity.clone(), "en-us".into()).unwrap(),
-            language.clone(),
-            None,
-        )
-        .unwrap();
-        let coverage = LanguageCoverage::new(
-            identity,
-            BoundedSequence::try_from_iter([language.clone()]).unwrap(),
-            BoundedSequence::try_from_iter([mapping]).unwrap(),
-            "proof/english@1".into(),
-            BoundedSequence::try_from_iter([]).unwrap(),
-            false,
-        )
-        .unwrap();
         let mut boot_nonce = [0; 16];
         getrandom::fill(&mut boot_nonce).expect("fresh speech proof Boot identity");
         let config = StdHostConfig {
@@ -75,8 +97,6 @@ impl SpokenProof {
             offer_generation: OfferGeneration(1),
         };
         let adapter = discovery
-            .declare_language_coverage(coverage)
-            .unwrap()
             .initialize(
                 config.host_id.clone(),
                 config.boot_id.clone(),
