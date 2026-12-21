@@ -222,3 +222,11 @@ standing installation. The candidate owner must first check the resident
 Source with its matching catalog, admit Chat and Patchbay under the same
 selected Body Plan, and keep Motherbrain's microphone and speaker in that
 Play.
+
+The standing executable's structured checker first refused the full
+specimen at the `CommittedSpeech` reply Port with `CND-FRM-053`.
+Checking only the unmodified `chat-turn-stream` and `resident-chat-turns`
+declarations isolated `CND-FRM-028`: the installed catalog has no startup
+signature for `body/chat-turn-prompt`. Both checks preceded any workset
+adoption or Wake. This distinguishes the installed checker limitation from
+the candidate planner refusal tracked separately in #7412.
