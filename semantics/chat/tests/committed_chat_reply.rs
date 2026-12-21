@@ -204,3 +204,39 @@ fn closing_a_body_reply_records_its_turn_and_allows_a_later_admitted_human() {
         .any(|property| property.name == conduit_chat::CHAT_CLOSED_BODY_REPLY_TURN_PROPERTY));
     assert_eq!(committed_chat_replies(&next).unwrap().len(), 2);
 }
+
+#[test]
+fn resident_chat_fragment_preserves_the_action_and_authored_reply() {
+    use conduit_chat::{ChatConnectionState, CHAT_SEND_ACTION};
+    use conduit_face::{FaceContributionBasis, FaceRole};
+
+    let mut state = chat(4);
+    state
+        .set_connection(ChatConnectionState::Connected)
+        .unwrap();
+    state
+        .receive_committed_human("recognition/1", b"Introduce yourself.")
+        .unwrap();
+    state
+        .receive_reply_for_current_turn(segment(1, 0, "I am Pete Oakesworth."))
+        .unwrap();
+    state.finish_body_reply_stream().unwrap();
+
+    let basis = FaceContributionBasis {
+        checked_plot_id: "checked/chat".into(),
+        plan_id: "plan/body".into(),
+        active_play_id: "play/body".into(),
+        required_interaction_context: None,
+    };
+    let fragment = state.face_fragment(basis.clone()).unwrap();
+    let standalone = state.face().unwrap();
+    assert_eq!(fragment.basis, basis);
+    assert_eq!(fragment.actions, standalone.actions);
+    assert_eq!(fragment.actions[0].identity, CHAT_SEND_ACTION);
+    assert_eq!(fragment.properties, standalone.properties);
+    assert_eq!(fragment.text, standalone.text);
+    assert!(fragment
+        .subjects
+        .iter()
+        .all(|subject| subject.role != FaceRole::Body));
+}
