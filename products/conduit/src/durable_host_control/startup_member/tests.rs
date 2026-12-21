@@ -181,6 +181,36 @@ fn failed_proof_and_foreign_pin_never_create_a_ticket_or_fence_ordinary_control(
 }
 
 #[test]
+fn resume_refuses_a_valid_response_after_the_owner_pin_is_removed() {
+    let mut f = fixture();
+    let (challenge, _) = begin(&mut f);
+    let now = crate::durable_host::current_time_millis().unwrap();
+    let signature = f.identity.sign_startup_challenge(&challenge, now).unwrap();
+    let pin = f
+        .runtime
+        .birth_root
+        .as_ref()
+        .unwrap()
+        .join("body/member-contact.json");
+    let retained = std::fs::read(&pin).unwrap();
+    std::fs::remove_file(&pin).unwrap();
+    let session_id = f.wire_session.id;
+    let resume = || Command::Resume {
+        session_id,
+        challenge: challenge.clone(),
+        owner_signature: Signature(signature),
+    };
+    let outcome = f.runtime.startup_member_command(resume());
+    std::fs::write(&pin, retained).unwrap();
+    let Err(error) = outcome else {
+        panic!("Resume accepted a removed owner pin");
+    };
+    assert!(error.contains("owner pin is unavailable"), "{error}");
+    assert!(!f.runtime.startup_member_custody_retained());
+    assert!(f.runtime.startup_member_command(resume()).is_err());
+}
+
+#[test]
 fn expired_original_challenge_refuses_without_ticket_then_allows_ordinary_control() {
     let mut f = fixture();
     let (mut challenge, _) = begin(&mut f);

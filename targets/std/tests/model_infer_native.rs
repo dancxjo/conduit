@@ -13,6 +13,8 @@ mod common;
 mod fixture;
 #[path = "native_model_infer/planning_offer.rs"]
 mod planning_offer;
+#[path = "native_model_infer/sequence.rs"]
+mod sequence;
 use conduit_ai::{
     imported_back_admission::ImportedBackAdmissionReceipt,
     imported_model_descriptor::ImportedModelInspection, ModelComputeRuntimeIdentity,
