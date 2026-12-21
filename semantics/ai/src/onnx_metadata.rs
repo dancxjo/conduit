@@ -58,7 +58,15 @@ type Refusal = OnnxMetadataRefusal;
 /// Inspect only caller-supplied bytes; the digest is the raw file SHA-256.
 /// Successful inspection is not operator validation or execution admission.
 pub fn inspect_onnx(bytes: &[u8], expected_sha256: [u8; 32]) -> Result<OnnxMetadata, Refusal> {
-    if bytes.is_empty() || bytes.len() > MAXIMUM_ONNX_BYTES {
+    inspect_onnx_with_limit(bytes, expected_sha256, MAXIMUM_ONNX_BYTES)
+}
+
+pub(crate) fn inspect_onnx_with_limit(
+    bytes: &[u8],
+    expected_sha256: [u8; 32],
+    maximum_bytes: usize,
+) -> Result<OnnxMetadata, Refusal> {
+    if bytes.is_empty() || bytes.len() > maximum_bytes {
         return Err(Refusal::ByteBound);
     }
     let sha256: [u8; 32] = Sha256::digest(bytes).into();
@@ -317,6 +325,11 @@ pub fn inspect_onnx_operators(
 ) -> Result<Vec<OnnxOperator>, OnnxMetadataRefusal> {
     // Reuse every existing envelope, extent and nested-resource refusal.
     inspect_onnx(bytes, expected_sha256)?;
+    inspected_onnx_operators(bytes)
+}
+
+// Call only with the same immutable bytes whose full metadata was inspected.
+pub(crate) fn inspected_onnx_operators(bytes: &[u8]) -> Result<Vec<OnnxOperator>, Refusal> {
     let mut graph = None;
     visit(bytes, |field, value| {
         if field == 7 {
