@@ -22,6 +22,15 @@ pub const GENERATED_SPEECH_CLOSE_OPERATION: &str = "conduit.host/generated-speec
 pub const COMMITTED_CHAT_TURNS_FACE_IMPLEMENTATION: &str = "std/committed-chat-turns-face@1";
 pub const COMMITTED_CHAT_FACE_IMPLEMENTATION: &str = "std/committed-chat-face@2";
 
+/// Resident conversation Backs that require no independently selected equipment.
+pub fn resident_chat_processing_offers() -> [CapabilityOffer; 3] {
+    [
+        crate::body_chat_turn_prompt_std_offer(),
+        generated_speech_commit_turns_offer(),
+        committed_chat_turns_face_offer(),
+    ]
+}
+
 pub fn committed_chat_face_offer() -> CapabilityOffer {
     chat_face_offer(
         conduit_chat::committed_chat_face_contract(

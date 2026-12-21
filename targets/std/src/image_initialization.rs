@@ -84,6 +84,7 @@ impl StdHost {
             return Err("selected IMAGE has two distinct initialized projection families".into());
         }
         let projection_face = ambient_face.or(quantity_face);
+        let chat_processing = conduit_std_offers::resident_chat_processing_offers();
         let supported = |id: &str| {
             matches!(
                 id,
@@ -100,7 +101,10 @@ impl StdHost {
                 base.capabilities
                     .iter()
                     .any(|offer| offer.implementation.implementation_id.as_str() == id)
-            }) || initial.supports_native_implementation(id)
+            }) || chat_processing
+                .iter()
+                .any(|offer| offer.implementation.implementation_id.as_str() == id)
+                || initial.supports_native_implementation(id)
                 || (has_playback && matches!(id, conduit_std_offers::STARTUP_CHIME_IMPLEMENTATION))
         };
         if !manifest.target.starts_with("std/")
@@ -222,7 +226,15 @@ impl StdHost {
             .register(entry.clone())
             .map_err(|error| format!("selected timer registry: {error:?}"))?;
         let mut candidates = vec![entry.clone()];
-        let mut candidate_capabilities = Vec::new();
+        let mut candidate_capabilities: Vec<_> = chat_processing
+            .into_iter()
+            .filter(|offer| {
+                manifest
+                    .implementations
+                    .iter()
+                    .any(|id| id == offer.implementation.implementation_id.as_str())
+            })
+            .collect();
         let mut ready_resource_classes = BTreeSet::from([TIMER_RESOURCE_CLASS.into()]);
         let mut initialized_base_kinds = BTreeSet::from(["timer/monotonic".into()]);
         let mut initialized_driver_kinds = BTreeSet::from(["hosted/monotonic-clock@1".into()]);

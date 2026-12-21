@@ -194,3 +194,25 @@ mod owner_identity;
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
 mod startup;
+
+#[test]
+fn resident_chat_processing_requires_exact_checked_image_selection() {
+    let offers = conduit_std_offers::resident_chat_processing_offers();
+    let declarations = offers
+        .iter()
+        .map(|offer| {
+            format!(
+                "  capability = {{kind: {:?}, pinned_implementation: {:?}}}\n",
+                offer.kind_id.as_str(),
+                offer.implementation.implementation_id.as_str()
+            )
+        })
+        .collect::<String>();
+    let selected = SOURCE.replace("  need =", &format!("{declarations}  need ="));
+    let baseline = host(&image(SOURCE), "boot/chat-baseline").unwrap();
+    let initialized = host(&image(&selected), "boot/chat-selected").unwrap();
+    for offer in offers {
+        assert!(!baseline.advertisement().capabilities.contains(&offer));
+        assert!(initialized.advertisement().capabilities.contains(&offer));
+    }
+}
