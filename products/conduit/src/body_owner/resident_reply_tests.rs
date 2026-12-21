@@ -1,0 +1,81 @@
+//! Follow the acknowledged composite Face as each resident reply arrives.
+//! Text consumption is independent of acoustic delivery.
+use super::{host, present, Owner};
+use host::body_execution::FaceContributionRefusal;
+use host::spoken_face_mask::SpokenFaceSession;
+
+pub(super) struct Readout {
+    identity: String,
+    seen: Option<conduit_kernel::RequestId>,
+    reader: Option<SpokenFaceSession>,
+    segments: Vec<String>,
+}
+
+impl Readout {
+    pub(super) fn new(identity: String) -> Self {
+        Self {
+            identity,
+            seen: None,
+            reader: None,
+            segments: Vec::new(),
+        }
+    }
+
+    pub(super) fn progress(&mut self, owner: &Owner) -> Option<String> {
+        let chat = owner.current_chat_contribution().unwrap()?;
+        if self.seen == Some(chat.request()) {
+            return None;
+        }
+        let play = owner.session.realization().unwrap().play.as_ref().unwrap();
+        let fragment = match chat.current_fragment_for(play) {
+            Ok(fragment) => fragment,
+            Err(FaceContributionRefusal::Superseded) => return None,
+            Err(error) => panic!("current Chat contribution refused: {error:?}"),
+        };
+        let face = owner.local_face_snapshot().unwrap();
+        let (mask, _execution) = present(&face);
+        let show = mask.show().unwrap();
+        if let Some(reader) = &mut self.reader {
+            reader.refresh_silently(face.clone(), show.clone()).unwrap();
+        }
+        let reader = self
+            .reader
+            .get_or_insert_with(|| SpokenFaceSession::new(face.clone(), show.clone()).unwrap());
+        while let Some(position) = reader
+            .begin_next_body_reply_for_turn(&face, show, &self.identity)
+            .unwrap()
+        {
+            assert_eq!(usize::from(position.index), self.segments.len());
+            let readout = reader.take_text_readout().unwrap().unwrap();
+            assert_eq!(readout.show_id, show.show_id.as_str());
+            assert_eq!(readout.face_revision, face.revision);
+            let [clause] = readout.clauses.as_slice() else {
+                panic!("one committed row expected")
+            };
+            self.segments.push(clause.clone());
+        }
+        self.seen = Some(chat.request());
+        let cites_turn = |p: &conduit_face::FaceProperty| matches!(&p.value, conduit_face::FacePropertyValue::Identity(id) if id == &self.identity);
+        if !fragment
+            .properties
+            .iter()
+            .any(|p| p.name == conduit_chat::CHAT_CLOSED_BODY_REPLY_TURN_PROPERTY && cites_turn(p))
+        {
+            return None;
+        }
+        let visible: Vec<_> = fragment
+            .text
+            .iter()
+            .filter(|text| {
+                fragment.properties.iter().any(|p| {
+                    p.name == conduit_chat::CHAT_REPLY_TO_TURN_PROPERTY
+                        && p.subject == text.subject
+                        && cites_turn(p)
+                })
+            })
+            .map(|t| t.text.as_str())
+            .collect();
+        assert_eq!(self.segments, visible);
+        Some(self.segments.join(" "))
+    }
+}
