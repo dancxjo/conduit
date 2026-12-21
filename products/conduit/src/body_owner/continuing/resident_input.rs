@@ -1,6 +1,7 @@
 //! Select the owner-bound resident input routes for one funded Body Play.
 use super::{alarm_output, patchbay_receiver, Owner};
 use conduit_body::{BodyPlan, BodyPlayIdentity, Wake};
+use conduit_std_host::body_execution::spoken_encounter::PendingSpokenChat;
 use conduit_std_host::{
     body_execution::{
         BodyFaceContributionObserver, BodyRunRequest, BodyStartedAcknowledgment,
@@ -188,9 +189,13 @@ pub(super) fn run<W: Write, T: TimerAdapter>(
 
 /// Only the spoken Mask can pair an interaction with its qualified recognition.
 /// A plain interaction never acquires recognition provenance from its text.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "move one bounded recognized action inline without a heap allocation per turn"
+)]
 pub(crate) enum ResidentChatInput<'a> {
     Typed(&'a conduit_face::FaceInteraction),
-    Recognized(conduit_std_host::body_execution::spoken_encounter::PendingSpokenChat<'a>),
+    Recognized(PendingSpokenChat<'a>),
 }
 
 impl<'a> From<&'a conduit_face::FaceInteraction> for ResidentChatInput<'a> {
@@ -199,12 +204,8 @@ impl<'a> From<&'a conduit_face::FaceInteraction> for ResidentChatInput<'a> {
     }
 }
 
-impl<'a> From<conduit_std_host::body_execution::spoken_encounter::PendingSpokenChat<'a>>
-    for ResidentChatInput<'a>
-{
-    fn from(
-        action: conduit_std_host::body_execution::spoken_encounter::PendingSpokenChat<'a>,
-    ) -> Self {
+impl<'a> From<PendingSpokenChat<'a>> for ResidentChatInput<'a> {
+    fn from(action: PendingSpokenChat<'a>) -> Self {
         Self::Recognized(action)
     }
 }
