@@ -387,16 +387,15 @@ fn echo_correlated_recognition_stays_in_perception_and_independent_words_reach_c
                 .unwrap()
                 .unwrap();
             assert_eq!(message.text, words);
-            let SpokenRecognitionInteraction::Chat {
-                message: source,
-                interaction,
-            } = interaction
-            else {
+            let SpokenRecognitionInteraction::Chat(action) = interaction else {
                 panic!("qualified speech did not enter the ordinary chat action")
             };
-            assert_eq!(source, message);
-            assert_eq!(interaction.action_id, conduit_chat::CHAT_SEND_ACTION);
-            assert_eq!(interaction.arguments[0].value, words.as_bytes());
+            assert_eq!(action.message(), &message);
+            assert_eq!(
+                action.interaction().action_id,
+                conduit_chat::CHAT_SEND_ACTION
+            );
+            assert_eq!(action.interaction().arguments[0].value, words.as_bytes());
         } else {
             assert!(turn.user_event().is_none());
             assert_eq!(interaction, SpokenRecognitionInteraction::PerceptionOnly);

@@ -2,8 +2,8 @@
 use super::back::{BackBudget, BackFactory, InstalledBack};
 use super::episode_loop_back::{exact_pure_gear, fail};
 use conduit_chat::{
-    decode_body_conversation_context, BodyChatReplySegment, ChatFaceConfiguration, ChatFaceState,
-    MAXIMUM_COMMITTED_CHAT_FACE_BYTES,
+    decode_body_conversation_context, BodyChatReplySegment, ChatConnectionState,
+    ChatFaceConfiguration, ChatFaceState, MAXIMUM_COMMITTED_CHAT_FACE_BYTES,
 };
 use conduit_core::PlannedGear;
 use conduit_face::FaceBasis;
@@ -57,10 +57,17 @@ impl<const PORTS: usize> StepBack<PORTS> for CommittedChatFaceBack {
         if closes_reply && waiting_for_reply && input.is_none() {
             return fail(FailureCode::InvalidLifecycle, 2);
         }
-        let publishes_close = !self.current.repeated
-            && closes_reply
-            && self.current.chat.latest_committed_human().is_some();
-        if input.is_some() || publishes_close {
+        let published_close = if self.current.repeated {
+            [HUMAN, REPLY]
+                .into_iter()
+                .find(|port| !self.current.closed[usize::from(port.0)] && io.input_closed(*port))
+        } else if closes_reply && self.current.chat.latest_committed_human().is_some() {
+            Some(REPLY)
+        } else {
+            None
+        };
+        let publishes_initial = self.current.repeated && self.current.owner.is_none();
+        if input.is_some() || published_close.is_some() || publishes_initial {
             if !io.output_ready(FACE) {
                 return StepOutcome::Await;
             }
@@ -82,11 +89,17 @@ impl<const PORTS: usize> StepBack<PORTS> for CommittedChatFaceBack {
             staged.owner = Some(owner);
             let revised = if let Some((port, value)) = input {
                 staged.admit(port, value)
+            } else if let Some(port) = published_close {
+                staged.closed[usize::from(port.0)] = true;
+                if staged.repeated {
+                    Ok(())
+                } else {
+                    staged.chat.finish_body_reply_stream()
+                }
             } else {
-                staged.closed[usize::from(REPLY.0)] = true;
-                staged.chat.finish_body_reply_stream()
+                Ok(())
             };
-            if revised.is_err() {
+            if revised.is_err() || staged.revise_connection().is_err() {
                 return fail(FailureCode::InvalidInput, 2);
             }
             let mut sign_ids = context.recent_sign_ids;
@@ -116,8 +129,10 @@ impl<const PORTS: usize> StepBack<PORTS> for CommittedChatFaceBack {
             }
             let consumed = if let Some((port, _)) = input {
                 io.consume(port).map(|_| ())
+            } else if let Some(port) = published_close {
+                io.consume_closed(port)
             } else {
-                io.consume_closed(REPLY)
+                Ok(())
             };
             if consumed.is_err() || io.send_prepared(FACE, length).is_err() {
                 return fail(FailureCode::WorkBudgetExhausted, 1);
@@ -168,6 +183,22 @@ impl<const PORTS: usize> StepBack<PORTS> for CommittedChatFaceBack {
 }
 
 impl Conversation {
+    fn revise_connection(&mut self) -> Result<(), conduit_chat::ChatStateRefusal> {
+        if self.repeated {
+            let connection = if self.closed.iter().any(|closed| *closed)
+                || self.turn >= conduit_ai::MAXIMUM_GENERATED_TURNS
+            {
+                ChatConnectionState::Disconnected
+            } else if self.chat.body_reply_pending() {
+                ChatConnectionState::Connecting
+            } else {
+                ChatConnectionState::Connected
+            };
+            self.chat.set_connection(connection)?;
+        }
+        Ok(())
+    }
+
     fn admit(&mut self, port: PortId, value: &[u8]) -> Result<(), conduit_chat::ChatStateRefusal> {
         use conduit_chat::ChatStateRefusal;
         if port == HUMAN {

@@ -17,10 +17,43 @@ pub enum SpokenRecognitionRoute {
 pub enum SpokenRecognitionInteraction {
     PerceptionOnly,
     Reading(ReaderResult),
-    Chat {
-        message: CommittedUserMessage,
-        interaction: FaceInteraction,
-    },
+    Chat(SpokenChatAction),
+}
+
+/// The exact committed turn and the acknowledged Chat action that exposed it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpokenChatAction {
+    message: CommittedUserMessage,
+    interaction: FaceInteraction,
+}
+
+impl SpokenChatAction {
+    pub fn message(&self) -> &CommittedUserMessage {
+        &self.message
+    }
+
+    pub fn interaction(&self) -> &FaceInteraction {
+        &self.interaction
+    }
+
+    /// The owner supplies its current Face and the selected conversation Fore.
+    /// Acceptance is finite staging under that Play's existing queue bounds.
+    pub fn submit_to_chat_input(
+        &self,
+        face: &Face,
+        show: &MaskShow,
+        ingress: &crate::BodyLiveForeQueue,
+    ) -> Result<crate::BodyLiveForeAdmission, String> {
+        if ingress.port().value_kind.as_str() != conduit_tongues::CHAT_MESSAGE_VALUE_KIND {
+            return Err("selected Fore does not take committed Chat messages".into());
+        }
+        self.interaction
+            .validate_against(face, show)
+            .map_err(|why| format!("current Chat interaction refused: {why:?}"))?;
+        let encoded = conduit_tongues::encode_committed_user_message(&self.message)
+            .map_err(|why| format!("committed Chat message refused: {why:?}"))?;
+        ingress.submit(&encoded)
+    }
 }
 
 impl SpokenFaceSession {
@@ -79,10 +112,10 @@ impl SpokenFaceSession {
             SpokenRecognitionRoute::Conversation(message) => {
                 let interaction =
                     self.submit_chat_message(current_face, current_show, &message, sequence)?;
-                Ok(SpokenRecognitionInteraction::Chat {
+                Ok(SpokenRecognitionInteraction::Chat(SpokenChatAction {
                     message,
                     interaction,
-                })
+                }))
             }
         }
     }

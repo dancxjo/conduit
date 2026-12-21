@@ -1,7 +1,8 @@
 //! Two requests admitted in sequence against one live Chat Face.
 use super::*;
 
-const FOLLOW_UP: &str = "tongues/proof/follow-up/turn";
+#[path = "recognized_input.rs"]
+mod recognized_input;
 
 #[test]
 #[ignore = "requires an installed Ollama model and selected eSpeak installation"]
@@ -66,13 +67,6 @@ fn run_repeated_face(speaker: bool) {
         2,
     )
     .unwrap();
-    submit(
-        &ingress,
-        HUMAN_TURN,
-        "What is your full name? Answer with just your full name.",
-        0,
-    )
-    .unwrap();
     let artifacts = tempfile::tempdir().unwrap();
     let mut reader = Replies {
         context,
@@ -86,6 +80,8 @@ fn run_repeated_face(speaker: bool) {
         text: [String::new(), String::new()],
         last: None,
         closed: 0,
+        first: None,
+        follow_up: None,
         started: Instant::now(),
     };
     std::thread::scope(|scope| {
@@ -136,22 +132,6 @@ fn run_repeated_face(speaker: bool) {
     println!("same-Wake acknowledged speech: {:?}", reader.text);
 }
 
-fn submit(ingress: &BodyLiveForeQueue, id: &str, text: &str, sequence: u64) -> Result<(), String> {
-    let bytes =
-        conduit_tongues::encode_committed_user_message(&conduit_tongues::CommittedUserMessage {
-            turn_identity: id.into(),
-            role: "user".into(),
-            source: "committed-external-speech".into(),
-            text: text.into(),
-        })
-        .map_err(|why| format!("commit fixture user message: {why:?}"))?;
-    assert_eq!(
-        ingress.submit(&bytes).unwrap(),
-        BodyLiveForeAdmission::Accepted { sequence }
-    );
-    Ok(())
-}
-
 struct Replies<'a> {
     context: conduit_body::BodyConversationContext,
     ingress: &'a BodyLiveForeQueue,
@@ -160,6 +140,8 @@ struct Replies<'a> {
     text: [String; 2],
     last: Option<ChatReplyPosition>,
     closed: usize,
+    first: Option<String>,
+    follow_up: Option<String>,
     started: Instant,
 }
 
@@ -171,6 +153,16 @@ impl ExternalForeOutputAdapter for Replies<'_> {
         let face: Face = serde_json::from_slice(&delivery.bytes).map_err(|why| why.to_string())?;
         assert_eq!(face.basis.body_id.as_ref(), Some(&self.context.body_id));
         assert_eq!(face.basis.wake_id.as_ref(), Some(&self.context.wake_id));
+        if self.first.is_none() {
+            self.started = Instant::now();
+            self.first = Some(recognized_input::submit_question(
+                &face,
+                self.ingress,
+                "What is your full name? Answer with just your full name.",
+                0,
+            )?);
+            return Ok(());
+        }
         let replies = committed_chat_replies(&face).map_err(|why| format!("chat Face: {why:?}"))?;
         for reply in replies {
             let position = ChatReplyPosition {
@@ -194,7 +186,11 @@ impl ExternalForeOutputAdapter for Replies<'_> {
             self.text[self.closed].push_str(reply.text());
             self.last = Some(position);
         }
-        let Some(&id) = [HUMAN_TURN, FOLLOW_UP].get(self.closed) else {
+        let Some(id) = [self.first.as_deref(), self.follow_up.as_deref()]
+            .get(self.closed)
+            .copied()
+            .flatten()
+        else {
             return Ok(());
         };
         if face.properties.iter().any(|entry| {
@@ -206,12 +202,12 @@ impl ExternalForeOutputAdapter for Replies<'_> {
             self.closed += 1;
             if self.closed == 1 {
                 self.started = Instant::now();
-                submit(
+                self.follow_up = Some(recognized_input::submit_question(
+                    &face,
                     self.ingress,
-                    FOLLOW_UP,
                     "Are you awake? Answer in one short sentence.",
                     1,
-                )?;
+                )?);
                 self.ingress.close()?;
             } else {
                 let _ = self
