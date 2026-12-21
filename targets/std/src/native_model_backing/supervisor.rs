@@ -4,8 +4,8 @@ use super::{
     worker::{file_digest, Snapshot},
     BackingLedger, NativeBackingGrant, NativeBackingRefusal, NativeCpuProfile,
 };
+use super::{Layout, MAX_PAYLOAD};
 use conduit_ai::imported_onnx::ImportedOnnxResource;
-use sha2::{Digest, Sha256};
 use std::{
     io::{Read, Write},
     path::Path,
@@ -32,6 +32,7 @@ pub struct PreparedNativeModel {
     input: Option<ChildStdin>,
     output: Option<ChildStdout>,
     transport: u64,
+    layout: Layout,
     exchange: Exchange,
     current: Option<NativeRequestId>,
     last: Option<NativeRequestId>,
@@ -50,12 +51,7 @@ impl PreparedNativeModel {
     ) -> Result<Self, NativeBackingRefusal> {
         profile.validate()?;
         grant.validate()?;
-        if resource.resource().bytes().len() != 77
-            || Sha256::digest(resource.resource().bytes()).as_slice()
-                != super::profile::MODEL_SHA256
-        {
-            return Err(NativeBackingRefusal::IdentityMismatch);
-        }
+        let layout = Layout::identify(resource.resource().bytes())?;
         if file_digest(Path::new(&profile.runtime_library))? != profile.runtime_sha256 {
             return Err(NativeBackingRefusal::IdentityMismatch);
         }
@@ -115,8 +111,11 @@ impl PreparedNativeModel {
         ledger.validate(grant)?;
         // The kernel's stopped-at-ready process map, not a declared byte count,
         // verifies the exact backing and domain spans before this object exists.
-        let observed = Snapshot::capture(guard.child.id())?
-            .ledger(ledger.fixed_io_span, ledger.execution_stack_span)?;
+        let observed = Snapshot::capture(guard.child.id())?.ledger(
+            layout,
+            ledger.fixed_io_span,
+            ledger.execution_stack_span,
+        )?;
         if observed != ledger {
             return Err(NativeBackingRefusal::InvalidLedger);
         }
@@ -136,7 +135,8 @@ impl PreparedNativeModel {
             input: Some(input),
             output: Some(output),
             transport,
-            exchange: Exchange::new(),
+            layout,
+            exchange: Exchange::new(layout),
             current: None,
             last: None,
             ledger,
@@ -153,8 +153,11 @@ impl PreparedNativeModel {
         if self.failed {
             return Err(NativeBackingRefusal::ProviderLost);
         }
-        let observed = Snapshot::capture(self.child.id())?
-            .ledger(self.ledger.fixed_io_span, self.ledger.execution_stack_span)?;
+        let observed = Snapshot::capture(self.child.id())?.ledger(
+            self.layout,
+            self.ledger.fixed_io_span,
+            self.ledger.execution_stack_span,
+        )?;
         if observed == self.ledger {
             Ok(())
         } else {
@@ -171,20 +174,20 @@ impl PreparedNativeModel {
         if self.current.is_some() {
             return Err(NativeBackingRefusal::Capacity);
         }
-        let mut request = [0u8; 9];
+        let mut request = [0u8; 5 + MAX_PAYLOAD];
         request[0] = 2;
         request[1..5].copy_from_slice(&self.next.to_le_bytes());
         self.input
             .as_mut()
             .ok_or(NativeBackingRefusal::ProviderLost)?
-            .write_all(&request)
+            .write_all(&request[..5 + self.layout.bytes()])
             .map_err(|_| NativeBackingRefusal::Io)?;
-        let mut reply = [0u8; 8];
+        let mut reply = [0u8; 4 + MAX_PAYLOAD];
         let result = self
             .output
             .as_mut()
             .ok_or(NativeBackingRefusal::ProviderLost)?
-            .read_exact(&mut reply);
+            .read_exact(&mut reply[..4 + self.layout.bytes()]);
         self.failed = true;
         let status = self.child.wait().map_err(|_| NativeBackingRefusal::Io)?;
         use std::os::unix::process::ExitStatusExt;
@@ -196,6 +199,12 @@ impl PreparedNativeModel {
     }
     /// Reserve the sole in-flight slot; poll performs at most one write/read.
     pub fn begin_f32(&mut self, value: f32) -> Result<NativeRequestId, NativeBackingRefusal> {
+        self.begin_values(&value.to_le_bytes())
+    }
+    pub(crate) fn begin_values(
+        &mut self,
+        values: &[u8],
+    ) -> Result<NativeRequestId, NativeBackingRefusal> {
         if self.failed {
             return Err(NativeBackingRefusal::ProviderLost);
         }
@@ -209,7 +218,7 @@ impl PreparedNativeModel {
             transport: self.transport,
             sequence: self.next,
         };
-        self.exchange.begin(self.next, value)?;
+        self.exchange.begin(self.next, values)?;
         self.current = Some(id);
         Ok(id)
     }
@@ -228,6 +237,17 @@ impl PreparedNativeModel {
     }
     /// Publish only after the exact current reply and its one-byte ACK complete.
     pub fn take_f32(&mut self, id: NativeRequestId) -> Result<Option<f32>, NativeBackingRefusal> {
+        if self.layout != Layout::Scalar {
+            return Err(NativeBackingRefusal::InvalidInput);
+        }
+        Ok(self
+            .take_values(id)?
+            .map(|v| f32::from_le_bytes(v[..4].try_into().unwrap())))
+    }
+    pub(crate) fn take_values(
+        &mut self,
+        id: NativeRequestId,
+    ) -> Result<Option<[u8; MAX_PAYLOAD]>, NativeBackingRefusal> {
         self.check(id)?;
         let result = self.exchange.take(
             self.input

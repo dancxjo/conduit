@@ -176,7 +176,7 @@ fn memory_is_a_bounded_ring_and_rejects_out_of_order_records() {
     let mut memory = EpisodeMemoryCell::new().unwrap();
     composer.admit_context(&context(1, "Pete")).unwrap();
     let mut pending = Vec::new();
-    for index in 0..6 {
+    for index in 0..10 {
         let seen = alloc::format!("seen-{index}");
         composer
             .compose(&observation(&seen, &seen, true), memory.current())
@@ -197,7 +197,13 @@ fn memory_is_a_bounded_ring_and_rejects_out_of_order_records() {
         .iter()
         .map(|m| *m.episode())
         .collect();
-    assert_eq!(kept, vec![3, 4, 5, 6]);
+    assert_eq!(kept, (3..=10).collect::<Vec<_>>());
+    let EpisodeRetentionUpdate::Committed(update) = state.retention() else {
+        panic!("expected a committed retention update");
+    };
+    assert_eq!(*update.evicted_by_count(), Some(2));
+    assert!(update.evicted_by_bytes().get().is_empty());
+    assert!(*update.retained_current());
 
     let stale = EpisodeRetainer::new()
         .retain(&pending, &result("ok", ModelResultDisposition::Produced))
@@ -479,4 +485,52 @@ fn episode_checkpoint_keeps_its_wake_and_byte_bound() {
             .episode(),
         7
     );
+}
+
+#[test]
+fn restored_episode_window_recalls_relevant_evidence_older_than_four_records() {
+    let mut composer = EpisodeComposer::new();
+    let mut memory = EpisodeMemoryCell::new().unwrap();
+    composer.admit_context(&context(2, "Pete")).unwrap();
+    episode(
+        &mut composer,
+        &mut memory,
+        "hallway switch COPPER KITE",
+        true,
+        "acknowledged",
+    );
+    for text in [
+        "cedar bench",
+        "cobalt latch",
+        "amber lamp",
+        "maple table",
+        "paper lantern",
+    ] {
+        episode(&mut composer, &mut memory, text, true, "acknowledged");
+    }
+    let checkpoint = memory.current().to_vec();
+    let restored = EpisodeMemoryCell::from_checkpoint(&checkpoint).unwrap();
+    let state = decode_episode_checkpoint(restored.current()).unwrap();
+    assert_eq!(state.memories().get().len(), 6);
+    assert_eq!(*state.memories().get()[0].episode(), 1);
+    let mut replacement = EpisodeComposer::new();
+    replacement.admit_context(&context(2, "Pete")).unwrap();
+    let trigger = observation("later/question", "hallway switch", false);
+    replacement
+        .compose_episode(
+            EpisodeObservation::decode(&trigger).unwrap(),
+            restored.current(),
+            Some(br#"{"revision":1,"provenance_revision":"proof","evidence":[]}"#),
+        )
+        .unwrap();
+    let pending = EpisodePending::decode(replacement.pending()).unwrap();
+    let [recalled] = pending.recalled().get().as_slice() else {
+        panic!("one genuinely relevant older observation");
+    };
+    assert_eq!(*recalled.episode(), 1);
+    assert_eq!(
+        recalled.observation().content(),
+        "hallway switch COPPER KITE"
+    );
+    assert_eq!(recalled.response().unwrap().content(), "acknowledged");
 }

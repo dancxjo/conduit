@@ -21,10 +21,37 @@ pub(super) struct LocalModelBack {
     stream: bool,
     stream_complete: bool,
     input: Option<conduit_kernel::ValueRef>,
+    turns: Option<TurnOutput>,
+}
+
+impl LocalModelBack {
+    pub(super) fn turn_storage_bytes(&self) -> Option<usize> {
+        self.turns.as_ref().map(|turn| turn.bytes.len())
+    }
+}
+
+struct TurnOutput {
+    completed: u16,
+    bytes: Box<[u8]>,
+    length: usize,
+}
+
+impl TurnOutput {
+    fn encode(
+        &mut self,
+        chunk: Option<&[u8]>,
+    ) -> Result<u32, conduit_ai::GeneratedTextFlowRefusal> {
+        self.length = conduit_ai::encode_generated_turn_event_into(
+            self.completed + 1,
+            chunk,
+            &mut self.bytes,
+        )?;
+        Ok(self.length as u32)
+    }
 }
 
 impl<const PORTS: usize> StepBack<PORTS> for LocalModelBack {
-    fn step(&mut self, io: &mut StepIo<PORTS>, _: &StepInputBytes<'_, PORTS>) -> StepOutcome {
+    fn step(&mut self, io: &mut StepIo<PORTS>, bytes: &StepInputBytes<'_, PORTS>) -> StepOutcome {
         if self.stream_complete || (self.emitted && !self.flow && !self.stream) || self.closed {
             return StepOutcome::Complete;
         }
@@ -49,10 +76,24 @@ impl<const PORTS: usize> StepBack<PORTS> for LocalModelBack {
                         let Some(next) = self.next_request.checked_add(1) else {
                             return step_fail(FailureCode::IdentityCapacityExhausted, 8);
                         };
+                        if let Some(turns) = &mut self.turns {
+                            let Some(chunk) = bytes.host_output() else {
+                                return step_fail(FailureCode::InvalidInput, 10);
+                            };
+                            let Ok(length) = turns.encode(Some(chunk)) else {
+                                return step_fail(FailureCode::InvalidInput, 11);
+                            };
+                            if !io.output_ready_for(PortId(0), length) {
+                                return StepOutcome::Await;
+                            }
+                            io.send_prepared(PortId(0), length)
+                                .expect("ready bounded model turn chunk");
+                        } else {
+                            io.send(PortId(0), output.value)
+                                .expect("ready local-model chunk output");
+                        }
                         io.consume_host_completion()
                             .expect("observed streaming local-model completion");
-                        io.send(PortId(0), output.value)
-                            .expect("ready local-model chunk output");
                         io.request_host_call(next_request, HostCallId(0), input)
                             .expect("next streaming local-model Host Call");
                         self.next_request = next;
@@ -68,6 +109,22 @@ impl<const PORTS: usize> StepBack<PORTS> for LocalModelBack {
                     return StepOutcome::Progress;
                 }
                 (HostCallDisposition::Completed, None, None) if self.stream => {
+                    if let Some(turns) = &mut self.turns {
+                        let Ok(length) = turns.encode(None) else {
+                            return step_fail(FailureCode::InvalidLifecycle, 12);
+                        };
+                        if !io.output_ready_for(PortId(0), length) {
+                            return StepOutcome::Await;
+                        }
+                        io.send_prepared(PortId(0), length)
+                            .expect("ready bounded model turn completion");
+                        io.consume_host_completion()
+                            .expect("observed local-model turn completion");
+                        self.pending = None;
+                        self.input = None;
+                        turns.completed += 1;
+                        return StepOutcome::Progress;
+                    }
                     io.consume_host_completion()
                         .expect("observed local-model stream completion");
                     self.pending = None;
@@ -93,6 +150,14 @@ impl<const PORTS: usize> StepBack<PORTS> for LocalModelBack {
             }
         }
         if let Some(value) = io.input(PortId(0)) {
+            if let Some(turns) = &self.turns {
+                if self.pending.is_some() {
+                    return StepOutcome::Await;
+                }
+                if turns.completed == conduit_ai::MAXIMUM_GENERATED_TURNS {
+                    return step_fail(FailureCode::WorkBudgetExhausted, 9);
+                }
+            }
             if self.pending.is_some()
                 || self.closed
                 || (self.stream && self.input.is_some())
@@ -130,6 +195,11 @@ impl<const PORTS: usize> StepBack<PORTS> for LocalModelBack {
         StepOutcome::Await
     }
 
+    fn prepared_output(&self, port: PortId) -> Option<&[u8]> {
+        let turns = self.turns.as_ref()?;
+        (port == PortId(0)).then(|| &turns.bytes[..turns.length])
+    }
+
     fn retains_host_call_input(
         &self,
         _request: RequestId,
@@ -163,6 +233,7 @@ pub(super) fn validate(placement: &PlannedGear) -> Result<(), String> {
             | conduit_ai::LLM_INTERPRET_KIND
             | conduit_ai::LLM_PRESENT_KIND
             | conduit_ai::LLM_STREAM_GENERATE_KIND
+            | conduit_ai::LLM_STREAM_GENERATE_TURNS_KIND
     ) || placement.kind_contract_revision != contract.kind_contract_revision
         || placement.execution_profile_id.as_str() != conduit_ai::LOCAL_MODEL_EXECUTION_PROFILE
         || placement.implementation_id.as_str() != conduit_ai::LOCAL_MODEL_IMPLEMENTATION
@@ -207,32 +278,44 @@ fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
     let maximum_output_bytes =
         u32::try_from(configuration_count(placement, "maximum-output-bytes")?)
             .map_err(|_| "local-model output bound does not fit the kernel".to_string())?;
+    let turns = placement.kind_id.as_str() == conduit_ai::LLM_STREAM_GENERATE_TURNS_KIND;
+    let stream = conduit_ai::is_streaming_generation_kind(placement.kind_id.as_str());
+    let generation_count = if turns {
+        u32::from(conduit_ai::MAXIMUM_GENERATED_TURNS)
+    } else {
+        1
+    };
+    let event_capacity = if turns {
+        conduit_ai::MAXIMUM_GENERATED_TURN_EVENT_BYTES as u32
+    } else {
+        conduit_ai::MAXIMUM_GENERATED_TEXT_CHUNK_VALUE_BYTES as u32
+    };
     Ok(BackBudget {
-        value_items: if placement.kind_id.as_str() == conduit_ai::LLM_STREAM_GENERATE_KIND {
+        value_items: if stream {
             conduit_ai::MAXIMUM_GENERATED_TEXT_CHUNKS as u16
         } else {
             1
         },
-        value_bytes: if placement.kind_id.as_str() == conduit_ai::LLM_STREAM_GENERATE_KIND {
-            maximum_output_bytes.saturating_add(
-                (conduit_ai::MAXIMUM_GENERATED_TEXT_CHUNKS as u32).saturating_mul(128),
-            )
+        value_bytes: if stream {
+            maximum_output_bytes
+                .saturating_add(
+                    (conduit_ai::MAXIMUM_GENERATED_TEXT_CHUNKS as u32).saturating_mul(128),
+                )
+                .saturating_add(if turns { event_capacity } else { 0 })
         } else {
             maximum_output_bytes
         },
-        host_requests: if placement.kind_id.as_str() == conduit_ai::LLM_STREAM_GENERATE_KIND {
-            conduit_ai::MAXIMUM_GENERATED_TEXT_CHUNKS as usize + 1
+        host_requests: if stream {
+            (conduit_ai::MAXIMUM_GENERATED_TEXT_CHUNKS as usize + 1) * generation_count as usize
         } else {
             1
         },
         sign_items: 32,
-        maximum_value_bytes: maximum_input_bytes.max(
-            if placement.kind_id.as_str() == conduit_ai::LLM_STREAM_GENERATE_KIND {
-                conduit_ai::MAXIMUM_GENERATED_TEXT_CHUNK_VALUE_BYTES as u32
-            } else {
-                maximum_output_bytes
-            },
-        ),
+        maximum_value_bytes: maximum_input_bytes.max(if stream {
+            event_capacity
+        } else {
+            maximum_output_bytes
+        }),
     })
 }
 
@@ -249,9 +332,16 @@ fn prepare(
         closed: false,
         flow: placement.kind_id.as_str() == conduit_ai::LLM_GENERATE_FLOW_KIND,
         emitted: false,
-        stream: placement.kind_id.as_str() == conduit_ai::LLM_STREAM_GENERATE_KIND,
+        stream: conduit_ai::is_streaming_generation_kind(placement.kind_id.as_str()),
         stream_complete: false,
         input: None,
+        turns: (placement.kind_id.as_str() == conduit_ai::LLM_STREAM_GENERATE_TURNS_KIND).then(
+            || TurnOutput {
+                completed: 0,
+                bytes: vec![0; conduit_ai::MAXIMUM_GENERATED_TURN_EVENT_BYTES].into_boxed_slice(),
+                length: 0,
+            },
+        ),
     }))
 }
 
@@ -283,6 +373,7 @@ mod tests {
             stream: true,
             stream_complete: false,
             input: None,
+            turns: None,
         };
         let input = value(1, 12);
         let mut io = StepIo::test_frame([Some(input)], [false], [Some(64)], None, 8);
