@@ -35,9 +35,33 @@ pub fn decode_committed_turn_speech(
 pub fn speech_commit_turns_contract() -> Kind {
     let mut kind = crate::speech_commit_contract().into_semantic_capability_contract();
     kind.kind_id = kind_id(SPEECH_COMMIT_TURNS_KIND);
-    kind.kind_contract_revision = "conduit.speech/commit-generated-turns@1".into();
+    kind.kind_contract_revision = "conduit.speech/commit-generated-turns@2".into();
     kind.inputs[0].value_kind = kind_id(conduit_ai::GENERATED_TURN_EVENT_VALUE_KIND);
     kind.outputs[0].value_kind = kind_id(COMMITTED_TURN_SPEECH_VALUE_KIND);
+    use conduit_core::{
+        CheckedValueContract, FrontValueContract, FrontValueLocation, KindSemanticLaw,
+    };
+    kind.semantic_laws
+        .push(KindSemanticLaw::ValueContracts(vec![
+            FrontValueContract {
+                location: FrontValueLocation::Input(kind.inputs[0].port_id.clone()),
+                contract: CheckedValueContract::new(
+                    kind.inputs[0].value_kind.clone(),
+                    conduit_ai::MAXIMUM_GENERATED_TURN_EVENT_BYTES as u32,
+                    vec![],
+                )
+                .expect("finite generation event"),
+            },
+            FrontValueContract {
+                location: FrontValueLocation::Output(kind.outputs[0].port_id.clone()),
+                contract: CheckedValueContract::new(
+                    kind.outputs[0].value_kind.clone(),
+                    MAXIMUM_COMMITTED_TURN_SPEECH_BYTES as u32,
+                    vec![],
+                )
+                .expect("finite speech event"),
+            },
+        ]));
     kind
 }
 

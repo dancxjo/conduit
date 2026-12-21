@@ -462,3 +462,48 @@ fn resident_chat_accepts_an_authored_instruction_without_rewiring_the_stream() {
             && entry.value
                 == conduit_core::ConfigurationValue::Text("Answer in one sentence.".into())));
 }
+
+#[test]
+fn resident_chat_sizes_each_payload_from_the_checked_endpoints() {
+    let (startup, profile) = catalogs();
+    let source = include_str!("../../../plots/live-conversation/main.conduit");
+    let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
+    let plot =
+        expand_canonical_plot_for_authoring(&checked, "resident-chat-turns", &profile).unwrap();
+    let queues = conduit_std_host::body_execution::resident_chat_queue_limits(&plot);
+    assert_eq!(queues.connections.len(), plot.expanded.connections.len());
+    assert_eq!(queues.boundaries.len(), 1);
+    assert_eq!(
+        queues.boundaries.values().next().unwrap().byte_capacity,
+        conduit_tongues::MAXIMUM_COMMITTED_USER_MESSAGE_BYTES as u32
+    );
+    for cord in &plot.expanded.connections {
+        let expected = match cord.value_kind.as_str() {
+            conduit_body::BODY_CONVERSATION_CONTEXT_VALUE_KIND => {
+                conduit_chat::MAXIMUM_BODY_CHAT_CONTEXT_BYTES as u32
+            }
+            conduit_tongues::CHAT_MESSAGE_VALUE_KIND => {
+                conduit_tongues::MAXIMUM_COMMITTED_USER_MESSAGE_BYTES as u32
+            }
+            conduit_ai::GENERATION_REQUEST_VALUE_KIND => {
+                conduit_chat::MAXIMUM_BODY_CHAT_PROMPT_BYTES as u32
+            }
+            conduit_ai::GENERATED_TURN_EVENT_VALUE_KIND => {
+                conduit_ai::MAXIMUM_GENERATED_TURN_EVENT_BYTES as u32
+            }
+            conduit_tongues::COMMITTED_TURN_SPEECH_VALUE_KIND => {
+                conduit_tongues::MAXIMUM_COMMITTED_TURN_SPEECH_BYTES as u32
+            }
+            conduit_face::FACE_VALUE_KIND => conduit_chat::MAXIMUM_COMMITTED_CHAT_FACE_BYTES,
+            other => panic!("unexpected carrier {other}"),
+        };
+        let queue = &queues.connections[&(
+            cord.source_gear_id.clone(),
+            cord.source_port_id.clone(),
+            cord.sink_gear_id.clone(),
+            cord.sink_port_id.clone(),
+        )];
+        assert_eq!(queue.item_capacity, 1);
+        assert_eq!(queue.byte_capacity, expected, "{:?}", cord.value_kind);
+    }
+}

@@ -43,7 +43,7 @@ plot publication (
     >> human: ChatMessage...|
     >> generated: Text...| <= 1024B
     face: Face...| >>
-    request: GenerationRequest...| >>
+    request: GenerationRequest...| <= 4KiB >>
 ) {
     context: body/conversation-context
     prompt: body/chat-turn-prompt(instruction = "Use the reviewed conversation instructions.")
@@ -109,9 +109,29 @@ fn publication_catalogs() -> (StartupCatalog, ProfileCatalog) {
     (startup, profile)
 }
 
+const DEFAULT_INSTRUCTION: &str = "Use the reviewed conversation instructions.";
+
+#[test]
+fn changing_only_the_authored_instruction_changes_the_emitted_model_request() {
+    let changed = "Ask one clarifying question when evidence is missing.";
+    let source = SOURCE.replace(DEFAULT_INSTRUCTION, changed);
+    assert_ne!(source, SOURCE);
+    run_publication(SOURCE, DEFAULT_INSTRUCTION, None, false);
+    run_publication(&source, changed, None, false);
+}
+
 fn publishing_proof(discovery: Option<EspeakDiscovery>, speaker: bool) {
+    run_publication(SOURCE, DEFAULT_INSTRUCTION, discovery, speaker);
+}
+
+fn run_publication(
+    source: &str,
+    instruction: &str,
+    discovery: Option<EspeakDiscovery>,
+    speaker: bool,
+) {
     let (startup, profile) = publication_catalogs();
-    let checked = check_syntax_document(&parse_syntax_document(SOURCE), &startup).unwrap();
+    let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
     let plot = expand_canonical_plot_for_authoring(&checked, "publication", &profile).unwrap();
     let base = StdHost::new_with_composition(
         StdHostConfig {
@@ -210,6 +230,7 @@ fn publishing_proof(discovery: Option<EspeakDiscovery>, speaker: bool) {
         }
     });
     let mut reader = GatedReply {
+        instruction,
         ingress: &ingress,
         first_chunk: None,
         context,
@@ -281,6 +302,7 @@ fn publishing_proof(discovery: Option<EspeakDiscovery>, speaker: bool) {
 }
 
 struct GatedReply<'a> {
+    instruction: &'a str,
     ingress: &'a BodyLiveForeQueue,
     first_chunk: Option<Instant>,
     context: conduit_body::BodyConversationContext,
@@ -301,10 +323,7 @@ impl ExternalForeOutputAdapter for GatedReply<'_> {
                 serde_json::from_slice(&delivery.bytes).map_err(|why| why.to_string())?;
             assert_eq!(prompt["source_turn_identity"], HUMAN_TURN);
             assert_eq!(prompt["current_message"], "Introduce yourself.");
-            assert_eq!(
-                prompt["instruction"],
-                "Use the reviewed conversation instructions."
-            );
+            assert_eq!(prompt["instruction"], self.instruction);
             assert!(!self.saw_request);
             self.saw_request = true;
             self.first_chunk = Some(Instant::now());

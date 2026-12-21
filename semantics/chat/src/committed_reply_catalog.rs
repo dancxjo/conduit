@@ -47,10 +47,26 @@ pub fn committed_chat_face_contract(human_turn_kind: &str, committed_text_kind: 
     }
 }
 
+pub(crate) fn context_input_bound() -> conduit_core::FrontValueContract {
+    conduit_core::FrontValueContract {
+        location: conduit_core::FrontValueLocation::Input("context".into()),
+        contract: conduit_core::CheckedValueContract::new(
+            kind_id(conduit_body::BODY_CONVERSATION_CONTEXT_VALUE_KIND),
+            crate::MAXIMUM_BODY_CHAT_CONTEXT_BYTES as u32,
+            vec![],
+        )
+        .expect("finite Body context"),
+    }
+}
+
 pub fn committed_chat_turns_face_contract(human_turn_kind: &str, speech_event_kind: &str) -> Kind {
     let mut kind = committed_chat_face_contract(human_turn_kind, speech_event_kind);
     kind.kind_id = kind_id(COMMITTED_CHAT_TURNS_FACE_KIND);
-    kind.kind_contract_revision = "conduit.chat/committed-turns-face@1".into();
+    kind.kind_contract_revision = "conduit.chat/committed-turns-face@2".into();
+    kind.semantic_laws
+        .push(conduit_core::KindSemanticLaw::ValueContracts(vec![
+            context_input_bound(),
+        ]));
     kind
 }
 

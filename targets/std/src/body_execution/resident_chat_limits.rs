@@ -1,5 +1,5 @@
 //! Finite queue requirements for the ordinary resident Chat partition.
-use conduit_core::{port_id, ConnectionTrack, PortDirection};
+use conduit_core::{ConnectionTrack, PortDirection};
 use conduit_planner::{ConnectionEndpoints, ConnectionQueueLimits, ForeBoundaryKey};
 use conduit_plot::ExpandedAuthoringPlot;
 use std::collections::BTreeMap;
@@ -33,27 +33,23 @@ pub fn resident_chat_queue_limits(plot: &ExpandedAuthoringPlot) -> ResidentChatQ
                 .gears
                 .iter()
                 .find(|gear| gear.gear_id == cord.source_gear_id)?;
-            let bytes = match (source.kind_id.as_str(), cord.source_port_id.as_str()) {
-                (chat::BODY_CONVERSATION_CONTEXT_KIND, "context") => {
-                    chat::MAXIMUM_BODY_CHAT_CONTEXT_BYTES as u32
-                }
-                (chat::BODY_CHAT_TURN_PROMPT_KIND, "human-message") => {
-                    speech::MAXIMUM_COMMITTED_USER_MESSAGE_BYTES as u32
-                }
-                (chat::BODY_CHAT_TURN_PROMPT_KIND, "request") => {
-                    chat::MAXIMUM_BODY_CHAT_PROMPT_BYTES as u32
-                }
-                (conduit_ai::LLM_STREAM_GENERATE_TURNS_KIND, "result") => {
-                    conduit_ai::MAXIMUM_GENERATED_TURN_EVENT_BYTES as u32
-                }
-                (speech::SPEECH_COMMIT_TURNS_KIND, "segments") => {
-                    speech::MAXIMUM_COMMITTED_TURN_SPEECH_BYTES as u32
-                }
-                (chat::COMMITTED_CHAT_TURNS_FACE_KIND, "face") => {
-                    chat::MAXIMUM_COMMITTED_CHAT_FACE_BYTES
-                }
-                _ => return None,
-            };
+            let sink = expanded
+                .gears
+                .iter()
+                .find(|gear| gear.gear_id == cord.sink_gear_id)?;
+            let bytes = conduit_planner::checked_connection_value_bytes(
+                &source.checked_front(),
+                &cord.source_port_id,
+                &sink.checked_front(),
+                &cord.sink_port_id,
+                cord.track,
+            )
+            .or_else(|| {
+                // ChatMessage is an externally supplied nominal carrier.
+                (cord.value_kind.as_str() == speech::CHAT_MESSAGE_VALUE_KIND
+                    && cord.track == ConnectionTrack::Payload)
+                    .then_some(speech::MAXIMUM_COMMITTED_USER_MESSAGE_BYTES as u32)
+            })?;
             Some((
                 (
                     cord.source_gear_id.clone(),
@@ -69,19 +65,21 @@ pub fn resident_chat_queue_limits(plot: &ExpandedAuthoringPlot) -> ResidentChatQ
         .input_bindings
         .iter()
         .filter_map(|binding| {
-            if binding.track != ConnectionTrack::Payload
-                || binding.gear_port_id.as_str() != "message"
-                || !expanded.gears.iter().any(|gear| {
-                    gear.gear_id == binding.gear_id
-                        && gear.kind_id.as_str() == chat::BODY_CHAT_TURN_PROMPT_KIND
-                })
-            {
+            if binding.track != ConnectionTrack::Payload {
+                return None;
+            }
+            let input = plot
+                .front
+                .inputs()
+                .iter()
+                .find(|port| port.port_id == binding.front_port_id)?;
+            if input.value_kind.as_str() != speech::CHAT_MESSAGE_VALUE_KIND {
                 return None;
             }
             Some((
                 ForeBoundaryKey {
                     direction: PortDirection::Input,
-                    front_port_id: port_id(binding.front_port_id.as_str()),
+                    front_port_id: binding.front_port_id.clone(),
                     track: ConnectionTrack::Payload,
                 },
                 queue(speech::MAXIMUM_COMMITTED_USER_MESSAGE_BYTES as u32),
