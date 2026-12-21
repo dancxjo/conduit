@@ -300,8 +300,18 @@ controlled recognizer and the recorded-PCM test
 echo-qualified committed recognition event. The latter used Whisper tiny.en
 on Forebrain with synthetic 16 kHz mono input. Two other synthetic voices
 transcribed as “Beat” and were unsuitable for proving a Pete vocative.
-No aliases were inferred. Recognition is prepared before the Wake, with no
-speaker reference in the projection. The terminal writes to memory.
+No aliases were inferred. The test prepares one Whisper adapter and two
+recorded clips before the Wake. It starts recognition only after the first
+acknowledged Show. The second clip starts after the reading is interrupted.
+Neither projection has a speaker reference. The terminal writes to memory.
+
+The proof harness runs the terminal and recognition outside the Body
+scheduler. A bounded channel delivers committed contributions and recognition
+completions to the reader in arrival order. A full or disconnected channel
+returns the original contribution to the kernel observer with an explicit
+refusal. The reader checks the current Show and source lifetimes when the
+recognition arrives, without waiting for another clock tick. This exercises
+a local observer and a test-owned recognizer. Remote scheduling remains open.
 
 The test cancels the pending spoken segment before any audio delivery.
 In the recorded case, the same reader then routes “What are you doing
