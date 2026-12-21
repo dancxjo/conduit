@@ -21,6 +21,8 @@ pub enum ModelTensorIoRefusal {
     ByteBound,
     NonFinite,
     NumericPolicyUnverifiable,
+    ResourceBinding,
+    ResourceContentMismatch,
 }
 
 impl ModelSignature {
@@ -43,6 +45,16 @@ impl ModelSignature {
         outputs.validate().map_err(ModelTensorIoRefusal::Bundle)?;
         validate_ports(self.outputs.get().as_slice(), TensorValues::Owned(outputs))
     }
+}
+
+/// Immutable bytes already held by the caller for one named output. The
+/// reference is the full canonical encoding, including version and lifetime.
+/// Constructing this view confers no authority to acquire or retain a resource.
+#[derive(Clone, Copy)]
+pub struct ModelOutputResource<'a> {
+    pub port: &'a str,
+    pub encoded_reference: &'a [u8],
+    pub bytes: &'a [u8],
 }
 
 /// Signature laws are checked once before Play. Input views retain the Data
@@ -80,6 +92,44 @@ impl PreparedModelTensorIo {
             TensorValues::Borrowed(values),
         )
     }
+    /// Check the exact bytes of every resource-backed output in caller custody.
+    /// The Host remains responsible for admission, lifetime and immutability
+    /// through consumption. This check performs no acquisition or copying.
+    pub fn validate_outputs_with_resources(
+        &self,
+        values: &NamedTensorBundleView<'_>,
+        resources: &[ModelOutputResource<'_>],
+    ) -> Result<(), ModelTensorIoRefusal> {
+        if resources.len() > conduit_data::MAXIMUM_NAMED_TENSORS {
+            return Err(ModelTensorIoRefusal::ResourceBinding);
+        }
+        validate_bound_ports(
+            self.signature.outputs.get().as_slice(),
+            TensorValues::Borrowed(values),
+            Some(resources),
+        )
+    }
+
+    /// Commit a single resource-backed result only after every output passes
+    /// the signature and content checks. Other outputs must be inline. The
+    /// caller owns admission and must check request and runtime identity first.
+    pub fn publish_tensor_output<'a>(
+        &self,
+        values: &NamedTensorBundleView<'_>,
+        port: &str,
+        candidate: conduit_data::TensorGenerationCandidate<'a>,
+    ) -> Result<&'a [u8], ModelTensorIoRefusal> {
+        self.validate_outputs_with_resources(
+            values,
+            &[ModelOutputResource {
+                port,
+                encoded_reference: candidate.encoded_reference(),
+                bytes: candidate.bytes(),
+            }],
+        )?;
+        Ok(candidate.publish())
+    }
+
     pub fn validate_owned_outputs(
         &self,
         values: &NamedTensorBundle,
@@ -173,6 +223,15 @@ pub(crate) fn validate_ports(
     ports: &[ModelPortConstraint],
     values: TensorValues<'_, '_>,
 ) -> Result<(), ModelTensorIoRefusal> {
+    validate_bound_ports(ports, values, None)
+}
+
+fn validate_bound_ports(
+    ports: &[ModelPortConstraint],
+    values: TensorValues<'_, '_>,
+    resources: Option<&[ModelOutputResource<'_>]>,
+) -> Result<(), ModelTensorIoRefusal> {
+    let mut matched = 0;
     use ModelTensorIoRefusal as R;
     if values.unknown_port(ports) {
         return Err(R::UnknownPort);
@@ -219,11 +278,32 @@ pub(crate) fn validate_ports(
         if tensor.byte_count()? > constraint.maximum_bytes {
             return Err(R::ByteBound);
         }
-        crate::model_tensor_numeric::validate(
-            constraint.numeric_policy,
-            tensor.element(),
-            tensor.inline_bytes(),
-        )?;
+        let mut bytes = tensor.inline_bytes();
+        if let (Some(resources), Tensor::Borrowed(value)) = (resources, &tensor) {
+            if let TensorBackingView::Resource { encoded, .. } = value.backing {
+                let resource = resources
+                    .iter()
+                    .find(|resource| resource.port == value.name)
+                    .ok_or(R::ResourceBinding)?;
+                if resource.encoded_reference != encoded {
+                    return Err(R::ResourceBinding);
+                }
+                if resource.bytes.len() as u64 != value.byte_count() {
+                    return Err(R::ByteBound);
+                }
+                if conduit_data::tensor_content_digest(resource.bytes) != value.content_digest {
+                    return Err(R::ResourceContentMismatch);
+                }
+                matched += 1;
+                bytes = Some(resource.bytes);
+            }
+        }
+        crate::model_tensor_numeric::validate(constraint.numeric_policy, tensor.element(), bytes)?;
+    }
+    // Bundle and signature names are unique. An unmatched entry includes
+    // duplicates, unknown names and attempts to replace inline values.
+    if resources.is_some_and(|resources| matched != resources.len()) {
+        return Err(R::ResourceBinding);
     }
     Ok(())
 }

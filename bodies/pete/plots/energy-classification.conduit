@@ -1,0 +1,22 @@
+# Classify a validated power observation without discarding missingness.
+# The composing Plot retains the complete observation and its provenance.
+type EnergyReserve =
+    absent
+    | measured I32
+
+type EnergyThresholds = {
+    reserve: EnergyReserve
+    critical_permille: I32
+    low_permille: I32
+}
+type EnergyClassification =
+    critical
+    | low
+    | nominal
+    | unknown
+    | invalid_profile
+
+plot pete/classify-energy (
+    >> observation: EnergyThresholds
+    state: EnergyClassification >>
+) = (.critical_permille < 0 || .critical_permille > .low_permille || .low_permille > 1000 ? EnergyClassification.invalid_profile : .reserve is absent ? EnergyClassification.unknown : .reserve.measured < 0 || .reserve.measured > 1000 ? EnergyClassification.invalid_profile : .reserve.measured <= .critical_permille ? EnergyClassification.critical : .reserve.measured <= .low_permille ? EnergyClassification.low : EnergyClassification.nominal)

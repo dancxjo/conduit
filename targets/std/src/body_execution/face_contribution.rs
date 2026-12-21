@@ -23,6 +23,7 @@ pub enum FaceContributionRefusal {
     Pressure,
     Completion,
     Revoked,
+    Superseded,
 }
 /// An immutable observation, not constructible/deserializable from Face bytes.
 /// Historical scope remains inspectable; the receiving owner must still check
@@ -55,6 +56,27 @@ impl CommittedFaceContribution {
     pub fn request(&self) -> RequestId {
         self.request
     }
+    /// Borrow a current snapshot at the owner's projection boundary. The
+    /// owner supplies its selected Play and must still validate its Wake,
+    /// placement and Show. This check grants no authority over later input.
+    pub fn current_fragment_for(
+        &self,
+        play: &BodyPlayIdentity,
+    ) -> Result<&FaceFragment, FaceContributionRefusal> {
+        if self.scope.body_play() != play {
+            return Err(FaceContributionRefusal::Scope);
+        }
+        let latest = self.scope.lifetime.committed.load(Ordering::Acquire);
+        if self.scope.is_retired() {
+            return Err(FaceContributionRefusal::Revoked);
+        }
+        if latest != u64::from(self.request.0) + 1 {
+            return Err(FaceContributionRefusal::Superseded);
+        }
+        Ok(&self.fragment)
+    }
+
+    /// Historical observation, including after replacement or retirement.
     pub fn fragment(&self) -> &FaceFragment {
         &self.fragment
     }

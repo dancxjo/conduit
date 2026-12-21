@@ -43,10 +43,10 @@ impl<const PORTS: usize> StepBack<PORTS> for HostCallBack {
                 _ => return failure(FailureCode::InvalidLifecycle, 182),
             }
         }
+        if self.pending.is_some() {
+            return StepOutcome::Await;
+        }
         if let Some(value) = io.input(PortId(0)) {
-            if self.pending.is_some() {
-                return failure(FailureCode::InvalidLifecycle, 183);
-            }
             let Ok(input) = BoundedValueRef::new(value, self.maximum_input_bytes) else {
                 return failure(FailureCode::InvalidInput, 184);
             };
@@ -62,7 +62,7 @@ impl<const PORTS: usize> StepBack<PORTS> for HostCallBack {
             self.pending = Some(request);
             return StepOutcome::Progress;
         }
-        if io.input_closed(PortId(0)) && self.pending.is_none() {
+        if io.input_closed(PortId(0)) {
             io.consume_closed(PortId(0))
                 .expect("observed bounded Host Call input closure");
             return StepOutcome::Complete;
@@ -105,6 +105,46 @@ impl<const PORTS: usize> super::prepared_session::ReusableStepBack<PORTS> for Ho
 mod tests {
     use super::*;
     use crate::{HostCallOutcome, ValueRef};
+
+    #[test]
+    fn queued_input_waits_for_pending_call() {
+        let mut back = HostCallBack::new(16);
+        let first = RequestId(0);
+        back.pending = Some(first);
+        back.next_request = 1;
+        let queued = ValueRef {
+            slot: 2,
+            generation: 1,
+            byte_len: 8,
+        };
+        let bytes = StepInputBytes::single_source();
+        let mut waiting = StepIo::test_frame([Some(queued)], [false], [Some(16)], None, 8);
+        assert_eq!(back.step(&mut waiting, &bytes), StepOutcome::Await);
+        assert_eq!(back.pending, Some(first));
+        assert_eq!(back.next_request, 1);
+
+        let completed = ValueRef { slot: 1, ..queued };
+        let completion = HostCallOutcome {
+            disposition: HostCallDisposition::Completed,
+            output: Some(BoundedValueRef::new(completed, 16).unwrap()),
+            failure: None,
+        };
+        let mut ready = StepIo::test_frame(
+            [Some(queued)],
+            [false],
+            [Some(16)],
+            Some((first, completion)),
+            8,
+        );
+        assert_eq!(back.step(&mut ready, &bytes), StepOutcome::Progress);
+        assert_eq!(ready.test_output(PortId(0)), Some(completed));
+        assert!(ready.test_host_completion_consumed());
+
+        let mut next = StepIo::test_frame([Some(queued)], [false], [Some(16)], None, 8);
+        assert_eq!(back.step(&mut next, &bytes), StepOutcome::Progress);
+        assert_eq!(back.pending, Some(RequestId(1)));
+        assert_eq!(back.next_request, 2);
+    }
 
     #[test]
     fn host_completion_waits_for_full_output_byte_credit() {

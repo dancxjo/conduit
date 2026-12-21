@@ -246,6 +246,26 @@ impl Owner {
         };
         let mut focus = FaceFocus::Body;
         let home = self.current_home_fragment();
+        let chat = if self.resident_chat_is_visible() && todo.is_none() {
+            self.current_chat_contribution()?
+        } else {
+            None
+        };
+        if let Some(chat) = chat {
+            let fragment = chat.fragment();
+            let accepts_input = self
+                .runtime_chat
+                .as_ref()
+                .is_some_and(|queue| queue.admits_resident_chat(chat));
+            contributions.push(FaceContribution::from_face(
+                FaceContributionRole::Foreground,
+                if accepts_input {
+                    fragment.clone()
+                } else {
+                    chat_without_ingress(fragment)
+                },
+            ));
+        }
         let patchbay = self
             .runtime_patchbay
             .as_ref()
@@ -281,6 +301,7 @@ impl Owner {
         let routes = home
             .into_iter()
             .chain(patchbay.as_ref())
+            .chain(chat.map(|contribution| contribution.fragment()))
             .map(|fragment| &fragment.basis)
             .collect::<Vec<_>>();
         let inspection = if self.patchbay_inspection {
@@ -343,6 +364,21 @@ impl Owner {
     }
 }
 
+/// Publication only proves a current read. Send becomes available when the
+/// owner also holds the matching admitted input route.
+fn chat_without_ingress(fragment: &conduit_face::FaceFragment) -> conduit_face::FaceFragment {
+    let mut fragment = fragment.clone();
+    for action in &mut fragment.actions {
+        if action.availability.is_available() {
+            action.availability = conduit_face::FaceActionAvailability::Unavailable {
+                reason_code: "chat/input-unavailable".into(),
+                explanation: "Chat input has no current route.".into(),
+            };
+        }
+    }
+    fragment
+}
+
 /// Revalidate the admitted resource residence and exact read Back independently
 /// of semantic content/version. A matching resource contract grants no authority.
 pub(super) fn selected_read_residence(
@@ -380,4 +416,47 @@ pub(super) fn selected_read_residence(
             .into());
     }
     Ok(content)
+}
+
+#[cfg(test)]
+#[test]
+fn resident_chat_publication_without_input_keeps_the_reply_and_refuses_send() {
+    use conduit_chat::{
+        BodyChatReplySegment, ChatConnectionState, ChatFaceConfiguration, ChatFaceState,
+    };
+    use conduit_face::FaceActionAvailability;
+
+    let mut chat = ChatFaceState::new(ChatFaceConfiguration {
+        title: "Chat".into(),
+        history_label: "Conversation".into(),
+        input_label: "Message".into(),
+        submit_label: "Send".into(),
+        status_label: "Body".into(),
+        maximum_message_bytes: 256,
+        maximum_history_items: 16,
+    })
+    .unwrap();
+    chat.set_connection(ChatConnectionState::Connected).unwrap();
+    chat.receive_committed_human("recognition/turn", b"Hello?")
+        .unwrap();
+    chat.receive_reply_for_current_turn(
+        BodyChatReplySegment::new(0, "I am listening.".into(), 1).unwrap(),
+    )
+    .unwrap();
+    let source = chat
+        .face_fragment(FaceContributionBasis {
+            checked_plot_id: "checked/chat".into(),
+            plan_id: "plan/chat".into(),
+            active_play_id: "play/chat".into(),
+            required_interaction_context: None,
+        })
+        .unwrap();
+    let display = chat_without_ingress(&source);
+    assert_eq!(display.text, source.text);
+    assert_eq!(display.properties, source.properties);
+    assert!(source.actions[0].availability.is_available());
+    assert!(matches!(
+        &display.actions[0].availability,
+        FaceActionAvailability::Unavailable { reason_code, .. } if reason_code == "chat/input-unavailable"
+    ));
 }

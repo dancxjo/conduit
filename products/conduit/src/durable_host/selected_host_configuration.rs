@@ -116,6 +116,14 @@ impl Selection {
         } else {
             check(&self.source)?
         };
+        if self.host_image.is_none()
+            && checked.configuration().bases.iter().any(|base| {
+                base.kind == conduit_std_offers::installed_model::BASE
+                    && base.initialization.is_some()
+            })
+        {
+            return Err("selected local model requires its exact canonical --image".into());
+        }
         if self.host_image.is_none() && ambient::selected(&checked) {
             return Err("selected Ambient source requires its exact canonical --image".into());
         }
@@ -255,6 +263,11 @@ fn check(source: &str) -> Result<CheckedHostConfiguration, String> {
                 .find(|(kind, _)| kind == &base.kind)
                 .map(|(_, implementation)| implementation.as_str());
             match implementation {
+                // Make checks the initialization contract. The IMAGE initializer
+                // reobserves the retained provider and matches its exact pools.
+                Some(conduit_std_offers::installed_model::LOCAL_MODEL_IMPLEMENTATION)
+                    if base.kind == conduit_std_offers::installed_model::BASE => {}
+
                 Some(
                     implementation @ (conduit_std_offers::MICROPHONE_CLIP_IMPLEMENTATION
                     | conduit_std_offers::CONVERTED_MICROPHONE_CLIP_IMPLEMENTATION),
