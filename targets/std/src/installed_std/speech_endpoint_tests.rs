@@ -212,13 +212,13 @@ fn quiet_intermittent_onset_requires_both_checked_settings() {
     let inputs = (0..11)
         .map(|block| {
             let mut pcm = [0u8; 3200];
-            for (frame, samples) in pcm.chunks_exact_mut(320).enumerate() {
+            for (frame, samples) in pcm.as_chunks_mut::<320>().0.iter_mut().enumerate() {
                 let level: i16 = if block < 6 && frame % 2 == 0 {
                     180
                 } else {
                     100
                 };
-                for (index, sample) in samples.chunks_exact_mut(2).enumerate() {
+                for (index, sample) in samples.as_chunks_mut::<2>().0.iter_mut().enumerate() {
                     sample.copy_from_slice(
                         &(if index % 2 == 0 { level } else { -level }).to_le_bytes(),
                     );
