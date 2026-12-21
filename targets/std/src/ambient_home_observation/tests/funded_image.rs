@@ -482,3 +482,39 @@ fn prove_funded_ambient_projection(
             .any(|property| property.name == "local-date-time"));
     }
 }
+
+#[test]
+fn selected_chat_face_image_admits_the_resident_publication_back() {
+    let kind = conduit_chat::RESIDENT_CHAT_FACE_PUBLICATION_KIND;
+    let implementation = conduit_std_offers::RESIDENT_CHAT_FACE_IMPLEMENTATION;
+    let workspace = conduit_std_offers::RESIDENT_CHAT_WORKSPACE_BYTES;
+    let source = format!(
+        r#"host chat-face-fixture {{
+  schema = 1
+  target = {{architecture: "x86_64", machine: "computer", os: "linux"}}
+  base = {{kind: "timer/monotonic", implementation: "hosted/monotonic-clock@1"}}
+  base = {{kind: "{AMBIENT_HOME_FACE_BASE}", implementation: "{AMBIENT_HOME_FACE_DRIVER}"}}
+  capability = {{kind: "time/every", pinned_implementation: "{TIME_EVERY_IMPLEMENTATION}"}}
+  capability = {{kind: "{kind}", pinned_implementation: "{implementation}"}}
+  need = {{id: "timer/main", class: "conduit.resource/timer-slot@1", slots: 8, bytes: 512}}
+  need = {{id: "face/memory", class: "conduit.resource/runtime-memory@1", slots: {workspace}, bytes: {workspace}}}
+  need = {{id: "face/current", class: "conduit.resource/face-slot@1", slots: 1, bytes: 1}}
+  limits = {{static_memory_bytes: 16777216, heap_arena_bytes: 134217728, queue_items: 4096, buffered_bytes: 16777216, active_instances: 512, operation_slots: 256, timer_slots: 128, line_sessions: 64, evidence_items: 4096}}
+}}"#
+    );
+    let (_, image) = checked_source_image(&source);
+    let host = crate::StdHost::from_selected_timer_image(
+        crate::StdHostConfig {
+            host_id: "host/chat-face-fixture".into(),
+            boot_id: "boot/chat-face-fixture".into(),
+            offer_generation: conduit_core::OfferGeneration(1),
+        },
+        &image,
+        &conduit_workspace_make::catalog(),
+    )
+    .unwrap();
+    assert!(host
+        .advertisement()
+        .capabilities
+        .contains(&conduit_std_offers::resident_chat_face_offer()));
+}

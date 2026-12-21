@@ -97,6 +97,7 @@ fn respond(mut stream: TcpStream, changed: bool) {
         .nth(1)
         .unwrap();
     let body = match route {
+        "/api/version" => serde_json::json!({"version":"0.0.1"}),
         "/api/tags" => serde_json::json!({"models":[{
             "name":"fixture:latest", "digest":format!("sha256:{}", if changed {"b"} else {"a"}.repeat(64)),
             "size":1024,"details":{"family":"fixture","parameter_size":"tiny","quantization_level":"Q4"}
@@ -148,50 +149,12 @@ fn installed_kind_names(selection: &Selection) -> Vec<String> {
 
 #[test]
 fn installed_selection_reobserves_exact_profiles_and_rejects_provider_identity_drift() {
-    const CHILD: &str = "CONDUIT_SELECTED_MODEL_FIXTURE_CHILD";
-    if std::env::var_os(CHILD).is_none() {
-        // PATH belongs only to this child test process, never the parallel test runner.
-        use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!(
-            "conduit-model-profile-fixture-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir(&dir).unwrap();
-        let executable = dir.join("ollama");
-        std::fs::write(
-            &executable,
-            b"#!/bin/sh\n[ \"$1\" = \"--version\" ] || exit 1\nprintf 'fixture-ollama-1\\n'\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let mut paths = vec![dir.clone()];
-        paths.extend(std::env::split_paths(
-            &std::env::var_os("PATH").unwrap_or_default(),
-        ));
-        let result = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "durable_host::selected_model::provider_tests::installed_selection_reobserves_exact_profiles_and_rejects_provider_identity_drift", "--nocapture"])
-            .env(CHILD, "1").env("PATH", std::env::join_paths(paths).unwrap()).output().unwrap();
-        std::fs::remove_dir_all(dir).unwrap();
-        assert!(
-            String::from_utf8_lossy(&result.stdout).contains("1 passed; 0 failed"),
-            "the exact fixture child must execute its test: {}{}",
-            String::from_utf8_lossy(&result.stdout),
-            String::from_utf8_lossy(&result.stderr)
-        );
-        assert!(
-            result.status.success(),
-            "fixture child failed: {}{}",
-            String::from_utf8_lossy(&result.stdout),
-            String::from_utf8_lossy(&result.stderr)
-        );
-        return;
-    }
     let provider = Provider::start();
     let stream = select(&provider.endpoint, LocalModelKindProfile::StreamGenerate);
+    assert_eq!(
+        stream.reviewed_offer.identity.runtime_version,
+        "ollama version is 0.0.1"
+    );
     assert_eq!(
         installed_kind_names(&stream),
         vec![LocalModelKindProfile::StreamGenerate.kind()]

@@ -69,6 +69,15 @@ impl AlsaMicrophoneDiscovery {
         })
     }
 
+    #[cfg(all(
+        target_os = "linux",
+        target_endian = "little",
+        target_pointer_width = "64"
+    ))]
+    pub(crate) fn refresh(&self) -> Result<Self, MicrophoneFailure> {
+        Self::inspect_reviewed(&self.executable, &self.executable_sha256)
+    }
+
     pub fn initialize(
         self,
         selected: &AlsaMicrophoneObservation,
