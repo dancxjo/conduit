@@ -166,8 +166,26 @@ fn pending_recognition_cannot_complete_on_another_adapter() {
     else {
         panic!("fixture never started recognition");
     };
+    // Exercise the original child ownership boundary after both tiny files
+    // have been checked, as well as the pre-launch boundary below.
+    let RecognitionProgress::Pending(pending) = pending.poll(&mut original, false).unwrap() else {
+        panic!("executable check")
+    };
+    let RecognitionProgress::Pending(pending) = pending.poll(&mut original, false).unwrap() else {
+        panic!("model check")
+    };
+    assert!(pending.waiting_on_child());
     assert!(matches!(
         pending.poll(&mut other, false),
+        Err(WhisperFailure::ProviderChanged)
+    ));
+    let RecognitionProgress::Pending(check) =
+        original.begin_clip(&clip, &english(), || false).unwrap()
+    else {
+        panic!("expected verification")
+    };
+    assert!(matches!(
+        check.poll(&mut other, false),
         Err(WhisperFailure::ProviderChanged)
     ));
     assert!(other.take_receipt().is_none());

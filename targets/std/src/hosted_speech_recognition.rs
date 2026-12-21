@@ -335,21 +335,26 @@ impl WhisperSpeechAdapter {
         }
         // This trusted installed-provider profile verifies finite source bytes;
         // it does not claim hostile-code confinement of the operating system.
-        self.discovery.verify()?;
+        let check = discovery::verification::Verification::start(&self.discovery)?;
         let private_language = language.resolve(&self.discovery)?;
-        if payload.clone().flatten().all(|byte| *byte == 0) {
-            return self
-                .finish_recognition("", audio_sha256, audio_extent_bytes, 0)
-                .map(RecognitionProgress::Completed);
-        }
         let files = workspace::CallFiles::create(&self.workspace)?;
-        let wav = files.input();
-        let output_base = files.output_base();
-        write_wav(&wav, payload, payload_bytes)?;
-        let child = self.spawn(&wav, &output_base, private_language)?;
-        let process = process::WhisperProcess::prepare(child)?;
+        let argument = if payload.clone().flatten().all(|byte| *byte == 0) {
+            None
+        } else {
+            write_wav(&files.input(), payload, payload_bytes)?;
+            Some(
+                PreparedLanguage::new(
+                    self.discovery
+                        .coverage_digest
+                        .ok_or(WhisperFailure::InvalidProvider)?,
+                    private_language,
+                )
+                .map_err(WhisperFailure::Language)?,
+            )
+        };
         Ok(RecognitionProgress::Pending(PendingRecognition::new(
-            process,
+            check,
+            argument,
             files,
             audio_sha256,
             audio_extent_bytes,
@@ -366,7 +371,8 @@ impl WhisperSpeechAdapter {
                 RecognitionProgress::Completed(result) => return Ok(result),
                 RecognitionProgress::Pending(pending) => {
                     progress = pending.poll(self, cancelled())?;
-                    if matches!(progress, RecognitionProgress::Pending(_)) {
+                    if matches!(&progress, RecognitionProgress::Pending(call) if call.waiting_on_child())
+                    {
                         std::thread::sleep(Duration::from_millis(2));
                     }
                 }
