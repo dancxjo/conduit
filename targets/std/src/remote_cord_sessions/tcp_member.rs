@@ -144,7 +144,7 @@ impl PreparedTcpMemberCord {
             if let MemberCordEvent::Pressure { sequence } = event {
                 self.transport.pressured = Some(sequence);
             }
-            self.transport.report_data_event(local, event)?;
+            self.transport.report_ingress(local, event)?;
             return Ok(Turn::Received(event));
         }
         if let Some(sequence) = self.transport.pressured {
@@ -226,7 +226,7 @@ impl CommittedTcpMemberCord {
     ) -> Result<MemberCordEvent, MemberCordRefusal> {
         let local = self.transport.committed_endpoint(committed)?;
         let event = self.transport.receive(local, timeout_millis)?;
-        self.transport.report_data_event(local, event)?;
+        self.transport.report_ingress(local, event)?;
         Ok(event)
     }
 
@@ -286,15 +286,22 @@ impl TcpMemberCord {
         local: &mut AdmittedRemoteFragment,
         timeout_millis: u32,
     ) -> Result<MemberCordEvent, MemberCordRefusal> {
-        self.cord.receive_and_apply_via(
+        let event = self.cord.receive_and_apply_via(
             local,
             &mut self.workspace,
             &mut self.carrier,
             timeout_millis,
-        )
+        )?;
+        // Direct, polled and retained receives share this protected transition.
+        if let MemberCordEvent::Delivered { sequence } = event {
+            local
+                .runtime_mut()
+                .retire_confirmed_egress_signs(self.cord.endpoint(), sequence)?;
+        }
+        Ok(event)
     }
 
-    fn report_data_event(
+    fn report_ingress(
         &mut self,
         local: &mut AdmittedRemoteFragment,
         event: MemberCordEvent,
@@ -310,11 +317,6 @@ impl TcpMemberCord {
             }
             MemberCordEvent::Ingress(RemoteIngressOutcome::Full { sequence }) => {
                 SessionMessage::Pressure { sequence }
-            }
-            MemberCordEvent::Delivered { sequence } => {
-                return local
-                    .runtime_mut()
-                    .retire_confirmed_egress_signs(self.cord.endpoint(), sequence);
             }
             _ => return Ok(()),
         };

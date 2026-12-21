@@ -9,7 +9,7 @@ use crate::{
 use conduit_core::MonotonicInstant;
 use conduit_kernel::{
     scheduler::{RemoteIngressOutcome, SchedulerStatus},
-    HostCallDisposition, HostCallOutcome,
+    HostCallDisposition, HostCallOutcome, SignQuery,
 };
 
 const DEADLINE_MILLIS: u32 = 2_000;
@@ -144,10 +144,17 @@ pub(super) fn check_committed_tick(
         assert!(sink_cord.advance_delivery(sink).unwrap());
         assert!(!sink_cord.advance_delivery(sink).unwrap());
     }
+    // Sending the acknowledgement cannot retire the peer's pending evidence.
+    let pending = source[0].runtime().kernel_signs();
+    assert!(pending.remote_len() > 0);
+    assert!(pending.retention_gap().is_none());
     assert_eq!(
         source_cord.receive(source, DEADLINE_MILLIS).unwrap(),
         MemberCordEvent::Delivered { sequence: 0 }
     );
+    let confirmed = source[0].runtime().kernel_signs();
+    assert_eq!(confirmed.remote_len(), 0);
+    assert!(confirmed.retention_gap().is_some());
     assert!(!source_cord.send_next(source).unwrap());
     assert!((0..8).any(|_| {
         source
