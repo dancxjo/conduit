@@ -17,14 +17,25 @@ impl CaptureBuffers {
         output_limit: usize,
         diagnostic_limit: usize,
     ) -> Result<Self, MicrophoneFailure> {
+        Self::prepare_window(output_limit, diagnostic_limit, output_limit)
+    }
+
+    pub(super) fn prepare_window(
+        output_limit: usize,
+        diagnostic_limit: usize,
+        window: usize,
+    ) -> Result<Self, MicrophoneFailure> {
+        if window == 0 || window > output_limit {
+            return Err(MicrophoneFailure::InvalidLimits);
+        }
         let (output, writer) =
             std::io::pipe().map_err(|_| MicrophoneFailure::InsufficientBacking)?;
         nonblocking(&output)?;
         #[cfg(target_os = "linux")]
         reserve_finite_capture_pipe(&output, output_limit);
         Ok(Self {
-            audio: Pipe::prepare(output_limit)?,
-            diagnostic: Pipe::prepare(diagnostic_limit)?,
+            audio: Pipe::prepare(window, output_limit)?,
+            diagnostic: Pipe::prepare(diagnostic_limit, diagnostic_limit)?,
             output,
             writer,
         })
@@ -84,6 +95,18 @@ impl CapturePipes {
 
     pub(super) fn audio(&self) -> &[u8] {
         &self.audio.value.bytes
+    }
+
+    /// Release only an acknowledged PCM window. The provider deadline and
+    /// remaining lifetime byte allowance survive reuse of the backing.
+    pub(super) fn release_audio(&mut self) {
+        self.audio.value.bytes.clear();
+    }
+
+    /// A full PCM window can defer stdout EOF indefinitely. Drain diagnostics
+    /// first so an explicit discontinuity takes precedence over generic loss.
+    pub(super) fn failed_after_diagnostics(&self) -> bool {
+        self.diagnostic.eof && self.status.is_some_and(|status| !status.success())
     }
 
     pub(super) fn diagnostics(&self) -> &[u8] {
@@ -164,21 +187,23 @@ impl Drop for CapturePipes {
 
 struct Pipe {
     value: BoundedRead,
-    maximum: usize,
+    window: usize,
+    remaining: usize,
     eof: bool,
 }
 impl Pipe {
-    fn prepare(maximum: usize) -> Result<Self, MicrophoneFailure> {
+    fn prepare(window: usize, maximum: usize) -> Result<Self, MicrophoneFailure> {
         let mut bytes = Vec::new();
         bytes
-            .try_reserve_exact(maximum)
+            .try_reserve_exact(window)
             .map_err(|_| MicrophoneFailure::InsufficientBacking)?;
         Ok(Self {
             value: BoundedRead {
                 bytes,
                 overflowed: false,
             },
-            maximum,
+            window,
+            remaining: maximum,
             eof: false,
         })
     }
@@ -187,13 +212,25 @@ impl Pipe {
             return Ok(());
         }
         let mut buffer = [0_u8; 4096];
-        match reader.read(&mut buffer) {
+        // Preserve a full pending block under pressure. At the lifetime
+        // limit, one extra byte distinguishes overflow from EOF.
+        let space = self.window - self.value.bytes.len();
+        let limit = if space >= self.remaining {
+            self.remaining.saturating_add(1)
+        } else {
+            space
+        }
+        .min(buffer.len());
+        if limit == 0 {
+            return Ok(());
+        }
+        match reader.read(&mut buffer[..limit]) {
             Ok(0) => self.eof = true,
             Ok(count) => {
-                let remaining = self.maximum.saturating_sub(self.value.bytes.len());
-                if count > remaining {
+                if count > self.remaining {
                     return Err(MicrophoneFailure::OutputOverflow);
                 }
+                self.remaining -= count;
                 self.value.bytes.extend_from_slice(&buffer[..count]);
             }
             Err(error)
