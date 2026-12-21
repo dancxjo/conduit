@@ -71,6 +71,12 @@ impl DurableHostRuntime {
         show: &MaskShow,
         interaction: &FaceInteraction,
     ) -> Result<serde_json::Value, String> {
+        if interaction.action_id == conduit_chat::CHAT_SEND_ACTION {
+            let HostSource::Body { owner, .. } = &mut self.host else {
+                return Err("installed Host does not own a live Body session".into());
+            };
+            return owner.apply_runtime_chat_action(show, interaction);
+        }
         if interaction.action_id.starts_with("patchbay.") {
             let HostSource::Body { owner, .. } = &mut self.host else {
                 return Err("installed Host does not own a live Body session".into());

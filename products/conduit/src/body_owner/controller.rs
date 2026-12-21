@@ -177,6 +177,7 @@ pub(crate) struct Owner {
     runtime_face_library: bool,
     runtime_faces: runtime_face::RuntimeFaces,
     runtime_patchbay: Option<continuing::patchbay_receiver::PreparedPatchbay>,
+    runtime_chat: Option<conduit_std_host::BodyLiveForeQueue>,
     patchbay_inspection: bool,
     todo_live: Option<(conduit_core::ActivePlayId, conduit_todo_plot::TodoState)>,
     /// Canonical document projection adopted from completed notebook Source steps.
@@ -297,6 +298,7 @@ impl Owner {
             runtime_face_library: false,
             runtime_faces: runtime_face::RuntimeFaces::new(),
             runtime_patchbay: None,
+            runtime_chat: None,
             patchbay_inspection: false,
             todo_live: None,
             todo_verified: None,
@@ -340,6 +342,7 @@ impl Owner {
             runtime_face_library: false,
             runtime_faces: runtime_face::RuntimeFaces::new(),
             runtime_patchbay: None,
+            runtime_chat: None,
             patchbay_inspection: false,
             todo_live: None,
             todo_verified: None,

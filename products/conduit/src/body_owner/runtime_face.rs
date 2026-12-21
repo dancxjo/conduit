@@ -296,13 +296,13 @@ impl Owner {
         !self.runtime_face_library && !self.runtime_face_inspection && !self.patchbay_inspection
     }
 
-    pub(super) fn current_chat_fragment(
+    pub(super) fn current_chat_contribution(
         &self,
-    ) -> Result<Option<&conduit_face::FaceFragment>, String> {
+    ) -> Result<Option<&CommittedFaceContribution>, String> {
         let mut frames = self.runtime_faces.current().filter_map(|frame| {
             self.runtime_face_placement(frame)
                 .filter(|placement| is_resident_chat(placement))
-                .map(|_| frame.fragment())
+                .map(|_| frame)
         });
         let selected = frames.next();
         if frames.next().is_some() {

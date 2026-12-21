@@ -120,6 +120,7 @@ impl Owner {
             runtime_face_library: false,
             runtime_faces: super::runtime_face::RuntimeFaces::new(),
             runtime_patchbay: None,
+            runtime_chat: None,
             patchbay_inspection: false,
             todo_live: None,
             todo_verified: None,

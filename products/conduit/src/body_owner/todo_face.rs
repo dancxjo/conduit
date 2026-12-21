@@ -247,14 +247,23 @@ impl Owner {
         let mut focus = FaceFocus::Body;
         let home = self.current_home_fragment();
         let chat = if self.resident_chat_is_visible() && todo.is_none() {
-            self.current_chat_fragment()?
+            self.current_chat_contribution()?
         } else {
             None
         };
         if let Some(chat) = chat {
+            let fragment = chat.fragment();
+            let accepts_input = self
+                .runtime_chat
+                .as_ref()
+                .is_some_and(|queue| queue.admits_resident_chat(chat));
             contributions.push(FaceContribution::from_face(
                 FaceContributionRole::Foreground,
-                chat_without_ingress(chat),
+                if accepts_input {
+                    fragment.clone()
+                } else {
+                    chat_without_ingress(fragment)
+                },
             ));
         }
         let patchbay = self
