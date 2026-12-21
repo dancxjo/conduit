@@ -14,7 +14,7 @@ impl WhisperLanguages {
                 "recognition Language preparation exceeds the admitted node profile".into(),
             );
         }
-        let slots = if fragment.placements.iter().any(is_recognition) {
+        let slots = if fragment.placements.iter().any(uses_whisper) {
             fragment.placements.len()
         } else {
             0
@@ -55,7 +55,7 @@ impl WhisperLanguages {
         let mut recognition = fragment
             .placements
             .iter()
-            .filter(|placement| is_recognition(placement))
+            .filter(|placement| uses_whisper(placement))
             .peekable();
         if recognition.peek().is_none() {
             return Ok(Self(Vec::new()));
@@ -97,10 +97,20 @@ fn prepare_owned(placement: &conduit_core::PlannedGear) -> Result<PreparedLangua
         .map_err(|error| format!("recognition provider argument preparation: {error:?}"))
 }
 
-fn is_recognition(placement: &conduit_core::PlannedGear) -> bool {
+fn uses_whisper(placement: &conduit_core::PlannedGear) -> bool {
+    // Other Backs for these Kinds need no Whisper launch argument or storage.
     matches!(
-        placement.kind_id.as_str(),
-        conduit_tongues::SPEECH_RECOGNIZE_KIND | conduit_tongues::SPEECH_RECOGNIZE_CLIP_KIND
+        (
+            placement.kind_id.as_str(),
+            placement.implementation_id.as_str()
+        ),
+        (
+            conduit_tongues::SPEECH_RECOGNIZE_KIND,
+            conduit_std_offers::WHISPER_SPEECH_IMPLEMENTATION
+        ) | (
+            conduit_tongues::SPEECH_RECOGNIZE_CLIP_KIND,
+            conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION
+        )
     )
 }
 
