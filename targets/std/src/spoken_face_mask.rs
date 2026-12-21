@@ -26,6 +26,8 @@ mod voice;
 use voice::voice_clauses;
 pub use voice::{mechanical_face_clauses, primary_face_clauses};
 mod command_validation;
+mod encounter;
+pub use encounter::{PreparedSpokenEncounter, SpokenEncounterTurn};
 mod commands;
 pub use commands::{SpokenChatAction, SpokenRecognitionInteraction, SpokenRecognitionRoute};
 mod committed_chat;

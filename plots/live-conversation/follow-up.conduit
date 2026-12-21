@@ -1,0 +1,5 @@
+# Age since the last admitted spoken turn in this encounter, in milliseconds.
+plot spoken-follow-up (
+    >> elapsed: Count
+    current: Boolean >>
+) = (. < 30000)
