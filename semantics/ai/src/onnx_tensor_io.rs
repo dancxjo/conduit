@@ -117,3 +117,72 @@ fn symbols<'a>(
     }
     Ok(())
 }
+
+impl ImportedOnnxResource {
+    /// Opt into graph defaults during preparation. Only absent inputs with a
+    /// verified inline initializer are filled. A supplied value always wins,
+    /// including when invalid. The resulting bundle is ordinary explicit input.
+    /// The caller budgets the total number of initializer bytes to copy.
+    pub fn prepare_inputs_with_defaults(
+        &self,
+        mut supplied: alloc::vec::Vec<conduit_data::NamedTensor>,
+        mut default_bytes: usize,
+    ) -> Result<NamedTensorBundle, ImportedOnnxTensorRefusal> {
+        use crate::ModelValueConstraint;
+        use conduit_data::{
+            tensor_content_digest, NamedTensor, NamedTensorBundleRefusal, TensorAxis,
+            TensorBacking, TensorValue, MAXIMUM_NAMED_TENSORS,
+        };
+        use conduit_plot::rust_binding::{BoundedBytes, BoundedSequence};
+        use ImportedOnnxTensorRefusal::{InvalidBinding, Semantic};
+        use ModelTensorIoRefusal::{Bundle, ByteBound};
+
+        let count = Semantic(Bundle(NamedTensorBundleRefusal::Count));
+        if supplied.len() > MAXIMUM_NAMED_TENSORS {
+            return Err(count);
+        }
+        for port in self.resource().signature().inputs.get().as_slice() {
+            let name = port.identity.get();
+            if supplied.iter().any(|item| &item.name == name) {
+                continue;
+            }
+            let Some((shape, bytes)) = self.input_default(name) else {
+                continue;
+            };
+            if supplied.len() == MAXIMUM_NAMED_TENSORS {
+                return Err(count);
+            }
+            default_bytes = default_bytes
+                .checked_sub(bytes.len())
+                .ok_or(Semantic(ByteBound))?;
+            let ModelValueConstraint::Tensor(value) = &port.value else {
+                return Err(InvalidBinding);
+            };
+            let tensor = value.constraint();
+            let [element] = tensor.elements.get().as_slice() else {
+                return Err(InvalidBinding);
+            };
+            let axes = tensor.axes.get().as_slice().iter().map(|axis| TensorAxis {
+                role: axis.role.clone(),
+                identity: None,
+                unit: None,
+            });
+            supplied.push(NamedTensor {
+                name: name.clone(),
+                value: TensorValue {
+                    element: *element,
+                    dimensions: BoundedSequence::try_from_iter(shape.iter().copied())
+                        .map_err(|_| InvalidBinding)?,
+                    axes: BoundedSequence::try_from_iter(axes).map_err(|_| InvalidBinding)?,
+                    backing: TensorBacking::Inline(
+                        BoundedBytes::new(bytes).ok_or(Semantic(ByteBound))?,
+                    ),
+                    content_digest: tensor_content_digest(bytes),
+                },
+            });
+        }
+        let bundle = NamedTensorBundle::from_values(supplied).map_err(|e| Semantic(Bundle(e)))?;
+        self.validate_named_inputs(&bundle)?;
+        Ok(bundle)
+    }
+}

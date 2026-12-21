@@ -2,12 +2,16 @@ use super::*;
 use conduit_ai::ModelTensorNumericPolicy;
 
 fn initializer(dims: &[u8], dtype: u64, raw: &[u8], extra: &[u8]) -> Vec<u8> {
+    named_initializer(b"opt", dims, dtype, raw, extra)
+}
+
+fn named_initializer(name: &[u8], dims: &[u8], dtype: u64, raw: &[u8], extra: &[u8]) -> Vec<u8> {
     proto::bytes(
         5,
         &[
             dims,
             &proto::number(2, dtype),
-            &proto::bytes(8, b"opt"),
+            &proto::bytes(8, name),
             &proto::bytes(9, raw),
             extra,
         ]
@@ -113,5 +117,87 @@ fn defaults_must_fit_semantic_axes_and_numeric_policy() {
     assert_eq!(
         bind(strict, nan).err(),
         Some(ImportedOnnxRefusal::DefaultNumericPolicy)
+    );
+}
+
+#[test]
+fn preparation_resolves_only_missing_defaults_within_budget_and_shared_symbols() {
+    use ImportedOnnxTensorRefusal::{Semantic, SymbolMismatch};
+    let raw = [(-0.0f32).to_le_bytes(), 1.5f32.to_le_bytes()].concat();
+    let imported = bind(
+        signature(ModelPortPresence::Required),
+        model(&initializer(&proto::number(1, 2), 1, &raw, &[])),
+    )
+    .unwrap();
+    let provided = |width| inputs(width, None).get().as_slice().to_vec();
+    let resolved = imported
+        .prepare_inputs_with_defaults(provided(2), raw.len())
+        .unwrap();
+    assert_eq!(
+        resolved.get().as_slice()[1],
+        values::tensor("gain", TensorElement::F32, &raw)
+    );
+    imported
+        .validate_named_outputs(&resolved, &outputs(2))
+        .unwrap();
+    assert_eq!(
+        imported.prepare_inputs_with_defaults(provided(2), raw.len() - 1),
+        Err(Semantic(ModelTensorIoRefusal::ByteBound))
+    );
+    assert_eq!(
+        imported.prepare_inputs_with_defaults(provided(3), raw.len()),
+        Err(SymbolMismatch)
+    );
+    assert_eq!(
+        imported.prepare_inputs_with_defaults(vec![], raw.len()),
+        Err(Semantic(ModelTensorIoRefusal::MissingPort))
+    );
+    let explicit = inputs(3, Some(3));
+    assert_eq!(
+        imported
+            .prepare_inputs_with_defaults(explicit.get().as_slice().to_vec(), 0)
+            .unwrap(),
+        explicit
+    );
+    assert_eq!(
+        imported
+            .prepare_inputs_with_defaults(inputs(2, Some(3)).get().as_slice().to_vec(), raw.len()),
+        Err(SymbolMismatch)
+    );
+}
+
+#[test]
+fn two_defaults_share_one_copy_budget_and_never_hide_duplicate_inputs() {
+    use ImportedOnnxTensorRefusal::Semantic;
+    let dims = proto::number(1, 1);
+    let x = 3.25f32.to_le_bytes();
+    let gain = 0.5f32.to_le_bytes();
+    let bytes = model(
+        &[
+            named_initializer(b"x", &dims, 1, &x, &[]),
+            initializer(&dims, 1, &gain, &[]),
+        ]
+        .concat(),
+    );
+    let imported = bind(signature(ModelPortPresence::Required), bytes).unwrap();
+    let input = values::tensor("identifiers", TensorElement::F32, &x);
+    let expected = NamedTensorBundle::from_values(vec![
+        input.clone(),
+        values::tensor("gain", TensorElement::F32, &gain),
+    ])
+    .unwrap();
+    assert_eq!(
+        imported.prepare_inputs_with_defaults(vec![], 8).unwrap(),
+        expected
+    );
+    assert_eq!(
+        imported.prepare_inputs_with_defaults(vec![], 7),
+        Err(Semantic(ModelTensorIoRefusal::ByteBound))
+    );
+    assert_eq!(
+        imported.prepare_inputs_with_defaults(vec![input.clone(), input], 8),
+        Err(Semantic(ModelTensorIoRefusal::Bundle(
+            conduit_data::NamedTensorBundleRefusal::DuplicateName
+        )))
     );
 }
