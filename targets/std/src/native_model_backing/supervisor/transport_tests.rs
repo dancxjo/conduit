@@ -276,7 +276,11 @@ fn sequence_requires_exact_width_and_zero_padding_before_ack() {
             assert_eq!(sink.bytes.len(), 22);
         } else {
             assert_eq!(result, Ok(true));
-            assert_eq!(exchange.take(&mut sink).unwrap().unwrap()[..8], payload);
+            let address = exchange.reply[4..].as_ptr();
+            let received = exchange.take(&mut sink).unwrap().unwrap();
+            assert_eq!(received, payload);
+            assert_eq!(received.as_ptr(), address);
+            assert_eq!(exchange.take(&mut sink).unwrap(), None);
             assert_eq!(&sink.bytes[22..], b"C");
         }
     }

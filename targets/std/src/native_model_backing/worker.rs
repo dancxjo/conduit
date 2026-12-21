@@ -147,10 +147,12 @@ fn prepare_and_run(context: &WorkerContext) -> Result<(), NativeBackingRefusal> 
     ];
     for &width in layout.widths() {
         let observed = native.infer(&warm[..layout.payload_bytes(width)])?;
-        if (0..layout.count()).any(|i| {
-            observed[layout.active_range(i, width)]
-                != warm[layout.active_range(layout.source_index(i), width)]
-        }) {
+        if observed.len() != layout.payload_bytes(width)
+            || (0..layout.count()).any(|i| {
+                observed[layout.active_range(i, width)]
+                    != warm[layout.active_range(layout.source_index(i), width)]
+            })
+        {
             return Err(NativeBackingRefusal::InvalidOutput);
         }
     }
@@ -225,10 +227,7 @@ fn prepare_and_run(context: &WorkerContext) -> Result<(), NativeBackingRefusal> 
         let result = native.infer(payload)?;
         let mut reply = [0u8; 4 + MAX_WIRE];
         reply[..4].copy_from_slice(&u32::from(sequence).to_le_bytes());
-        layout.pack(
-            &result[..payload.len()],
-            &mut reply[4..4 + layout.wire_bytes()],
-        )?;
+        layout.pack(result, &mut reply[4..4 + layout.wire_bytes()])?;
         output
             .write_all(&reply[..4 + layout.wire_bytes()])
             .and_then(|()| output.flush())

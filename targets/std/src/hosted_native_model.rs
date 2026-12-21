@@ -262,21 +262,23 @@ impl ModelComputeAdapter for NativeCpuModelAdapter {
             Ok(true) => {}
             Err(error) => return self.fail(error),
         }
-        let value = match native.take_values(pending.token) {
-            Ok(Some(value)) => value,
+        let shape = &mut self.shapes[self.active];
+        let layout = self.layout;
+        let written = match native.take_values(pending.token, |value| {
+            value.len() == layout.payload_bytes(shape.width)
+                && layout.names().iter().enumerate().all(|(index, name)| {
+                    shape
+                        .output
+                        .write(name, &value[layout.active_range(index, shape.width)])
+                        .is_ok()
+                })
+        }) {
+            Ok(Some(written)) => written,
             Ok(None) => return ModelComputeAdapterTerminal::Pending,
             Err(error) => return self.fail(error),
         };
         self.pending = None;
-        let width = self.shapes[self.active].width;
-        if self.session.finish().is_err()
-            || self.layout.names().iter().enumerate().any(|(index, name)| {
-                self.shapes[self.active]
-                    .output
-                    .write(name, &value[self.layout.active_range(index, width)])
-                    .is_err()
-            })
-        {
+        if self.session.finish().is_err() || !written {
             return self.fail(NativeBackingRefusal::InvalidOutput);
         }
         let Ok(outputs) = self.shapes[self.active].output.view() else {
