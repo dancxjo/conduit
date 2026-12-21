@@ -14,6 +14,28 @@ impl JointFace<'_> {
         let show = reader.show().clone();
         let names = conduit_text::AddressSet::new(&["Pete Oakesworth", "Pete"]).unwrap();
         let turn = question.qualified_turn();
+        // Neither a clock reading nor a Chat action may advance the Show
+        // without an address or an owner-confirmed current follow-up.
+        let other = conduit_text::AddressSet::new(&["Another Body"]).unwrap();
+        let sequence = if self.read { 2 } else { 1 };
+        let ignored = reader
+            .route_encounter(
+                &face,
+                &show,
+                &turn,
+                crate::spoken_face_mask::SpokenEncounterTurn {
+                    policy: &self.encounter.policy,
+                    addresses: if self.read { &names } else { &other },
+                    current_follow_up: false,
+                },
+                sequence,
+            )
+            .unwrap();
+        assert!(matches!(
+            ignored,
+            SpokenRecognitionInteraction::PerceptionOnly
+        ));
+        assert!(reader.next_segment().unwrap().is_none());
         let routed = reader
             .route_encounter(
                 &face,
@@ -24,7 +46,7 @@ impl JointFace<'_> {
                     addresses: &names,
                     current_follow_up: self.read,
                 },
-                if self.read { 2 } else { 1 },
+                sequence,
             )
             .unwrap();
         if matches!(routed, SpokenRecognitionInteraction::PerceptionOnly) {
