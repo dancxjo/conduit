@@ -7,6 +7,7 @@ use conduit_body::{
 };
 use conduit_core::{ActivePlayIdentity, BootId, FragmentId, HostId, OfferGeneration};
 use serde::{Deserialize, Serialize};
+mod context;
 mod kernel_turn;
 mod owner;
 pub use kernel_turn::MemberKernelTurn;
@@ -153,6 +154,7 @@ impl StdHost {
         ) -> Result<AdmittedRemoteFragment, String>,
     ) -> Result<PreparedMemberFragments, String> {
         // The immutable witness already checked every local entry for ambiguity.
+        context::require_source(self, scope.plan())?;
         let count = scope.local_fragments().flatten().count();
         let selected_image = self.kernel_resources.has_image_bounds();
         let memory = if selected_image {
@@ -210,11 +212,24 @@ impl StdHost {
         plan: &BodyPlan,
         startup: &CommittedBodyStartup,
     ) -> Result<CommittedMemberFragments, String> {
+        self.commit_member_fragments_with_context(ticket, plan, startup, None)
+    }
+
+    /// The authenticated owner supplies its retained biography at Commit. Publish
+    /// only after every fallible custody check, before releasing the runtimes.
+    pub fn commit_member_fragments_with_context(
+        &self,
+        ticket: &mut PreparedMemberFragments,
+        plan: &BodyPlan,
+        startup: &CommittedBodyStartup,
+        evidence: Option<&conduit_body::BodyBiographyEvidence>,
+    ) -> Result<CommittedMemberFragments, String> {
         self.require_member_fragment_owner(ticket)?;
         startup.for_play(plan, &ticket.receipt.global_play)?;
         if ticket.fragments.is_empty() {
             return Err("member fragment preparation was already consumed".into());
         }
+        ticket.receipt.publish_context(self, plan, evidence)?;
         Ok(CommittedMemberFragments {
             fragments: std::mem::take(&mut ticket.fragments),
             memory: ticket.memory.clone(),
