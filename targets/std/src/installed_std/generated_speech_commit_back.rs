@@ -190,6 +190,15 @@ impl GeneratedSpeechCommitHost {
         })
     }
 
+    pub(super) fn from_placement(placement: &PlannedGear) -> Result<Self, String> {
+        let identity = placement.gear_id.as_str();
+        let mut host = Self::new(identity)?;
+        if commits_turns(placement) {
+            host.turns = Some(TurnCommit::new(identity));
+        }
+        Ok(host)
+    }
+
     pub(super) fn execute(
         &mut self,
         contract: &str,
@@ -266,12 +275,7 @@ pub(super) fn prepare_hosts(
         .iter()
         .map(|placement| {
             if selected(placement) {
-                let identity = placement.gear_id.as_str();
-                let mut host = GeneratedSpeechCommitHost::new(identity)?;
-                if commits_turns(placement) {
-                    host.turns = Some(TurnCommit::new(identity));
-                }
-                Ok(Some(host))
+                GeneratedSpeechCommitHost::from_placement(placement).map(Some)
             } else {
                 Ok(None)
             }

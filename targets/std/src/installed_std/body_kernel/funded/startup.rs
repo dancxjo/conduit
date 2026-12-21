@@ -50,6 +50,9 @@ pub(super) fn backing_bytes(
         _ if super::super::generation::supports(gear) => {
             super::super::generation::backing_bytes(gear)
         }
+        _ if super::super::speech_commit::supports(gear) => {
+            super::super::speech_commit::backing_bytes(gear)
+        }
         _ => Err("selected IMAGE receipt has no owned accounting for this Back".into()),
     }
 }

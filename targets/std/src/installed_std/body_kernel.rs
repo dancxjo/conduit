@@ -67,6 +67,7 @@ pub(crate) struct BodyKernel<'a> {
     face_contribution_routes: Vec<super::face_contribution_route::InstalledFaceRoute>,
     body_context: super::body_conversation_context_back::BodyConversationContextHost<'a>,
     generation: Option<generation::Generation<'a>>,
+    speech_commit: Option<speech_commit::SpeechCommit>,
     residences: residence::BodyResidences<'a>,
     #[cfg(target_os = "linux")]
     recording_observer:
@@ -97,6 +98,7 @@ pub(crate) struct BodyKernel<'a> {
 mod generation;
 mod residence;
 mod result;
+mod speech_commit;
 pub(crate) use result::BodyKernelResult;
 
 fn keyboard(contract: &conduit_core::HostCallContractId) -> bool {

@@ -63,6 +63,11 @@ impl<'a> BodyKernel<'a> {
         {
             return Err("funded Body has no exact generation route".into());
         }
+        kernel.speech_commit =
+            speech_commit::SpeechCommit::prepare(partitions, &kernel.partitions)?;
+        if kernel.speech_commit.is_none() && kernel.operations.iter().any(speech_commit::handles) {
+            return Err("funded Body has no exact speech commitment route".into());
+        }
         kernel.prepare_startup_outputs(partitions, selected_playback)?;
         Ok(kernel)
     }

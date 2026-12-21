@@ -184,12 +184,18 @@ impl BodyKernel<'_> {
                 operation.contract_id.as_str(),
                 conduit_std_offers::BODY_CONVERSATION_CONTEXT_OPERATION
                     | conduit_ai::LOCAL_MODEL_OPERATION
-            ) {
+            ) || speech_commit::handles(operation)
+            {
                 if operation.contract_id.as_str() == conduit_ai::LOCAL_MODEL_OPERATION {
                     self.generation
                         .as_mut()
                         .ok_or("Body cancellation lost its model route")?
                         .cancel(cancellation);
+                } else if speech_commit::handles(operation) {
+                    self.speech_commit
+                        .as_mut()
+                        .ok_or("Body cancellation lost its speech commitment route")?
+                        .cancel(cancellation.node)?;
                 } else {
                     self.body_context.cancel();
                 }

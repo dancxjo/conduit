@@ -90,6 +90,13 @@ impl BodyKernel<'_> {
                 .ok_or("Body model call has no prepared generation route")?
                 .dispatch(&mut self.scheduler, operation, request);
         }
+        if speech_commit::handles(operation) {
+            return self
+                .speech_commit
+                .as_mut()
+                .ok_or("Body speech-commit call has no prepared route")?
+                .dispatch(&mut self.scheduler, operation, request);
+        }
         if scalar_math::complete(operation, request, &mut self.scheduler)? {
             return Ok(());
         }

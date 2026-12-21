@@ -132,6 +132,7 @@ impl<'a> BodyKernel<'a> {
                 && !todo_checkpoint_read(operation)
                 && !face(operation)
                 && !startup::supports(operation)
+                && !(funding.is_some() && speech_commit::handles(operation))
                 && !(funding.is_some()
                     && operation.contract_id.as_str() == conduit_ai::LOCAL_MODEL_OPERATION)
                 && operation.contract_id.as_str()
@@ -470,6 +471,7 @@ impl<'a> BodyKernel<'a> {
             creche: None,
             face_contribution_routes: Vec::new(),
             generation: None,
+            speech_commit: None,
             body_context:
                 super::super::body_conversation_context_back::BodyConversationContextHost::new(
                     context,
