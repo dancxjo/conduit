@@ -272,7 +272,7 @@ export async function connectRendezvousHost(code, {
             remotePrepared = true;
             return Object.freeze(prepared);
           },
-          async preparePoolMember({ plan, selection, consumerPlacementId }) {
+          async preparePoolMember({ plan, selection, consumerPlacementId, demand }) {
             if (intentional) refuse("LineClosed", "joined Host Line is already closed");
             if (!membershipRetained) refuse("MembershipNotRetained", "joined Host has not retained its admitted body membership");
             if (!bodyContextInstalled) refuse("BodyContextAbsent", "joined Host has no current body conversation context");
@@ -293,6 +293,7 @@ export async function connectRendezvousHost(code, {
             await send(line, {
               kind: "prepare-pool-member", protocol: PROTOCOL, plan, selection,
               consumer_placement_id: consumerPlacementId,
+              ...(demand === undefined ? {} : { demand: poolDemand(demand, selection) }),
             });
             const prepared = await receive(line, signal);
             requireRemotePrepared(prepared, descriptor.advertisement);
@@ -634,6 +635,29 @@ function requireJoin(value, prepared, advertisement) {
     || !Number.isSafeInteger(value.observed_at_millis)) {
     refuse("WrongJoin", "running host join proof lost the exact invitation or Boot identity");
   }
+}
+
+// Forward the checked binding only. The member owns Fore, configuration and
+// request-byte admission. The Line cannot choose or revise a realization.
+function poolDemand(demand, selection) {
+  const fields = [
+    "plan", "pool", "operation", "realization", "selection_sign", "kind",
+    "kind_revision", "input_port", "input_kind", "input_bytes", "input_digest", "configuration",
+  ];
+  if (!demand || Object.keys(demand).length !== fields.length
+    || !fields.every((field) => Object.hasOwn(demand, field))
+    || demand.plan !== selection.plan_id || demand.pool !== selection.pool_id
+    || demand.operation !== selection.operation_id
+    || demand.realization !== selection.selected_realization || demand.realization > 65535
+    || demand.selection_sign !== selection.sign_id
+    || ![demand.kind, demand.kind_revision, demand.input_port, demand.input_kind].every(boundedIdentity)
+    || !Number.isInteger(demand.input_bytes) || demand.input_bytes < 0 || demand.input_bytes > 0xffffffff
+    || !Array.isArray(demand.input_digest) || demand.input_digest.length !== 32
+    || !Array.from(demand.input_digest).every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255)
+    || !Array.isArray(demand.configuration) || demand.configuration.length > 16) {
+    refuse("PoolMemberDemand", "request binding differs from the selected pool operation");
+  }
+  return Object.fromEntries(fields.map((field) => [field, demand[field]]));
 }
 
 function boundedIdentity(value) {
