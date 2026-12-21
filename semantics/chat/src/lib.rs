@@ -49,19 +49,20 @@ mod generated {
 }
 
 pub use generated::{
-    BodyChatHistoryItem, BodyChatMessage, BodyChatRefusal, BodyChatRole, BodyChatRoleForm,
-    BodyConversationalSummary, ChatConnectionState, ChatStateRefusal, ConversationRequestEvidence,
-    DeliveryAuthority, DeliveryEvidence, DeliveryRequest, DeliveryState, DeliveryUpdate,
-    EpisodeExperience, EpisodeExperienceInput, EpisodeMemory, EpisodeMemoryOwner,
-    EpisodeMemoryState, EpisodeModelResponse, EpisodeObservation, EpisodeOutcome, EpisodePending,
-    EpisodeRecall, EpisodeRecallScores, EpisodeRecollection, EpisodeRecord, EpisodeRefusal,
-    EpisodeRetrievalCapture, EpisodeRetrievalClockClass, LiveConversationFlowProjection,
-    LiveConversationProjectionError, LiveConversationStage, LiveConversationStageKind,
-    LiveConversationStageState, LiveConversationStages, MessageAttachment, MessageAttachmentSlot,
-    MessageMetadataEntry, MessageMetadataSlot, MessageOptionalDisplayName, MessageOptionalSender,
-    MessageOptionalSubject, MessageRecipient, MessageRecipientSlot, NotificationEvent,
-    PortableMessage, PresenceEvent, PresenceState, RecognitionEvidenceStatus,
-    RecognitionEvidenceView, SpeechCommitEvidenceView,
+    BodyChatHistoryItem, BodyChatMessage, BodyChatRefusal, BodyChatReplySegment, BodyChatRole,
+    BodyChatRoleForm, BodyConversationalSummary, ChatConnectionState, ChatStateRefusal,
+    ConversationRequestEvidence, DeliveryAuthority, DeliveryEvidence, DeliveryRequest,
+    DeliveryState, DeliveryUpdate, EpisodeEvictedByBytes, EpisodeExperience,
+    EpisodeExperienceInput, EpisodeMemory, EpisodeMemoryOwner, EpisodeMemoryState,
+    EpisodeModelResponse, EpisodeObservation, EpisodeOutcome, EpisodePending, EpisodeRecall,
+    EpisodeRecallScores, EpisodeRecollection, EpisodeRecord, EpisodeRefusal,
+    EpisodeRetentionUpdate, EpisodeRetrievalCapture, EpisodeRetrievalClockClass,
+    EpisodeStoredRecall, LiveConversationFlowProjection, LiveConversationProjectionError,
+    LiveConversationStage, LiveConversationStageKind, LiveConversationStageState,
+    LiveConversationStages, MessageAttachment, MessageAttachmentSlot, MessageMetadataEntry,
+    MessageMetadataSlot, MessageOptionalDisplayName, MessageOptionalSender, MessageOptionalSubject,
+    MessageRecipient, MessageRecipientSlot, NotificationEvent, PortableMessage, PresenceEvent,
+    PresenceState, RecognitionEvidenceStatus, RecognitionEvidenceView, SpeechCommitEvidenceView,
 };
 
 mod episode_integration;
@@ -87,8 +88,14 @@ pub use live_conversation_flow::*;
 
 mod shared_pool;
 pub use shared_pool::*;
+mod committed_reply;
+mod committed_reply_catalog;
+pub use committed_reply_catalog::*;
 mod interactive_state;
+mod resident_face;
+pub use committed_reply::*;
 pub use interactive_state::*;
+pub use resident_face::decode_resident_chat_fragment;
 mod interactive_catalog;
 pub use interactive_catalog::*;
 mod messaging;

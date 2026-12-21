@@ -56,26 +56,41 @@ fn spoken_and_typed_values_can_share_one_checked_conversation() {
 }
 
 #[test]
-fn ordinary_spoken_mask_accepts_the_chat_face_fore() {
-    let source = concat!(
-        include_str!("../../../plots/body-chat/committed-speech.conduit"),
+fn spoken_mask_returns_interactions_to_the_same_chat() {
+    check_mask(
+        "spoken",
         include_str!("../../../plots/spoken-mask/main.conduit"),
-        r#"plot chat-mask (
-    >> interaction: FaceInteraction...|
+    );
+}
+
+#[test]
+fn graphical_mask_returns_interactions_to_the_same_chat() {
+    check_mask(
+        "native-graphical",
+        include_str!("../../../plots/native-graphical-mask/main.conduit"),
+    );
+}
+
+fn check_mask(name: &str, mask: &str) {
+    let chat = include_str!("../../../plots/body-chat/committed-speech.conduit");
+    let source = format!(
+        r#"{chat}
+{mask}
+plot chat-mask (
     >> spoken-turn: ChatMessage...|
     show: Show >>
-) {
+) {{
     chat: body-chat()
-    mask: spoken()
-    interaction >> chat.interaction
+    mask: {name}()
+    mask.interaction >> chat.interaction
     spoken-turn >> chat.spoken-turn
     chat.face >> mask.face
     mask.show >> show
-}"#,
+}}"#,
     );
     let (mut startup, mut profile) = chat_catalog();
     conduit_face::install_mask_mechanism_catalog(&mut startup, &mut profile).unwrap();
-    let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
+    let checked = check_syntax_document(&parse_syntax_document(&source), &startup).unwrap();
     let authored = expand_canonical_plot_for_authoring(&checked, "chat-mask", &profile).unwrap();
     let edge = authored
         .expanded
@@ -90,6 +105,18 @@ fn ordinary_spoken_mask_accepts_the_chat_face_fore() {
         .unwrap();
     assert_eq!(edge.value_kind, kind_id(conduit_face::FACE_VALUE_KIND));
     assert_eq!(edge.temporal, PortTemporal::Flow { closes: true });
+    assert!(authored.expanded.connections.iter().any(|edge| {
+        edge.source_gear_id.as_str() == "chat-mask/mask/human"
+            && edge.source_port_id.as_str() == "interaction"
+            && edge.sink_gear_id.as_str() == "chat-mask/chat/submit"
+            && edge.sink_port_id.as_str() == "interaction"
+            && edge.temporal == PortTemporal::Flow { closes: true }
+    }));
+    assert_eq!(authored.input_bindings.len(), 1);
+    assert_eq!(
+        authored.input_bindings[0].front_port_id.as_str(),
+        "spoken-turn"
+    );
     assert_eq!(authored.output_bindings.len(), 1);
     assert_eq!(authored.output_bindings[0].front_port_id.as_str(), "show");
 }

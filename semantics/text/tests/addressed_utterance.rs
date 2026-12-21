@@ -128,3 +128,20 @@ fn canonical_address_detector_is_a_reusable_checked_plot() {
         ADDRESS_DETECTION_VALUE_KIND
     );
 }
+
+#[test]
+fn longest_complete_address_preserves_the_configured_index() {
+    let names = AddressSet::new(&["Pete", "Pete Oakesworth", "P", "Pete O"]).unwrap();
+    let names = decode_address_set(&encode_address_set(&names).unwrap()).unwrap();
+    for (address, index) in [("Pete", 0), ("PETE OAKESWORTH", 1), ("P", 2), ("Pete O", 3)] {
+        assert_eq!(
+            names
+                .detect(&format!("{address}, what time is it?"))
+                .unwrap(),
+            AddressDetection::addressed(index, "what time is it?".into()).unwrap()
+        );
+    }
+    for other in ["Peter, what time is it?", "Oakesworth, what time is it?"] {
+        assert_eq!(names.detect(other).unwrap(), AddressDetection::NotAddressed);
+    }
+}

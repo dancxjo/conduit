@@ -16,7 +16,11 @@ pub const HOUSE_CONVERSATION_PLOT_SOURCE: &str =
     include_str!("../../../plots/house-conversation/main.conduit");
 pub const BOUNDED_NAVIGATION_PLOT_SOURCE: &str =
     include_str!("../../../plots/bounded-navigation/main.conduit");
-pub const HOMEOSTASIS_PLOT_SOURCE: &str = include_str!("../plots/homeostasis.conduit");
+pub const HOMEOSTASIS_PLOT_SOURCE: &str = concat!(
+    include_str!("../plots/energy-classification.conduit"),
+    "\n",
+    include_str!("../plots/homeostasis.conduit"),
+);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PeteWorkloadRole {
@@ -190,10 +194,22 @@ fn check_resident(
     let checked = check_syntax_document(&parsed, startup).map_err(|error| {
         PeteWorkloadRefusal::Catalog(format!("check {expected_name}: {error:?}"))
     })?;
-    let [plot] = checked.plots.as_slice() else {
-        return Err(PeteWorkloadRefusal::InvalidPlot);
-    };
-    if plot.name != expected_name {
+    let plot = checked
+        .plots
+        .iter()
+        .find(|plot| plot.name == expected_name)
+        .ok_or(PeteWorkloadRefusal::InvalidPlot)?;
+    if checked.plots.iter().any(|plot| {
+        plot.name != expected_name
+            && !matches!(
+                (role, plot.name.as_str()),
+                (PeteWorkloadRole::Homeostasis, "pete/classify-energy")
+                    | (
+                        PeteWorkloadRole::AutobiographicalMemory,
+                        "pete/select-memory"
+                    )
+            )
+    }) {
         return Err(PeteWorkloadRefusal::InvalidPlot);
     }
     let mut expansion_profile = profile.clone();

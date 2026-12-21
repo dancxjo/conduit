@@ -1,8 +1,38 @@
+# Selection classifies an experience before bounded storage admits a write.
+type MemoryExperienceKind =
+    observed_sign
+    | human_statement
+    | model_derived
+    | action_request
+    | effect_result
+    | body_biography
+    | operator_correction
+
+type MemoryRetentionRequest = {
+    kind: MemoryExperienceKind
+    explicit_remember: Boolean
+}
+
+type MemoryRetentionDecision =
+    selected
+    | unselected
+
+plot pete/select-memory (
+    >> request: MemoryRetentionRequest
+    decision: MemoryRetentionDecision >>
+) = (.explicit_remember || .kind is operator_correction || .kind is effect_result || .kind is body_biography ? MemoryRetentionDecision.selected : MemoryRetentionDecision.unselected)
+
 plot pete-memory (
     >> candidate: ExperienceCandidate
     retained: RetainedExperience >>
 ) {
-    memory: pete/memory-retain
-    candidate >> memory.candidate
-    memory.retained >> retained
+    project: pete/project-retention
+    select: pete/select-memory
+    store: pete/store-selected-memory
+
+    candidate >> project.candidate
+    project.forwarded >> store.candidate
+    project.request >> select.request
+    select.decision >> store.decision
+    store.retained >> retained
 }

@@ -31,7 +31,7 @@ impl<const PORTS: usize> StepBack<PORTS> for RecognitionTextBack {
             }
             match (outcome.disposition, outcome.output, outcome.failure) {
                 (HostCallDisposition::Completed, Some(output), None) => {
-                    if !io.output_ready(PortId(0)) {
+                    if !io.output_ready_for(PortId(0), output.value.byte_len) {
                         return StepOutcome::Await;
                     }
                     io.consume_host_completion()
@@ -140,4 +140,43 @@ fn prepare(
         emitted: false,
         flow: placement.kind_id.as_str() == conduit_tongues::COMMITTED_TURN_TO_TEXT_KIND,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use conduit_kernel::{HostCallOutcome, ValueRef};
+
+    #[test]
+    fn committed_text_waits_for_full_byte_credit() {
+        let request = RequestId(8);
+        let value = ValueRef {
+            slot: 0,
+            generation: 1,
+            byte_len: 20,
+        };
+        let completion = Some((
+            request,
+            HostCallOutcome {
+                disposition: HostCallDisposition::Completed,
+                output: Some(BoundedValueRef::new(value, 256).unwrap()),
+                failure: None,
+            },
+        ));
+        let mut back = RecognitionTextBack {
+            pending: Some(request),
+            next_request: 9,
+            emitted: false,
+            flow: true,
+        };
+        let input = StepInputBytes::test_frame([None], None);
+        let mut pressured = StepIo::test_frame([None], [false], [Some(19)], completion, 16);
+        assert_eq!(back.step(&mut pressured, &input), StepOutcome::Await);
+        assert_eq!(pressured.test_output(PortId(0)), None);
+        assert_eq!(back.pending, Some(request));
+        let mut ready = StepIo::test_frame([None], [false], [Some(20)], completion, 16);
+        assert_eq!(back.step(&mut ready, &input), StepOutcome::Progress);
+        assert_eq!(ready.test_output(PortId(0)), Some(value));
+        assert_eq!(back.pending, None);
+    }
 }

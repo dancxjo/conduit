@@ -268,6 +268,17 @@ fn actual_completion_is_not_committed_until_successful_resume_step() {
     f.kernel.step().unwrap();
     assert_eq!(f.route.publish(&mut capture), Ok(true));
     let committed = capture.value.unwrap();
+    let play = committed.scope().body_play();
+    assert!(std::ptr::eq(
+        committed.current_fragment_for(play).unwrap(),
+        committed.fragment()
+    ));
+    let mut foreign = play.clone();
+    foreign.play_sequence += 1;
+    assert_eq!(
+        committed.current_fragment_for(&foreign).unwrap_err(),
+        FaceContributionRefusal::Scope
+    );
     assert_eq!(committed.request(), f.request.request);
     assert_eq!(committed.scope().node(), f.request.node);
     assert_eq!(
@@ -281,6 +292,12 @@ fn actual_completion_is_not_committed_until_successful_resume_step() {
         }),
         Ok(false)
     );
+    f.kernel.cancel().unwrap();
+    assert_eq!(
+        committed.current_fragment_for(play).unwrap_err(),
+        FaceContributionRefusal::Revoked
+    );
+    assert_eq!(committed.fragment().basis.plan_id, play.plan_id);
 }
 #[test]
 fn pressure_retains_exact_contribution_and_rejects_overwrite() {

@@ -42,6 +42,7 @@ pub(super) struct MemberRun {
     cancellation_request: Option<conduit_std_host::RunControlRequestId>,
     cancellation_play: [u8; 64],
     remaining_frames: u32,
+    checked_drive_image: Option<[u8; 32]>,
     #[cfg(unix)]
     armed_tcp: Option<selected_tcp::ArmedListener>,
 }

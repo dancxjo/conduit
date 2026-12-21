@@ -12,10 +12,69 @@ pub const RECOGNIZED_TURN_COMMIT_OPERATION: &str = "conduit.host/recognized-turn
 
 pub const GENERATED_SPEECH_COMMIT_PROFILE: &str = "std/generated-speech-commit-kernel@2";
 pub const GENERATED_SPEECH_COMMIT_IMPLEMENTATION: &str = "std/generated-speech-commit@2";
+pub const GENERATED_SPEECH_COMMIT_TURNS_IMPLEMENTATION: &str =
+    "std/generated-speech-commit-turns@1";
 pub const GENERATED_SPEECH_COMMIT_ARTIFACT: &str = "conduit-std-host/generated-speech-commit@2";
 pub const GENERATED_SPEECH_PUSH_OPERATION: &str = "conduit.host/generated-speech-push@1";
 pub const GENERATED_SPEECH_DRAIN_OPERATION: &str = "conduit.host/generated-speech-drain@1";
 pub const GENERATED_SPEECH_CLOSE_OPERATION: &str = "conduit.host/generated-speech-close@1";
+
+pub const COMMITTED_CHAT_TURNS_FACE_IMPLEMENTATION: &str = "std/committed-chat-turns-face@1";
+pub const COMMITTED_CHAT_FACE_IMPLEMENTATION: &str = "std/committed-chat-face@2";
+
+/// Resident conversation Backs that require no independently selected equipment.
+pub fn resident_chat_processing_offers() -> [CapabilityOffer; 3] {
+    [
+        crate::body_chat_turn_prompt_std_offer(),
+        generated_speech_commit_turns_offer(),
+        committed_chat_turns_face_offer(),
+    ]
+}
+
+pub fn committed_chat_face_offer() -> CapabilityOffer {
+    chat_face_offer(
+        conduit_chat::committed_chat_face_contract(
+            conduit_tongues::CHAT_MESSAGE_VALUE_KIND,
+            conduit_tongues::SPEAKABLE_TEXT_VALUE_KIND,
+        ),
+        "std-committed-chat-face-v2",
+        COMMITTED_CHAT_FACE_IMPLEMENTATION,
+        "conduit-std-host/committed-chat-face@2",
+    )
+}
+
+pub fn committed_chat_turns_face_offer() -> CapabilityOffer {
+    chat_face_offer(
+        conduit_chat::committed_chat_turns_face_contract(
+            conduit_tongues::CHAT_MESSAGE_VALUE_KIND,
+            conduit_tongues::COMMITTED_TURN_SPEECH_VALUE_KIND,
+        ),
+        "std-committed-chat-turns-face-v1",
+        COMMITTED_CHAT_TURNS_FACE_IMPLEMENTATION,
+        "conduit-std-host/committed-chat-turns-face@1",
+    )
+}
+
+fn chat_face_offer(
+    kind: conduit_core::Kind,
+    capability: &str,
+    implementation: &str,
+    artifact: &str,
+) -> CapabilityOffer {
+    BackOfferBuilder::new(
+        kind,
+        Back {
+            capability_id: CapabilityId::from(capability),
+            execution_profile_id: ExecutionProfileId::from("std/committed-chat-face-kernel@2"),
+            implementation_id: ImplementationId::from(implementation),
+            artifact_id: ArtifactId::from(artifact),
+            host_calls: vec![],
+            resource_requirements: vec![],
+            authority_requirements: vec![],
+        },
+    )
+    .build()
+}
 
 pub fn recognized_turn_commit_offer() -> CapabilityOffer {
     BackOfferBuilder::new(
@@ -40,33 +99,50 @@ pub fn recognized_turn_commit_offer() -> CapabilityOffer {
 }
 
 pub fn generated_speech_commit_offer() -> CapabilityOffer {
+    speech_commit_offer(false)
+}
+
+pub fn generated_speech_commit_turns_offer() -> CapabilityOffer {
+    speech_commit_offer(true)
+}
+
+fn speech_commit_offer(turns: bool) -> CapabilityOffer {
+    let (contract, capability, implementation, artifact, maximum_input) = if turns {
+        (
+            conduit_tongues::speech_commit_turns_contract(),
+            "std-generated-speech-commit-turns-v1",
+            GENERATED_SPEECH_COMMIT_TURNS_IMPLEMENTATION,
+            "conduit-std-host/generated-speech-commit-turns@1",
+            conduit_ai::MAXIMUM_GENERATED_TURN_EVENT_BYTES as u32,
+        )
+    } else {
+        (
+            conduit_tongues::speech_commit_semantic_contract(),
+            "std-generated-speech-commit-v2",
+            GENERATED_SPEECH_COMMIT_IMPLEMENTATION,
+            GENERATED_SPEECH_COMMIT_ARTIFACT,
+            conduit_tongues::MAXIMUM_PENDING_SPEECH_BYTES as u32,
+        )
+    };
+    let output = contract.outputs[0].value_kind.clone();
     let operation = |id, input| HostCallRequirement {
         contract_id: HostCallContractId::from(id),
-        target_kind: Some(kind_id(conduit_tongues::SPEAKABLE_TEXT_VALUE_KIND)),
+        target_kind: Some(output.clone()),
         maximum_in_flight: 1,
         maximum_input_bytes: input,
         maximum_output_bytes: conduit_tongues::SPEECH_COMMIT_QUEUE_BYTES,
     };
     let mut offer = BackOfferBuilder::new(
-        conduit_tongues::speech_commit_semantic_contract(),
+        contract,
         Back {
-            capability_id: CapabilityId::from("std-generated-speech-commit-v2"),
+            capability_id: CapabilityId::from(capability),
             execution_profile_id: ExecutionProfileId::from(GENERATED_SPEECH_COMMIT_PROFILE),
-            implementation_id: ImplementationId::from(GENERATED_SPEECH_COMMIT_IMPLEMENTATION),
-            artifact_id: ArtifactId::from(GENERATED_SPEECH_COMMIT_ARTIFACT),
+            implementation_id: ImplementationId::from(implementation),
+            artifact_id: ArtifactId::from(artifact),
             host_calls: vec![
-                operation(
-                    GENERATED_SPEECH_PUSH_OPERATION,
-                    conduit_tongues::MAXIMUM_PENDING_SPEECH_BYTES as u32,
-                ),
-                operation(
-                    GENERATED_SPEECH_DRAIN_OPERATION,
-                    conduit_tongues::MAXIMUM_PENDING_SPEECH_BYTES as u32,
-                ),
-                operation(
-                    GENERATED_SPEECH_CLOSE_OPERATION,
-                    conduit_tongues::MAXIMUM_PENDING_SPEECH_BYTES as u32,
-                ),
+                operation(GENERATED_SPEECH_PUSH_OPERATION, maximum_input),
+                operation(GENERATED_SPEECH_DRAIN_OPERATION, maximum_input),
+                operation(GENERATED_SPEECH_CLOSE_OPERATION, maximum_input),
             ],
             resource_requirements: Vec::new(),
             authority_requirements: Vec::new(),

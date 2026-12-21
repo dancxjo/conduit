@@ -16,7 +16,7 @@ pub(crate) struct InstalledModelOptions {
     /// Also offer bounded text generation through this explicitly selected model.
     #[arg(long, requires = "selected_model")]
     pub(crate) model_generation: bool,
-    /// Select an exact semantic model profile (for example stream-generate).
+    /// Select an exact semantic model profile (for example stream-generate-turns).
     /// Repeat for several profiles; omitted profiles retain the presentation default.
     #[arg(long = "model-profile", value_name = "PROFILE", requires = "selected_model", conflicts_with = "model_generation", value_parser = parse_model_profile)]
     pub(crate) model_profiles: Vec<conduit_std_host::hosted_local_model::LocalModelKindProfile>,
@@ -28,6 +28,7 @@ fn parse_model_profile(
     use conduit_std_host::hosted_local_model::LocalModelKindProfile as P;
     match value {
         "generate" => Ok(P::Generate),
+        "stream-generate-turns" => Ok(P::StreamGenerateTurns),
         "stream-generate" => Ok(P::StreamGenerate),
         "generate-flow" => Ok(P::GenerateFlow),
         "classify-finite-labels" => Ok(P::ClassifyFiniteLabels),
@@ -49,6 +50,7 @@ mod tests {
         use conduit_std_host::hosted_local_model::LocalModelKindProfile as P;
         for (spelling, expected) in [
             ("generate", P::Generate),
+            ("stream-generate-turns", P::StreamGenerateTurns),
             ("stream-generate", P::StreamGenerate),
             ("generate-flow", P::GenerateFlow),
             ("classify-finite-labels", P::ClassifyFiniteLabels),
