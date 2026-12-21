@@ -230,3 +230,13 @@ declarations isolated `CND-FRM-028`: the installed catalog has no startup
 signature for `body/chat-turn-prompt`. Both checks preceded any workset
 adoption or Wake. This distinguishes the installed checker limitation from
 the candidate planner refusal tracked separately in #7412.
+
+A direct Ollama service check exercised the currently installed
+`gemma3:latest` checkpoint on Victus and Forebrain. Both reported digest
+`a2af6cc3eb7fa8be8504abaf9b04e88f17a119ec3f04a3addf55f92841195f5a`
+and all reported model memory in VRAM. Victus returned its first streamed
+text in 5,450 ms cold and 217 ms warm. Forebrain reported 4,879 ms cold and
+24 ms warm. The reported allocations differed (4,346,470,528 versus
+2,875,520,450 bytes), so the installed defaults were not normalized for a
+hardware comparison. These direct calls do not prove Conduit placement
+or end-to-end response latency.
