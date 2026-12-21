@@ -38,6 +38,7 @@ pub struct ChatFaceState {
     messages: VecDeque<MessageRow>,
     latest_reply_segment: Option<(u64, u16)>,
     latest_committed_human: Option<String>,
+    committed_turn: u64,
     closed_body_reply_stream: bool,
 }
 
@@ -85,6 +86,7 @@ impl ChatFaceState {
             messages: VecDeque::with_capacity(maximum_history_items),
             latest_reply_segment: None,
             latest_committed_human: None,
+            committed_turn: 0,
             closed_body_reply_stream: false,
         })
     }
@@ -118,10 +120,18 @@ impl ChatFaceState {
         bytes: &[u8],
     ) -> Result<(), ChatStateRefusal> {
         validate_turn_identity(turn_identity)?;
-        if self.latest_committed_human.as_deref() == Some(turn_identity) {
+        if self.body_reply_pending()
+            || self.latest_committed_human.as_deref() == Some(turn_identity)
+            || (self.committed_turn == 0 && self.latest_reply_segment.is_some())
+        {
             return Err(ChatStateRefusal::ReplyOutOfOrder);
         }
+        let next = self
+            .committed_turn
+            .checked_add(1)
+            .ok_or(ChatStateRefusal::SequenceExhausted)?;
         self.receive_message(Some(BodyChatRole::Human), Some(turn_identity.into()), bytes)?;
+        self.committed_turn = next;
         self.latest_committed_human = Some(turn_identity.into());
         self.closed_body_reply_stream = false;
         Ok(())
@@ -170,6 +180,9 @@ impl ChatFaceState {
         &mut self,
         segment: BodyChatReplySegment,
     ) -> Result<(), ChatStateRefusal> {
+        if self.latest_committed_human.is_some() {
+            return Err(ChatStateRefusal::ReplyOutOfOrder);
+        }
         self.receive_reply(segment, None)
     }
 
@@ -188,7 +201,7 @@ impl ChatFaceState {
         &mut self,
         segment: BodyChatReplySegment,
     ) -> Result<(), ChatStateRefusal> {
-        if self.closed_body_reply_stream {
+        if self.closed_body_reply_stream || *segment.turn() != self.committed_turn {
             return Err(ChatStateRefusal::ReplyOutOfOrder);
         }
         let identity = self

@@ -240,3 +240,43 @@ fn resident_chat_fragment_preserves_the_action_and_authored_reply() {
         .iter()
         .all(|subject| subject.role != FaceRole::Body));
 }
+
+#[test]
+fn late_or_early_segments_cannot_be_rebound_to_a_different_human() {
+    let mut state = chat(1);
+    state
+        .receive_committed_human("first", b"Who are you?")
+        .unwrap();
+    state
+        .receive_reply_for_current_turn(segment(1, 0, "Pete."))
+        .unwrap();
+    let pending = state.face().unwrap();
+    assert_eq!(
+        state.receive_committed_human("second", b"Hello?"),
+        Err(ChatStateRefusal::ReplyOutOfOrder)
+    );
+    assert_eq!(
+        state.receive_reply_for_current_turn(segment(2, 0, "Early.")),
+        Err(ChatStateRefusal::ReplyOutOfOrder)
+    );
+    assert_eq!(state.face().unwrap(), pending);
+    state.finish_body_reply_stream().unwrap();
+    state.receive_committed_human("second", b"Hello?").unwrap();
+    let next = state.face().unwrap();
+    assert_eq!(
+        state.receive_reply_for_current_turn(segment(1, 1, "Late.")),
+        Err(ChatStateRefusal::ReplyOutOfOrder)
+    );
+    assert_eq!(
+        state.receive_reply_segment(segment(2, 0, "Unbound.")),
+        Err(ChatStateRefusal::ReplyOutOfOrder)
+    );
+    assert_eq!(state.face().unwrap(), next);
+    state
+        .receive_reply_for_current_turn(segment(2, 0, "Hello."))
+        .unwrap();
+    assert_eq!(
+        committed_chat_replies(&state.face().unwrap()).unwrap(),
+        vec![segment(2, 0, "Hello.")]
+    );
+}
