@@ -12,12 +12,11 @@ use conduit_std_offers::{
     RESIDENT_CHAT_FRAGMENT_BYTES,
 };
 
-pub(super) const LABEL: &str = "Chat";
 pub(super) type ResidentChatRoute = PreparedFaceRoute<ResidentChatProjector>;
 pub(super) struct ResidentChatProjector(pub(super) BodyPlayIdentity);
 
 impl PreparedFaceProjector for ResidentChatProjector {
-    const NAME: &'static str = LABEL;
+    const NAME: &'static str = "Chat";
 
     fn project(
         &self,
@@ -79,11 +78,12 @@ fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
         || placement.outputs != offer.outputs
         || placement.host_calls != offer.host_calls
         || placement.limits != offer.limits
-        || !placement.configuration.is_empty()
+        || placement.configuration.len() != 1
         || !placement.authority.is_empty()
     {
         return Err("resident Chat Face placement differs from its installed offer".into());
     }
+    conduit_core::face_data_label(&placement.configuration)?;
     Ok(BackBudget {
         value_items: 0,
         value_bytes: 0,

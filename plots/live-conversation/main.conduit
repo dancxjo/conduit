@@ -116,7 +116,7 @@ plot resident-chat-turns (
     >> human: ChatMessage...|
 ) {
     conversation: chat-turn-stream
-    publish: face/publish-resident-chat
+    publish: face/publish-resident-chat(label = "Chat")
 
     human >> conversation.human
     conversation.face >> publish.face

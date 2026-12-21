@@ -411,6 +411,12 @@ fn resident_chat_routes_its_committed_face_to_owner_publication() {
     assert!(plot.expanded.gears.iter().any(|gear| {
         gear.kind_id.as_str() == conduit_chat::RESIDENT_CHAT_FACE_PUBLICATION_KIND
     }));
+    let unnamed = source.replace(
+        r#"face/publish-resident-chat(label = "Chat")"#,
+        "face/publish-resident-chat",
+    );
+    assert_ne!(unnamed, source);
+    assert!(check_syntax_document(&parse_syntax_document(&unnamed), &startup).is_err());
     let publication = conduit_chat::resident_chat_face_publication_contract();
     assert_eq!(
         publication.inputs[0].value_kind.as_str(),

@@ -128,8 +128,8 @@ pub fn resident_chat_face_publication_contract() -> Kind {
     .expect("resident Chat Face has a finite wire extent");
     Kind {
         kind_id: kind_id(RESIDENT_CHAT_FACE_PUBLICATION_KIND),
-        kind_contract_revision: "conduit.face/publish-resident-chat@1".into(),
-        startup_parameters: vec![],
+        kind_contract_revision: "conduit.face/publish-resident-chat@2".into(),
+        startup_parameters: conduit_core::data_label_startup_front(),
         shorthand: None,
         inputs: vec![PortDescriptor {
             port_id: input.clone(),
@@ -139,7 +139,7 @@ pub fn resident_chat_face_publication_contract() -> Kind {
             abnormal_kind: None,
         }],
         outputs: vec![],
-        configuration: vec![],
+        configuration: conduit_core::data_label_configuration(),
         semantic_laws: vec![
             KindSemanticLaw::ValueContracts(vec![FrontValueContract {
                 location: FrontValueLocation::Input(input),
@@ -163,7 +163,11 @@ pub fn install_resident_chat_face_publication(
     let kind = resident_chat_face_publication_contract();
     startup.insert(conduit_plot::KindSignature {
         kind: RESIDENT_CHAT_FACE_PUBLICATION_KIND.into(),
-        startup_parameters: vec![],
+        startup_parameters: vec![conduit_plot::StartupParameterSignature {
+            name: "label".into(),
+            value_type: "Text".into(),
+            default: None,
+        }],
     })?;
     startup.insert_fore(RESIDENT_CHAT_FACE_PUBLICATION_KIND, kind.checked_front())?;
     profile

@@ -4,7 +4,7 @@ use conduit_core::{
     HostCallRequirement, FACE_RESOURCE_CLASS, RUNTIME_MEMORY_RESOURCE_CLASS,
 };
 
-pub const RESIDENT_CHAT_FACE_IMPLEMENTATION: &str = "std/resident-chat-face@1";
+pub const RESIDENT_CHAT_FACE_IMPLEMENTATION: &str = "std/resident-chat-face@2";
 pub const RESIDENT_CHAT_PROJECT_CALL: &str = "conduit.host/resident-chat-project@1";
 pub const RESIDENT_CHAT_CUSTODY_CALL: &str = "conduit.host/resident-chat-transfer-custody@1";
 pub const RESIDENT_CHAT_DECODE_BYTES: usize = 512 * 1024;

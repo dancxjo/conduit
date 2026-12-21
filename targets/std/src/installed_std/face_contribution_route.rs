@@ -56,7 +56,7 @@ impl InstalledFaceRoute {
             return ResidentChatRoute::prepare(
                 context,
                 back.observation(),
-                super::resident_chat_route::LABEL,
+                conduit_core::face_data_label(&placement.configuration)?,
                 (
                     conduit_std_offers::RESIDENT_CHAT_PROJECT_CALL,
                     conduit_std_offers::RESIDENT_CHAT_CUSTODY_CALL,
@@ -147,7 +147,7 @@ impl InstalledFaceRoute {
                     plot,
                     fragment,
                     placement,
-                    super::resident_chat_route::LABEL.len(),
+                    conduit_core::face_data_label(&placement.configuration)?.len(),
                     conduit_std_offers::RESIDENT_CHAT_WORKSPACE_BYTES,
                     conduit_std_offers::RESIDENT_CHAT_FRAGMENT_BYTES,
                 )?,
