@@ -285,3 +285,34 @@ fn sequence_requires_exact_width_and_zero_padding_before_ack() {
         }
     }
 }
+
+#[test]
+fn expand_checks_split_scalars_before_the_rest_of_the_frame_arrives() {
+    let scalar = 1.2345f32.to_le_bytes();
+    for corrupt in [0, 3, 4, 4091, 4092, 118_783] {
+        let mut exchange = Exchange::prepare(Layout::Expand).unwrap();
+        exchange.begin(11, &scalar).unwrap();
+        let mut request = Vec::new();
+        let header = 11u32.to_le_bytes();
+        let mut prefix = &header[..3];
+        assert!(!exchange.poll(&mut request, &mut prefix).unwrap());
+        let mut payload = vec![header[3]];
+        payload.extend(scalar.into_iter().cycle().take(corrupt + 1));
+        payload[corrupt + 1] ^= 1;
+        let mut source = payload.as_slice();
+        loop {
+            match exchange.poll(&mut request, &mut source) {
+                Ok(false) => assert!(!source.is_empty(), "missed corrupt byte {corrupt}"),
+                Err(NativeBackingRefusal::InvalidOutput) => break,
+                other => panic!("unexpected reply at byte {corrupt}: {other:?}"),
+            }
+        }
+        assert!(source.is_empty());
+        assert!(exchange.take(&mut request).unwrap().is_none());
+        assert_eq!(request.len(), 9);
+        assert_eq!(
+            exchange.poll(&mut request, &mut source),
+            Err(NativeBackingRefusal::Protocol)
+        );
+    }
+}

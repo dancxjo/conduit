@@ -77,14 +77,39 @@ impl Exchange {
                 return Ok(false);
             }
         }
-        if !crate::native_model_backing::protocol::reply::poll(
+        let before = self.received;
+        let complete = crate::native_model_backing::protocol::reply::poll(
             output,
             self.request[1..5].try_into().unwrap(),
             &mut self.reply,
             &mut self.received,
-        )? {
+        )?;
+        if self.layout == Layout::Expand {
+            // A read may end inside the sequence header or the repeated scalar.
+            // Check only newly arrived payload bytes, preserving their byte phase.
+            let start = before.max(4);
+            if self.received > start {
+                let scalar = &self.request[5..9];
+                if self.reply[start..self.received]
+                    .iter()
+                    .enumerate()
+                    .any(|(i, byte)| *byte != scalar[(start - 4 + i) % scalar.len()])
+                {
+                    self.phase = Phase::Retired;
+                    return Err(NativeBackingRefusal::InvalidOutput);
+                }
+            }
+        }
+        if !complete {
             return Ok(false);
         }
+        if self.layout != Layout::Expand {
+            self.check_inline_reply()?;
+        }
+        self.phase = Phase::Ready;
+        Ok(true)
+    }
+    fn check_inline_reply(&self) -> Result<(), NativeBackingRefusal> {
         if self.layout == Layout::Sequence
             && self.request[5 + self.layout.bytes()] != self.reply[4 + self.layout.bytes()]
         {
@@ -105,8 +130,7 @@ impl Exchange {
                 return Err(NativeBackingRefusal::InvalidOutput);
             }
         }
-        self.phase = Phase::Ready;
-        Ok(true)
+        Ok(())
     }
     pub(super) fn take(
         &mut self,
