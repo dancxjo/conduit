@@ -119,10 +119,10 @@ fn recognized_follow_up_retains_its_turn_in_one_funded_wake() {
 #[test]
 #[ignore = "requires local Ollama, Whisper equipment and a 16 kHz mono S16LE activity question"]
 fn whisper_follow_up_retains_its_turn_in_one_funded_wake() {
-    run_chat_turns(Some(whisper_turn("CONDUIT_PROOF_ACTIVITY_PCM")));
+    run_chat_turns(Some(whisper_turn("CONDUIT_PROOF_ACTIVITY_PCM", 1)));
 }
 
-fn whisper_turn(input: &str) -> interactions::controlled::PreparedTurn {
+fn whisper_turn(input: &str, sequence: u64) -> interactions::controlled::PreparedTurn {
     use crate::hosted_speech_recognition::{
         read_language_coverage, WhisperDiscovery, WhisperLimits,
     };
@@ -149,7 +149,7 @@ fn whisper_turn(input: &str) -> interactions::controlled::PreparedTurn {
     let language = crate::hosted_language::tests::request("language/english");
     // Prepare the recorded turn outside the observer. This measures the adapter
     // separately and never waits for a child process in the Body scheduler.
-    interactions::controlled::prepare(&samples, 1, |clip| {
+    interactions::controlled::prepare(&samples, sequence, |clip| {
         let start = std::time::Instant::now();
         let result = adapter.recognize_clip(clip, &language, || false).unwrap();
         eprintln!("Whisper clip recognized in {:?}", start.elapsed());
@@ -300,7 +300,16 @@ fn run_chat_turns(recognized_follow_up: Option<interactions::controlled::Prepare
         "{:?}",
         observer.replies
     );
-    let follow_up = observer.replies[1].to_lowercase();
+    assert_activity_reply(&observer.replies[1]);
+    assert_eq!(observer.play.as_ref(), Some(&execution.report().play));
+    assert!(matches!(
+        execution.report().terminal,
+        TerminalDisposition::Cancelled { .. }
+    ));
+}
+
+fn assert_activity_reply(reply: &str) {
+    let follow_up = reply.to_lowercase();
     assert!(
         ["convers", "talk", "chat", "answer", "respond", "speaking", "replying"]
             .iter()
@@ -310,11 +319,6 @@ fn run_chat_turns(recognized_follow_up: Option<interactions::controlled::Prepare
                 .any(|word| follow_up.contains(word)),
         "expected the current conversation, got {follow_up:?}"
     );
-    assert_eq!(observer.play.as_ref(), Some(&execution.report().play));
-    assert!(matches!(
-        execution.report().terminal,
-        TerminalDisposition::Cancelled { .. }
-    ));
 }
 
 fn resident_chat() -> conduit_plot::ExpandedAuthoringPlot {
