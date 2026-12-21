@@ -14,25 +14,24 @@ impl JointFace<'_> {
         let show = reader.show().clone();
         let names = conduit_text::AddressSet::new(&["Pete Oakesworth", "Pete"]).unwrap();
         let turn = question.qualified_turn();
-        let Some(user_event) = turn.user_event() else {
-            assert!(!self.encounter.accepts(&names, None, self.read));
-            return;
-        };
-        let event = conduit_tongues::decode_recognition_event(user_event).unwrap();
-        let message = conduit_tongues::committed_user_message(&event)
-            .unwrap()
+        let routed = reader
+            .route_encounter(
+                &face,
+                &show,
+                &turn,
+                crate::spoken_face_mask::SpokenEncounterTurn {
+                    policy: &self.encounter.policy,
+                    addresses: &names,
+                    current_follow_up: self.read,
+                },
+                if self.read { 2 } else { 1 },
+            )
             .unwrap();
-        if !self
-            .encounter
-            .accepts(&names, Some(&message.text), self.read)
-        {
+        if matches!(routed, SpokenRecognitionInteraction::PerceptionOnly) {
             return;
         }
         if self.read {
-            let SpokenRecognitionInteraction::Chat(action) = reader
-                .route_recognized_interaction(&face, &show, &turn, Some(&names), 2)
-                .unwrap()
-            else {
+            let SpokenRecognitionInteraction::Chat(action) = routed else {
                 panic!("expected Chat")
             };
             assert_eq!(
@@ -54,9 +53,6 @@ impl JointFace<'_> {
             self.terminal.retire();
             return;
         }
-        let routed = reader
-            .route_recognized_interaction(&face, &show, &turn, Some(&names), 1)
-            .unwrap();
         assert!(matches!(
             routed,
             crate::spoken_face_mask::SpokenRecognitionInteraction::Reading(_)

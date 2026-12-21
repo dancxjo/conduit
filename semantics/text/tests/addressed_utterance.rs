@@ -33,6 +33,10 @@ fn recognition_punctuation_separates_an_address_from_the_following_request() {
         ("Pete?", 1, ""),
     ] {
         assert_eq!(
+            addresses.detect_borrowed(recognized).unwrap(),
+            Some((matched, utterance))
+        );
+        assert_eq!(
             addresses.detect(recognized).unwrap(),
             AddressDetection::addressed(matched, utterance.into()).unwrap()
         );
