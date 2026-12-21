@@ -353,7 +353,7 @@ fn image_context_is_bound_to_the_retained_body_before_the_offer_is_published() {
     .unwrap();
     let context = crate::BodyConversationContextSource::prepare_for_image(&body, &memory).unwrap();
     let mut initialized = StdHost::from_selected_initial_bases(
-        config,
+        config.clone(),
         &selected,
         &catalog,
         InitialBases {
