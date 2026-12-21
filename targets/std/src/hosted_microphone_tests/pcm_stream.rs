@@ -109,3 +109,69 @@ fn prepared_capture_cannot_move_to_another_provider() {
     fs::remove_dir_all(first_root).unwrap();
     fs::remove_dir_all(second_root).unwrap();
 }
+
+#[test]
+fn every_accepted_window_reuses_the_same_backing_without_resetting_the_byte_limit() {
+    let _process = microphone_process();
+    for extra in [false, true] {
+        let script = if extra {
+            "#!/bin/sh\nprintf 'abcdefghijklmnopqrstuvwxyz012345!'\n"
+        } else {
+            "#!/bin/sh\nprintf 'abcdefghijklmnopqrstuvwxyz012345'\n"
+        };
+        let (root, mut adapter) = stream_fixture(script, "stream-reuse");
+        let prepared = adapter.prepare_finite_pcm(31, 3).unwrap();
+        let mut stream = adapter.begin_finite_pcm(prepared, || false).unwrap();
+        let expected = b"abcdefghijklmnopqrstuvwxyz012345";
+        let mut first = None;
+        for offset in (0..30).step_by(6) {
+            let MicrophonePcmPoll::Ready(header) = next(&mut stream).unwrap() else {
+                panic!("missing block")
+            };
+            let (_, bytes) = stream.pending().unwrap();
+            assert_eq!(bytes, &expected[offset..offset + 6]);
+            assert_eq!(header.start_frame(), (offset / 2) as u64);
+            assert_eq!(*first.get_or_insert(bytes.as_ptr()), bytes.as_ptr());
+            assert!(stream.acknowledge(header));
+        }
+        if extra {
+            assert_eq!(next(&mut stream), Err(MicrophoneFailure::OutputOverflow));
+            assert!(stream.pending().is_none());
+        } else {
+            let MicrophonePcmPoll::Ready(tail) = next(&mut stream).unwrap() else {
+                panic!("missing tail")
+            };
+            assert_eq!(stream.pending().unwrap().1, &expected[30..]);
+            assert_eq!(tail.start_frame(), 15);
+            assert!(stream.acknowledge(tail));
+            assert_eq!(next(&mut stream).unwrap(), MicrophonePcmPoll::Complete);
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
+fn failed_provider_revokes_a_full_window_without_waiting_for_stdout_eof() {
+    let _process = microphone_process();
+    let (root, mut adapter) = stream_fixture(
+        "#!/bin/sh\nprintf 'abcdefghijkl'\nwhile [ ! -f \"$0.go\" ]; do sleep .01; done\nexit 9\n",
+        "stream-full-loss",
+    );
+    let prepared = adapter.prepare_finite_pcm(32, 6).unwrap();
+    let mut stream = adapter.begin_finite_pcm(prepared, || false).unwrap();
+    let MicrophonePcmPoll::Ready(first) = next(&mut stream).unwrap() else {
+        panic!("missing block")
+    };
+    fs::write(root.join("arecord.go"), b"").unwrap();
+    loop {
+        match stream.poll(|| false) {
+            Ok(MicrophonePcmPoll::Ready(header)) => assert_eq!(header, first),
+            Err(MicrophoneFailure::ProviderLost) => break,
+            other => panic!("unexpected provider outcome {other:?}"),
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(stream.pending().is_none());
+    assert!(!stream.acknowledge(first));
+    fs::remove_dir_all(root).unwrap();
+}
