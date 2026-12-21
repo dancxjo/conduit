@@ -45,18 +45,37 @@ impl<'a> JoinedPoolStream<'a> {
         &mut self,
         line: &mut impl RendezvousLine,
     ) -> Result<JoinedIngress, String> {
+        self.receive_with(line, crate::durable_host_control::poll_pool_stream)
+    }
+
+    fn receive_with(
+        &mut self,
+        line: &mut impl RendezvousLine,
+        mut poll: impl FnMut(
+            &Path,
+            &str,
+        )
+            -> Result<crate::durable_host_control::DurableRemoteExchange, String>,
+    ) -> Result<JoinedIngress, String> {
+        // Give inbound credit and cancellation priority even during a burst.
+        // A socket timeout must be positive. Back off only on empty polls.
+        const BURST: Duration = Duration::from_millis(1);
+        const IDLE: Duration = Duration::from_millis(25);
+        let mut wait = BURST;
         while self.poll_due {
-            if let Some(frame) = line.poll_receive(Duration::from_millis(25))? {
+            if let Some(frame) = line.poll_receive(wait)? {
                 return decode_joined(frame);
             }
             let active = self
                 .member
                 .as_ref()
                 .ok_or("pool poll lost its retained remote Play")?;
-            let exchange = crate::durable_host_control::poll_pool_stream(
-                self.state_dir,
-                active.identity.active_play_id.as_str(),
-            )?;
+            let exchange = poll(self.state_dir, active.identity.active_play_id.as_str())?;
+            wait = if exchange.responses.is_empty() {
+                (wait * 2).min(IDLE)
+            } else {
+                BURST
+            };
             for response in exchange.responses {
                 line.send(&response)?;
             }
@@ -177,6 +196,72 @@ mod tests {
                 "token": token,
                 "identity": identity,
             })
+        );
+    }
+
+    #[derive(Default)]
+    struct ScriptedLine {
+        waits: Vec<Duration>,
+        sent: Vec<Vec<u8>>,
+        inbound: Option<Vec<u8>>,
+    }
+
+    impl RendezvousLine for ScriptedLine {
+        fn receive(&mut self) -> Result<Vec<u8>, String> {
+            Ok(b"CNDSidle".to_vec())
+        }
+        fn poll_receive(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
+            self.waits.push(wait);
+            Ok(self.inbound.take())
+        }
+        fn send(&mut self, bytes: &[u8]) -> Result<(), String> {
+            self.sent.push(bytes.to_vec());
+            Ok(())
+        }
+        fn close(&mut self) -> Result<(), String> {
+            unreachable!()
+        }
+    }
+
+    #[test]
+    fn inbound_preempts_poll_and_progress_restores_short_wait_until_terminal() {
+        let identity = bind_active_play(
+            &"plan/stream".into(),
+            &"host/stream".into(),
+            &"boot/stream".into(),
+            1,
+        );
+        let mut stream = JoinedPoolStream::new(Path::new("fixture"));
+        stream.prepared(true, &identity);
+        stream.exchanged();
+        let mut line = ScriptedLine {
+            inbound: Some(b"CNDScredit".to_vec()),
+            ..Default::default()
+        };
+        let first = stream
+            .receive_with(&mut line, |_, _| panic!("inbound first"))
+            .unwrap();
+        assert!(matches!(first, JoinedIngress::Frame(bytes) if bytes == b"CNDScredit"));
+        stream.exchanged();
+        let mut count = 0;
+        let next = stream
+            .receive_with(&mut line, |_, play| {
+                assert_eq!(play, identity.active_play_id.as_str());
+                count += 1;
+                assert!(count <= 9);
+                Ok(crate::durable_host_control::DurableRemoteExchange {
+                    responses: if count < 7 { vec![] } else { vec![vec![count]] },
+                    active: count < 9,
+                })
+            })
+            .unwrap();
+        assert!(matches!(next, JoinedIngress::Frame(bytes) if bytes == b"CNDSidle"));
+        assert!(!stream.poll_due);
+        stream.released();
+        assert_eq!(line.sent, [vec![7], vec![8], vec![9]]);
+        assert_eq!(
+            line.waits,
+            [1, 1, 2, 4, 8, 16, 25, 25, 1, 1].map(Duration::from_millis)
         );
     }
 }
