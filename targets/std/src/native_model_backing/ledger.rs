@@ -44,22 +44,26 @@ pub struct BackingLedger {
 impl BackingLedger {
     pub fn validate(&self, grant: NativeBackingGrant) -> Result<(), NativeBackingRefusal> {
         grant.validate()?;
+        let layout = super::Layout::ALL
+            .into_iter()
+            .find(|layout| self.profile == layout.backing_profile())
+            .ok_or(NativeBackingRefusal::InvalidLedger)?;
+        let regions = layout
+            .tensor_regions()
+            .map_err(|_| NativeBackingRefusal::InvalidLedger)?;
         let (_, io_bytes, stack_bytes) =
             charge_private_spans(&[self.fixed_io_span, self.execution_stack_span])?;
         if self.fixed_io_span.role != BackingRole::FixedIo
             || self.execution_stack_span.role != BackingRole::ExecutionStack
             || io_bytes != self.fixed_io_bytes
             || stack_bytes != self.execution_stack_bytes
-            || io_bytes != 4096
+            || io_bytes != regions.mapping_bytes() as u64
             || stack_bytes != super::profile::STACK_BYTES as u64
         {
             return Err(NativeBackingRefusal::InvalidLedger);
         }
 
-        if !super::Layout::ALL
-            .iter()
-            .any(|layout| self.profile == layout.backing_profile())
-            || self.private_bytes == 0
+        if self.private_bytes == 0
             || self.shared_pool.capacity_bytes == 0
             || !self.shared_pool.persistent_session_and_metadata
             || !self.shared_pool.execution_scratch_and_metadata
