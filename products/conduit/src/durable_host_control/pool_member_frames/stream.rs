@@ -125,11 +125,12 @@ fn offer_retained(
         .undelivered_chunk()
         .ok_or("pool stream lost its retained chunk")?;
     let sequence = *chunk.sequence();
-    let encoded = conduit_ai::encode_generated_text_chunk(chunk)
+    let mut encoded = [0; conduit_ai::MAXIMUM_GENERATED_TEXT_CHUNK_VALUE_BYTES];
+    let length = conduit_ai::encode_generated_text_chunk_into(chunk, &mut encoded)
         .map_err(|error| format!("encode pool stream chunk: {error:?}"))?;
     let output = output_session(member.sessions_mut())?;
     if sequence != output.machine().next_sequence()
-        || encoded.len() > output.binding().limits.maximum_payload_bytes as usize
+        || length > output.binding().limits.maximum_payload_bytes as usize
     {
         host.cancel_local_model_pool_stream(member);
         return abort(
@@ -142,7 +143,7 @@ fn offer_retained(
         output,
         SessionMessage::Offered {
             sequence,
-            payload: &encoded,
+            payload: &encoded[..length],
         },
     )?);
     Ok(())
