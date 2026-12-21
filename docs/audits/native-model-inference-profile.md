@@ -16,6 +16,14 @@ Plan inspection retains the exact checkpoint, adapter/profile and admission
 identity. The retained admission checks the actual runtime, provider, precision
 and artifact against those selected Plan facts.
 
+Before creating the fixed I/O tensors or warming the session, the worker
+checks the loaded ORT signature. It requires one input named `x`, one output
+named `y`, no overridable initializers and rank-zero FLOAT tensor metadata
+for both ports. It releases the temporary names and type information during
+preparation. API 23 reports rank without a separate shape-presence flag, so
+the imported shape constraint and pinned graph digest remain essential.
+This check does not admit new graphs, symbolic dimensions or additional ports.
+
 I/O is already materialized in fixed inline scalar storage. The selected Back
 profile explicitly names that realization. It requests only the model-inference
 Host Call and does not advertise a tensor-storage read authority. A tensor
