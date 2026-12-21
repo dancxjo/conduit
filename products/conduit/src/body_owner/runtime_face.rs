@@ -1,31 +1,93 @@
-//! Bounded transfer of kernel-committed Home Faces to the installed owner.
+//! Bounded transfer of kernel-committed resident Faces to the installed owner.
 use super::Owner;
 use conduit_std_host::body_execution::{
     BodyFaceContributionObserver, CommittedFaceContribution, FaceContributionRefusal,
     ReturnedFaceContribution,
 };
-use std::{
-    cell::Cell,
-    sync::mpsc::{self, Receiver, SyncSender, TrySendError},
-};
+use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 #[path = "runtime_face/ambient_cadence.rs"]
 mod ambient_cadence;
 
 pub(super) struct RuntimeFaceSender(SyncSender<CommittedFaceContribution>);
 pub(super) struct RuntimeFaceReceiver {
     incoming: Receiver<CommittedFaceContribution>,
-    last_request: Cell<Option<conduit_kernel::RequestId>>,
+}
+pub(super) struct RuntimeFaces {
+    slots: [Option<RetainedFace>; conduit_face::MAX_FACE_CONTRIBUTIONS],
+}
+struct RetainedFace {
+    frame: CommittedFaceContribution,
+    latest_request: conduit_kernel::RequestId,
+}
+
+impl RuntimeFaces {
+    pub(super) const fn new() -> Self {
+        Self {
+            slots: [const { None }; conduit_face::MAX_FACE_CONTRIBUTIONS],
+        }
+    }
+
+    pub(super) fn first(&self) -> Option<&CommittedFaceContribution> {
+        self.slots
+            .iter()
+            .flatten()
+            .map(|retained| &retained.frame)
+            .find(|frame| !frame.scope().is_retired())
+    }
+
+    pub(super) fn clear(&mut self) -> bool {
+        let had_frames = self.slots.iter().any(Option::is_some);
+        *self = Self::new();
+        had_frames
+    }
+
+    fn compact(&mut self) -> bool {
+        let first_retired = self.slots[0]
+            .as_ref()
+            .is_some_and(|entry| entry.frame.scope().is_retired());
+        let mut next = 0;
+        for index in 0..self.slots.len() {
+            if let Some(entry) = self.slots[index].take() {
+                if !entry.frame.scope().is_retired() {
+                    self.slots[next] = Some(entry);
+                    next += 1;
+                }
+            }
+        }
+        first_retired
+    }
+
+    fn position(&self, frame: &CommittedFaceContribution) -> Result<usize, String> {
+        let route = frame.scope();
+        if let Some((index, previous)) = self.slots.iter().enumerate().find_map(|(index, slot)| {
+            let previous = slot.as_ref()?;
+            let scope = previous.frame.scope();
+            (!scope.is_retired() && scope.plot().checked_plot_id == route.plot().checked_plot_id)
+                .then_some((index, previous))
+        }) {
+            let scope = previous.frame.scope();
+            if scope.fragment() != route.fragment()
+                || scope.placement() != route.placement()
+                || scope.call() != route.call()
+                || scope.node() != route.node()
+                || previous.latest_request >= frame.request()
+            {
+                return Err(
+                    "resident Face differs from its retained route or request order".into(),
+                );
+            }
+            return Ok(index);
+        }
+        self.slots
+            .iter()
+            .position(Option::is_none)
+            .ok_or_else(|| "resident Face contribution capacity exhausted".into())
+    }
 }
 
 pub(super) fn channel() -> (RuntimeFaceSender, RuntimeFaceReceiver) {
-    let (sender, receiver) = mpsc::sync_channel(1);
-    (
-        RuntimeFaceSender(sender),
-        RuntimeFaceReceiver {
-            incoming: receiver,
-            last_request: Cell::new(None),
-        },
-    )
+    let (sender, incoming) = mpsc::sync_channel(1);
+    (RuntimeFaceSender(sender), RuntimeFaceReceiver { incoming })
 }
 
 impl BodyFaceContributionObserver for RuntimeFaceSender {
@@ -48,41 +110,38 @@ impl BodyFaceContributionObserver for RuntimeFaceSender {
 
 impl RuntimeFaceReceiver {
     pub(super) fn progress(&self, owner: &mut Owner) -> Result<(), String> {
+        if owner.runtime_faces.compact() {
+            owner.advance_runtime_face_revision()?;
+        }
         if let Ok(frame) = self.incoming.try_recv() {
             if frame.scope().is_retired() {
                 return Ok(());
             }
             if !owner.runtime_face_scope_matches_current(&frame) {
-                return Err("Home Face differs from the current Body execution".into());
+                return Err("resident Face differs from the current Body execution".into());
             }
-            if owner.runtime_face.as_ref().is_some_and(|previous| {
-                !previous.scope().is_retired()
-                    && (previous.scope().placement() != frame.scope().placement()
-                        || previous.request() >= frame.request())
-            }) {
-                return Err("Home Face differs from its retained route or request order".into());
+            let index = owner.runtime_faces.position(&frame)?;
+            let previous = owner.runtime_faces.slots[index].as_mut();
+            if let Some(previous) = previous.filter(|item| !item.frame.scope().is_retired()) {
+                if previous.frame.fragment() == frame.fragment()
+                    || ambient_cadence::same_presented_minute(
+                        previous.frame.fragment(),
+                        frame.fragment(),
+                    )
+                {
+                    previous.latest_request = frame.request();
+                    return Ok(());
+                }
             }
-            if self
-                .last_request
-                .get()
-                .is_some_and(|previous| previous >= frame.request())
+            // Only the currently presented inspection changes the active Show.
+            if index == 0 && (!owner.patchbay_inspection || owner.current_home_fragment().is_none())
             {
-                return Err("Home Face request did not advance".into());
-            }
-            self.last_request.set(Some(frame.request()));
-            if owner.current_home_fragment().is_some_and(|previous| {
-                previous == frame.fragment()
-                    || ambient_cadence::same_presented_minute(previous, frame.fragment())
-            }) {
-                return Ok(());
-            }
-            // The selected Patchbay Face only exposes the availability of
-            // the Home route. Replacing a hidden Home frame leaves that Face
-            // and its acknowledged Show current.
-            if !owner.patchbay_inspection || owner.current_home_fragment().is_none() {
                 owner.advance_runtime_face_revision()?;
             }
-            owner.runtime_face = Some(frame);
+            owner.runtime_faces.slots[index] = Some(RetainedFace {
+                latest_request: frame.request(),
+                frame,
+            });
         }
         Ok(())
     }
@@ -214,8 +273,8 @@ impl Owner {
     }
 
     pub(super) fn current_home_fragment(&self) -> Option<&conduit_face::FaceFragment> {
-        self.runtime_face
-            .as_ref()
+        self.runtime_faces
+            .first()
             .filter(|frame| {
                 !frame.scope().is_retired() && self.runtime_face_scope_matches_current(frame)
             })

@@ -416,7 +416,7 @@ impl LocalWorker {
         owner.patchbay_inspection = false;
         owner.runtime_face_inspection = false;
         owner.runtime_face_library = false;
-        if owner.runtime_face.take().is_some() {
+        if owner.runtime_faces.clear() {
             owner.advance_runtime_face_revision()?;
         }
         let (host, result, output) = self

@@ -88,7 +88,7 @@ fn original_recording_source_reaches_actual_owner_and_ordinary_native_scene() {
     let until = Instant::now() + Duration::from_secs(15);
     let (face, play, partition_plan) = loop {
         let retired = worker.progress(&mut owner, &root).unwrap();
-        if let Some(contribution) = owner.runtime_face.as_ref() {
+        if let Some(contribution) = owner.runtime_faces.first() {
             assert!(owner.runtime_face_scope_matches_current(contribution));
             assert!(!contribution.scope().is_retired());
             assert_eq!(contribution.scope().host(), &current.host_id);
@@ -281,7 +281,7 @@ fn complete_original_sixty_four_recordings_reach_actual_owner_and_native_pages()
     let until = Instant::now() + Duration::from_secs(15);
     let (face, play) = loop {
         let retired = worker.progress(&mut owner, &root).unwrap();
-        if let Some(contribution) = owner.runtime_face.as_ref() {
+        if let Some(contribution) = owner.runtime_faces.first() {
             assert!(owner.runtime_face_scope_matches_current(contribution));
             assert!(!contribution.scope().is_retired());
             assert_eq!(contribution.scope().host(), &current.host_id);
