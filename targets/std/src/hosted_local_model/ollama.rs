@@ -20,6 +20,9 @@ const WARMUP_MAXIMUM_TOKENS: u64 = 8;
 mod discovery;
 mod generation_transport;
 mod generation_worker;
+#[cfg(all(test, unix))]
+#[path = "ollama/pool_health_tests.rs"]
+mod pool_health_tests;
 mod protocol;
 mod request;
 mod run_identity;
@@ -49,15 +52,12 @@ impl HostedLocalModelAdapter for OllamaLocalModelAdapter {
     }
 
     fn current_pool_health(&self) -> conduit_core::PoolRealizationHealth {
-        let current = curl_json(&self.endpoint, "/api/tags", None)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<TagsResponse>(&bytes).ok())
-            .is_some_and(|inventory| {
-                inventory.models.iter().any(|candidate| {
-                    model_names_match(&candidate.name, &self.model_name)
-                        && candidate.digest == self.offer.identity.model_content_identity
-                })
-            });
+        let current = runtime_state::current_inventory_matches(
+            &self.endpoint,
+            &self.model_name,
+            &self.offer.identity.model_content_identity,
+            &self.offer.identity.runtime_version,
+        );
         if current {
             conduit_core::PoolRealizationHealth::Ready
         } else {

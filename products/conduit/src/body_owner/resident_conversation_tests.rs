@@ -3,6 +3,11 @@ use super::*;
 use conduit_std_host as host;
 #[path = "../../../../targets/std/tests/committed_chat_face_stream/controlled_action.rs"]
 mod controlled;
+#[path = "../../../../targets/std/tests/committed_chat_face_stream/whisper.rs"]
+mod whisper;
+use controlled::PreparedTurn;
+use std::sync::mpsc::{sync_channel, Receiver, TryRecvError};
+
 use conduit_host_make::{
     build_default_host_image, check_host_configuration, parse_host_configuration_conduit,
     BuildInputs,
@@ -150,6 +155,66 @@ fn prepare(
 #[test]
 #[ignore = "requires explicitly selected Ollama equipment"]
 fn three_residents_share_one_owner_wake() {
+    run_residents(None);
+}
+
+#[test]
+#[ignore = "requires Ollama, Whisper and addressed clock, name and unaddressed activity clips"]
+fn recorded_questions_share_one_owner_wake() {
+    let mut adapter = whisper::whisper_adapter();
+    let clips = [
+        "CONDUIT_PROOF_CLOCK_PCM",
+        "CONDUIT_PROOF_NAME_PCM",
+        "CONDUIT_PROOF_ACTIVITY_PCM",
+    ]
+    .map(whisper::recorded_samples);
+    std::thread::scope(|scope| {
+        let (request, start) = sync_channel(1);
+        let (ready, turns) = sync_channel(1);
+        scope.spawn(move || {
+            for (index, samples) in clips.iter().enumerate() {
+                let Ok(sequence) = start.recv() else { return };
+                assert_eq!(sequence, index as u64 + 1);
+                let turn = whisper::whisper_turn(&mut adapter, samples, sequence);
+                if ready.send(turn).is_err() {
+                    return;
+                }
+            }
+        });
+        run_residents(Some((request, turns)));
+    });
+}
+
+struct Questions {
+    recorded: Option<(std::sync::mpsc::SyncSender<u64>, Receiver<PreparedTurn>)>,
+    requested: bool,
+}
+
+impl Questions {
+    fn poll(&mut self, sequence: u64, text: &str) -> Option<PreparedTurn> {
+        let Some((request, turns)) = &self.recorded else {
+            return Some(controlled::controlled_turn(text, sequence));
+        };
+        if !self.requested {
+            request.try_send(sequence).unwrap();
+            self.requested = true;
+        }
+        match turns.try_recv() {
+            Ok(turn) => {
+                self.requested = false;
+                Some(turn)
+            }
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => panic!("recognizer stopped"),
+        }
+    }
+}
+
+fn run_residents(recorded: Option<(std::sync::mpsc::SyncSender<u64>, Receiver<PreparedTurn>)>) {
+    let mut questions = Questions {
+        recorded,
+        requested: false,
+    };
     let (root, prior) = named_fixture("Pete Oakesworth");
     let retained = prior.session.evidence().clone();
     let config = StdHostConfig {
@@ -191,11 +256,13 @@ fn three_residents_share_one_owner_wake() {
     assert_eq!(current.body.workset.len(), 3);
     let mut worker = owner.start_service_run(&root, 30_000, false, 0).unwrap();
     let until = Instant::now() + Duration::from_secs(40);
+    let mut readings = 0;
     let mut started = false;
     let mut expected_turn = None;
     let mut answered = false;
     let mut spoken = false;
     while !worker.progress(&mut owner, &root).unwrap() {
+        assert!(Instant::now() < until);
         if let Ok((stream, _)) = weather.accept() {
             drop(stream);
         }
@@ -218,6 +285,23 @@ fn three_residents_share_one_owner_wake() {
             let active = owner.session.realization().unwrap();
             assert_eq!(active.plan.plots.len(), 3);
             assert!(active.play.is_some());
+            if readings < 2 {
+                let (question, property) = if readings == 0 {
+                    ("Pete, what time is it?", "local-time")
+                } else {
+                    (
+                        "Pete, what is your full name?",
+                        conduit_face::BODY_CANONICAL_NAME_PROPERTY,
+                    )
+                };
+                if let Some(input) = questions.poll(readings + 1, question) {
+                    let (mask, _execution) = present(&face);
+                    read_property(&face, mask.show().unwrap(), &input, property, readings + 1);
+                    readings += 1;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+                continue;
+            }
             started = true;
             expected_turn = Some(send(&mut owner, &face, "Hello, how are you?", 1));
         }
@@ -225,18 +309,20 @@ fn three_residents_share_one_owner_wake() {
             if let Some(reply) = completed_reply(&owner, turn) {
                 assert!(!reply.trim().is_empty());
                 eprintln!("Closed Chat reply in resident Play: {reply:?}");
+                expected_turn = None;
                 if spoken {
                     answered = true;
-                    expected_turn = None;
                     worker.request_lull().unwrap();
-                } else {
-                    let face = owner.local_face_snapshot().unwrap();
-                    expected_turn = Some(send_recognition(&mut owner, &face));
-                    spoken = true;
                 }
             }
         }
-        assert!(Instant::now() < until);
+        if started && !spoken && expected_turn.is_none() {
+            if let Some(input) = questions.poll(3, "What are you doing right now?") {
+                let face = owner.local_face_snapshot().unwrap();
+                expected_turn = Some(send_recognition(&mut owner, &face, &input));
+                spoken = true;
+            }
+        }
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(started && answered, "{:?}", owner.last_execution);
@@ -254,14 +340,6 @@ fn send(owner: &mut Owner, face: &conduit_face::Face, text: &str, sequence: u64)
     use conduit_std_host::terminal_face_mask::TerminalMaskExecution;
     let (mask, mut execution) = present(face);
     let show = mask.show().unwrap();
-    read_property(face, show, "Pete, what time is it?", "local-time", 1);
-    read_property(
-        face,
-        show,
-        "Pete, what is your full name?",
-        conduit_face::BODY_CANONICAL_NAME_PROPERTY,
-        2,
-    );
     let action = face
         .actions
         .iter()
@@ -311,35 +389,25 @@ fn completed_reply(owner: &Owner, turn: &str) -> Option<String> {
     )
 }
 
-// A controlled committed input exercises the spoken Mask without claiming a
+// A qualified clip exercises the spoken Mask without claiming a
 // microphone capture or acknowledging any speaker output.
 fn read_property(
     face: &conduit_face::Face,
     show: &conduit_face::MaskShow,
-    question: &str,
+    input: &PreparedTurn,
     property: &str,
     sequence: u64,
 ) {
     use conduit_std_host::spoken_face_mask::{
         SpokenDelivery, SpokenFaceSession, SpokenTurnOutcome,
     };
-    use conduit_tongues::{
-        committed_user_message, encode_committed_user_message, RecognitionEvent, SegmentId,
-        TextRole,
-    };
     let mut reader = SpokenFaceSession::new(face.clone(), show.clone()).unwrap();
     assert!(reader.next_segment().unwrap().is_none());
-    let message = committed_user_message(&RecognitionEvent::CommittedSegment {
-        role: TextRole::Recognition,
-        segment_id: SegmentId(format!("fixture-reading-{sequence}")),
-        text: question.into(),
-        words: Vec::new(),
-        language: None,
-        speaker_id: None,
-        confidence: None,
-    })
-    .unwrap()
-    .unwrap();
+    let turn = input.qualified_turn();
+    let event = conduit_tongues::decode_recognition_event(turn.user_event().unwrap()).unwrap();
+    let message = conduit_tongues::committed_user_message(&event)
+        .unwrap()
+        .unwrap();
     let subject = format!("body/{}", face.basis.body_id.as_ref().unwrap().as_str());
     let canonical = face
         .properties
@@ -351,11 +419,25 @@ fn read_property(
     };
     assert_eq!(name, "Pete Oakesworth");
     let names = conduit_text::AddressSet::new(&[name, "Pete"]).unwrap();
-    let encoded = encode_committed_user_message(&message).unwrap();
-    reader
-        .command_committed_reading(face, show, &encoded, Some(&names), sequence)
-        .unwrap()
+    assert!(
+        matches!(
+            names.detect(&message.text).unwrap(),
+            conduit_text::AddressDetection::Addressed(_)
+        ),
+        "missing address in {:?}",
+        message.text
+    );
+    let routed = reader
+        .route_recognized_interaction(face, show, &turn, Some(&names), sequence)
         .unwrap();
+    assert!(
+        matches!(
+            routed,
+            host::spoken_face_mask::SpokenRecognitionInteraction::Reading(_)
+        ),
+        "expected reading for {:?}",
+        message.text
+    );
     let packet = reader.next_segment().unwrap().unwrap();
     assert_eq!(packet.show_id, show.show_id.as_str());
     assert_eq!(packet.face_revision, face.revision);
@@ -377,11 +459,15 @@ fn read_property(
 
 // Submit the second Chat turn through the same live Fore, preserving its
 // recognition identity all the way through the closed Body reply.
-fn send_recognition(owner: &mut Owner, face: &conduit_face::Face) -> String {
+fn send_recognition(owner: &mut Owner, face: &conduit_face::Face, input: &PreparedTurn) -> String {
     let (mask, _execution) = present(face);
     let show = mask.show().unwrap();
-    let input = controlled::controlled_turn("What are you doing right now?", 2);
-    let action = input.action(face, show, 2).unwrap();
+
+    let action = input.action(face, show, 3).unwrap();
+    assert_eq!(
+        action.message().text.trim(),
+        "What are you doing right now?"
+    );
     let receipt = owner.apply_runtime_chat_action(show, &action).unwrap();
     assert_eq!(receipt["queue_sequence"], 1);
     assert_eq!(
