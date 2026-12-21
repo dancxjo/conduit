@@ -88,6 +88,7 @@ fn inspect_terminal(terminal: LocalModelAdapterTerminal) {
         CostDurationRange::admit(duration, duration, &mut numeric()).unwrap()
     };
     with_demand(&gear, b"custody", |demand| {
+        let unmeasured = demand;
         let demand = demand.with_work_metric(&metric).unwrap();
         let model = CostServiceModel::admit(
             &source,
@@ -183,13 +184,28 @@ fn inspect_terminal(terminal: LocalModelAdapterTerminal) {
             )
             .is_err());
         });
-        let binding = LocalModelPoolDemand::from_forecast(
-            &plan,
-            &dispatch.account,
-            &prepared.account,
-            demand,
-        )
-        .unwrap();
+        let bind = |account: &PoolForecastPreparationAccount, request| {
+            LocalModelPoolDemand::from_forecast(&plan, &dispatch.account, account, request)
+        };
+        let mut account = prepared.account;
+        assert!(bind(&account, unmeasured).is_err());
+        account.input_count += 1;
+        assert!(bind(&account, demand).is_err());
+        account.input_count -= 1;
+        account.input_bytes += 1;
+        assert!(bind(&account, demand).is_err());
+        account.input_bytes -= 1;
+        account.work.as_mut().unwrap().3 += 1;
+        assert!(bind(&account, demand).is_err());
+        account.work.as_mut().unwrap().3 -= 1;
+        account.work.as_mut().unwrap().1 += 1;
+        assert!(bind(&account, demand).is_err());
+        account.work.as_mut().unwrap().1 -= 1;
+        let original_kind = account.source.kind_id.clone();
+        account.source.kind_id = "fixture/different-kind".into();
+        assert!(bind(&account, demand).is_err());
+        account.source.kind_id = original_kind;
+        let binding = bind(&account, demand).unwrap();
         let mut member = host
             .prepare_local_model_pool_member_for_bound_request(
                 &plan,
@@ -204,7 +220,7 @@ fn inspect_terminal(terminal: LocalModelAdapterTerminal) {
             terminal
         );
         let completed = member.prepare_completed_work().unwrap();
-        let mut accounts = [prepared.account];
+        let mut accounts = [account];
         let report = completed
             .render_dispatch_inspection(&plan, &dispatch, &accounts, &mut numeric())
             .unwrap();

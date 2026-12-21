@@ -43,7 +43,22 @@ impl LocalModelPoolDemand {
         let [input] = forecast.inputs.as_slice() else {
             return Err("local-model forecast does not describe one input".into());
         };
-        if forecast.binding.plan != binding.plan
+        let same_work = match (&forecast.work, demand.work_estimate()) {
+            (None, None) => true,
+            (Some((metric, revision, maximum, units)), Some(work)) => {
+                metric == work.metric_identity()
+                    && *revision == work.metric_revision()
+                    && *maximum == work.maximum_units()
+                    && *units == work.units()
+            }
+            _ => false,
+        };
+        if !same_work
+            || forecast.input_count != demand.inputs().len()
+            || forecast.input_bytes != demand.input_bytes()
+            || forecast.source.kind_id != binding.kind
+            || forecast.source.kind_contract_revision != binding.kind_revision
+            || forecast.binding.plan != binding.plan
             || forecast.binding.pool != binding.pool
             || forecast.binding.operation != binding.operation
             || forecast.binding.realization != binding.realization
