@@ -1,5 +1,6 @@
 //! Two requests admitted in sequence against one live Chat Face.
 use super::*;
+use std::sync::mpsc::{self, SyncSender};
 
 #[path = "recognized_input.rs"]
 mod recognized_input;
@@ -74,15 +75,14 @@ fn run_repeated_face(speaker: bool, graphical_follow_up: bool) {
     )
     .unwrap();
     let artifacts = tempfile::tempdir().unwrap();
-    let mut reader = Replies {
+    // The proof admits exactly two turns. A slow speaker cannot fill this
+    // bounded queue with more than the maximum number of committed segments.
+    let (speech, pending) = mpsc::sync_channel(2 * conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS);
+    let reader = Replies {
         context,
         ingress: &ingress,
         control: &control,
-        speech: if speaker {
-            SpokenProof::selected_speaker(selected_speech_provider())
-        } else {
-            SpokenProof::new(selected_speech_provider(), artifacts.path())
-        },
+        speech: Some(speech),
         text: [String::new(), String::new()],
         last: None,
         closed: 0,
@@ -91,8 +91,32 @@ fn run_repeated_face(speaker: bool, graphical_follow_up: bool) {
         graphical_follow_up,
         started: Instant::now(),
     };
-    std::thread::scope(|scope| {
-        let (finished, wait) = std::sync::mpsc::channel();
+    let text = std::thread::scope(|scope| {
+        let mut reader = reader;
+        let artifact_path = artifacts.path();
+        let playback = scope.spawn(move || -> Result<Vec<String>, String> {
+            let provider = selected_speech_provider();
+            let mut mask = if speaker {
+                SpokenProof::selected_speaker(provider)
+            } else {
+                SpokenProof::new(provider, artifact_path)
+            };
+            let mut acknowledged = Vec::with_capacity(2 * conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS);
+            for reply in pending {
+                let SpeechWork { face, position, text, submitted, committed } = reply;
+                let bytes = mask.produce(&face, position, &text)?;
+                println!(
+                    "turn {} segment {} committed after {:.1} ms, acknowledged after {:.1} ms ({bytes} PCM bytes)",
+                    position.turn,
+                    position.index,
+                    committed.duration_since(submitted).as_secs_f64() * 1000.0,
+                    submitted.elapsed().as_secs_f64() * 1000.0
+                );
+                acknowledged.push(text);
+            }
+            Ok(acknowledged)
+        });
+        let (finished, wait) = mpsc::channel();
         let stop = &control;
         scope.spawn(move || {
             if wait.recv_timeout(Duration::from_secs(45)).is_err() {
@@ -109,6 +133,7 @@ fn run_repeated_face(speaker: bool, graphical_follow_up: bool) {
             &control,
         );
         let _ = finished.send(());
+        drop(reader.speech.take());
         let report = result.unwrap();
         assert_eq!(
             reader.closed,
@@ -124,28 +149,36 @@ fn run_repeated_face(speaker: bool, graphical_follow_up: bool) {
                 .map(|event| &event.kind)
                 .collect::<Vec<_>>()
         );
-    });
-    assert!(
-        reader.text[0].contains("Pete Oakesworth"),
-        "{:?}",
+        let acknowledged = playback.join().unwrap().unwrap();
+        assert_eq!(acknowledged.concat(), reader.text.concat());
+        assert!(acknowledged.len() >= 2);
         reader.text
-    );
-    let follow_up = reader.text[1].to_lowercase();
+    });
+    assert!(text[0].contains("Pete Oakesworth"), "{:?}", text);
+    let follow_up = text[1].to_lowercase();
     assert!(
         follow_up.contains("awake")
             && !follow_up.contains("not awake")
             && !follow_up.contains("pete oakesworth"),
         "{:?}",
-        reader.text
+        text
     );
-    println!("same-Wake acknowledged speech: {:?}", reader.text);
+    println!("same-Wake acknowledged speech: {:?}", text);
+}
+
+struct SpeechWork {
+    face: Face,
+    position: ChatReplyPosition,
+    text: String,
+    submitted: Instant,
+    committed: Instant,
 }
 
 struct Replies<'a> {
     context: conduit_body::BodyConversationContext,
     ingress: &'a BodyLiveForeQueue,
     control: &'a RunControl,
-    speech: SpokenProof,
+    speech: Option<SyncSender<SpeechWork>>,
     text: [String; 2],
     last: Option<ChatReplyPosition>,
     closed: usize,
@@ -207,13 +240,17 @@ impl ExternalForeOutputAdapter for Replies<'_> {
                 continue;
             }
             assert_eq!(position.turn as usize, self.closed + 1);
-            let bytes = self.speech.produce(&face, position, reply.text())?;
-            println!(
-                "turn {} segment {} acknowledged after {:.1} ms ({bytes} PCM bytes)",
-                position.turn,
-                position.index,
-                self.started.elapsed().as_secs_f64() * 1000.0
-            );
+            self.speech
+                .as_ref()
+                .ok_or("proof speech queue is closed")?
+                .try_send(SpeechWork {
+                    face: face.clone(),
+                    position,
+                    text: reply.text().clone(),
+                    submitted: self.started,
+                    committed: Instant::now(),
+                })
+                .map_err(|why| format!("proof speech queue: {why}"))?;
             self.text[self.closed].push_str(reply.text());
             self.last = Some(position);
         }
