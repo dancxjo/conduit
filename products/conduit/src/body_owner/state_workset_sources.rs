@@ -59,6 +59,9 @@ impl WorksetSources {
         }
         let mut bytes = 0usize;
         // Check every byte/identity bound before allowing any parser invocation.
+        // Several distinct resident Plots may share a Source document. Match
+        // each captured copy to one slot without interpreting its entry label.
+        let mut matched = [false; conduit_body::MAX_BODY_PLOTS];
         for item in &self.entries {
             bytes = bytes
                 .checked_add(item.source.len())
@@ -70,15 +73,15 @@ impl WorksetSources {
                 return Err("complete workset Source bound exhausted".into());
             }
             let id = canonical_source_document_id(&item.source);
-            if !biography
+            let slot = biography
                 .body
                 .workset
                 .plots()
                 .iter()
-                .any(|plot| plot.source_document_id == id)
-            {
-                return Err("workset Source bytes differ from retained meaning".into());
-            }
+                .enumerate()
+                .position(|(index, plot)| !matched[index] && plot.source_document_id == id)
+                .ok_or("workset Source bytes differ from retained meaning")?;
+            matched[slot] = true;
         }
         Ok(())
     }

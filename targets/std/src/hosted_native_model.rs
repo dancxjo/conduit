@@ -8,8 +8,8 @@ use crate::{
     },
     hosted_model_infer::{ImportedModelPrepareRefusal, PreparedModelInfer},
     native_model_backing::{
-        NativeBackingGrant, NativeBackingRefusal, NativeCpuProfile, NativeRequestId,
-        PreparedNativeModel,
+        Layout, NativeBackingGrant, NativeBackingRefusal, NativeCpuProfile, NativeRequestId,
+        PreparedNativeModel, MAX_PORTS,
     },
 };
 use conduit_ai::{imported_onnx::ImportedOnnxResource, *};
@@ -31,6 +31,7 @@ pub struct NativeCpuModelAdapter {
     session: ModelComputeSession,
     requirement: ModelComputeRequirement,
     artifact: [u8; 32],
+    layout: Layout,
     output: PreparedNamedTensorBundleOutput,
     pending: Option<PendingNative>,
     retired: bool,
@@ -52,7 +53,9 @@ pub fn prepare_native_model(
     native_profile: NativeCpuProfile,
     grant: NativeBackingGrant,
 ) -> Result<PreparedModelInfer<NativeCpuModelAdapter>, NativeModelPrepareRefusal> {
-    profile::validate_model(&model).map_err(NativeModelPrepareRefusal::Compute)?;
+    let layout =
+        Layout::identify(model.resource().bytes()).map_err(NativeModelPrepareRefusal::Native)?;
+    profile::validate_model(&model, layout).map_err(NativeModelPrepareRefusal::Compute)?;
     let model = Arc::new(model);
     let native =
         PreparedNativeModel::prepare(executable, native_profile.clone(), grant, model.clone())
@@ -65,16 +68,17 @@ pub fn prepare_native_model(
         .ok_or(NativeModelPrepareRefusal::Compute(
             ModelComputeRefusal::ResourceBoundExceeded,
         ))?;
-    let offer = profile::offer(bytes);
-    let runtime = profile::runtime(native_profile.runtime_sha256);
-    let exact = profile::exact(&model, &runtime);
+    let offer = profile::offer(layout, bytes);
+    let runtime = profile::runtime(layout, native_profile.runtime_sha256);
+    let exact = profile::exact(layout, &model, &runtime);
     let session = ModelComputeSession::discovered(offer.clone(), runtime)
         .map_err(NativeModelPrepareRefusal::Compute)?;
-    let requirement = profile::requirement(bytes);
-    let template = profile::output_template();
+    let requirement = profile::requirement(layout, bytes);
+    let template = profile::output_template(layout);
     let output = PreparedNamedTensorBundleOutput::prepare(&template)
         .map_err(|_| NativeModelPrepareRefusal::Compute(ModelComputeRefusal::UnsupportedShape))?;
     let adapter = NativeCpuModelAdapter {
+        layout,
         artifact: model.resource().artifact().content_identity(),
         native: Some(native),
         offer,
@@ -89,7 +93,7 @@ pub fn prepare_native_model(
         model,
         adapter,
         requirement,
-        profile::ARTIFACT.into(),
+        profile::artifact(layout).into(),
         &exact,
     )
     .map_err(NativeModelPrepareRefusal::Imported)
@@ -113,7 +117,7 @@ impl ModelComputeAdapter for NativeCpuModelAdapter {
     fn output_template(
         &self,
     ) -> Result<Option<conduit_data::NamedTensorBundle>, ModelComputeRefusal> {
-        Ok(Some(profile::output_template()))
+        Ok(Some(profile::output_template(self.layout)))
     }
     fn execute(
         &mut self,
@@ -136,20 +140,27 @@ impl ModelComputeAdapter for NativeCpuModelAdapter {
             return ModelComputeAdapterTerminal::Refused(ModelComputeRefusal::ProviderUnavailable);
         }
         let mut inputs = invocation.inputs.values();
-        let Some(input) = inputs.next() else {
-            return ModelComputeAdapterTerminal::Refused(ModelComputeRefusal::UnsupportedShape);
-        };
-        let TensorBackingView::Inline(payload) = input.backing else {
-            // A reference carries no tensor-read permission. This installed
-            // profile owns only materialized inline I/O; never open storage.
-            return ModelComputeAdapterTerminal::Refused(ModelComputeRefusal::UnsupportedFormat);
-        };
-        if inputs.next().is_some()
-            || input.name != "scalar"
-            || input.element != TensorElement::F32
-            || !input.dimensions().is_empty()
-            || payload.len() != 4
-        {
+        let mut values = [0.0; MAX_PORTS];
+        for (slot, expected) in values.iter_mut().zip(self.layout.names()) {
+            let Some(input) = inputs.next() else {
+                return ModelComputeAdapterTerminal::Refused(ModelComputeRefusal::UnsupportedShape);
+            };
+            // A reference alone grants no tensor-read authority.
+            let TensorBackingView::Inline(payload) = input.backing else {
+                return ModelComputeAdapterTerminal::Refused(
+                    ModelComputeRefusal::UnsupportedFormat,
+                );
+            };
+            if input.name != *expected
+                || input.element != TensorElement::F32
+                || !input.dimensions().is_empty()
+                || payload.len() != 4
+            {
+                return ModelComputeAdapterTerminal::Refused(ModelComputeRefusal::UnsupportedShape);
+            }
+            *slot = f32::from_le_bytes(payload.try_into().expect("checked scalar width"));
+        }
+        if inputs.next().is_some() {
             return ModelComputeAdapterTerminal::Refused(ModelComputeRefusal::UnsupportedShape);
         }
         if let Err(error) = self.session.begin(invocation.requirement, 0) {
@@ -160,9 +171,7 @@ impl ModelComputeAdapter for NativeCpuModelAdapter {
             self.session.provider_lost();
             return ModelComputeAdapterTerminal::ProviderLost;
         };
-        let result = native.begin_f32(f32::from_le_bytes(
-            payload.try_into().expect("exact scalar width"),
-        ));
+        let result = native.begin_values(&values[..self.layout.count()]);
         match result {
             Ok(token) => {
                 self.pending = Some(PendingNative {
@@ -197,14 +206,19 @@ impl ModelComputeAdapter for NativeCpuModelAdapter {
             Ok(true) => {}
             Err(error) => return self.fail(error),
         }
-        let value = match native.take_f32(pending.token) {
+        let value = match native.take_values(pending.token) {
             Ok(Some(value)) => value,
             Ok(None) => return ModelComputeAdapterTerminal::Pending,
             Err(error) => return self.fail(error),
         };
         self.pending = None;
         if self.session.finish().is_err()
-            || self.output.write("scalar", &value.to_le_bytes()).is_err()
+            || self
+                .layout
+                .names()
+                .iter()
+                .zip(value)
+                .any(|(name, v)| self.output.write(name, &v.to_le_bytes()).is_err())
         {
             return self.fail(NativeBackingRefusal::InvalidOutput);
         }
@@ -217,7 +231,7 @@ impl ModelComputeAdapter for NativeCpuModelAdapter {
             checkpoint_identity: None,
             inputs_identity: pending.inputs,
             outputs: outputs.encoded_ref(),
-            consumed_work_units: 1,
+            consumed_work_units: self.layout.count() as _,
             runtime: self.session.runtime(),
         })
     }

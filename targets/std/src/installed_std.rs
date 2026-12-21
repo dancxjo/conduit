@@ -25,6 +25,7 @@ pub(super) mod calendar_proposal_encoding;
 mod calendar_provider_back;
 mod calendar_provider_host;
 mod catalog;
+mod committed_chat_face_back;
 pub(super) mod contract;
 mod count_backs;
 mod creche_back;
@@ -77,6 +78,7 @@ mod quantity_observation_factory;
 mod quantity_observation_route;
 mod reported_generation_factory;
 mod reported_generation_route;
+mod resident_chat_route;
 pub use reported_generation_route::PreparedIndependentRecordingHistoryFace;
 mod startup_chime_back;
 mod startup_contract;
@@ -397,7 +399,7 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
         .map_or(&[][..], |binding| binding.inputs);
     let live_fore = external_fore.as_ref().and_then(|run| run.live);
     let mut fore_inputs = if let Some(queue) = live_fore {
-        external_fore_feeder::PreparedForeInputs::prepare_live(&planned_inputs, queue)?
+        external_fore_feeder::PreparedForeInputs::prepare_live(&planned_inputs, &[queue])?
     } else if let Some(config) = external_fore.as_ref().and_then(|run| run.stream) {
         external_fore_feeder::PreparedForeInputs::prepare_stream(
             &planned_inputs,
@@ -901,6 +903,8 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
         })
         .collect::<Result<Vec<_>, String>>()?;
     let mut midi_input_requests = vec![None; active_nodes];
+    let mut playback_requests: Vec<Option<conduit_kernel::scheduler::HostCallRequest>> =
+        vec![None; playback_sessions.len()];
     let mut keyboard_host = keyboard_input_host::KeyboardInputHost::new(
         keyboard,
         lowered
@@ -964,7 +968,7 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
     #[cfg(test)]
     let play_start_probe = crate::allocation_probe::begin();
     if let Some(queue) = live_fore {
-        queue.mark_play_started();
+        queue.mark_fragment_play_started(play_sequence);
     }
     let mut accepted_stop = None;
     let terminal_disposition = loop {
@@ -1055,10 +1059,12 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                     .expect("matched native source")
                     .cancel();
             } else if cancelled_operation.contract_id.as_str() == audio_play_back::HOST_CALL {
+                let node = usize::from(cancellation.node.0);
                 let session = playback_sessions
-                    .get_mut(usize::from(cancellation.node.0))
+                    .get_mut(node)
                     .and_then(Option::as_mut)
                     .ok_or_else(|| "cancelled audio/play has no admitted session".to_string())?;
+                playback_requests[node] = None;
                 session
                     .stop()
                     .map_err(|error| format!("stop cancelled audio/play: {error:?}"))?;
@@ -1146,6 +1152,21 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
         {
             std::thread::park_timeout(Duration::from_millis(1));
             continue;
+        }
+        for (request, session) in playback_requests.iter_mut().zip(&mut playback_sessions) {
+            let Some(call) = *request else { continue };
+            let session = session
+                .as_mut()
+                .ok_or("pending audio/play has no admitted session")?;
+            let input = scheduler
+                .host_value(call.input.value)
+                .map_err(|error| format!("read pending audio/play input: {error:?}"))?;
+            if let Some(outcome) = audio_play_back::poll(session, input) {
+                scheduler
+                    .complete_host_call(call.node, call.request, outcome)
+                    .map_err(|error| format!("complete pending audio/play: {error:?}"))?;
+                *request = None;
+            }
         }
         while !control.stop_requested() {
             let Some(request) = scheduler.next_host_request() else {
@@ -2274,11 +2295,18 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                     .ok_or_else(|| {
                         "audio/play request has no exact admitted session".to_string()
                     })?;
-                let outcome = audio_play_back::execute(session, input);
+                let outcome = audio_play_back::poll(session, input);
                 host_calls.record(request)?;
-                scheduler
-                    .complete_host_call(request.node, request.request, outcome)
-                    .map_err(|error| format!("complete audio/play host-call: {error:?}"))?;
+                if let Some(outcome) = outcome {
+                    scheduler
+                        .complete_host_call(request.node, request.request, outcome)
+                        .map_err(|error| format!("complete audio/play host-call: {error:?}"))?;
+                } else if playback_requests[usize::from(request.node.0)]
+                    .replace(request)
+                    .is_some()
+                {
+                    return Err("audio/play node has two pending Host Calls".into());
+                }
                 continue;
             } else if contract.as_str() == wav_artifact_back::HOST_CALL {
                 let session = wav_artifact_sessions
@@ -3608,7 +3636,9 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                 if completed_midi_input {
                     continue;
                 }
-                let completed_deadline = if installed_local_model.is_pending()
+                let pending_playback = playback_requests.iter().any(Option::is_some);
+                let completed_deadline = if pending_playback
+                    || installed_local_model.is_pending()
                     || installed_model_work.is_pending()
                     || native_call
                         .as_ref()
@@ -3623,6 +3653,7 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                 }
                 if !deadlines.is_empty()
                     || pending_midi_input
+                    || pending_playback
                     || installed_local_model.is_pending()
                     || installed_model_work.is_pending()
                     || native_call

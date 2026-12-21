@@ -53,7 +53,7 @@ impl BodyLiveForeQueue {
                 close_requested: false,
                 kernel_closed: false,
                 play_terminal: false,
-                play_started: false,
+                play: None,
                 started_at: None,
                 idle_stop: None,
             })),
@@ -62,10 +62,11 @@ impl BodyLiveForeQueue {
 
     /// Heap retained exclusively by the one-slot interaction queue. The
     /// caller accounts for its inline queue handle and shared RunControl.
-    pub(crate) fn face_interaction_backing_bytes(&self) -> Option<usize> {
+    pub(crate) fn funded_interaction_backing_bytes(&self) -> Option<usize> {
         use core::mem::size_of;
         let port = &self.port;
-        if port.value_kind.as_str() != conduit_face::FACE_INTERACTION_VALUE_KIND
+        if (port.value_kind.as_str() != conduit_face::FACE_INTERACTION_VALUE_KIND
+            && !self.is_resident_chat_input())
             || self.initial.is_some()
             || port.abnormal_kind.is_some()
             || port.selected_line.is_some()
@@ -77,10 +78,7 @@ impl BodyLiveForeQueue {
             return None;
         };
         let contract_bytes = match &port.value_contract {
-            Some(contract) if contract.constraints.capacity() == 0 => {
-                contract.value_kind.0.capacity()
-            }
-            Some(_) => return None,
+            Some(contract) => contract.retained_backing_bytes()?,
             None => 0,
         };
         [
@@ -91,6 +89,7 @@ impl BodyLiveForeQueue {
             state.queued.capacity().checked_mul(size_of::<usize>())?,
             slot.capacity(),
             self.plan_id.0.capacity(),
+            self.fragment_id.as_ref().map_or(0, |id| id.0.capacity()),
             port.front_port_id.0.capacity(),
             port.gear_port_id.0.capacity(),
             port.placement_id.0.capacity(),

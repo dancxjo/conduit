@@ -7,11 +7,23 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 mod pcm_stream;
+mod playback_projection;
 #[path = "hosted_microphone/provider_discovery.rs"]
 mod provider_discovery;
 mod provider_io;
+mod recognition_projection;
 pub use pcm_stream::{FiniteMicrophonePcm, MicrophonePcmPoll, PreparedMicrophonePcm};
+pub use playback_projection::{
+    BoundPlaybackEcho, ObservedPlaybackWindow, PlaybackEchoEvidence, PlaybackEchoEvidenceRefusal,
+    PlaybackEchoSummary, PlaybackEchoTurn, PlaybackEchoTurnDisposition, PlaybackEchoTurnLimits,
+    PlaybackEchoTurnRefusal, PlaybackProjectionEvidenceRefusal, PlaybackProjectionOutcome,
+    PreparedPlaybackProjection,
+};
 use provider_discovery::capture_command;
+pub use recognition_projection::{
+    AlignedPlayback, PreparedRecognitionProjection, RecognitionProjectionOutcome,
+    RecognitionProjectionRefusal, MAXIMUM_RECOGNITION_PROJECTION_FRAMES, PLAYBACK_FILTER_TAPS,
+};
 #[path = "hosted_microphone/provider_identity.rs"]
 mod provider_identity;
 use provider_identity::{digest_file, exact_file};
@@ -113,7 +125,7 @@ impl AlsaMicrophoneFormat {
             Self::AlsaPlug => conduit_std_offers::CONVERTED_MICROPHONE_CLIP_IMPLEMENTATION,
         }
     }
-    fn device_prefix(self) -> &'static str {
+    pub(crate) fn device_prefix(self) -> &'static str {
         match self {
             Self::ExactHardware => "hw",
             Self::AlsaPlug => "plughw",
@@ -226,7 +238,12 @@ impl AlsaMicrophoneAdapter {
         if started.elapsed() >= self.limits.timeout {
             return Err(MicrophoneFailure::Timeout);
         }
-        provider_io::CapturePipes::attach(self.spawn()?, buffers, started, self.limits.timeout)
+        provider_io::CapturePipes::start(
+            |output| self.spawn(output),
+            buffers,
+            started,
+            self.limits.timeout,
+        )
     }
 
     fn finish_capture(
@@ -317,7 +334,7 @@ impl AlsaMicrophoneAdapter {
         self.last_receipt.take()
     }
 
-    fn spawn(&self) -> Result<Child, MicrophoneFailure> {
+    fn spawn(&self, output: std::io::PipeWriter) -> Result<Child, MicrophoneFailure> {
         let device = format!(
             "{}:CARD={},DEV={}",
             self.format.device_prefix(),
@@ -341,7 +358,7 @@ impl AlsaMicrophoneAdapter {
                 "raw",
             ])
             .stdin(Stdio::null())
-            .stdout(Stdio::piped())
+            .stdout(Stdio::from(output))
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|_| MicrophoneFailure::SpawnFailed)

@@ -29,8 +29,22 @@ pub fn grant() -> NativeBackingGrant {
     }
 }
 pub fn model(signature: ModelSignature) -> ImportedOnnxResource {
-    let bytes: Arc<[u8]> =
-        Arc::from(include_bytes!("../fixtures/model-scalar-f32.onnx").as_slice());
+    imported(
+        signature,
+        include_bytes!("../fixtures/model-scalar-f32.onnx"),
+        "model/scalar-identity@1",
+        "bounded-scalar-identity",
+        &[("scalar", "x", "y")],
+    )
+}
+pub fn imported(
+    signature: ModelSignature,
+    graph: &'static [u8],
+    architecture: &str,
+    name: &str,
+    ports: &[(&str, &str, &str)],
+) -> ImportedOnnxResource {
+    let bytes: Arc<[u8]> = Arc::from(graph);
     let reference = BoundedResourceRef {
         identity: ResourceSemanticIdentity::from_digest(model_content_digest(&bytes)),
         content_profile: ONNX_FORMAT_PROFILE.into(),
@@ -57,7 +71,7 @@ pub fn model(signature: ModelSignature) -> ImportedOnnxResource {
         availability: ResourceReferenceAvailability::Available,
     };
     let artifact = ModelArtifact {
-        architecture_profile: "model/scalar-identity@1".into(),
+        architecture_profile: architecture.into(),
         format_profile: ONNX_FORMAT_PROFILE.into(),
         precision_profile: "tensor/f32@1".into(),
         state_schema_version: 1,
@@ -66,16 +80,22 @@ pub fn model(signature: ModelSignature) -> ImportedOnnxResource {
     };
     let sidecar = OnnxSidecar {
         graph_sha256: Sha256::digest(&bytes).into(),
-        graph_name: "bounded-scalar-identity".into(),
+        graph_name: name.into(),
         signature_identity: artifact.signature_identity,
-        inputs: vec![ImportedPortBinding {
-            semantic_port: "scalar".into(),
-            graph_name: "x".into(),
-        }],
-        outputs: vec![ImportedPortBinding {
-            semantic_port: "scalar".into(),
-            graph_name: "y".into(),
-        }],
+        inputs: ports
+            .iter()
+            .map(|&(semantic, input, _)| ImportedPortBinding {
+                semantic_port: semantic.into(),
+                graph_name: input.into(),
+            })
+            .collect(),
+        outputs: ports
+            .iter()
+            .map(|&(semantic, _, output)| ImportedPortBinding {
+                semantic_port: semantic.into(),
+                graph_name: output.into(),
+            })
+            .collect(),
     };
     ImportedOnnxResource::bind(
         AdmittedModelResource::adopt(artifact, signature, bytes, &binding).unwrap(),
