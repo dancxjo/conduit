@@ -162,7 +162,7 @@ impl PreparedPlaybackProjection {
             return Ok(Outcome::ReferenceRefused(error));
         }
         let mono = &mut self.mono[..raw.len()];
-        for (native, sample) in stereo.chunks_exact(RATIO).zip(&mut *mono) {
+        for (native, sample) in stereo.as_chunks::<RATIO>().0.iter().zip(&mut *mono) {
             // A three-frame box average plus stereo downmix on the fixed 3:1
             // grid. Calibration has to cover this exact projection as well as
             // the speaker, room path and microphone.

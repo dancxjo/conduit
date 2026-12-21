@@ -210,7 +210,7 @@ fn authored_memory_selection_changes_retention_without_granting_write_authority(
                     experience.clone(),
                     false,
                     &original.output_type,
-                    &decision
+                    decision
                 ),
                 Err(MemoryRefusal::AuthorityRefused),
             );
@@ -218,7 +218,7 @@ fn authored_memory_selection_changes_retention_without_granting_write_authority(
                 experience.clone(),
                 true,
                 &original.output_type,
-                &decision,
+                decision,
             );
             if selected || explicit_remember {
                 assert_eq!(result.unwrap().candidate, experience);
@@ -236,7 +236,7 @@ fn authored_memory_selection_changes_retention_without_granting_write_authority(
     let mut memory = BoundedAutobiography::new(1).unwrap();
     assert_eq!(
         memory
-            .retain_policy_result(model.clone(), true, &changed.output_type, &decision)
+            .retain_policy_result(model.clone(), true, &changed.output_type, decision)
             .unwrap()
             .candidate,
         model,
@@ -245,7 +245,7 @@ fn authored_memory_selection_changes_retention_without_granting_write_authority(
     let bytes = another.retention_policy_input(&changed.input_type).unwrap();
     let decision = prepared.evaluate(&bytes).unwrap();
     assert_eq!(
-        memory.retain_policy_result(another, true, &changed.output_type, &decision),
+        memory.retain_policy_result(another, true, &changed.output_type, decision),
         Err(MemoryRefusal::CapacityPressure),
     );
 }

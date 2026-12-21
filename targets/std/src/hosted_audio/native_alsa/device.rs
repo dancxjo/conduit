@@ -134,7 +134,6 @@ impl<'a> NativePcmDevice<'a> {
         result: libc::c_long,
         maximum: usize,
     ) -> Result<usize, NativeAlsaRefusal> {
-        let result = result as i64;
         if result == -(libc::EAGAIN as i64) {
             return Ok(0);
         }

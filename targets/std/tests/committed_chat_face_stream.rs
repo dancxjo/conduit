@@ -25,7 +25,6 @@ use conduit_std_host::{
     StdHostConfig, TimerAdapter,
 };
 
-#[allow(dead_code)]
 mod common_episode_loop;
 #[path = "../../../semantics/face/tests/common/mod.rs"]
 mod face_fixture;

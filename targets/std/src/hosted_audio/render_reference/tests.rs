@@ -74,9 +74,10 @@ fn reference_pressure_blocks_overwrite_until_explicit_retirement() {
     render.retire_before(5).unwrap();
 
     // Drop a reservation before I/O completes, then reserve the same range.
-    let cancelled = render.reserve(7, &next).unwrap();
-    assert_eq!(cancelled.samples(), next);
-    drop(cancelled);
+    {
+        let cancelled = render.reserve(7, &next).unwrap();
+        assert_eq!(cancelled.samples(), next);
+    }
     render.reserve(7, &next).unwrap().complete(2).unwrap();
     render.observe_progress(progress(&second_stamp, 9)).unwrap();
     let mut output = [[0; 2]; 4];

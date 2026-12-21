@@ -70,7 +70,7 @@ impl NativePcmInput {
             .start_frame
             .checked_add(u64::from(header.frame_count))
             .ok_or(Refusal::InvalidPcm)?;
-        for (sample, bytes) in self.samples.iter_mut().zip(bytes.chunks_exact(4)) {
+        for (sample, bytes) in self.samples.iter_mut().zip(bytes.as_chunks::<4>().0) {
             *sample = [
                 i16::from_le_bytes([bytes[0], bytes[1]]),
                 i16::from_le_bytes([bytes[2], bytes[3]]),

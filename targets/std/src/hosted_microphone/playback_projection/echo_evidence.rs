@@ -186,7 +186,7 @@ impl PlaybackEchoEvidence {
         self.summary.raw_energy += raw_energy;
         self.summary.residual_energy += energy(derived);
         let mut bytes = [0; 2 * MAXIMUM_RECOGNITION_PROJECTION_FRAMES];
-        for (&sample, slot) in derived.iter().zip(bytes.chunks_exact_mut(2)) {
+        for (&sample, slot) in derived.iter().zip(bytes.as_chunks_mut::<2>().0) {
             slot.copy_from_slice(&sample.to_le_bytes());
         }
         self.derived_digest.update(&bytes[..2 * derived.len()]);

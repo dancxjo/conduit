@@ -6,6 +6,10 @@ use conduit_tongues::CommittedUserMessage;
 
 /// Disposition of an admitted spoken turn at this exact Face.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "keep one bounded reading inline without allocating on each spoken turn"
+)]
 pub enum SpokenRecognitionRoute {
     PerceptionOnly,
     Reading(ReaderResult),

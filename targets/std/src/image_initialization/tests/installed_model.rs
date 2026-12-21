@@ -124,7 +124,7 @@ fn whisper_follow_up_retains_its_turn_in_one_funded_wake() {
     };
     let root = std::path::PathBuf::from(std::env::var_os("CONDUIT_PROOF_WHISPER_DIR").unwrap());
     let mut adapter =
-        WhisperDiscovery::inspect(&root.join("whisper-cli"), &root.join("ggml-tiny.en.bin"))
+        WhisperDiscovery::inspect(root.join("whisper-cli"), root.join("ggml-tiny.en.bin"))
             .unwrap()
             .declare_language_coverage(read_language_coverage(&root.join("coverage.bin")).unwrap())
             .unwrap()
@@ -136,8 +136,11 @@ fn whisper_follow_up_retains_its_turn_in_one_funded_wake() {
     let bytes = std::fs::read(std::env::var_os("CONDUIT_PROOF_ACTIVITY_PCM").unwrap()).unwrap();
     assert!(bytes.len().is_multiple_of(2));
     let samples: Vec<_> = bytes
-        .chunks_exact(2)
-        .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .copied()
+        .map(i16::from_le_bytes)
         .collect();
     let language = crate::hosted_language::tests::request("language/english");
     // Prepare the recorded turn outside the observer. This measures the adapter
