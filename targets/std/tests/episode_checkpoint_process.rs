@@ -1,4 +1,5 @@
 //! Two independent processes exercise the production episode journal and recall.
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -20,6 +21,7 @@ use conduit_std_host::{
 
 const ROOT: &str = "CONDUIT_EPISODE_PROCESS_PROOF_ROOT";
 const STAGE: &str = "CONDUIT_EPISODE_PROCESS_PROOF_STAGE";
+const WRITER_EXIT_BEFORE_CLEANUP: i32 = 23;
 
 #[test]
 fn fresh_process_recalls_older_evidence_from_disk() {
@@ -39,8 +41,13 @@ fn fresh_process_recalls_older_evidence_from_disk() {
             .output()
             .unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);
+        let expected_exit = if stage == "write" {
+            output.status.code() == Some(WRITER_EXIT_BEFORE_CLEANUP)
+        } else {
+            output.status.success() && stdout.contains("1 passed")
+        };
         assert!(
-            output.status.success() && stdout.contains("1 passed"),
+            expected_exit,
             "{stage}: {stdout}\n{}",
             String::from_utf8_lossy(&output.stderr),
         );
@@ -145,11 +152,16 @@ fn write_history(root: &Path, context: &BodyConversationContext) {
         cell.commit();
     }
     assert!(cell.current().len() <= MAXIMUM_EPISODE_CHECKPOINT_BYTES);
+    let uncommitted = lost_episode(context, 7, "uncommitted signal");
+    cell.apply(&uncommitted).unwrap();
     println!(
         "episode checkpoint write: pid={} bytes={}",
         std::process::id(),
         cell.current().len()
     );
+    std::io::stdout().flush().unwrap();
+    // The writer leaves the journal in scope and skips its destructors.
+    std::process::exit(WRITER_EXIT_BEFORE_CLEANUP);
 }
 
 fn lost_episode(context: &BodyConversationContext, episode: u64, content: &str) -> Vec<u8> {
