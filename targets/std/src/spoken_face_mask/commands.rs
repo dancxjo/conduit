@@ -1,6 +1,7 @@
 //! Commands over one exact acknowledged Face and its bounded reading cursors.
 use super::*;
 use crate::hosted_microphone::PlaybackEchoTurn;
+use conduit_face::FaceInteraction;
 use conduit_tongues::CommittedUserMessage;
 
 /// Disposition of an admitted spoken turn at this exact Face.
