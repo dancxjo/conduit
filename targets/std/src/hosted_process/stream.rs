@@ -91,11 +91,26 @@ impl ProcessStream {
             failure: None,
         })
     }
+    #[cfg(test)]
     pub(crate) fn read(
         &mut self,
         output: &mut [u8],
         cancelled: impl Fn() -> bool,
     ) -> Result<usize, StreamFailure> {
+        loop {
+            if let Some(size) = self.poll_read(output, &cancelled)? {
+                return Ok(size);
+            }
+            thread::sleep(POLL);
+        }
+    }
+
+    /// Read once without waiting for stdout. Pending and successful EOF remain distinct.
+    pub(crate) fn poll_read(
+        &mut self,
+        output: &mut [u8],
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Option<usize>, StreamFailure> {
         if let Some(failure) = &self.failure {
             return Err(failure.clone());
         }
@@ -103,34 +118,22 @@ impl ProcessStream {
             return Err(ProcessTerminal::ProviderLost("empty read buffer".into()).into());
         }
         if self.finished {
-            return Ok(0);
+            return Ok(Some(0));
         }
-        loop {
-            let failure = if cancelled() {
-                Some(ProcessTerminal::Cancelled)
-            } else if self.started.elapsed() >= self.timeout {
-                Some(ProcessTerminal::TimedOut)
-            } else {
-                None
-            };
-            if let Some(failure) = failure {
-                let failure = StreamFailure::Terminal(failure);
-                self.failure = Some(failure.clone());
-                self.retire();
-                return Err(failure);
-            }
-            let result = self.poll(output);
-            match result {
-                Ok(Some(size)) => return Ok(size),
-                Ok(None) => thread::sleep(POLL),
-                Err(error) => {
-                    self.failure = Some(error.clone());
-                    self.retire();
-                    return Err(error);
-                }
-            }
+        let result = if cancelled() {
+            Err(ProcessTerminal::Cancelled.into())
+        } else if self.started.elapsed() >= self.timeout {
+            Err(ProcessTerminal::TimedOut.into())
+        } else {
+            self.poll(output)
+        };
+        if let Err(error) = &result {
+            self.failure = Some(error.clone());
+            self.retire();
         }
+        result
     }
+
     fn poll(&mut self, output: &mut [u8]) -> Result<Option<usize>, StreamFailure> {
         let failure =
             |e: io::Error| StreamFailure::Terminal(ProcessTerminal::ProviderLost(e.to_string()));
@@ -267,6 +270,22 @@ mod tests {
             result.extend_from_slice(&bytes[..count]);
         }
         assert_eq!(result, b"last");
+    }
+    #[test]
+    fn pending_poll_preserves_the_child_until_cancellation() {
+        let mut stream = start("sleep 5", 8, Duration::from_secs(3));
+        let mut output = [0; 8];
+        assert!(matches!(stream.poll_read(&mut output, || false), Ok(None)));
+        assert!(!stream.finished);
+        assert!(matches!(
+            stream.poll_read(&mut output, || true),
+            Err(StreamFailure::Terminal(ProcessTerminal::Cancelled))
+        ));
+        assert!(stream.finished && stream.child.1);
+        assert!(matches!(
+            stream.poll_read(&mut output, || false),
+            Err(StreamFailure::Terminal(ProcessTerminal::Cancelled))
+        ));
     }
     #[test]
     fn cancellation_and_timeout_reap_process_without_successful_eof() {
