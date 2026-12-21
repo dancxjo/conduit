@@ -1,5 +1,6 @@
 //! Optional API23 bindings loaded from one caller-identified installed artifact.
 mod signature;
+mod storage;
 use super::super::{NativeBackingRefusal, NativeCpuProfile};
 use crate::native_model_backing::{Layout, MAX_PAYLOAD, MAX_PORTS};
 use ort_sys::*;
@@ -147,11 +148,12 @@ impl NativeSession {
                     let port = index % MAX_PORTS;
                     let range = layout.active_range(port, width);
                     let offset = (index / MAX_PORTS) * MAX_PAYLOAD + range.start;
+                    let region = io.add(offset).cast();
                     check(
                         api,
                         (api.CreateTensorWithDataAsOrtValue)(
                             memory,
-                            io.add(offset).cast(),
+                            region,
                             range.len(),
                             shape.as_ptr(),
                             layout.rank(),
@@ -159,6 +161,7 @@ impl NativeSession {
                             slot,
                         ),
                     )?;
+                    storage::verify(api, *slot, region, range.len())?;
                 }
                 bindings.push(Bindings { input, output });
             }
