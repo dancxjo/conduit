@@ -34,6 +34,7 @@ pub fn model(signature: ModelSignature) -> ImportedOnnxResource {
         include_bytes!("../fixtures/model-scalar-f32.onnx"),
         "model/scalar-identity@1",
         "bounded-scalar-identity",
+        "tensor/f32@1",
         &[("scalar", "x", "y")],
     )
 }
@@ -42,6 +43,7 @@ pub fn imported(
     graph: &'static [u8],
     architecture: &str,
     name: &str,
+    precision: &str,
     ports: &[(&str, &str, &str)],
 ) -> ImportedOnnxResource {
     let bytes: Arc<[u8]> = Arc::from(graph);
@@ -73,7 +75,7 @@ pub fn imported(
     let artifact = ModelArtifact {
         architecture_profile: architecture.into(),
         format_profile: ONNX_FORMAT_PROFILE.into(),
-        precision_profile: "tensor/f32@1".into(),
+        precision_profile: precision.into(),
         state_schema_version: 1,
         signature_identity: signature.semantic_digest().unwrap(),
         content: reference,
