@@ -126,6 +126,21 @@ generic synonym for an implementation.
   When claiming portability across realizations, execute the changed Plot
   through each claimed eligible realization.
 
+## Keep planning decisions inspectable
+
+- Establish eligibility before comparing costs. Check meaning, numerical
+  guarantees, authority, finite resources, transport and lifecycle constraints.
+  Search and ranking cannot grant authority. Keep the selected Plan independently
+  checkable without replaying the optimization search.
+- Compare whole workloads, including preparation, contention, transfer and
+  disruption to a continuing Play. Distinguish measured facts, estimates and
+  guarantees. A bounded search that runs out of work has not proved infeasibility.
+- During Play, select only among admitted alternatives under the checked policy.
+  Changes outside that space need ordinary replacement planning.
+- For a planning improvement, show a reproducible workload, the considered
+  alternatives and refusal reasons, the selected Plan and its measured result
+  against a baseline. Use retained evidence for explanations in Patchbay.
+
 ## Use the supported entrances
 
 Public workflows enter through `conduit`. Repository development, validation,
