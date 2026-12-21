@@ -188,3 +188,12 @@ float result also needs its bytes validated during admitted custody:
 the current named-tensor numeric validator refuses a reference whose
 contents it cannot inspect. Neither the byte cap nor the finite-value
 check should be relaxed to accommodate speech.
+
+A Forebrain probe used Conduit's shared CPU ORT session constructor against
+the pinned Ryan checkpoint and runtime, with Tongues-projected token IDs.
+The runtime opened in 491 ms. Two runs in the same session took 81 and
+67 ms and returned finite F32 waveforms of 26,112 and 22,272 samples.
+The probe exercised the shared runtime constructor before native worker
+memory grants, typed model Host Calls and Mask execution are connected.
+Its output checks occur after the native run, so they do not establish
+pre-admitted allocation bounds.
