@@ -116,3 +116,14 @@ in 204, 80 and 75 ms for three requests. A request announcing 1,025 bytes was
 rejected before payload input and produced no response bytes. This establishes
 worker framing and warm synthesis for the pinned Tongues runtime above.
 Installation through the spoken Mask and physical playback are separate proofs.
+
+The ARM room fixture using the shared clock interaction parser was exercised
+twice with Forebrain's native Tongues cue for the second question. Motherbrain
+played the first reading in both runs and kept the same capture handle open.
+After the first reply, both second clips reached recognition and were eligible
+for addressing. Whisper returned “time is it” each time, including with 250 ms
+of leading silence in the test stimulus. The shared parser emitted no clock
+action, so there was no second spoken reading. A control using the first cue
+for both questions stopped at the unchanged acoustic calibration gate (0.292
+training correlation and 2.01 dB held-out attenuation). None of these runs
+establishes a successful spoken follow-up.
