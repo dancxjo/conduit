@@ -159,20 +159,27 @@ impl KernelResourceLedger {
         offers: &[conduit_core::ResourceOffer],
         sign_ids: &[SignId],
     ) -> Result<Vec<ResourceObservation>, String> {
-        if self.identity
-            != (
-                advertisement.host_id.clone(),
-                advertisement.boot_id.clone(),
-                advertisement.offer_generation,
-            )
-        {
-            return Err("resource observation targets a stale initialized Host ledger".into());
-        }
         self.observe_pools(
             advertisement,
             offers.iter().map(|o| (&o.pool_id, &o.class_id)),
             sign_ids,
         )
+    }
+
+    pub(super) fn require_current_advertisement(
+        &self,
+        advertisement: &HostAdvertisement,
+    ) -> Result<(), String> {
+        if (&self.identity.0, &self.identity.1, self.identity.2)
+            != (
+                &advertisement.host_id,
+                &advertisement.boot_id,
+                advertisement.offer_generation,
+            )
+        {
+            return Err("resource operation targets a stale initialized Host ledger".into());
+        }
+        Ok(())
     }
 
     fn observe_pools<'a>(
@@ -187,6 +194,7 @@ impl KernelResourceLedger {
         sign_ids: &[SignId],
     ) -> Result<Vec<ResourceObservation>, String> {
         self.require_available()?;
+        self.require_current_advertisement(advertisement)?;
         if pools.len() != sign_ids.len() {
             return Err(
                 "resource observation Sign width does not match the sealed bindings".into(),

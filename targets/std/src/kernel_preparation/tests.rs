@@ -183,6 +183,58 @@ fn pool_member_reservation_is_atomic_and_releases_exact_capacity() {
     let placement = &plan.fragments[0].placements[0];
     let mut ledger = KernelResourceLedger::new(&host).expect("ledger installs");
 
+    let signs = vec![conduit_core::SignId::from("pool/observation"); placement.resources.len()];
+    ledger
+        .observe_bindings(&host, &placement.resources, &signs)
+        .unwrap();
+    for field in 0..3 {
+        let mut stale = host.clone();
+        match field {
+            0 => stale.host_id = HostId::from("other-host"),
+            1 => stale.boot_id = BootId::from("other-boot"),
+            _ => stale.offer_generation = OfferGeneration(2),
+        }
+        assert!(ledger
+            .observe_bindings(&stale, &placement.resources, &signs)
+            .is_err());
+        assert!(ledger.observe_offers(&stale, &[], &[]).is_err());
+        assert!(ledger
+            .reserve_pool_member(
+                &stale,
+                plan.plan_id.clone(),
+                &placement.capability_id,
+                &placement.resources,
+            )
+            .is_err());
+        assert!(ledger.is_idle());
+    }
+
+    // A late pool refusal must leave the earlier instance check uncommitted.
+    let binding = placement
+        .resources
+        .first()
+        .expect("resource-backed fixture");
+    let index = ledger
+        .pools
+        .iter()
+        .position(|p| p.pool_id == binding.pool_id)
+        .unwrap();
+    ledger.pools[index].used_units = ledger.pools[index].capacity_units;
+    let before = ledger.clone();
+    let error = ledger
+        .reserve_pool_member(
+            &host,
+            plan.plan_id.clone(),
+            &placement.capability_id,
+            &placement.resources,
+        )
+        .unwrap_err();
+    assert!(error.contains("above capacity"), "{error}");
+    assert_eq!(ledger.pools, before.pools);
+    assert_eq!(ledger.instances, before.instances);
+    ledger.pools[index].used_units = 0;
+
+    let probe = crate::allocation_probe::begin();
     let first = ledger
         .reserve_pool_member(
             &host,
@@ -191,6 +243,12 @@ fn pool_member_reservation_is_atomic_and_releases_exact_capacity() {
             &placement.resources,
         )
         .expect("selected member reserves its exact capability and resources");
+    let requested = probe.finish_bytes();
+    let probe = crate::allocation_probe::begin();
+    let retained = first.clone();
+    let owned = probe.finish_bytes();
+    assert_eq!(retained, first);
+    assert_eq!(requested, owned, "reservation staged extra heap storage");
     let overlap = ledger
         .reserve_pool_member(
             &host,
