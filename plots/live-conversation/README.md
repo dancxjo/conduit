@@ -253,3 +253,11 @@ new two-queue regression refuses duplicate ports and a foreign Wake
 notifier and observes a pending value on the second queue even when the
 first is idle. These tests exercise queue preparation and kernel behavior.
 They do not exercise the installed owner's Send handler or room audio.
+
+The funded owner candidate compiled on Forebrain with the Body context,
+Chat prompt, streamed model, speech commitment and committed Chat Face
+paths enabled. Motherbrain passed the six speech commitment tests and the
+eight Chat prompt tests, including escaped and multibyte inputs at the
+request bound. These checks establish individual contracts and candidate
+compilation. The retained workset still needs an authorized Chat revision
+and a two-turn proof through the installed owner.
