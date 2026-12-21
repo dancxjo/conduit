@@ -9,26 +9,40 @@ pub(super) fn artifact(layout: Layout) -> &'static str {
     match layout {
         Layout::Scalar => "adapter/std-ort-1.23.2-cpu-inline-scalar-f32@1",
         Layout::Pair => "adapter/std-ort-1.23.2-cpu-inline-pair-f32@1",
+        Layout::Mixed => "adapter/std-ort-1.23.2-cpu-inline-mixed@1",
     }
 }
 fn identity(layout: Layout) -> &'static str {
     match layout {
         Layout::Scalar => "std/ort-cpu-inline-scalar-f32@1",
         Layout::Pair => "std/ort-cpu-inline-pair-f32@1",
+        Layout::Mixed => "std/ort-cpu-inline-mixed@1",
     }
 }
 fn determinism(layout: Layout) -> &'static str {
     match layout {
         Layout::Scalar => "deterministic/ieee754-f32-identity@1",
         Layout::Pair => "deterministic/ieee754-f32-swap@1",
+        Layout::Mixed => "deterministic/i64-f32-identity@1",
     }
+}
+fn precision(layout: Layout) -> &'static str {
+    match layout {
+        Layout::Mixed => "tensor/i64-f32@1",
+        _ => "tensor/f32@1",
+    }
+}
+fn elements(layout: Layout) -> Vec<TensorElement> {
+    let mut elements = layout.elements().to_vec();
+    elements.dedup();
+    elements
 }
 pub(super) fn validate_model(
     model: &ImportedOnnxResource,
     layout: Layout,
 ) -> Result<(), ModelComputeRefusal> {
     let signature = model.resource().signature();
-    if model.resource().artifact().precision_profile != "tensor/f32@1" {
+    if model.resource().artifact().precision_profile != precision(layout) {
         return Err(ModelComputeRefusal::UnsupportedShape);
     }
     for (ports, bindings, expected) in [
@@ -59,9 +73,9 @@ pub(super) fn validate_model(
             if port.identity.get() != layout.names()[index]
                 || port.semantic_kind.get() != "data/tensor@1"
                 || port.presence != ModelPortPresence::Required
-                || tensor.elements.get().as_slice() != [TensorElement::F32]
+                || tensor.elements.get().as_slice() != [layout.elements()[index]]
                 || !tensor.axes.get().is_empty()
-                || tensor.maximum_bytes != 4
+                || tensor.maximum_bytes != layout.elements()[index].byte_width()
             {
                 return Err(ModelComputeRefusal::UnsupportedShape);
             }
@@ -79,7 +93,7 @@ pub(super) fn runtime(layout: Layout, digest: [u8; 32]) -> ModelComputeRuntimeId
         runtime_build_identity: digest.iter().map(|b| format!("{b:02x}")).collect(),
         adapter_artifact_identity: artifact(layout).into(),
         device_evidence: "linux-x86_64-glibc/cpu/sequential".into(),
-        precision_profile: "tensor/f32@1".into(),
+        precision_profile: precision(layout).into(),
     }
 }
 pub(super) fn offer(layout: Layout, bytes: u64) -> ModelComputeOffer {
@@ -87,7 +101,7 @@ pub(super) fn offer(layout: Layout, bytes: u64) -> ModelComputeOffer {
         identity: identity(layout).into(),
         supported_operations: vec![ModelComputeOperation::Inference],
         accepted_formats: vec![ONNX_FORMAT_PROFILE.into()],
-        supported_elements: vec![TensorElement::F32],
+        supported_elements: elements(layout),
         solver_profiles: vec![],
         determinism_profiles: vec![determinism(layout).into()],
         checkpoint_loading: false,
@@ -119,7 +133,7 @@ pub(super) fn requirement(layout: Layout, bytes: u64) -> ModelComputeRequirement
     ModelComputeRequirement {
         operation: ModelComputeOperation::Inference,
         model_format: ONNX_FORMAT_PROFILE.into(),
-        elements: vec![TensorElement::F32],
+        elements: elements(layout),
         rank: 0,
         model_bytes: layout.model_bytes() as u64,
         working_memory_bytes: bytes,
@@ -139,22 +153,27 @@ pub(super) fn requirement(layout: Layout, bytes: u64) -> ModelComputeRequirement
     }
 }
 pub(super) fn output_template(layout: Layout) -> NamedTensorBundle {
-    let payload = 0u32.to_le_bytes();
+    let zeros = [0; 8];
     NamedTensorBundle::from_values(
         layout
             .names()
             .iter()
-            .map(|name| NamedTensor {
-                name: (*name).into(),
-                value: TensorValue {
-                    element: TensorElement::F32,
-                    dimensions: BoundedSequence::new(),
-                    axes: BoundedSequence::new(),
-                    content_digest: tensor_content_digest(&payload),
-                    backing: TensorBacking::Inline(
-                        BoundedBytes::new(&payload).expect("fixed scalar"),
-                    ),
-                },
+            .enumerate()
+            .map(|(index, name)| {
+                let element = layout.elements()[index];
+                let payload = &zeros[..element.byte_width() as usize];
+                NamedTensor {
+                    name: (*name).into(),
+                    value: TensorValue {
+                        element,
+                        dimensions: BoundedSequence::new(),
+                        axes: BoundedSequence::new(),
+                        content_digest: tensor_content_digest(payload),
+                        backing: TensorBacking::Inline(
+                            BoundedBytes::new(payload).expect("fixed scalar"),
+                        ),
+                    },
+                }
             })
             .collect(),
     )

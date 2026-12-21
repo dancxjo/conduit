@@ -4,7 +4,7 @@ use super::{
     worker::{file_digest, Snapshot},
     BackingLedger, NativeBackingGrant, NativeBackingRefusal, NativeCpuProfile,
 };
-use super::{Layout, MAX_PORTS};
+use super::{Layout, MAX_PAYLOAD};
 use conduit_ai::imported_onnx::ImportedOnnxResource;
 use std::{
     io::{Read, Write},
@@ -174,7 +174,7 @@ impl PreparedNativeModel {
         if self.current.is_some() {
             return Err(NativeBackingRefusal::Capacity);
         }
-        let mut request = [0u8; 5 + MAX_PORTS * 4];
+        let mut request = [0u8; 5 + MAX_PAYLOAD];
         request[0] = 2;
         request[1..5].copy_from_slice(&self.next.to_le_bytes());
         self.input
@@ -182,7 +182,7 @@ impl PreparedNativeModel {
             .ok_or(NativeBackingRefusal::ProviderLost)?
             .write_all(&request[..5 + self.layout.bytes()])
             .map_err(|_| NativeBackingRefusal::Io)?;
-        let mut reply = [0u8; 4 + MAX_PORTS * 4];
+        let mut reply = [0u8; 4 + MAX_PAYLOAD];
         let result = self
             .output
             .as_mut()
@@ -199,11 +199,11 @@ impl PreparedNativeModel {
     }
     /// Reserve the sole in-flight slot; poll performs at most one write/read.
     pub fn begin_f32(&mut self, value: f32) -> Result<NativeRequestId, NativeBackingRefusal> {
-        self.begin_values(&[value])
+        self.begin_values(&value.to_le_bytes())
     }
     pub(crate) fn begin_values(
         &mut self,
-        values: &[f32],
+        values: &[u8],
     ) -> Result<NativeRequestId, NativeBackingRefusal> {
         if self.failed {
             return Err(NativeBackingRefusal::ProviderLost);
@@ -240,12 +240,14 @@ impl PreparedNativeModel {
         if self.layout != Layout::Scalar {
             return Err(NativeBackingRefusal::InvalidInput);
         }
-        Ok(self.take_values(id)?.map(|v| v[0]))
+        Ok(self
+            .take_values(id)?
+            .map(|v| f32::from_le_bytes(v[..4].try_into().unwrap())))
     }
     pub(crate) fn take_values(
         &mut self,
         id: NativeRequestId,
-    ) -> Result<Option<[f32; MAX_PORTS]>, NativeBackingRefusal> {
+    ) -> Result<Option<[u8; MAX_PAYLOAD]>, NativeBackingRefusal> {
         self.check(id)?;
         let result = self.exchange.take(
             self.input

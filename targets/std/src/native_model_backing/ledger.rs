@@ -56,7 +56,7 @@ impl BackingLedger {
             return Err(NativeBackingRefusal::InvalidLedger);
         }
 
-        if ![super::Layout::Scalar, super::Layout::Pair]
+        if !super::Layout::ALL
             .iter()
             .any(|layout| self.profile == layout.backing_profile())
             || self.private_bytes == 0

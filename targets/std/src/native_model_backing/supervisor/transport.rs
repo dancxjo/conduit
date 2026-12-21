@@ -1,6 +1,6 @@
 //! Fixed single-request framing; no scheduling or native-session authority.
 use super::NativeBackingRefusal;
-use crate::native_model_backing::{Layout, MAX_PORTS};
+use crate::native_model_backing::{Layout, MAX_PAYLOAD};
 use std::io::{self, Read, Write};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -13,8 +13,8 @@ enum Phase {
 pub(super) struct Exchange {
     phase: Phase,
     layout: Layout,
-    request: [u8; 5 + MAX_PORTS * 4],
-    reply: [u8; 4 + MAX_PORTS * 4],
+    request: [u8; 5 + MAX_PAYLOAD],
+    reply: [u8; 4 + MAX_PAYLOAD],
     sent: usize,
     received: usize,
 }
@@ -23,8 +23,8 @@ impl Exchange {
         Self {
             phase: Phase::Idle,
             layout,
-            request: [0; 5 + MAX_PORTS * 4],
-            reply: [0; 4 + MAX_PORTS * 4],
+            request: [0; 5 + MAX_PAYLOAD],
+            reply: [0; 4 + MAX_PAYLOAD],
             sent: 0,
             received: 0,
         }
@@ -32,24 +32,17 @@ impl Exchange {
     pub(super) fn begin(
         &mut self,
         sequence: u32,
-        values: &[f32],
+        values: &[u8],
     ) -> Result<(), NativeBackingRefusal> {
         if self.phase != Phase::Idle {
             return Err(NativeBackingRefusal::Protocol);
         }
-        if values.len() != self.layout.count() {
+        if values.len() != self.layout.bytes() {
             return Err(NativeBackingRefusal::InvalidInput);
         }
         self.request[0] = 1;
         self.request[1..5].copy_from_slice(&sequence.to_le_bytes());
-        for (slot, value) in self.request[5..]
-            .as_chunks_mut::<4>()
-            .0
-            .iter_mut()
-            .zip(values)
-        {
-            slot.copy_from_slice(&value.to_le_bytes());
-        }
+        self.request[5..5 + values.len()].copy_from_slice(values);
         self.reply.fill(0);
         self.sent = 0;
         self.received = 0;
@@ -94,9 +87,9 @@ impl Exchange {
             return Err(NativeBackingRefusal::Protocol);
         }
         for i in 0..self.layout.count() {
-            let src = 5 + self.layout.source_index(i) * 4;
-            let dst = 4 + i * 4;
-            if self.reply[dst..dst + 4] != self.request[src..src + 4] {
+            let src = self.layout.range(self.layout.source_index(i));
+            let dst = self.layout.range(i);
+            if self.reply[4..][dst] != self.request[5..][src] {
                 return Err(NativeBackingRefusal::InvalidOutput);
             }
         }
@@ -106,7 +99,7 @@ impl Exchange {
     pub(super) fn take(
         &mut self,
         input: &mut impl Write,
-    ) -> Result<Option<[f32; MAX_PORTS]>, NativeBackingRefusal> {
+    ) -> Result<Option<[u8; MAX_PAYLOAD]>, NativeBackingRefusal> {
         if self.phase != Phase::Ready {
             return Ok(None);
         }
@@ -116,10 +109,8 @@ impl Exchange {
             Err(error) if pending(&error) => return Ok(None),
             Err(_) => return Err(NativeBackingRefusal::Io),
         }
-        let mut value = [0.; MAX_PORTS];
-        for (slot, bytes) in value.iter_mut().zip(self.reply[4..].as_chunks::<4>().0) {
-            *slot = f32::from_le_bytes(*bytes);
-        }
+        let mut value = [0; MAX_PAYLOAD];
+        value.copy_from_slice(&self.reply[4..]);
         self.phase = Phase::Idle;
         self.reply.fill(0);
         Ok(Some(value))

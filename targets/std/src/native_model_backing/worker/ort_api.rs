@@ -1,7 +1,7 @@
 //! Optional API23 bindings loaded from one caller-identified installed artifact.
 mod signature;
 use super::super::{NativeBackingRefusal, NativeCpuProfile};
-use crate::native_model_backing::{Layout, MAX_PORTS};
+use crate::native_model_backing::{Layout, MAX_PAYLOAD, MAX_PORTS};
 use ort_sys::*;
 use sha2::{Digest, Sha256};
 use std::{
@@ -16,7 +16,7 @@ pub struct NativeSession {
     layout: Layout,
     input: [*mut OrtValue; MAX_PORTS],
     output: [*mut OrtValue; MAX_PORTS],
-    io: *mut f32,
+    io: *mut u8,
 }
 pub fn file_digest(path: &std::path::Path) -> Result<[u8; 32], NativeBackingRefusal> {
     let mut file = std::fs::File::open(path).map_err(|_| NativeBackingRefusal::Io)?;
@@ -44,7 +44,7 @@ impl NativeSession {
         profile: &NativeCpuProfile,
         graph: &[u8],
         layout: Layout,
-        io: *mut f32,
+        io: *mut u8,
     ) -> Result<Self, NativeBackingRefusal> {
         // Pin the verified inode across loading; replacement of the configured path
         // cannot substitute an unchecked runtime between hashing and dlopen.
@@ -127,15 +127,18 @@ impl NativeSession {
                 if index % MAX_PORTS >= layout.count() {
                     continue;
                 }
+                let port = index % MAX_PORTS;
+                let range = layout.range(port);
+                let offset = (index / MAX_PORTS) * MAX_PAYLOAD + range.start;
                 check(
                     api,
                     (api.CreateTensorWithDataAsOrtValue)(
                         memory,
-                        io.add(index).cast(),
-                        size_of::<f32>(),
+                        io.add(offset).cast(),
+                        range.len(),
                         ptr::null(),
                         0,
-                        signature::ELEMENT,
+                        signature::element(layout, port),
                         slot,
                     ),
                 )?;
@@ -152,20 +155,23 @@ impl NativeSession {
             io,
         })
     }
-    pub fn infer(
-        &mut self,
-        values: [f32; MAX_PORTS],
-    ) -> Result<[f32; MAX_PORTS], NativeBackingRefusal> {
+    pub fn infer(&mut self, values: &[u8]) -> Result<[u8; MAX_PAYLOAD], NativeBackingRefusal> {
         let count = self.layout.count();
         let mut input_names = [ptr::null(); MAX_PORTS];
         let mut output_names = [ptr::null(); MAX_PORTS];
         for i in 0..count {
             input_names[i] = self.layout.inputs()[i].as_ptr();
             output_names[i] = self.layout.outputs()[i].as_ptr();
-            unsafe {
-                self.io.add(i).write(values[i]);
-                self.io.add(MAX_PORTS + i).write(f32::NAN);
-            }
+        }
+        let bytes = self.layout.bytes();
+        if values.len() != bytes {
+            return Err(NativeBackingRefusal::InvalidInput);
+        }
+        // SAFETY: preparation owns a prefaulted page with disjoint, aligned
+        // input and output regions. Only the exact packed payload crosses ORT.
+        unsafe {
+            ptr::copy_nonoverlapping(values.as_ptr(), self.io, bytes);
+            self.io.add(MAX_PAYLOAD).write_bytes(0xff, bytes);
         }
         let inputs = self.input.map(|p| p.cast_const());
         let mut outputs = self.output;
@@ -187,9 +193,10 @@ impl NativeSession {
         if outputs != self.output {
             return Err(NativeBackingRefusal::InvalidOutput);
         }
-        let mut result = [0.; MAX_PORTS];
-        for (i, v) in result[..count].iter_mut().enumerate() {
-            *v = unsafe { self.io.add(MAX_PORTS + i).read() };
+        let mut result = [0; MAX_PAYLOAD];
+        // SAFETY: Run completed into the original, prebound output region.
+        unsafe {
+            ptr::copy_nonoverlapping(self.io.add(MAX_PAYLOAD), result.as_mut_ptr(), bytes);
         }
         Ok(result)
     }
