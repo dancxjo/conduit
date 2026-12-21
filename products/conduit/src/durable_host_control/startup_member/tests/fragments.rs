@@ -357,6 +357,27 @@ fn authenticated_context_commit_publishes_exact_retained_play() {
     let evidence = f.session.evidence();
     receipt.preflight_context(&plan, evidence).unwrap();
     let context = BodyConversationContext::from_retained_startup(evidence, &plan, &play).unwrap();
+    // Both routes must agree on the first Play when neither has observed a lease.
+    let active = f.session.realization().unwrap();
+    let clock = HostPresenceClock::new(
+        active.wake.wake_id.as_str().into(),
+        HostPresenceClockScale::Milliseconds,
+        1,
+        0,
+    )
+    .unwrap();
+    let presence = HostPresenceTable::new(evidence.body_id.clone(), clock, 30_000).unwrap();
+    let owner_context = BodyConversationContext::from_current_body_plan_truth(
+        &evidence.friendly_name,
+        &evidence.body,
+        &active.wake,
+        &presence,
+        &active.plan,
+        &[],
+        1,
+    )
+    .unwrap();
+    assert_eq!(context, owner_context);
     assert_eq!(context.display_name, evidence.friendly_name);
     assert_eq!(context.current_plan_id.as_ref(), Some(&plan.plan_id));
     assert_eq!(context.active_play_id.as_ref(), Some(&play.active_play_id));
