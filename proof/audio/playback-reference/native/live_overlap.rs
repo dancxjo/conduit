@@ -38,34 +38,38 @@ impl LiveOverlap {
         playback: &PositionPair,
         capture: &PositionPair,
         reference_end: u64,
-    ) -> Option<Self> {
-        let render_anchor = playback.try_qualified()?;
-        let capture_anchor = capture.try_qualified()?;
+    ) -> io::Result<Option<Self>> {
+        let (Some(render_anchor), Some(capture_anchor)) =
+            (playback.try_qualified(), capture.try_qualified())
+        else {
+            return Ok(None);
+        };
         let mut bounds = PcmRenderAlignmentBounds {
             acoustic_delay_ns: 0,
             acoustic_uncertainty_ns: 0,
             maximum_anchor_distance_frames: reference_end.max(50_000),
             maximum_uncertainty_frames: 2,
         };
-        let base = align_pcm_render_frame(
+        let Ok(aligned) = align_pcm_render_frame(
             render_anchor,
             capture_anchor,
             (OUTPUT_STREAM, INPUT_STREAM),
             0,
             bounds,
-        )
-        .ok()?
-        .capture_frame as usize;
+        ) else {
+            return Ok(None);
+        };
+        let base = aligned.capture_frame as usize;
         if raw.len() < base + acoustic_fit::MINIMUM_CAPTURE_FRAMES {
-            return None;
+            return Ok(None);
         }
         let fit = acoustic_fit::calibrate(raw, base);
-        assert!(
-            fit.usable(),
-            "live calibration refused: training correlation {:.3}, validation attenuation {:.2} dB",
-            fit.training_correlation,
-            fit.validation_attenuation_db,
-        );
+        if !fit.usable() {
+            return Err(io::Error::other(format!(
+                "live calibration refused: training correlation {:.3}, validation attenuation {:.2} dB",
+                fit.training_correlation, fit.validation_attenuation_db,
+            )));
+        }
         let mut chronological = fit.coefficients;
         chronological.reverse();
         bounds.acoustic_delay_ns = fit.delay as u64 * 62_500;
@@ -80,7 +84,7 @@ impl LiveOverlap {
         )
         .unwrap()
         .capture_frame as usize;
-        Some(Self {
+        Ok(Some(Self {
             playback: playback.clone(),
             capture: capture.clone(),
             projection: PreparedPlaybackProjection::new(
@@ -104,7 +108,7 @@ impl LiveOverlap {
             raw_energy: 0,
             derived_energy: 0,
             maximum_wait: Duration::ZERO,
-        })
+        }))
     }
 
     pub fn set_recognition_pcm(&mut self, pcm: Option<Vec<u8>>) {

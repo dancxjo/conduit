@@ -149,7 +149,7 @@ fn wall_millis() -> u128 {
         .as_millis()
 }
 
-fn main() {
+fn main() -> std::io::Result<()> {
     let (acoustic, overlap, spoken, turn, reply, follow_up) =
         match std::env::args().nth(1).as_deref() {
             Some("--authorize-isolated-loopback") => (false, false, false, false, false, false),
@@ -357,7 +357,7 @@ fn main() {
                     &output_pair,
                     &capture_pair,
                     reference_end,
-                );
+                )?;
                 if let Some(live) = live.as_mut() {
                     live.set_recognition_pcm(recognition_pcm.take());
                     eprintln!("OVERLAP_READY {}", wall_millis());
@@ -387,9 +387,9 @@ fn main() {
         .unwrap();
         pipe.flush().unwrap();
         drop(pipe);
-        live.finish(reply.as_mut(), &microphone, follow_up).unwrap();
+        live.finish(reply.as_mut(), &microphone, follow_up)?;
         rendering.mark_lost();
-        return;
+        return Ok(());
     }
     drop(pipe);
     drop(microphone);
@@ -541,4 +541,5 @@ fn main() {
         qualified,
         "held-out acoustic projection did not meet its fixture bounds"
     );
+    Ok(())
 }
