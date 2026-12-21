@@ -188,6 +188,8 @@ mod recurrence_encoding;
 mod remote_fragment_kernel;
 mod speech_endpoint_back;
 pub(crate) use remote_fragment_kernel::RemoteIngressDeliveryEvidence;
+#[cfg(test)]
+pub(crate) use speech_endpoint_back::run_pcm_endpoint;
 mod render_demand_back;
 mod rhythm_compare_back;
 pub(super) mod rhythm_compare_host;

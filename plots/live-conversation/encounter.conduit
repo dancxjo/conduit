@@ -1,0 +1,11 @@
+# A selected address opens an encounter. Only a current follow-up may omit it.
+# The owner supplies continuity and the echo-qualified user event independently.
+type SpokenEncounter = {
+    addressed: Boolean
+    current_follow_up: Boolean
+    user_event: Boolean
+}
+plot spoken-encounter (
+    >> turn: SpokenEncounter
+    accept: Boolean >>
+) = (.user_event && (.addressed || .current_follow_up))
