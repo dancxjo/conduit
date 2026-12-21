@@ -201,7 +201,21 @@ impl FaceInteraction {
 
     pub fn encode(&self) -> Vec<u8> {
         let mut bytes = Vec::with_capacity(MAX_FACE_INTERACTION_BYTES);
-        bytes.extend_from_slice(b"CFI2");
+        self.write_encoded(|part| bytes.extend_from_slice(part));
+        bytes
+    }
+
+    /// Check an admitted delivery without allocating or decoding a second interaction.
+    pub fn matches_encoding(&self, bytes: &[u8]) -> bool {
+        let mut remaining = Some(bytes);
+        self.write_encoded(|part| {
+            remaining = remaining.and_then(|suffix| suffix.strip_prefix(part));
+        });
+        remaining == Some(&[])
+    }
+
+    fn write_encoded(&self, mut write: impl FnMut(&[u8])) {
+        write(b"CFI2");
         for field in [
             self.identity.as_str(),
             &self.face_id,
@@ -209,17 +223,16 @@ impl FaceInteraction {
             &self.action_id,
             &self.target,
         ] {
-            push_field(&mut bytes, field.as_bytes());
+            write_field(&mut write, field.as_bytes());
         }
-        bytes.extend_from_slice(&self.face_revision.to_le_bytes());
-        bytes.extend_from_slice(&self.sequence.to_le_bytes());
-        bytes.extend_from_slice(&(self.arguments.len() as u32).to_le_bytes());
+        write(&self.face_revision.to_le_bytes());
+        write(&self.sequence.to_le_bytes());
+        write(&(self.arguments.len() as u32).to_le_bytes());
         for argument in &self.arguments {
-            push_field(&mut bytes, argument.name.as_bytes());
-            push_field(&mut bytes, argument.value_kind.as_bytes());
-            push_field(&mut bytes, &argument.value);
+            write_field(&mut write, argument.name.as_bytes());
+            write_field(&mut write, argument.value_kind.as_bytes());
+            write_field(&mut write, &argument.value);
         }
-        bytes
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, FaceInteractionRefusal> {
@@ -408,9 +421,9 @@ fn map_action_refusal(value: FaceActionRefusal) -> FaceInteractionRefusal {
     }
 }
 
-fn push_field(output: &mut Vec<u8>, value: &[u8]) {
-    output.extend_from_slice(&(value.len() as u32).to_le_bytes());
-    output.extend_from_slice(value);
+fn write_field(write: &mut impl FnMut(&[u8]), value: &[u8]) {
+    write(&(value.len() as u32).to_le_bytes());
+    write(value);
 }
 
 fn read_field<'a>(input: &'a [u8], cursor: &mut usize) -> Result<&'a [u8], FaceInteractionRefusal> {

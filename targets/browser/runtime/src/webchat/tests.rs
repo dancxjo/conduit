@@ -123,3 +123,61 @@ fn configured_host_and_boot_are_canonical_runtime_identity() {
     assert!(identity.contains("host=browser/independent-tab"));
     assert!(identity.contains("boot=browser/fresh-boot"));
 }
+
+#[test]
+fn chat_submission_uses_only_the_matching_admitted_mask_interaction() {
+    use conduit_chat::ChatSubmissionRefusal;
+    use conduit_face::FaceInteractionDisposition;
+    fn submit_to_mask(chat: &mut BrowserChatSession, value: &str) -> conduit_face::FaceInteraction {
+        let (face, show) = connect(chat);
+        let proposed = serde_json::from_slice(&interaction_frame(&face, &show, value, 0)).unwrap();
+        chat.mask
+            .as_mut()
+            .unwrap()
+            .interact(&proposed)
+            .unwrap()
+            .correlation
+            .interaction
+    }
+    let mut chat = session();
+    let interaction = submit_to_mask(&mut chat, "Résumé");
+    let bytes = interaction.encode();
+    let other = submit_to_mask(&mut session(), "A different valid submission").encode();
+    let ledger = &mut chat.interaction_ledger;
+    assert_eq!(
+        chat.chat_state.submitted_message(&bytes, ledger),
+        Err(ChatSubmissionRefusal::NoAdmittedInteraction)
+    );
+    ledger.admit(interaction).unwrap();
+    let mut trailing = bytes.clone();
+    trailing.push(0);
+    for mismatch in [&other[..], &trailing, &bytes[..bytes.len() - 1]] {
+        assert_eq!(
+            chat.chat_state.submitted_message(mismatch, ledger),
+            Err(ChatSubmissionRefusal::DifferentAdmittedInteraction)
+        );
+    }
+    assert_eq!(
+        chat.chat_state.submitted_message(&bytes, ledger),
+        Ok("Résumé")
+    );
+    ledger
+        .finish_front(FaceInteractionDisposition::Accepted {
+            operation_request_id: "test/accepted".into(),
+        })
+        .unwrap();
+    assert_eq!(
+        chat.chat_state.submitted_message(&bytes, ledger),
+        Err(ChatSubmissionRefusal::NoAdmittedInteraction)
+    );
+}
+
+#[test]
+fn refused_chat_fore_leaves_no_interaction_admitted() {
+    let mut chat = session();
+    let (face, show) = connect(&mut chat);
+    assert!(chat
+        .submit(&interaction_frame(&face, &show, "Not delivered", 1))
+        .is_err());
+    assert!(chat.interaction_ledger.front().is_none());
+}
