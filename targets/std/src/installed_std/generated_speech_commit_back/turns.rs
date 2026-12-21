@@ -1,5 +1,5 @@
 //! Preserve a model reply boundary through bounded language segmentation.
-use conduit_ai::{decode_generated_turn_event, GeneratedTurnEvent, MAXIMUM_GENERATED_TURNS};
+use conduit_ai::{borrow_generated_turn_event, GeneratedTurnView, MAXIMUM_GENERATED_TURNS};
 use conduit_tongues::{SpeakableSegment, StreamingSpeechCommitter};
 use std::collections::VecDeque;
 
@@ -29,9 +29,13 @@ impl TurnCommit {
         if self.ordinal > MAXIMUM_GENERATED_TURNS || self.end_pending || !queue.is_empty() {
             return Err("unadmitted speech turn".into());
         }
-        match decode_generated_turn_event(input).map_err(|why| format!("model turn: {why:?}"))? {
-            GeneratedTurnEvent::Chunk(chunk) => {
-                if *chunk.turn() != self.ordinal || *chunk.delta().sequence() != self.chunks {
+        match borrow_generated_turn_event(input).map_err(|why| format!("model turn: {why:?}"))? {
+            GeneratedTurnView::Chunk {
+                turn,
+                sequence,
+                text,
+            } => {
+                if turn != self.ordinal || sequence != self.chunks {
                     return Err("model turn chunk is out of order".into());
                 }
                 if self.chunks == 0 {
@@ -43,13 +47,13 @@ impl TurnCommit {
                 }
                 queue.extend(
                     committer
-                        .push_generated_chunk(chunk.delta().text())
+                        .push_generated_chunk(text)
                         .map_err(|why| format!("commit turn speech: {why:?}"))?,
                 );
                 self.chunks += 1;
             }
-            GeneratedTurnEvent::Completed(end) => {
-                if *end.turn() != self.ordinal {
+            GeneratedTurnView::Completed { turn } => {
+                if turn != self.ordinal {
                     return Err("model completed another turn".into());
                 }
                 if self.chunks > 0 {
