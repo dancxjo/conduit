@@ -287,3 +287,15 @@ fn identical_wording_in_distinct_admitted_turns_yields_distinct_model_requests()
         assert_eq!(prompt["request_identity"], request.request_identity);
     }
 }
+
+#[test]
+fn both_prompt_contracts_admit_the_entire_context_cord() {
+    let context = conduit_chat::body_conversation_context_semantic_contract();
+    for prompt in [
+        conduit_chat::body_chat_prompt_semantic_contract(),
+        conduit_chat::body_chat_turn_prompt_semantic_contract("test/turn"),
+    ] {
+        assert!(prompt.limits.max_queue_bytes >= context.limits.max_queue_bytes);
+        assert!(prompt.limits.max_queue_bytes >= MAXIMUM_BODY_CHAT_PROMPT_BYTES as u32);
+    }
+}
