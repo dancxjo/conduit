@@ -125,6 +125,7 @@ use super::robotics_backs::{
     ROBOTICS_OBSERVE_RANGE_FACTORY, ROBOTICS_VELOCITY_INTENT_FACTORY,
 };
 use super::sequence_normalization_back::FACTORY as SEQUENCE_NORMALIZATION_FACTORY;
+use super::speech_endpoint_back::FACTORY as SPEECH_ENDPOINT_FACTORY;
 use super::speech_recognition_adapter_back::{
     RESULT_STREAM_FACTORY as SPEECH_RESULT_STREAM_FACTORY, WINDOW_FACTORY as SPEECH_WINDOW_FACTORY,
 };
