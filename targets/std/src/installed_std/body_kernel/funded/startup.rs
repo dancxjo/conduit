@@ -44,6 +44,9 @@ pub(super) fn backing_bytes(
         }
         // The sink state is inline in the funded scheduler.
         conduit_std_offers::PATCHBAY_INTERACTION_IMPLEMENTATION => Ok(0),
+        conduit_std_offers::COMMITTED_CHAT_TURNS_FACE_IMPLEMENTATION => {
+            Ok(super::super::super::committed_chat_face_back::funded_backing_bytes())
+        }
         conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION => Ok(size_of::<
             super::super::super::body_conversation_context_back::BodyConversationContextHost<'_>,
         >()),

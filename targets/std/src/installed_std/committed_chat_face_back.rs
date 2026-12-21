@@ -269,6 +269,20 @@ impl std::io::Write for BoundedFaceWriter<'_> {
     }
 }
 
+/// Reserve the two bounded history snapshots, the projected Face workspace,
+/// the encoded Face and the canonical Body context used during one step.
+pub(super) fn funded_backing_bytes() -> usize {
+    let rows = conduit_chat::MAXIMUM_CHAT_HISTORY_ITEMS
+        * (conduit_face::MAX_FACE_VALUE_BYTES as usize
+            + 4 * conduit_face::MAX_FACE_ID_BYTES
+            + core::mem::size_of::<BodyChatReplySegment>());
+    core::mem::size_of::<CommittedChatFaceBack>()
+        + 2 * rows
+        + MAXIMUM_COMMITTED_CHAT_FACE_BYTES as usize
+        + conduit_std_offers::RESIDENT_CHAT_WORKSPACE_BYTES
+        + conduit_chat::MAXIMUM_BODY_CHAT_CONTEXT_BYTES
+}
+
 fn budget(gear: &PlannedGear) -> Result<BackBudget, String> {
     let offer = if repeats(gear) {
         conduit_std_offers::committed_chat_turns_face_offer()
