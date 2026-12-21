@@ -7,7 +7,8 @@ use conduit_face::{
     UTF8_TEXT_VALUE_KIND,
 };
 use conduit_tongues::{
-    encode_committed_user_message, CommittedUserMessage, CHAT_MESSAGE_VALUE_KIND,
+    encode_committed_user_message_into, CommittedUserMessage, CHAT_MESSAGE_VALUE_KIND,
+    MAXIMUM_COMMITTED_USER_MESSAGE_BYTES,
 };
 
 impl BodyLiveForeQueue {
@@ -206,10 +207,19 @@ impl BodyLiveForeQueue {
         &self,
         message: &CommittedUserMessage,
     ) -> Result<BodyLiveForeAdmission, String> {
-        let encoded = encode_committed_user_message(message)
-            .map_err(|why| format!("committed Chat message refused: {why:?}"))?;
-        self.submit(&encoded)
+        self.stage_submission(|slot| {
+            write_chat_slot(slot, message)?;
+            self.validate_submission(slot)
+        })
     }
+}
+
+fn write_chat_slot(slot: &mut Vec<u8>, message: &CommittedUserMessage) -> Result<(), String> {
+    slot.resize(slot.capacity().min(MAXIMUM_COMMITTED_USER_MESSAGE_BYTES), 0);
+    let length = encode_committed_user_message_into(message, slot)
+        .map_err(|why| format!("committed Chat message refused: {why:?}"))?;
+    slot.truncate(length);
+    Ok(())
 }
 
 fn checked_chat_text<'a>(
@@ -271,4 +281,32 @@ fn has_resident_chat_source(face: &Face, committed: &CommittedFaceContribution) 
                     && matches!(&property.value, FacePropertyValue::Identity(value) if value == CHAT_SEND_ACTION)
             })
     })
+}
+
+#[cfg(test)]
+#[test]
+fn resident_slot_reuses_storage_for_exact_recognition_and_typed_turns() {
+    let mut slot = Vec::with_capacity(MAXIMUM_COMMITTED_USER_MESSAGE_BYTES);
+    for (source, text) in [
+        (
+            "committed-external-speech",
+            "What did I say about \"café\"?",
+        ),
+        (conduit_tongues::FACE_ACTION_CHAT_SOURCE, "Time?"),
+    ] {
+        let message = CommittedUserMessage {
+            turn_identity: format!("{source}/turn"),
+            role: "user".into(),
+            source: source.into(),
+            text: text.into(),
+        };
+        let expected = conduit_tongues::encode_committed_user_message(&message).unwrap();
+        let probe = crate::allocation_probe::begin();
+        write_chat_slot(&mut slot, &message).unwrap();
+        assert_eq!(probe.finish(), 0);
+        assert_eq!(slot, expected);
+        let mut short = Vec::with_capacity(expected.len() - 1);
+        assert!(write_chat_slot(&mut short, &message).is_err());
+        assert_eq!(short.capacity(), expected.len() - 1);
+    }
 }
