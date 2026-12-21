@@ -17,6 +17,11 @@ pub use generated::{
     SpeechSignSynthesized, StreamingRecognitionRefusal,
 };
 
+mod endpoint_pcm;
+mod energy_endpoint;
+pub use endpoint_pcm::*;
+pub use energy_endpoint::*;
+
 mod analysis;
 mod analysis_math;
 mod committed_turn_speech;
