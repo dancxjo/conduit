@@ -154,6 +154,7 @@ fn clock_and_chat_share_the_selected_face_base() {
         control: &ingress_control,
         clock: None,
         chat: None,
+        terminal: AttachedReader::prepare(),
         reader: None,
         read: false,
     };
@@ -211,6 +212,7 @@ struct JointFace<'a> {
     control: &'a crate::RunControl,
     clock: Option<CommittedFaceContribution>,
     chat: Option<CommittedFaceContribution>,
+    terminal: AttachedReader,
     reader: Option<crate::spoken_face_mask::SpokenFaceSession>,
     read: bool,
 }
@@ -219,7 +221,7 @@ impl crate::body_execution::BodyFaceContributionObserver for JointFace<'_> {
         &mut self,
         frame: CommittedFaceContribution,
     ) -> Result<(), crate::body_execution::ReturnedFaceContribution> {
-        use crate::spoken_face_mask::{available_mask_show, ReaderCommand, SpokenFaceSession};
+        use crate::spoken_face_mask::{ReaderCommand, SpokenFaceSession};
         use conduit_face::{
             BodyFace, FaceContext, FaceContribution, FaceContributionRole, FaceFocus, FaceNames,
             FaceUtteranceProvenance,
@@ -267,18 +269,20 @@ impl crate::body_execution::BodyFaceContributionObserver for JointFace<'_> {
                 .any(|a| a.identity == conduit_chat::CHAT_SEND_ACTION
                     && a.availability.is_available())
         );
-        // A fixture Show exercises reader correlation without claiming a physical delivery.
-        let show = available_mask_show(&face);
+        if self.reader.is_some() && (!is_clock || self.read) {
+            return Ok(());
+        }
+        let show = self.terminal.present(&face);
         let Some(reader) = self.reader.as_mut() else {
             let mut reader = SpokenFaceSession::new(face, show).unwrap();
             assert!(reader.next_segment().unwrap().is_none());
             self.reader = Some(reader);
             return Ok(());
         };
-        if !is_clock || self.read {
-            return Ok(());
-        }
         let prior = reader.show().clone();
+        assert_ne!(prior.show_id, show.show_id);
+        assert_ne!(prior.show.active_play_id, show.show.active_play_id);
+        assert_eq!(prior.planned_mask, show.planned_mask);
         reader.refresh_silently(face.clone(), show.clone()).unwrap();
         assert!(matches!(
             reader.command(&face, &prior, ReaderCommand::ReadCurrentTime, 1),
@@ -294,6 +298,9 @@ impl crate::body_execution::BodyFaceContributionObserver for JointFace<'_> {
         let command = ReaderCommand::requested_reading(turn.utterance()).unwrap();
         reader.command(&face, &show, command, 1).unwrap();
         let packet = reader.next_segment().unwrap().unwrap();
+        assert_eq!(packet.show_id, show.show_id.as_str());
+        assert_eq!(packet.face_id, face.identity.as_str());
+        assert_eq!(packet.face_revision, face.revision);
         let Some(FaceUtteranceProvenance::Property(source)) = packet.clause_provenance else {
             panic!("missing clock source")
         };
@@ -314,10 +321,79 @@ impl crate::body_execution::BodyFaceContributionObserver for JointFace<'_> {
                 if minute.hour() < 12 { "AM" } else { "PM" }
             )
         );
+        self.terminal.retire();
         self.read = true;
         self.control
             .request_stop(crate::RunControlRequestId::new("joint-read").unwrap())
             .unwrap();
         Ok(())
+    }
+}
+
+// The observer owns a local terminal provider. Only the attached Mask's
+// acknowledged Show can be used to read this revision of the Body Face.
+struct AttachedReader {
+    host: StdHost,
+    foreground: std::os::unix::net::UnixStream,
+    execution: crate::terminal_mask_execution::HostedTerminalMaskExecution,
+}
+
+impl AttachedReader {
+    fn prepare() -> Self {
+        let mut host = StdHost::new();
+        let (provider, foreground) = std::os::unix::net::UnixStream::pair().unwrap();
+        host.attach_terminal_mask(provider).unwrap();
+        let execution = host.prepare_terminal_mask_execution().unwrap();
+        Self {
+            host,
+            foreground,
+            execution,
+        }
+    }
+
+    fn retire(&mut self) {
+        use crate::terminal_face_mask::TerminalMaskExecution;
+        assert!(self.execution.has_pending_play());
+        self.execution.close_without_input().unwrap();
+        assert!(!self.execution.has_pending_play());
+    }
+
+    fn present(&mut self, face: &conduit_face::Face) -> conduit_face::MaskShow {
+        use crate::hosted_terminal_mask_host::receive_terminal_frame_and_ack;
+        use sha2::{Digest, Sha256};
+        if self.execution.has_pending_play() {
+            self.retire();
+        }
+        std::thread::scope(|scope| {
+            let foreground = &mut self.foreground;
+            let client = scope.spawn(move || {
+                let mut output = Vec::new();
+                let receipt = receive_terminal_frame_and_ack(foreground, &mut output).unwrap();
+                assert_eq!(receipt.bytes_written as usize, output.len());
+                let frame = std::str::from_utf8(&output).unwrap();
+                let clock = face
+                    .properties
+                    .iter()
+                    .find(|p| p.name == "local-time")
+                    .unwrap();
+                let conduit_face::FacePropertyValue::Text(time) = &clock.value else {
+                    panic!("expected the current civil clock");
+                };
+                assert!(frame.contains("Body Chat"));
+                assert!(frame.contains(time.as_str()));
+                receipt
+            });
+            let show = self
+                .host
+                .represent_attached_terminal_face_with_execution(face, &mut self.execution)
+                .unwrap();
+            let receipt = client.join().unwrap();
+            assert_eq!(
+                receipt.show_sha256,
+                <[u8; 32]>::from(Sha256::digest(show.show_id.as_str().as_bytes()))
+            );
+            show.validate(face).unwrap();
+            show
+        })
     }
 }
