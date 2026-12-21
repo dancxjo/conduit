@@ -135,7 +135,7 @@ model signature exactly. An absent optional input is omitted from the existing
 named bundle; present values retain the same tensor checks. Owned and borrowed
 symbol tables bind only actual values in the current invocation, and output
 names remain mandatory. Nested optional types and optional outputs refuse.
-Omitting a required input with a graph default and loading external tensor data remain unsupported.
+Execution requires explicit values for required inputs. Preparation can materialize graph defaults as described below. External tensor data remains unsupported.
 
 All possible input maxima still participate in preparation admission. A zero-byte
 actual inference invocation is allowed after that admission; other compute
@@ -280,6 +280,16 @@ required input still needs an explicit value for every invocation. A supplied
 value can use any shape the signature and current invocation permit. Its
 symbolic dimensions are not pinned to the default. This profile declines
 typed-field defaults, segmented data, and defaults on optional inputs.
+
+During preparation, callers can opt into `prepare_inputs_with_defaults` with
+a total byte budget for copying initializer data. Supplied values take
+precedence, including invalid ones. Missing inputs with verified defaults
+acquire the declared semantic name and axis roles, the concrete initializer
+shape and the original little-endian bytes. Each copy must fit inline storage
+and the remaining cumulative budget. The completed bundle passes ordinary
+input validation, including shared symbols across supplied and defaulted
+values. A missing required input without a default still refuses. The
+execution signature, normal validation and Host Call remain unchanged.
 
 ## Native output larger than inline storage (#5220)
 
