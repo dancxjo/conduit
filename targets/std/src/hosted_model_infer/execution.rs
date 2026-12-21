@@ -18,6 +18,13 @@ pub(super) enum InferenceState {
 }
 
 impl<A: ModelComputeAdapter + Send> HostedModelWorkAdapter for PreparedModelInfer<A> {
+    fn output_residence(&self, port: &str) -> Option<&crate::hosted_model_work::OutputResidence> {
+        if self.unloaded {
+            return None;
+        }
+        self.adapter.output_residence(port)
+    }
+
     fn capability_offer(&self) -> &CapabilityOffer {
         &self.capability
     }

@@ -194,6 +194,19 @@ pub fn prepare_native_model_for_provider(
 }
 
 impl ModelComputeAdapter for NativeCpuModelAdapter {
+    fn output_residence(&self, port: &str) -> Option<&crate::hosted_model_work::OutputResidence> {
+        if self.retired || self.layout.names() != [port] {
+            return None;
+        }
+        let [shape] = self.shapes.as_ref() else {
+            return None;
+        };
+        match &shape.output {
+            Output::Generation(generation) => Some(&generation.residence),
+            Output::Inline(_) => None,
+        }
+    }
+
     fn offer(&self) -> &ModelComputeOffer {
         &self.offer
     }
