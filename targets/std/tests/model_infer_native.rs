@@ -13,6 +13,8 @@ mod common;
 mod expand;
 #[path = "native_model_infer/fixture.rs"]
 mod fixture;
+#[path = "native_model_infer/input_generation.rs"]
+mod input_generation;
 #[path = "native_model_infer/planning_offer.rs"]
 mod planning_offer;
 #[path = "native_model_infer/sequence.rs"]

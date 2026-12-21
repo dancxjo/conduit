@@ -39,6 +39,7 @@ struct RetainingSink<'a> {
     writer: &'a mut PreparedTensorGenerationOutput,
     store: &'a mut PreparedTensorGenerationStore,
     reference: Vec<u8>,
+    descriptor: Vec<u8>,
 }
 
 impl ExternalForeOutputAdapter for RetainingSink<'_> {
@@ -58,6 +59,8 @@ impl ExternalForeOutputAdapter for RetainingSink<'_> {
             };
             assert!(encoded.len() <= self.reference.capacity());
             self.reference.extend_from_slice(encoded);
+            assert!(descriptor.encoded().len() <= self.descriptor.capacity());
+            self.descriptor.extend_from_slice(descriptor.encoded());
         }
         self.inline.deliver(value)
     }
@@ -70,14 +73,7 @@ fn native_sequence_reuses_worker_without_publishing_padding() {
     let mut io = None;
     let (mut host, plan) = common::host_plan(source, |signature| {
         io = Some(PreparedModelTensorIo::prepare(&signature).unwrap());
-        let model = fixture::imported(
-            signature,
-            include_bytes!("../fixtures/model-sequence.onnx"),
-            "model/sequence-identity@1",
-            "bounded-sequence",
-            "tensor/i64@1",
-            &[("input", "x", "y")],
-        );
+        let model = sequence_model(signature);
         let prepared = prepare_native_model(
             model,
             fixture::worker(),
@@ -128,6 +124,7 @@ fn native_sequence_reuses_worker_without_publishing_padding() {
             reader: &reader,
             writer: &mut writer,
             store: &mut store,
+            descriptor: Vec::with_capacity(4096),
             reference: Vec::with_capacity(conduit_core::MAXIMUM_RESOURCE_REFERENCE_ENCODED_BYTES),
         };
         let mut probe = allocation::Probe::default();
@@ -166,7 +163,7 @@ fn native_sequence_reuses_worker_without_publishing_padding() {
             .iter()
             .flat_map(|v| v.to_le_bytes())
             .collect::<Vec<_>>();
-        receipts.push((sink.reference, bytes));
+        receipts.push((sink.reference, bytes, sink.descriptor));
         let kernel = report.kernel.unwrap();
         assert_eq!(kernel.active_play.plan_id, plan.plan_id);
         assert_eq!(
@@ -183,7 +180,66 @@ fn native_sequence_reuses_worker_without_publishing_padding() {
         );
     }
     assert_eq!((store.generation_count(), store.retained_bytes()), (3, 32));
-    for (reference, bytes) in receipts {
-        assert_eq!(store.load_encoded(&reference).unwrap(), bytes);
+    for (reference, bytes, _) in &receipts {
+        assert_eq!(store.load_encoded(reference).unwrap(), bytes);
     }
+    // Keep an older, wider generation across a subsequent narrow result and
+    // teardown of the producing Host. Pass the exact descriptor without re-encoding.
+    drop(host);
+    let (reference, _, descriptor) = receipts.swap_remove(1);
+    let (mut receiver, next_plan) = common::host_plan(source, |signature| {
+        let prepared = prepare_native_model(
+            sequence_model(signature),
+            fixture::worker(),
+            fixture::profile(),
+            fixture::grant(),
+        )
+        .unwrap();
+        Box::new(
+            prepared
+                .with_input_generation("input", std::sync::Arc::new(store), &reference)
+                .unwrap(),
+        )
+    });
+    let inputs = [ExternalForeInput {
+        front_port_id: "inputs".into(),
+        track: ConnectionTrack::Payload,
+        bytes: descriptor,
+    }];
+    let mut sink = allocation::Sink::new();
+    let mut probe = allocation::Probe::default();
+    let result = receiver.run_external_plot_to(
+        next_plan.fragments[0].clone(),
+        &inputs,
+        &mut sink,
+        &mut Vec::new(),
+        &mut probe,
+    );
+    allocation::stop();
+    let report = result.unwrap();
+    assert!(matches!(
+        report.observations.last().map(|e| &e.kind),
+        Some(ObservationKind::PlanTerminal {
+            disposition: TerminalDisposition::Completed
+        })
+    ));
+    assert_eq!((probe.phases, probe.calls, probe.bytes), (2, 0, 0));
+    assert_eq!(sink.calls, 1);
+    assert_eq!(
+        NamedTensorBundle::decode(&sink.bytes[..sink.length]).unwrap(),
+        bundle(&[i64::MIN + 37, -1])
+    );
+}
+
+fn sequence_model(
+    signature: conduit_ai::ModelSignature,
+) -> conduit_ai::imported_onnx::ImportedOnnxResource {
+    fixture::imported(
+        signature,
+        include_bytes!("../fixtures/model-sequence.onnx"),
+        "model/sequence-identity@1",
+        "bounded-sequence",
+        "tensor/i64@1",
+        &[("input", "x", "y")],
+    )
 }

@@ -89,6 +89,7 @@ fn exported_burn_checkpoint_uses_existing_host_boundary() {
         request_identity: [31; 32],
         artifact_identity: artifact,
         checkpoint_identity: Some(checkpoint_id),
+        resource: None,
         inputs: input_reader.read(&encoded_input).unwrap(),
         requirement: &requirement,
     };

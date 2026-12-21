@@ -102,6 +102,7 @@ impl InvocationFixture {
             artifact_identity: self.artifact_identity,
             checkpoint_identity: self.checkpoint_identity,
             requirement: &self.requirement,
+            resource: None,
             inputs: self.reader.read(&self.encoded).unwrap(),
         }
     }

@@ -11,6 +11,11 @@ use conduit_data::{
 };
 use conduit_plot::rust_binding::BoundedBytes;
 
+/// Constructed after checking the exact reference, extent, digest and numeric
+/// policy. Providers borrow bytes through the matching invocation port only.
+#[derive(Clone, Copy)]
+pub struct VerifiedModelInput<'a>(pub(crate) conduit_ai::ModelTensorResource<'a>);
+
 #[derive(Clone)]
 pub struct ModelComputeInvocation<'a> {
     pub request_identity: [u8; 32],
@@ -18,6 +23,23 @@ pub struct ModelComputeInvocation<'a> {
     pub checkpoint_identity: Option<[u8; 32]>,
     pub requirement: &'a ModelComputeRequirement,
     pub inputs: NamedTensorBundleView<'a>,
+    /// A scoped read for an already verified port. A descriptor alone grants no read.
+    pub resource: Option<VerifiedModelInput<'a>>,
+}
+
+impl<'a> ModelComputeInvocation<'a> {
+    pub fn input_bytes(&self, value: &conduit_data::NamedTensorView<'a>) -> Option<&'a [u8]> {
+        match value.backing {
+            TensorBackingView::Inline(bytes) => Some(bytes),
+            TensorBackingView::Resource { encoded, .. } => {
+                let resource = self.resource?.0;
+                (resource.port == value.name
+                    && resource.encoded_reference == encoded
+                    && resource.bytes.len() as u64 == value.byte_count())
+                .then_some(resource.bytes)
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -293,7 +315,7 @@ impl ModelComputeAdapter for LinearF32ModelAdapter {
             {
                 return ModelComputeAdapterTerminal::Refused(ModelComputeRefusal::UnsupportedShape);
             }
-            let TensorBackingView::Inline(bytes) = input.backing else {
+            let Some(bytes) = invocation.input_bytes(input) else {
                 return ModelComputeAdapterTerminal::Refused(
                     ModelComputeRefusal::UnsupportedFormat,
                 );
