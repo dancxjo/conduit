@@ -4,6 +4,9 @@ use crate::hosted_local_model::{LocalModelRuntimeState, ModelResidencyState};
 use serde::Deserialize;
 use std::process::Command;
 const MAXIMUM_SAMPLE_BYTES: usize = 65_536;
+const MAXIMUM_VERSION_BYTES: usize = 512;
+const RUNTIME_SAMPLE_TIMEOUT: &str = "0.25";
+const DISCOVERY_VERSION_TIMEOUT: &str = "2";
 const MAXIMUM_LOADED_MODELS: usize = 32;
 #[derive(Deserialize)]
 struct LoadedModels {
@@ -32,17 +35,32 @@ pub fn sample_ollama_runtime(
         return Err("invalid pinned runtime model identity".into());
     }
     let mut state = decode(
-        &read_only(endpoint, "/api/ps", MAXIMUM_SAMPLE_BYTES)?,
+        &read_only(
+            endpoint,
+            "/api/ps",
+            MAXIMUM_SAMPLE_BYTES,
+            RUNTIME_SAMPLE_TIMEOUT,
+        )?,
         name,
         digest,
     )?;
-    state.runtime_version = Some(provider_version(endpoint)?);
+    state.runtime_version = Some(provider_version(endpoint, RUNTIME_SAMPLE_TIMEOUT)?);
     Ok(state)
 }
-pub(super) fn provider_version(endpoint: &str) -> Result<String, String> {
-    decode_version(&read_only(endpoint, "/api/version", 512)?)
+pub(super) fn discover_provider_version(endpoint: &str) -> Result<String, String> {
+    provider_version(endpoint, DISCOVERY_VERSION_TIMEOUT)
 }
-fn read_only(endpoint: &str, path: &str, maximum: usize) -> Result<Vec<u8>, String> {
+
+fn provider_version(endpoint: &str, timeout: &str) -> Result<String, String> {
+    decode_version(&read_only(
+        endpoint,
+        "/api/version",
+        MAXIMUM_VERSION_BYTES,
+        timeout,
+    )?)
+}
+
+fn read_only(endpoint: &str, path: &str, maximum: usize, timeout: &str) -> Result<Vec<u8>, String> {
     let mut command = Command::new("curl");
     command.args([
         "--silent",
@@ -51,17 +69,18 @@ fn read_only(endpoint: &str, path: &str, maximum: usize) -> Result<Vec<u8>, Stri
         "--noproxy",
         "*",
         "--max-time",
-        "0.25",
+        timeout,
     ]);
     command.arg(format!("{endpoint}{path}"));
     bounded_child(command, None, maximum)
+        .map_err(|why| format!("read Ollama {path} within {timeout}s: {why}"))
 }
 fn decode_version(bytes: &[u8]) -> Result<String, String> {
     #[derive(Deserialize)]
     struct Version {
         version: String,
     }
-    if bytes.len() > 512 {
+    if bytes.len() > MAXIMUM_VERSION_BYTES {
         return Err("runtime version response exceeds byte bound".into());
     }
     let value: Version =

@@ -30,7 +30,7 @@ impl OllamaDiscovery {
         }
         // Preserve the installed offer spelling while observing the service
         // actually selected by endpoint, including a forwarded loopback.
-        let version = runtime_state::provider_version(endpoint)?;
+        let version = runtime_state::discover_provider_version(endpoint)?;
         let runtime_version = format!("ollama version is {version}");
         let tags: TagsResponse =
             serde_json::from_slice(&curl_json(endpoint, "/api/tags", None)?)
