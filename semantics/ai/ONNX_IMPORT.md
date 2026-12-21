@@ -158,6 +158,35 @@ The refreshed delivery preserves the feature code; Candidate and relevant
 post-merge Integration remain required on the delivered source. No ONNX checker,
 ORT execution, rendered Patchbay proof or parent #5219 completion is claimed.
 
+### Staging a large tensor output
+
+`PreparedTensorGenerationStore` reserves a fixed number of payload slots
+before execution. The owner budgets the full slot count times the maximum
+value size, plus metadata. The total retained-byte limit separately bounds
+publication. Use a distinct namespace per residence. The store has no file
+resolver, reader grant or cross-Host transport.
+
+Staging copies whole elements into the next unpublished slot and computes
+the tensor digest, item count and version from the actual result. After
+request, runtime and shape-symbol checks, the caller supplies the canonical
+output bundle and that candidate to
+`PreparedModelTensorIo::publish_tensor_output`. It accepts one staged
+resource alongside inline outputs. A failed check or cancellation before
+publication leaves the version unreadable. Published versions remain
+immutable until the store is dropped. Full storage refuses another result.
+
+For one resource output, `PreparedTensorGenerationOutput` prepares the port,
+dtype, axes and maximum shape once. Only the trailing dimension may vary.
+Each write binds the staged reference and digest, then checks the complete
+canonical descriptor against the actual extents. Writing grants no access
+and leaves publication to the checked caller.
+
+The tests use synthetic F32 payloads of 29,696 and 20,992 samples. The
+allocation probes cover staging through descriptor construction, validation
+and publication, plus subsequent lookup. An independent owned encoding
+outside the probe verifies byte equality. This local storage path does
+not yet supply a native ORT output buffer or an installed speech route.
+
 ### Checking outputs already in custody
 
 `PreparedModelTensorIo::validate_outputs_with_resources` checks an output
