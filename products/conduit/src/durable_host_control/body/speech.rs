@@ -25,6 +25,10 @@ pub(super) enum SpeechFailure {
     Cancelled(String),
     PlayRefused(String),
     Failed(String),
+    IncompleteBatch {
+        cause: Box<SpeechFailure>,
+        evidence: Value,
+    },
     Partial {
         cause: Box<SpeechFailure>,
         completed_batches: Vec<Value>,
@@ -38,7 +42,15 @@ impl SpeechFailure {
             Self::Cancelled(_) => "cancelled",
             Self::PlayRefused(_) => "play-refused-unclassified",
             Self::Failed(_) => "failed",
-            Self::Partial { cause, .. } => cause.outcome(),
+            Self::Partial { cause, .. } | Self::IncompleteBatch { cause, .. } => cause.outcome(),
+        }
+    }
+
+    fn incomplete_batch(&self) -> Option<&Value> {
+        match self {
+            Self::IncompleteBatch { evidence, .. } => Some(evidence),
+            Self::Partial { cause, .. } => cause.incomplete_batch(),
+            _ => None,
         }
     }
 
@@ -57,7 +69,7 @@ impl SpeechFailure {
             | Self::Cancelled(detail)
             | Self::PlayRefused(detail)
             | Self::Failed(detail) => detail,
-            Self::Partial { cause, .. } => cause.detail(),
+            Self::Partial { cause, .. } | Self::IncompleteBatch { cause, .. } => cause.detail(),
         }
     }
 }
@@ -374,6 +386,7 @@ impl DurableHostRuntime {
                     "source_mask":source_mask, "reader_scope":if worker.checked_template {"checked-template-remaining"} else {worker.source.scope().name()},
                     "completed_batch_count":completed_batches.len(),
                     "batches":completed_batches,
+                    "incomplete_batch":failure.incomplete_batch().cloned(),
                     "detail":failure.detail()})
             }
         };
