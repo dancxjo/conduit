@@ -77,6 +77,22 @@ pub(super) fn read_checked_biography(binding: &super::BodyBinding) -> Result<Vec
     Ok(bytes)
 }
 
+pub(super) fn checked_biography(
+    binding: &super::BodyBinding,
+) -> Result<conduit_body::BodyBiographyEvidence, String> {
+    let biography_bytes = read_checked_biography(binding)?;
+    let biography: conduit_body::BodyBiographyEvidence =
+        serde_json::from_slice(&biography_bytes)
+            .map_err(|error| format!("retained body biography: {error}"))?;
+    biography
+        .validate()
+        .map_err(|error| format!("retained body biography refused: {error:?}"))?;
+    if biography.body_id.as_str() != binding.body_id {
+        return Err("retained body biography belongs to another body".into());
+    }
+    Ok(biography)
+}
+
 fn read(
     path: &Path,
     explicit_reselection: bool,

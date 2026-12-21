@@ -6,8 +6,15 @@ use std::{
     process::{Command, Output, Stdio},
 };
 fn input(source: &str) -> (SourceCheckProcessInput, SourceCheckProjection) {
+    selected_input(source, "hello", "fixture/authorized-source")
+}
+fn selected_input(
+    source: &str,
+    entry: &str,
+    source_owner: &str,
+) -> (SourceCheckProcessInput, SourceCheckProjection) {
     let owner = SourceCheckProjection::new(
-        "fixture/authorized-source",
+        source_owner,
         7,
         source,
         conduit::source_check_worker::standard_context().unwrap(),
@@ -16,13 +23,13 @@ fn input(source: &str) -> (SourceCheckProcessInput, SourceCheckProjection) {
     let request = SourceCheckRequest {
         snapshot: owner.snapshot().clone(),
         context: owner.context().clone(),
-        entry: "hello".into(),
+        entry: entry.into(),
         limits: SourceCheckLimits::default(),
     };
     (
         SourceCheckProcessInput {
             source: source.into(),
-            owner: "fixture/authorized-source".into(),
+            owner: source_owner.into(),
             generation: 7,
             request,
         },
@@ -185,3 +192,6 @@ fn kernel_reports_child_address_space_cpu_and_core_limits_before_source_arrives(
 
 #[path = "source_check_process/parent.rs"]
 mod parent;
+
+#[path = "source_check_process/resident_revision.rs"]
+mod resident_revision;

@@ -11,8 +11,15 @@ mod discovery_rows;
 mod executable_identity;
 #[cfg(test)]
 mod fake;
+#[cfg(all(
+    target_os = "linux",
+    target_endian = "little",
+    target_pointer_width = "64"
+))]
+mod native_alsa;
 mod playback_identity;
 mod proof;
+mod render_reference;
 mod selected_identity;
 mod staged;
 pub(crate) mod startup_chime;
@@ -24,7 +31,22 @@ pub use alsa_aplay::{
     AlsaAplaySession, PlaybackFailure, PlaybackLifecycle, PlaybackMetrics, PlaybackReport,
 };
 pub use discovery::{discover_alsa_playback, AlsaPlaybackObservation, PlaybackDiscoveryError};
+#[cfg(all(
+    target_os = "linux",
+    target_endian = "little",
+    target_pointer_width = "64"
+))]
+pub use native_alsa::{
+    NativeAlsaCapture, NativeAlsaDrain, NativeAlsaEndpointIdentity, NativeAlsaPlayback,
+    NativeAlsaPosition, NativeAlsaRead, NativeAlsaRefusal, NativeAlsaWrite, NativePcmInput,
+    NativePcmInputProgress, NativePcmInputRefusal, PreparedNativeAlsaCapture,
+    PreparedNativeAlsaLibrary, PreparedNativeAlsaPlayback,
+};
 pub use proof::{run_playback_proof, ExplicitPlaybackAuthorization, PlaybackProofReceipt};
+pub use render_reference::{
+    PlaybackRenderReference, RenderReferenceRefusal, ReservedRenderWrite,
+    MAXIMUM_RENDER_REFERENCE_FRAMES,
+};
 
 use conduit_core::{
     BootId, CapabilityId, HostId, OfferGeneration, RealizationAdvertisement,
@@ -282,12 +304,19 @@ impl PlaybackSession {
         }
     }
 
-    pub(crate) fn drain(&mut self) -> Result<(), PlaybackFailure> {
+    pub(crate) fn poll_write_frame(&mut self, encoded: &[u8]) -> Result<bool, PlaybackFailure> {
         match self {
-            Self::Alsa(session) => session.drain(),
+            Self::Staged(session) => session.poll_write_frame(encoded),
+            _ => self.write_frame(encoded).map(|()| true),
+        }
+    }
+
+    pub(crate) fn poll_drain(&mut self) -> Result<bool, PlaybackFailure> {
+        match self {
+            Self::Alsa(session) => session.poll_drain(),
             #[cfg(test)]
-            Self::Fake(session) => session.drain(),
-            Self::Staged(session) => session.drain(),
+            Self::Fake(session) => session.drain().map(|()| true),
+            Self::Staged(session) => session.poll_drain(),
         }
     }
 

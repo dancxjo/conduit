@@ -37,7 +37,7 @@ fn registered_quantity_factory_accepts_exact_offer_and_refuses_forged_calls_arti
         scope.maximum_value_bytes,
     )
     .unwrap();
-    let InstalledBack::QuantityObservationFace(back) = prepare(&exact, &mut values).unwrap() else {
+    let InstalledBack::FaceContribution(back) = prepare(&exact, &mut values).unwrap() else {
         panic!("wrong installed Back");
     };
     assert!(back.retained_backing_bytes().unwrap() > 0);

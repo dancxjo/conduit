@@ -92,6 +92,7 @@ fn main() {
             serde_variant_exclusions: BTreeSet::from([
                 "MessageAttachmentSlot".into(),
                 "EpisodeOutcome".into(),
+                "EpisodeRetentionUpdate".into(),
             ]),
             ..RustBindingOptions::default()
         },
@@ -109,6 +110,14 @@ fn main() {
         (
             "episode_checkpoint_v2",
             include_str!("episode_checkpoint_v2.conduit"),
+        ),
+        (
+            "episode_checkpoint_v3",
+            include_str!("episode_checkpoint_v3.conduit"),
+        ),
+        (
+            "episode_checkpoint_v4",
+            include_str!("episode_checkpoint_v4.conduit"),
         ),
     ] {
         println!("cargo:rerun-if-changed={name}.conduit");

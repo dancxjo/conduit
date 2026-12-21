@@ -78,6 +78,8 @@ impl AddressSet {
             return Err(AddressDetectionRefusal::RecognizedTextTooLarge);
         }
         let candidate = recognized.trim_start();
+        // Keep configured indices stable even when the given name comes first.
+        let mut longest = None;
         for (index, name) in self.names().get().iter().enumerate() {
             let Some(consumed) = matching_prefix_bytes(candidate, name.get()) else {
                 continue;
@@ -90,7 +92,13 @@ impl AddressSet {
             {
                 continue;
             }
-            let utterance = String::from(remainder.trim_start_matches(is_address_boundary));
+            if longest.is_none_or(|(_, prior)| consumed > prior) {
+                longest = Some((index, consumed));
+            }
+        }
+        if let Some((index, consumed)) = longest {
+            let utterance =
+                String::from(candidate[consumed..].trim_start_matches(is_address_boundary));
             return Ok(AddressDetection::addressed(index as u8, utterance)
                 .expect("address detection already checked native bounds"));
         }
