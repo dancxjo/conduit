@@ -277,8 +277,16 @@ Preparation reserves 118,784 bytes per admitted call for immutable outputs
 in addition to worker and reply storage. The parent checks the complete
 reply against the input before acknowledging it. Completion publishes a
 generation and returns its descriptor through the ordinary named output.
-The store belongs to the prepared provider. This proof covers neither
-independent reader access after teardown nor streaming partial waveforms.
+The store belongs to the prepared provider. Before installing it, the
+preparing owner can delegate a local reader with
+`prepared.output_reader("scalar")`. Given the encoded resource reference,
+`reader.read(&host, &reference)` borrows the published bytes for that
+version. The borrow keeps the Host from advancing until the consumer
+finishes. A reader keeps only the port identity alive. A new preparation
+of the same model requires a new reader even when the descriptor matches.
+
+A local reader cannot fetch a remote generation, inspect an unpublished
+candidate, retain access after teardown or stream partial waveforms.
 
 On a configured Linux x86-64 CPU Host, `cargo xtask check model-native-inference`
 checks the retention grant, two distinct output digests and versions, the

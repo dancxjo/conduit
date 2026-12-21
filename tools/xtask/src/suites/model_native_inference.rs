@@ -15,6 +15,7 @@ pub const STEPS: &[Step] = &[
             "--lib",
             "hosted_native_model::",
             "--",
+            "hosted_model_work::output::",
             "--nocapture",
             "--test-threads=1",
         ],

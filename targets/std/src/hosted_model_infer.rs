@@ -38,6 +38,17 @@ pub struct PreparedModelInfer<A: ModelComputeAdapter> {
 impl<A: ModelComputeAdapter> PreparedModelInfer<A> {
     /// Delegate a local reader before handing this provider to the Host.
     pub fn output_reader(&self, port: &str) -> Option<crate::hosted_model_work::ModelOutputReader> {
+        if self.unloaded
+            || !self
+                .model
+                .signature()
+                .outputs
+                .get()
+                .iter()
+                .any(|output| output.identity.get() == port)
+        {
+            return None;
+        }
         self.adapter
             .output_residence(port)
             .and_then(|storage| storage.reader(port))

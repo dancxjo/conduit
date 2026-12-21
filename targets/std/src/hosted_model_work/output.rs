@@ -46,6 +46,14 @@ impl ModelOutputReader {
             .as_ref()
             .and_then(|adapter| adapter.output_residence(&self.0))
             .ok_or(ModelOutputReadRefusal::Unavailable)?;
+        self.resolve(output, encoded_reference)
+    }
+
+    fn resolve<'a>(
+        &self,
+        output: &'a OutputResidence,
+        encoded_reference: &[u8],
+    ) -> Result<&'a [u8], ModelOutputReadRefusal> {
         if !Arc::ptr_eq(&self.0, &output.port) {
             return Err(ModelOutputReadRefusal::WrongResidence);
         }
@@ -53,5 +61,53 @@ impl ModelOutputReader {
             .store
             .load_encoded(encoded_reference)
             .map_err(ModelOutputReadRefusal::Generation)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use conduit_data::{DataGenerationNamespace, TensorElement};
+
+    #[test]
+    fn matching_bytes_and_port_do_not_transfer_read_authority() {
+        let prepare = || {
+            let store = PreparedTensorGenerationStore::new(
+                DataGenerationNamespace::new("test/output-reader").unwrap(),
+                TensorElement::F32,
+                2,
+                4,
+                8,
+            )
+            .unwrap();
+            OutputResidence::new("value", store)
+        };
+        let mut owner = prepare();
+        let mut other = prepare();
+        let value = 1_f32.to_le_bytes();
+        let reader = owner.reader("value").unwrap();
+        assert!(owner.reader("other").is_none());
+        let abandoned = owner
+            .store
+            .stage(&value)
+            .unwrap()
+            .encoded_reference()
+            .to_vec();
+        assert!(matches!(
+            reader.resolve(&owner, &abandoned),
+            Err(ModelOutputReadRefusal::Generation(
+                DataGenerationRefusal::GenerationNotRetained
+            ))
+        ));
+        let committed = owner.store.stage(&value).unwrap().publish().to_vec();
+        assert_ne!(abandoned, committed);
+        let _ = other.store.stage(&value).unwrap();
+        let duplicate = other.store.stage(&value).unwrap().publish().to_vec();
+        assert_eq!(duplicate, committed);
+        assert_eq!(
+            reader.resolve(&other, &duplicate),
+            Err(ModelOutputReadRefusal::WrongResidence)
+        );
+        assert_eq!(reader.resolve(&owner, &committed).unwrap(), value);
     }
 }
