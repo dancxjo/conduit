@@ -211,6 +211,19 @@ fn run_chat_turns(recognized_follow_up: Option<interactions::controlled::Prepare
     let ingress =
         crate::BodyLiveForeQueue::for_resident_chat_plan(&plan.plots[0].plan, control.clone())
             .unwrap();
+    let raw =
+        conduit_tongues::encode_committed_user_message(&conduit_tongues::CommittedUserMessage {
+            turn_identity: "face-interaction/raw/turn".into(),
+            role: "user".into(),
+            source: conduit_tongues::FACE_ACTION_CHAT_SOURCE.into(),
+            text: "Unacknowledged input".into(),
+        })
+        .unwrap();
+    assert!(ingress
+        .submit(&raw)
+        .unwrap_err()
+        .contains("current Face publication"));
+    assert_eq!(ingress.status().queue_accepted, 0);
     let started_wake = std::sync::OnceLock::new();
     let mut observer = Replies {
         body: &body,

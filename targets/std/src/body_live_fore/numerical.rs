@@ -50,6 +50,7 @@ impl BodyLiveForeQueue {
             maximum_items,
             control,
             initial: None,
+            resident_chat: false,
             wait_timeout: None,
             state: Arc::new(Mutex::new(QueueState {
                 slots,

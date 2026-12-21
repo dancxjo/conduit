@@ -23,13 +23,14 @@ impl BodyLiveForeQueue {
         let [fragment] = plan.fragments.as_slice() else {
             return Err("resident Chat input requires one local fragment".into());
         };
-        let queue = Self::for_local_unseeded_flow_fragment(
+        let mut queue = Self::for_local_unseeded_flow_fragment(
             fragment,
             "human",
             control,
             1,
             conduit_ai::MAXIMUM_GENERATED_TURNS,
         )?;
+        queue.resident_chat = true;
         if !queue.matches_resident_chat_plan(plan) {
             return Err(
                 "resident Chat input differs from the selected publisher and prompt".into(),
@@ -39,7 +40,8 @@ impl BodyLiveForeQueue {
     }
 
     pub(crate) fn is_resident_chat_input(&self) -> bool {
-        self.port().value_kind.as_str() == CHAT_MESSAGE_VALUE_KIND
+        self.resident_chat
+            && self.port().value_kind.as_str() == CHAT_MESSAGE_VALUE_KIND
             && self.initial().is_none()
             && self.maximum_items() == conduit_ai::MAXIMUM_GENERATED_TURNS
             && self.fragment_id.is_some()
@@ -74,27 +76,39 @@ impl BodyLiveForeQueue {
         interaction: &FaceInteraction,
     ) -> Result<BodyLiveForeAdmission, String> {
         let text = self.checked_chat_text(committed, show, interaction)?;
-        self.submit_typed_chat_message(interaction, text)
+        self.submit_typed_chat_message(None, interaction, text)
             .map(|(admission, _)| admission)
     }
 
     /// Is this selected resident Chat input attached to the Play that
     /// published the contribution, with an open bounded staging queue?
     pub fn admits_resident_chat(&self, committed: &CommittedFaceContribution) -> bool {
+        let state = self.state.lock().expect("live Fore queue lock poisoned");
+        self.admits_chat_locked(&state, committed)
+    }
+
+    pub(super) fn admits_chat_locked(
+        &self,
+        state: &super::QueueState,
+        committed: &CommittedFaceContribution,
+    ) -> bool {
         let scope = committed.scope();
-        if scope.is_retired()
+        if committed.current_fragment_for(scope.body_play()).is_err()
+            || !committed.fragment().actions.iter().any(|action| {
+                action.identity == CHAT_SEND_ACTION
+                    && action.availability == conduit_face::FaceActionAvailability::Available
+            })
             || self.control.stop_requested()
-            || self.port().value_kind.as_str() != CHAT_MESSAGE_VALUE_KIND
+            || !self.is_resident_chat_input()
             || self.plan_id != *scope.partition_plan()
             || self.fragment_id.as_ref() != Some(scope.fragment())
         {
             return false;
         }
-        let state = self.state.lock().expect("live Fore queue lock poisoned");
         matches!(
             state.play.as_ref(),
-            Some(QueuePlayBinding::Body(active))
-                if active.as_slice() == scope.body_play().active_play_id.as_str().as_bytes()
+            Some(QueuePlayBinding::Body { identity: active, accepted_chat })
+                if *accepted_chat != Some(committed.request()) && active.as_slice() == scope.body_play().active_play_id.as_str().as_bytes()
         ) && !state.close_requested
             && !state.kernel_closed
             && !state.play_terminal
@@ -124,7 +138,7 @@ impl BodyLiveForeQueue {
         interaction: &FaceInteraction,
     ) -> Result<(BodyLiveForeAdmission, String), String> {
         let text = self.checked_resident_chat_text(committed, current_face, show, interaction)?;
-        self.submit_typed_chat_message(interaction, text)
+        self.submit_typed_chat_message(Some(committed), interaction, text)
     }
 
     pub(crate) fn submit_resident_recognition(
@@ -136,7 +150,7 @@ impl BodyLiveForeQueue {
     ) -> Result<BodyLiveForeAdmission, String> {
         let text =
             self.checked_resident_chat_text(committed, current_face, show, action.interaction())?;
-        self.submit_recognized_message(text, action.message())
+        self.submit_recognized_message(Some(committed), text, action.message())
     }
 
     fn checked_resident_chat_text<'a>(
@@ -158,6 +172,7 @@ impl BodyLiveForeQueue {
 
     fn submit_typed_chat_message(
         &self,
+        publication: Option<&CommittedFaceContribution>,
         interaction: &FaceInteraction,
         text: &[u8],
     ) -> Result<(BodyLiveForeAdmission, String), String> {
@@ -169,7 +184,7 @@ impl BodyLiveForeQueue {
                 .map_err(|_| "Chat action text is not UTF-8")?
                 .into(),
         };
-        let admission = self.submit_chat_message(&message)?;
+        let admission = self.submit_chat_message(publication, &message)?;
         Ok((admission, message.turn_identity))
     }
 
@@ -181,11 +196,12 @@ impl BodyLiveForeQueue {
         message: &CommittedUserMessage,
     ) -> Result<BodyLiveForeAdmission, String> {
         let text = self.checked_chat_text(committed, show, interaction)?;
-        self.submit_recognized_message(text, message)
+        self.submit_recognized_message(None, text, message)
     }
 
     fn submit_recognized_message(
         &self,
+        publication: Option<&CommittedFaceContribution>,
         text: &[u8],
         message: &CommittedUserMessage,
     ) -> Result<BodyLiveForeAdmission, String> {
@@ -196,7 +212,7 @@ impl BodyLiveForeQueue {
         {
             return Err("recognized Chat message differs from the selected action".into());
         }
-        self.submit_chat_message(message)
+        self.submit_chat_message(publication, message)
     }
 
     fn checked_chat_text<'a>(
@@ -221,9 +237,10 @@ impl BodyLiveForeQueue {
 
     fn submit_chat_message(
         &self,
+        publication: Option<&CommittedFaceContribution>,
         message: &CommittedUserMessage,
     ) -> Result<BodyLiveForeAdmission, String> {
-        self.stage_submission(|slot| {
+        self.stage_for_publication(publication, |slot| {
             write_chat_slot(slot, message)?;
             self.validate_submission(slot)
         })
@@ -267,6 +284,19 @@ fn has_resident_chat_source(face: &Face, committed: &CommittedFaceContribution) 
         return false;
     }
     let fragment = committed.fragment();
+    // A previous Face can carry an identical Send action in the same
+    // Play. Bind it to the same closed reply as the current publication.
+    let closed = |property: &&conduit_face::FaceProperty| {
+        property.name == conduit_chat::CHAT_CLOSED_BODY_REPLY_TURN_PROPERTY
+    };
+    if !fragment
+        .properties
+        .iter()
+        .filter(closed)
+        .eq(face.properties.iter().filter(closed))
+    {
+        return false;
+    }
     let Some(action) = fragment
         .actions
         .iter()
