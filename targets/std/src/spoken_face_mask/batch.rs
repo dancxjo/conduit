@@ -102,7 +102,8 @@ impl SpokenBatch {
             } else {
                 SpeechCommitReason::TonguesBoundary
             };
-            if item.face_id != self.face_id
+            if item.chat_reply != self.segments[0].chat_reply
+                || item.face_id != self.face_id
                 || item.face_revision != self.face_revision
                 || item.show_id != self.source_show_id
                 || item.segment.stream_identity != self.stream_identity
@@ -347,7 +348,15 @@ impl SpokenFaceSession {
 
 fn source_digest(segments: &[SpokenSegment]) -> String {
     let mut hash = Sha256::new();
-    hash.update(b"conduit.spoken-face/segments@1\0");
+    // One batch belongs to one reply position. Keep ordinary Face readings
+    // compatible with their existing independently checked receipt format.
+    if let Some(position) = segments.first().and_then(|item| item.chat_reply) {
+        hash.update(b"conduit.spoken-face/chat-segments@1\0");
+        hash.update(position.turn.to_le_bytes());
+        hash.update(position.index.to_le_bytes());
+    } else {
+        hash.update(b"conduit.spoken-face/segments@1\0");
+    }
     for item in segments {
         hash.update(item.segment.sequence.to_le_bytes());
         hash.update((item.segment.text.len() as u32).to_le_bytes());

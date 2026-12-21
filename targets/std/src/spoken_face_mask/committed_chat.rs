@@ -209,6 +209,85 @@ mod tests {
     }
 
     #[test]
+    fn stopped_partial_batch_keeps_exact_reply_and_delivered_prefix() {
+        use crate::spoken_face_mask::{
+            tests::fixture_batch_receipt, ReaderCommand, SpokenBatchDelivery, SpokenTurnOutcome,
+        };
+        let mut chat = ChatFaceState::new(ChatFaceConfiguration {
+            title: "Chat".into(),
+            history_label: "History".into(),
+            input_label: "Message".into(),
+            submit_label: "Send".into(),
+            status_label: "Connection".into(),
+            maximum_history_items: 4,
+            maximum_message_bytes: 256,
+        })
+        .unwrap();
+        chat.receive_reply_segment(
+            BodyChatReplySegment::new(
+                0,
+                "First sentence. Second sentence. Third sentence.".into(),
+                1,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let face = chat.face().unwrap();
+        let show = available_mask_show(&face);
+        let mut reader = SpokenFaceSession::new(face.clone(), show.clone()).unwrap();
+        let position = reader.begin_next_body_reply(&face, &show).unwrap().unwrap();
+        let batch = reader.next_batch_with_limits(2, 8).unwrap().unwrap();
+        batch.validate(&face, &show).unwrap();
+        assert_eq!(batch.segments.len(), 2);
+        assert!(batch
+            .segments
+            .iter()
+            .all(|packet| packet.chat_reply == Some(position)));
+        for changed in [
+            None,
+            Some(ChatReplyPosition { turn: 2, index: 0 }),
+            Some(ChatReplyPosition { turn: 1, index: 1 }),
+        ] {
+            let mut altered = batch.clone();
+            altered.segments[1].chat_reply = changed;
+            assert_eq!(
+                altered.validate(&face, &show),
+                Err(SpokenFaceRefusal::SpeechReceipt)
+            );
+            altered.segments[0].chat_reply = changed;
+            assert_eq!(
+                altered.validate(&face, &show),
+                Err(SpokenFaceRefusal::SpeechReceipt)
+            );
+        }
+        let receipt = fixture_batch_receipt(&batch);
+        let bytes = receipt.pcm_bytes;
+        assert!(reader
+            .acknowledge_batch(SpokenBatchDelivery::Completed(receipt))
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            reader.refresh_silently(face.clone(), show.clone()),
+            Err(SpokenFaceRefusal::SpeechPressure)
+        );
+        let stopped = reader
+            .command(&face, &show, ReaderCommand::Stop, 2)
+            .unwrap()
+            .interrupted
+            .unwrap();
+        assert_eq!(stopped.chat_reply, Some(position));
+        assert_eq!(stopped.outcome, SpokenTurnOutcome::Cancelled);
+        assert_eq!(stopped.completed_segments, 2);
+        assert_eq!(stopped.produced_pcm_bytes, u64::from(bytes));
+        reader.refresh_silently(face.clone(), show.clone()).unwrap();
+        assert!(reader
+            .begin_next_body_reply(&face, &show)
+            .unwrap()
+            .is_none());
+        assert!(reader.next_batch().unwrap().is_none());
+    }
+
+    #[test]
     fn interruption_stops_automatic_replay_but_keeps_the_next_turn_available() {
         use crate::spoken_face_mask::{SpokenDelivery, SpokenTurnOutcome};
         for (delivery, expected) in [
