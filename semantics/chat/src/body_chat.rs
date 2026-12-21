@@ -581,8 +581,9 @@ pub fn body_chat_prompt_semantic_contract() -> Kind {
 pub fn body_chat_turn_prompt_semantic_contract(turn_kind: &str) -> Kind {
     let mut definition = body_chat_prompt_definition();
     definition.kind_id = kind_id(BODY_CHAT_TURN_PROMPT_KIND);
-    definition.kind_contract_revision = KindIdentity::from("conduit.body/chat-turn-prompt@3");
+    definition.kind_contract_revision = KindIdentity::from("conduit.body/chat-turn-prompt@4");
     definition.inputs[0].value_kind = kind_id(turn_kind);
+    definition.inputs[1].temporal = PortTemporal::Flow { closes: false };
     definition.outputs[1].value_kind = kind_id(turn_kind);
     let mut contract = semantic_contract(definition, body_chat_prompt_limits());
     contract

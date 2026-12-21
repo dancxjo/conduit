@@ -319,6 +319,7 @@ fn resident_chat() -> conduit_plot::ExpandedAuthoringPlot {
     conduit_text::install_text_catalogs(&mut startup, &mut profile).unwrap();
     conduit_face::install_mask_plot_value_aliases(&mut startup).unwrap();
     conduit_ai::install_llm_semantic_catalog(&mut startup, &mut profile).unwrap();
+    conduit_ai::install_model_text_catalog(&mut startup, &mut profile).unwrap();
     conduit_tongues::install_speech_recognition_catalog(&mut startup, &mut profile).unwrap();
     conduit_chat::install_committed_chat_face_catalog(
         &mut startup,

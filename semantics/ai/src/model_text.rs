@@ -77,9 +77,28 @@ pub fn generated_turns_to_text_contract() -> Kind {
     contract.kind_id = kind_id("llm/completed-turns-to-text");
     contract.kind_contract_revision = KindIdentity::from("conduit.llm/completed-turns-to-text@1");
     contract.inputs[0].port_id = port_id("events");
+    contract.inputs[0].temporal = PortTemporal::Flow { closes: false };
+    contract.outputs[0].temporal = PortTemporal::Flow { closes: false };
     contract.inputs[0].value_kind = kind_id(crate::GENERATED_TURN_EVENT_VALUE_KIND);
     contract.limits.max_queue_bytes = crate::MAXIMUM_GENERATED_TURN_EVENT_BYTES as u32;
     let mut kind = contract.into_semantic_capability_contract();
+    let current = CheckedValueContract::new(
+        kind.outputs[0].value_kind.clone(),
+        MAXIMUM_GENERATED_TURN_TEXT_BYTES as u32,
+        vec![],
+    )
+    .expect("bounded completed text");
+    kind.semantic_laws.push(KindSemanticLaw::TemporalState(
+        conduit_core::TemporalStateBehavior::Retained,
+    ));
+    kind.semantic_laws.push(KindSemanticLaw::InitializedState(
+        conduit_core::InitializedStateLaw {
+            update_port_id: kind.inputs[0].port_id.clone(),
+            current_port_id: kind.outputs[0].port_id.clone(),
+            current: current.clone(),
+            initial: vec![],
+        },
+    ));
     kind.semantic_laws
         .push(KindSemanticLaw::ValueContracts(vec![
             FrontValueContract {
@@ -93,12 +112,7 @@ pub fn generated_turns_to_text_contract() -> Kind {
             },
             FrontValueContract {
                 location: FrontValueLocation::Output(kind.outputs[0].port_id.clone()),
-                contract: CheckedValueContract::new(
-                    kind.outputs[0].value_kind.clone(),
-                    MAXIMUM_GENERATED_TURN_TEXT_BYTES as u32,
-                    vec![],
-                )
-                .expect("bounded completed text"),
+                contract: current,
             },
         ]));
     kind

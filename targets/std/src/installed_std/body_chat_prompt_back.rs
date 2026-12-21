@@ -26,6 +26,7 @@ const INPUT_HOST_CALLS: [HostCallId; 3] = [HostCallId(1), HostCallId(2), HostCal
 pub(super) struct BodyChatPromptBack {
     maximum_message_bytes: usize,
     context_ready: bool,
+    committed_turn: bool,
     pending: Option<RequestId>,
     next_request: u32,
     queued_human: Option<ValueRef>,
@@ -81,7 +82,13 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
                 _ => return step_fail(FailureCode::HostCallFailed, 3),
             }
         }
-        for port in [2_u16, 0, 1] {
+        // Fold an available completed response before the next human turn.
+        let order = if self.committed_turn {
+            [2_u16, 1, 0]
+        } else {
+            [2, 0, 1]
+        };
+        for port in order {
             if port != 2 && !self.context_ready {
                 break;
             }
@@ -89,6 +96,11 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
             let Some(value) = io.input(id) else {
                 continue;
             };
+            if self.committed_turn && port == 1 && value.byte_len == 0 {
+                // The initialized projection has no previous answer at startup.
+                io.consume(id).expect("present empty history");
+                return StepOutcome::Progress;
+            }
             let maximum = match port {
                 0 => self.maximum_message_bytes,
                 2 => conduit_chat::MAXIMUM_BODY_CHAT_CONTEXT_BYTES,
@@ -326,6 +338,7 @@ fn prepare(
     Ok(InstalledBack::BodyChatPrompt(BodyChatPromptBack {
         maximum_message_bytes,
         context_ready: false,
+        committed_turn: uses_committed_turn(placement),
         pending: None,
         next_request: 0,
         queued_human: None,

@@ -53,7 +53,7 @@ impl Collector {
         Self {
             bytes: vec![0; LIMIT].into_boxed_slice(),
             current: Cursor {
-                turn: 1,
+                turn: 0,
                 sequence: 0,
                 used: 0,
             },
@@ -69,6 +69,16 @@ impl<const PORTS: usize> StepBack<PORTS> for Collector {
     fn step(&mut self, io: &mut StepIo<PORTS>, bytes: &StepInputBytes<'_, PORTS>) -> StepOutcome {
         self.staged = None;
         let cur = self.current;
+        if cur.turn == 0 {
+            if !io.output_ready_for(TEXT, 0) {
+                return StepOutcome::Await;
+            }
+            if io.send_prepared(TEXT, 0).is_err() {
+                return fail(FailureCode::WorkBudgetExhausted, 1);
+            }
+            self.staged = Some(Cursor { turn: 1, ..cur });
+            return StepOutcome::Progress;
+        }
         let Some(input) = bytes.input(EVENTS) else {
             if !io.input_closed(EVENTS) {
                 return StepOutcome::Await;
@@ -121,7 +131,9 @@ impl<const PORTS: usize> StepBack<PORTS> for Collector {
     }
 
     fn prepared_output(&self, port: PortId) -> Option<&[u8]> {
-        (port == TEXT && self.current.used != 0 && self.staged?.turn != self.current.turn)
+        (port == TEXT
+            && (self.current.turn == 0 || self.current.used != 0)
+            && self.staged?.turn != self.current.turn)
             .then_some(&self.bytes[..self.current.used])
     }
 
@@ -170,9 +182,21 @@ mod tests {
         <Collector as StepBack<1>>::prepared_output(c, TEXT)
     }
 
+    fn initialized() -> Collector {
+        let mut c = Collector::new();
+        let mut io = StepIo::test_frame([None], [false], [Some(4096)], None, 8);
+        assert_eq!(
+            c.step(&mut io, &StepInputBytes::test_frame([None], None)),
+            StepOutcome::Progress
+        );
+        assert_eq!(output(&c), Some([].as_slice()));
+        commit(&mut c);
+        c
+    }
+
     #[test]
     fn projects_only_completed_text_once_under_pressure_without_allocating() {
-        let mut c = Collector::new();
+        let mut c = initialized();
         let a = chunk(1, 0, "One. ");
         let b = chunk(1, 1, "🍂");
         let next = chunk(2, 0, "Next");
@@ -199,7 +223,7 @@ mod tests {
 
     #[test]
     fn no_partial_publication_on_invalid_order_overflow_close_or_cancellation() {
-        let mut c = Collector::new();
+        let mut c = initialized();
         let first = chunk(1, 0, &"x".repeat(LIMIT));
         assert_eq!(step(&mut c, Some(&first), 0), StepOutcome::Progress);
         commit(&mut c);
