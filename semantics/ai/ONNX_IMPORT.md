@@ -231,6 +231,22 @@ admit the storage and keep the exact version alive through use. A descriptor
 alone still cannot establish finite floating-point contents. This check
 does not implement an ORT session or transfer ownership of output storage.
 
+### Completing an unpublished output in the hosted adapter
+
+The optional `Staged` terminal lends the Host one unpublished tensor
+generation alongside the model execution and its named output port.
+The Host checks the pending request, model, runtime, input, descriptor,
+actual contents, shape relationships and destination capacity before
+publishing the generation and copying its descriptor into the result slot.
+Any refusal drops the candidate. Plain `Produced` supplies no resource
+bytes and still refuses a resource descriptor alone.
+
+This commits storage at Host Call completion. A later consumer still needs
+a grant and an owner that retains the version through use. Neither consumer
+delivery nor playback follows from storage publication. The large-output
+Play in `model_infer_pending` uses a synthetic provider with 29,696 F32
+values to exercise this boundary independently of native worker support.
+
 ## Inspecting graph-input defaults (#5219)
 
 For IR 4 and later, a dense initializer named by a required graph input can

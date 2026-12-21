@@ -31,11 +31,19 @@ pub struct ModelComputeExecution<'a> {
     pub runtime: &'a ModelComputeRuntimeIdentity,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A staged result exclusively borrows its unpublished generation. It cannot
+/// be cloned, replayed or published by a second completion.
 pub enum ModelComputeAdapterTerminal<'a> {
     /// One admitted invocation remains owned by the prepared provider.
     Pending,
     Produced(ModelComputeExecution<'a>),
+    /// The owner must check both the descriptor and actual bytes before
+    /// committing the generation. Dropping it abandons the candidate.
+    Staged {
+        execution: ModelComputeExecution<'a>,
+        port: &'a str,
+        candidate: conduit_data::TensorGenerationCandidate<'a>,
+    },
     Refused(ModelComputeRefusal),
     Cancelled,
     ProviderLost,
