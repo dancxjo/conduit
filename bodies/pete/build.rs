@@ -51,15 +51,18 @@ fn main() {
         "energy_policy_types.rs",
     );
     generate_policy_bindings(
-        "../../plots/pete-memory/retention-policy.conduit",
-        include_str!("../../plots/pete-memory/retention-policy.conduit"),
+        "../../plots/pete-memory/main.conduit",
+        include_str!("../../plots/pete-memory/main.conduit"),
         "memory_policy_types.rs",
     );
 }
 
 fn generate_policy_bindings(path: &str, source: &str, output: &str) {
     println!("cargo:rerun-if-changed={path}");
-    let policy = parse_syntax_document(source);
+    let mut policy = parse_syntax_document(source);
+    // Bootstrap only the Types. Checking the complete Plot needs the catalog
+    // built from these bindings and is exercised by the resident workload.
+    policy.plots.clear();
     let checked = check_syntax_document(&policy, &StartupCatalog::new()).unwrap();
     let generated =
         generate_rust_bindings(&checked.native_types, &RustBindingOptions::default()).unwrap();

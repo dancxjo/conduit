@@ -9,11 +9,7 @@ use conduit_plot::{
 
 pub const PETE_SITUATION_PLOT_SOURCE: &str =
     include_str!("../../../plots/pete-situation/main.conduit");
-pub const PETE_MEMORY_PLOT_SOURCE: &str = concat!(
-    include_str!("../../../plots/pete-memory/retention-policy.conduit"),
-    "\n",
-    include_str!("../../../plots/pete-memory/main.conduit"),
-);
+pub const PETE_MEMORY_PLOT_SOURCE: &str = include_str!("../../../plots/pete-memory/main.conduit");
 pub const BOUNDED_TYPED_HISTORY_PLOT_SOURCE: &str =
     include_str!("../../../plots/bounded-typed-history/main.conduit");
 pub const HOUSE_CONVERSATION_PLOT_SOURCE: &str =

@@ -22,8 +22,7 @@ pub(crate) fn retention_decision_type() -> Result<StructuredInfoType, MemoryRefu
     MemoryRetentionDecision::semantic_type().map_err(invalid_selection)
 }
 
-pub const PETE_MEMORY_POLICY_SOURCE: &str =
-    include_str!("../../../plots/pete-memory/retention-policy.conduit");
+pub const PETE_MEMORY_POLICY_SOURCE: &str = crate::PETE_MEMORY_PLOT_SOURCE;
 
 impl ExperienceCandidate {
     /// Project the facts used by the policy without exposing the experience content.

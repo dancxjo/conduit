@@ -165,14 +165,12 @@ fn authored_memory_selection_changes_retention_without_granting_write_authority(
     use conduit_plot::{PortableExpressionProgram, PreparedPortableExpressionEvaluator};
 
     let program = |source| {
-        let checked =
-            check_syntax_document(&parse_syntax_document(source), &StartupCatalog::new()).unwrap();
-        let authored = expand_canonical_plot_for_authoring(
-            &checked,
-            "pete/select-memory",
-            &ProfileCatalog::new(),
-        )
-        .unwrap();
+        let mut startup = StartupCatalog::new();
+        let mut profile = ProfileCatalog::new();
+        install_pete_memory_catalog(&mut startup, &mut profile).unwrap();
+        let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
+        let authored =
+            expand_canonical_plot_for_authoring(&checked, "pete/select-memory", &profile).unwrap();
         let ConfigurationValue::Text(encoded) = &authored.expanded.gears[0].configuration[0].value
         else {
             panic!("expected checked selection policy");
