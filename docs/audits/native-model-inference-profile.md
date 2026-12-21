@@ -1,4 +1,4 @@
-# Native scalar named-inference Back (#5694)
+# Native named-inference Back (#5694, #5696)
 
 The optional std/Linux x86_64 glibc profile
 `std/ort-cpu-inline-scalar-f32@1` installs one admitted CPU model behind the
@@ -8,7 +8,7 @@ executable, the configured reviewed ORT library, and finite backing grants to
 `hosted_native_model::prepare_native_model`. The selected capability and native
 provider share the same immutable model owner and read custody.
 
-The exact profile supports the reviewed 77-byte scalar F32 ONNX Identity graph,
+The single-port profile supports the reviewed 77-byte scalar F32 ONNX Identity graph,
 ORT 1.23.2 CPU sequential execution, one required input/output named `scalar`,
 and graph-local names `x`/`y`. All scalar IEEE-754 bit patterns are valid,
 including signed zeros, infinities, NaN signs/payloads and subnormals. Selected
@@ -17,12 +17,36 @@ identity. The retained admission checks the actual runtime, provider, precision
 and artifact against those selected Plan facts.
 
 Before creating the fixed I/O tensors or warming the session, the worker
-checks the loaded ORT signature. It requires one input named `x`, one output
-named `y`, no overridable initializers and rank-zero FLOAT tensor metadata
-for both ports. It releases the temporary names and type information during
+checks the loaded ORT signature. Each profile requires its exact input and
+output counts and names, no overridable initializers and rank-zero FLOAT
+tensor metadata for every port. It releases the temporary names and type information during
 preparation. API 23 reports rank without a separate shape-presence flag, so
 the imported shape constraint and pinned graph digest remain essential.
-This check does not admit new graphs, symbolic dimensions or additional ports.
+Only two exact graph digests are admitted. Neither accepts symbolic dimensions.
+
+## Paired scalar profile
+
+`std/ort-cpu-inline-pair-f32@1` binds the 115-byte
+`targets/std/tests/fixtures/model-pair-f32.onnx` graph. The two Identity nodes
+connect `b` to `c` and `a` to `d`. The checked source names the input and
+output ports `left` and `right`. The sidecar maps them to `a` and `b` on
+input and `c` and `d` on output. A positional echo fails the swap check.
+The two sides independently select the layout from the immutable graph.
+The Plan identifies the paired adapter, and the backing ledger distinguishes
+the paired worker from the single-port worker.
+
+The paired request has a one-byte opcode, four-byte sequence and eight payload
+bytes. The reply has the sequence and both outputs. Both results must match
+bit for bit before the parent acknowledges the request. The original
+single-port path still uses nine request bytes and eight reply bytes.
+The paired test emits a receipt with the Source, Plan, Play, graph, sidecar,
+admission, runtime build, worker digest and both encoded bundle digests after
+checking the terminal outcome and decoded values. The CPU offer returns
+`UnsupportedComputeClass` for an accelerator-only requirement. Selection from
+that offer alone returns `ProviderUnavailable`. These graphs
+do not establish CUDA execution, mixed element types or waveform capacity.
+
+## Storage and lifecycle
 
 I/O is already materialized in fixed inline scalar storage. The selected Back
 profile explicitly names that realization. It requests only the model-inference
@@ -69,7 +93,7 @@ CONDUIT_ORT_LIBRARY=/absolute/path/to/reviewed/libonnxruntime.so.1.23.2 \
   cargo +stable xtask check model-native-inference
 ```
 
-The entrance checks typed scalar eligibility, executes actual Source/Plan/Play
+The entrance checks typed scalar eligibility and the paired swap, executes actual Source/Plan/Play
 for finite and IEEE-754 boundary payloads, and verifies parent storage behavior.
 It also checks unsupported runtime/backing admission and an ungranted tensor
 reference against the production prepared Host Call owner. A single remaining

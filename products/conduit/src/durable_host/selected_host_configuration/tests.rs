@@ -330,3 +330,22 @@ fn checked_declaration_name_reaches_fresh_installed_offer_without_identity_chang
     assert_eq!(after.resources, before.resources);
     assert_eq!(after.offer_generation.0, before.offer_generation.0 + 1);
 }
+
+#[test]
+fn checked_local_model_selection_requires_a_matching_image_before_boot() {
+    use conduit_std_offers::installed_model as model;
+    let source = SOURCE.replace(
+        "  limits =",
+        &format!(
+            "  base = {{kind: {:?}, implementation: {:?}, initialization: {{model_content_identity: \"reviewed/model@1\"}}}}\n  limits =",
+            model::BASE, model::LOCAL_MODEL_IMPLEMENTATION,
+        ),
+    );
+    let selected = Selection::from_source(&source, "std/x86_64/computer").unwrap();
+    assert_eq!(
+        selected.validate().unwrap_err(),
+        "selected local model requires its exact canonical --image"
+    );
+    let wrong = source.replace("model_content_identity:", "unreviewed_field:");
+    assert!(Selection::from_source(&wrong, "std/x86_64/computer").is_err());
+}
