@@ -2,20 +2,20 @@
 //! The digest-pinned graph and imported constraints remain mandatory. API23
 //! alone cannot distinguish an absent shape from an explicitly scalar shape.
 use super::{check, NativeBackingRefusal};
+use crate::native_model_backing::Layout;
 use ort_sys::*;
 use std::{ffi::CStr, ptr};
 
-pub(super) const INPUT: &CStr = c"x";
-pub(super) const OUTPUT: &CStr = c"y";
 pub(super) const ELEMENT: ONNXTensorElementDataType =
     ONNXTensorElementDataType::ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT;
 
 fn check_counts(
+    layout: Layout,
     inputs: usize,
     outputs: usize,
     initializers: usize,
 ) -> Result<(), NativeBackingRefusal> {
-    if (inputs, outputs, initializers) == (1, 1, 0) {
+    if (inputs, outputs, initializers) == (layout.count(), layout.count(), 0) {
         Ok(())
     } else {
         Err(NativeBackingRefusal::IdentityMismatch)
@@ -46,6 +46,7 @@ fn check_scalar(
 pub(super) unsafe fn verify(
     api: &OrtApi,
     session: *const OrtSession,
+    layout: Layout,
 ) -> Result<(), NativeBackingRefusal> {
     if session.is_null() {
         return Err(NativeBackingRefusal::BackingPreparation);
@@ -59,38 +60,44 @@ pub(super) unsafe fn verify(
             api,
             (api.SessionGetOverridableInitializerCount)(session, &mut initializers),
         )?;
-        check_counts(inputs, outputs, initializers)?;
+        check_counts(layout, inputs, outputs, initializers)?;
         check(api, (api.GetAllocatorWithDefaultOptions)(&mut allocator))?;
     }
     if allocator.is_null() {
         return Err(NativeBackingRefusal::BackingPreparation);
     }
     for (expected, get_name, get_type) in [
-        (INPUT, api.SessionGetInputName, api.SessionGetInputTypeInfo),
         (
-            OUTPUT,
+            layout.inputs(),
+            api.SessionGetInputName,
+            api.SessionGetInputTypeInfo,
+        ),
+        (
+            layout.outputs(),
             api.SessionGetOutputName,
             api.SessionGetOutputTypeInfo,
         ),
     ] {
-        let mut name = ptr::null_mut();
-        let mut info = ptr::null_mut();
-        // Release each API-owned result even if the next query or comparison fails.
-        unsafe {
-            check(api, get_name(session, 0, allocator, &mut name))?;
-            if name.is_null() {
-                return Err(NativeBackingRefusal::BackingPreparation);
+        for (index, &expected) in expected.iter().enumerate() {
+            let mut name = ptr::null_mut();
+            let mut info = ptr::null_mut();
+            // Release each API-owned result even if the next query or comparison fails.
+            unsafe {
+                check(api, get_name(session, index, allocator, &mut name))?;
+                if name.is_null() {
+                    return Err(NativeBackingRefusal::BackingPreparation);
+                }
+                let checked_name = check_name(CStr::from_ptr(name), expected);
+                check(api, (api.AllocatorFree)(allocator, name.cast()))?;
+                checked_name?;
+                check(api, get_type(session, index, &mut info))?;
+                if info.is_null() {
+                    return Err(NativeBackingRefusal::BackingPreparation);
+                }
+                let result = verify_tensor(api, info);
+                (api.ReleaseTypeInfo)(info);
+                result?;
             }
-            let checked_name = check_name(CStr::from_ptr(name), expected);
-            check(api, (api.AllocatorFree)(allocator, name.cast()))?;
-            checked_name?;
-            check(api, get_type(session, 0, &mut info))?;
-            if info.is_null() {
-                return Err(NativeBackingRefusal::BackingPreparation);
-            }
-            let result = verify_tensor(api, info);
-            (api.ReleaseTypeInfo)(info);
-            result?;
         }
     }
     Ok(())
@@ -117,15 +124,22 @@ unsafe fn verify_tensor(
 #[cfg(test)]
 mod tests {
     use super::*;
+    const INPUT: &CStr = c"x";
+    const OUTPUT: &CStr = c"y";
 
     #[test]
     fn exact_ports_exclude_extras_missing_bindings_and_overridable_initializers() {
-        assert_eq!(check_counts(1, 1, 0), Ok(()));
+        assert_eq!(check_counts(Layout::Scalar, 1, 1, 0), Ok(()));
+        assert_eq!(check_counts(Layout::Pair, 2, 2, 0), Ok(()));
+        assert_eq!(
+            check_counts(Layout::Pair, 1, 1, 0),
+            Err(NativeBackingRefusal::IdentityMismatch)
+        );
         for (inputs, outputs, initializers) in
             [(0, 1, 0), (1, 0, 0), (2, 1, 0), (1, 2, 0), (1, 1, 1)]
         {
             assert_eq!(
-                check_counts(inputs, outputs, initializers),
+                check_counts(Layout::Scalar, inputs, outputs, initializers),
                 Err(NativeBackingRefusal::IdentityMismatch)
             );
         }
