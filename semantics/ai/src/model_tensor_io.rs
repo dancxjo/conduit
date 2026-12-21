@@ -47,15 +47,18 @@ impl ModelSignature {
     }
 }
 
-/// Immutable bytes already held by the caller for one named output. The
+/// Immutable bytes already held by the caller for one named tensor. The
 /// reference is the full canonical encoding, including version and lifetime.
 /// Constructing this view confers no authority to acquire or retain a resource.
 #[derive(Clone, Copy)]
-pub struct ModelOutputResource<'a> {
+pub struct ModelTensorResource<'a> {
     pub port: &'a str,
     pub encoded_reference: &'a [u8],
     pub bytes: &'a [u8],
 }
+
+/// Output bindings use the same custody contract as inputs.
+pub use ModelTensorResource as ModelOutputResource;
 
 /// Signature laws are checked once before Play. Input views retain the Data
 /// owner's exact canonical schema and validation; they never open resources.
@@ -83,6 +86,21 @@ impl PreparedModelTensorIo {
             TensorValues::Borrowed(values),
         )
     }
+    /// Validate the complete binding of an already admitted input. Every
+    /// resource-backed port needs its exact canonical reference and contents,
+    /// even when the numeric policy permits arbitrary bit patterns. The
+    /// caller keeps the underlying read grant live through consumption.
+    pub fn validate_inputs_with_resources(
+        &self,
+        values: &NamedTensorBundleView<'_>,
+        resources: &[ModelTensorResource<'_>],
+    ) -> Result<(), ModelTensorIoRefusal> {
+        validate_bound_ports(
+            self.signature.inputs.get().as_slice(),
+            TensorValues::Borrowed(values),
+            Some(resources),
+        )
+    }
     pub fn validate_outputs(
         &self,
         values: &NamedTensorBundleView<'_>,
@@ -100,9 +118,6 @@ impl PreparedModelTensorIo {
         values: &NamedTensorBundleView<'_>,
         resources: &[ModelOutputResource<'_>],
     ) -> Result<(), ModelTensorIoRefusal> {
-        if resources.len() > conduit_data::MAXIMUM_NAMED_TENSORS {
-            return Err(ModelTensorIoRefusal::ResourceBinding);
-        }
         validate_bound_ports(
             self.signature.outputs.get().as_slice(),
             TensorValues::Borrowed(values),
@@ -229,10 +244,13 @@ pub(crate) fn validate_ports(
 fn validate_bound_ports(
     ports: &[ModelPortConstraint],
     values: TensorValues<'_, '_>,
-    resources: Option<&[ModelOutputResource<'_>]>,
+    resources: Option<&[ModelTensorResource<'_>]>,
 ) -> Result<(), ModelTensorIoRefusal> {
     let mut matched = 0;
     use ModelTensorIoRefusal as R;
+    if resources.is_some_and(|held| held.len() > conduit_data::MAXIMUM_NAMED_TENSORS) {
+        return Err(R::ResourceBinding);
+    }
     if values.unknown_port(ports) {
         return Err(R::UnknownPort);
     }
@@ -281,11 +299,12 @@ fn validate_bound_ports(
         let mut bytes = tensor.inline_bytes();
         if let (Some(resources), Tensor::Borrowed(value)) = (resources, &tensor) {
             if let TensorBackingView::Resource { encoded, .. } = value.backing {
-                let resource = resources
+                let mut bindings = resources
                     .iter()
-                    .find(|resource| resource.port == value.name)
-                    .ok_or(R::ResourceBinding)?;
-                if resource.encoded_reference != encoded {
+                    .filter(|resource| resource.port == value.name);
+                let resource = bindings.next().ok_or(R::ResourceBinding)?;
+                // Never select one of two competing bindings by list order.
+                if bindings.next().is_some() || resource.encoded_reference != encoded {
                     return Err(R::ResourceBinding);
                 }
                 if resource.bytes.len() as u64 != value.byte_count() {

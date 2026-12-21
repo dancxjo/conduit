@@ -324,3 +324,96 @@ fn interrupted_fills_never_seal_stale_bytes_or_consume_slots() {
     .unwrap();
     assert_eq!(fill.finish().unwrap().bytes(), &[3, 5, 5, 5, 5, 5, 5, 5]);
 }
+
+#[test]
+fn receiving_model_checks_the_exact_generation_and_its_own_numeric_policy() {
+    let mut store = residence();
+    let producer = PreparedModelTensorIo::prepare(&bounded_signature(
+        TensorElement::F32,
+        false,
+        Policy::Ieee,
+        SAMPLES as u64,
+    ))
+    .unwrap();
+    let consumer = PreparedModelTensorIo::prepare(&bounded_signature(
+        TensorElement::F32,
+        false,
+        Policy::FiniteOnly,
+        SAMPLES as u64,
+    ))
+    .unwrap();
+    let reader = PreparedNamedTensorBundleView::prepare().unwrap();
+    let mut data = vec![0; BYTES];
+    for last in [0.25f32, f32::NAN] {
+        data.last_chunk_mut::<4>()
+            .unwrap()
+            .copy_from_slice(&last.to_le_bytes());
+        let candidate = store.stage(&data).unwrap();
+        let encoded = descriptor(candidate.encoded_reference());
+        let output = reader.read(&encoded).unwrap();
+        let receipt = producer
+            .publish_tensor_output(&output, "output", candidate)
+            .unwrap()
+            .to_vec();
+        // The receiving Fore uses its own port name, preserving the reference.
+        let mut input = NamedTensorBundle::decode(&encoded).unwrap().get()[0].clone();
+        input.name = "input".into();
+        let encoded = NamedTensorBundle::from_values(vec![input])
+            .unwrap()
+            .encode()
+            .unwrap();
+        let view = reader.read(&encoded).unwrap();
+        let held = ModelTensorResource {
+            port: "input",
+            encoded_reference: &receipt,
+            bytes: store.load_encoded(&receipt).unwrap(),
+        };
+        let check = |bindings: &[ModelTensorResource<'_>]| {
+            consumer.validate_inputs_with_resources(&view, bindings)
+        };
+        let (result, storage) = allocation_probe::observe(|| check(&[held]));
+        assert_eq!((storage.allocations, storage.reallocations), (0, 0));
+        assert_eq!(
+            result,
+            if last.is_finite() {
+                Ok(())
+            } else {
+                Err(R::NonFinite)
+            }
+        );
+        assert_eq!(
+            producer.validate_inputs_with_resources(&view, &[]),
+            Err(R::ResourceBinding)
+        );
+        assert_eq!(
+            producer.validate_inputs_with_resources(&view, &[held]),
+            Ok(())
+        );
+        assert_eq!(check(&[held, held]), Err(R::ResourceBinding));
+        assert_eq!(
+            check(&[ModelTensorResource {
+                port: "output",
+                ..held
+            }]),
+            Err(R::ResourceBinding)
+        );
+        let mut stale = BoundedResourceRef::decode(&receipt).unwrap();
+        stale.lifetime.version = ResourceVersionIdentity::from_digest([42; 32]);
+        assert_eq!(
+            check(&[ModelTensorResource {
+                encoded_reference: &stale.encode().unwrap(),
+                ..held
+            }]),
+            Err(R::ResourceBinding)
+        );
+        data[0] ^= 1;
+        assert_eq!(
+            check(&[ModelTensorResource {
+                bytes: &data,
+                ..held
+            }]),
+            Err(R::ResourceContentMismatch)
+        );
+        data[0] ^= 1;
+    }
+}
