@@ -130,12 +130,15 @@ impl DurableHostRuntime {
             .birth_root
             .as_deref()
             .ok_or("member service has no installed state")?;
-        let pinned = crate::durable_host::current_joined_owner_pin(root)?;
-        validate_current(
+        let mut checked_image = None;
+        let (credential, pinned) =
+            crate::durable_host::current_joined_drive_custody(root, &mut checked_image)?;
+        validate_custody(
             &current.session,
             &challenge,
             self.host.advertisement(),
-            root,
+            &credential,
+            &pinned,
         )?;
         challenge.validate(&pinned, crate::durable_host::current_time_millis()?)?;
         let signature = owner_signature.0;
@@ -147,6 +150,7 @@ impl DurableHostRuntime {
         )
         .map_err(|_| "startup original owner authentication failed")?;
         current.authentication = Authentication::Authenticated(challenge);
+        current.checked_drive_image = checked_image;
         Ok(Reply::Resumed {
             session_id,
             member_offer_digest: original.member_offer_digest,
@@ -163,6 +167,20 @@ pub(super) fn validate_current(
     let credential = crate::durable_host::current_joined_credential(root)?;
     let pinned = crate::durable_host::current_joined_owner_pin(root)?;
     validate_custody(session, challenge, actual, &credential, &pinned)
+}
+
+// Only the checked installed IMAGE may be reused. The current joined
+// credential, owner contact, and signed scope are validated on every call.
+pub(super) fn validate_prepared_fragment(
+    session: &Session,
+    challenge: &StartupOwnerChallenge,
+    actual: &conduit_core::HostAdvertisement,
+    root: &Path,
+    mut verified_image: Option<[u8; 32]>,
+) -> Result<(), String> {
+    let (credential, owner) =
+        crate::durable_host::current_joined_drive_custody(root, &mut verified_image)?;
+    validate_custody(session, challenge, actual, &credential, &owner)
 }
 
 pub(super) fn validate_custody(
