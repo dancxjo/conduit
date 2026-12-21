@@ -306,16 +306,15 @@ fn run_residents(recorded: Option<(std::sync::mpsc::SyncSender<u64>, Receiver<Pr
                     let current = encounter.get_or_insert_with(|| {
                         prepared.take().unwrap().bind(&owner.session).unwrap()
                     });
-                    let turn = current.turn(&owner.session, Instant::now()).unwrap();
                     encounter::read_property(
                         &face,
                         mask.show().unwrap(),
                         &input,
                         property,
                         readings + 1,
-                        turn,
+                        current,
+                        &owner,
                     );
-                    current.admitted(&owner.session, Instant::now()).unwrap();
                     readings += 1;
                 }
                 std::thread::sleep(Duration::from_millis(5));
@@ -341,8 +340,7 @@ fn run_residents(recorded: Option<(std::sync::mpsc::SyncSender<u64>, Receiver<Pr
                 let current = encounter.as_mut().unwrap();
                 let turn = current.turn(&owner.session, Instant::now()).unwrap();
                 assert!(turn.current_follow_up);
-                expected_turn = Some(send_recognition(&mut owner, &face, &input, turn));
-                current.admitted(&owner.session, Instant::now()).unwrap();
+                expected_turn = Some(send_recognition(&mut owner, &face, &input, current));
                 spoken = true;
             }
         }
@@ -382,9 +380,13 @@ fn send(owner: &mut Owner, face: &conduit_face::Face, text: &str, sequence: u64)
     )
     .unwrap();
     let interaction = execution.interact(interaction).unwrap().interaction;
-    owner.apply_runtime_chat_action(show, &interaction).unwrap();
+    let receipt = owner.apply_runtime_chat_action(show, &interaction).unwrap();
     assert!(owner.apply_runtime_chat_action(show, &interaction).is_err());
-    format!("face-interaction/{}/turn", interaction.identity.as_str())
+    assert_eq!(
+        receipt["turn_identity"],
+        format!("face-interaction/{}/turn", interaction.identity.as_str())
+    );
+    receipt["turn_identity"].as_str().unwrap().to_owned()
 }
 
 fn completed_reply(owner: &Owner, turn: &str) -> Option<String> {
@@ -418,25 +420,37 @@ fn send_recognition(
     owner: &mut Owner,
     face: &conduit_face::Face,
     input: &PreparedTurn,
-    encounter: host::spoken_face_mask::SpokenEncounterTurn<'_>,
+    encounter: &mut host::body_execution::spoken_encounter::OwnerEncounter<
+        host::body_execution::spoken_follow_up::ActiveSpokenFollowUp,
+    >,
 ) -> String {
     let (mask, _execution) = present(face);
     let show = mask.show().unwrap();
 
-    use host::spoken_face_mask::{SpokenFaceSession, SpokenRecognitionInteraction};
-    let mut reader = SpokenFaceSession::new(face.clone(), show.clone()).unwrap();
-    let SpokenRecognitionInteraction::Chat(action) = reader
-        .route_encounter(face, show, &input.qualified_turn(), encounter, 3)
+    use host::body_execution::spoken_encounter::{OwnerSpokenRoute, SpokenObservation};
+    let turn = input.qualified_turn();
+    let observation = || SpokenObservation {
+        face,
+        show,
+        turn: &turn,
+        sequence: 3,
+        now: Instant::now(),
+    };
+    let reader =
+        || host::spoken_face_mask::SpokenFaceSession::new(face.clone(), show.clone()).unwrap();
+    let OwnerSpokenRoute::Chat(pending) = encounter
+        .route(&owner.session, &mut reader(), observation())
         .unwrap()
     else {
         panic!("expected a current conversational follow-up")
     };
-    assert_eq!(action, input.action(face, show, 3).unwrap());
+    let action = input.action(face, show, 3).unwrap();
+    assert_eq!(pending.action(), &action);
     assert_eq!(
         action.message().text.trim(),
         "What are you doing right now?"
     );
-    let receipt = owner.apply_runtime_chat_action(show, &action).unwrap();
+    let receipt = owner.apply_runtime_chat_action(show, pending).unwrap();
     assert_eq!(receipt["queue_sequence"], 1);
     assert_eq!(
         receipt["interaction_id"],
@@ -444,9 +458,16 @@ fn send_recognition(
     );
     let advanced = owner.local_face_snapshot().unwrap().revision;
     assert_ne!(advanced, face.revision);
-    assert!(owner.apply_runtime_chat_action(show, &action).is_err());
+    let OwnerSpokenRoute::Chat(stale) = encounter
+        .route(&owner.session, &mut reader(), observation())
+        .unwrap()
+    else {
+        panic!("expected original route")
+    };
+    assert!(owner.apply_runtime_chat_action(show, stale).is_err());
     assert_eq!(owner.local_face_snapshot().unwrap().revision, advanced);
-    action.message().turn_identity.clone()
+    assert_eq!(receipt["turn_identity"], action.message().turn_identity);
+    receipt["turn_identity"].as_str().unwrap().to_owned()
 }
 
 fn present(

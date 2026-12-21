@@ -16,6 +16,8 @@ pub enum EncounterRefusal {
     WrongBody,
     NameChanged,
     NoPlay,
+    WrongFace,
+    Mask(crate::spoken_face_mask::SpokenFaceRefusal),
 }
 
 struct AddressBinding {
@@ -106,15 +108,7 @@ impl OwnerEncounter<ActiveSpokenFollowUp> {
                 .map_err(EncounterRefusal::FollowUp)?,
         })
     }
-
-    /// Call only after the reading or interaction has been admitted.
-    pub fn admitted(
-        &mut self,
-        session: &BodyLifecycleSession,
-        now: Instant,
-    ) -> Result<(), EncounterRefusal> {
-        self.follow
-            .admitted(self.binding.current(session)?, now)
-            .map_err(EncounterRefusal::FollowUp)
-    }
 }
+
+mod dispatch;
+pub use dispatch::{OwnerSpokenRoute, PendingSpokenChat, SpokenObservation};

@@ -143,11 +143,17 @@ pub(super) fn read_property(
     input: &super::PreparedTurn,
     property: &str,
     sequence: u64,
-    encounter: host::spoken_face_mask::SpokenEncounterTurn<'_>,
+    current: &mut OwnerEncounter<host::body_execution::spoken_follow_up::ActiveSpokenFollowUp>,
+    owner: &Owner,
 ) {
     use conduit_std_host::spoken_face_mask::{
         SpokenDelivery, SpokenFaceSession, SpokenTurnOutcome,
     };
+    use host::body_execution::spoken_encounter::{OwnerSpokenRoute, SpokenObservation};
+    if sequence == 1 {
+        assert_unadmitted_stays_closed(current, owner, face, show);
+    }
+    let encounter = current.turn(&owner.session, Instant::now()).unwrap();
     if sequence == 1 {
         assert!(!encounter.current_follow_up);
         for (prefix, index) in [("Pete", 0), ("Pete Oakesworth", 1), ("Buddy", 2)] {
@@ -193,16 +199,29 @@ pub(super) fn read_property(
         "missing address in {:?}",
         message.text
     );
-    let routed = reader
-        .route_encounter(face, show, &turn, encounter, sequence)
+    let routed = current
+        .route(
+            &owner.session,
+            &mut reader,
+            SpokenObservation {
+                face,
+                show,
+                turn: &turn,
+                sequence,
+                now: Instant::now(),
+            },
+        )
         .unwrap();
     assert!(
-        matches!(
-            routed,
-            host::spoken_face_mask::SpokenRecognitionInteraction::Reading(_)
-        ),
+        matches!(routed, OwnerSpokenRoute::Reading(_)),
         "expected reading for {:?}",
         message.text
+    );
+    assert!(
+        current
+            .turn(&owner.session, Instant::now())
+            .unwrap()
+            .current_follow_up
     );
     let packet = reader.next_segment().unwrap().unwrap();
     assert_eq!(packet.show_id, show.show_id.as_str());
@@ -221,4 +240,73 @@ pub(super) fn read_property(
         .unwrap()
         .unwrap();
     assert_eq!(receipt.outcome, SpokenTurnOutcome::Cancelled);
+}
+
+fn assert_unadmitted_stays_closed(
+    current: &mut OwnerEncounter<host::body_execution::spoken_follow_up::ActiveSpokenFollowUp>,
+    owner: &Owner,
+    face: &conduit_face::Face,
+    show: &conduit_face::MaskShow,
+) {
+    use host::body_execution::spoken_encounter::{
+        EncounterRefusal, OwnerSpokenRoute, SpokenObservation,
+    };
+    let mut reader =
+        host::spoken_face_mask::SpokenFaceSession::new(face.clone(), show.clone()).unwrap();
+    for (sequence, text) in [
+        (7, "An unrelated remark."),
+        (8, "Pete, discuss this idea."),
+        (9, "Pete, continue."),
+    ] {
+        let input = super::controlled::controlled_turn(text, sequence);
+        let turn = input.qualified_turn();
+        let observation = SpokenObservation {
+            face,
+            show,
+            turn: &turn,
+            sequence,
+            now: Instant::now(),
+        };
+        let mut foreign = face.clone();
+        foreign.basis.wake_id = None;
+        assert!(matches!(
+            current.route(
+                &owner.session,
+                &mut reader,
+                SpokenObservation {
+                    face: &foreign,
+                    ..observation
+                }
+            ),
+            Err(EncounterRefusal::WrongFace)
+        ));
+        match current
+            .route(&owner.session, &mut reader, observation)
+            .unwrap()
+        {
+            OwnerSpokenRoute::PerceptionOnly if sequence == 7 => {}
+            OwnerSpokenRoute::Chat(_pending) if sequence == 8 => {}
+            OwnerSpokenRoute::Chat(pending) if sequence == 9 => {
+                let mut stale = show.clone();
+                stale.face_revision += 1;
+                assert!(pending
+                    .submit(
+                        &owner.session,
+                        owner.current_chat_contribution().unwrap().unwrap(),
+                        face,
+                        &stale,
+                        owner.runtime_chat.as_ref().unwrap(),
+                    )
+                    .is_err());
+            }
+            _ => panic!("unexpected admission for {text}"),
+        }
+        assert!(
+            !current
+                .turn(&owner.session, Instant::now())
+                .unwrap()
+                .current_follow_up
+        );
+        assert_eq!(owner.local_face_snapshot().unwrap().revision, face.revision);
+    }
 }
