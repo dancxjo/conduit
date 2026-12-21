@@ -102,21 +102,21 @@ impl<const PORTS: usize> StepBack<PORTS> for CommittedChatFaceBack {
             if revised.is_err() || staged.revise_connection().is_err() {
                 return fail(FailureCode::InvalidInput, 2);
             }
+            let Ok(chat_face) = staged.chat.face_for_body(&context) else {
+                return fail(FailureCode::InvalidInput, 3);
+            };
             let mut sign_ids = context.recent_sign_ids;
             sign_ids.sort_unstable();
             sign_ids.dedup();
-            let Ok(face) = staged.chat.face_for_body(&context).and_then(|face| {
-                face.with_basis(FaceBasis {
-                    body_id: Some(context.body_id),
-                    wake_id: Some(context.wake_id),
-                    plan_id: None,
-                    active_play_id: None,
-                    sign_ids,
-                    source_document_id: None,
-                    checked_plot_id: None,
-                    expanded_plot_id: None,
-                })
-                .map_err(|_| conduit_chat::ChatStateRefusal::InvalidFace)
+            let Ok(face) = chat_face.with_basis(FaceBasis {
+                body_id: Some(context.body_id),
+                wake_id: Some(context.wake_id),
+                plan_id: None,
+                active_play_id: None,
+                sign_ids,
+                source_document_id: None,
+                checked_plot_id: None,
+                expanded_plot_id: None,
             }) else {
                 return fail(FailureCode::InvalidInput, 3);
             };
