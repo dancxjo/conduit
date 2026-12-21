@@ -59,3 +59,11 @@ eSpeak rerun, the same sentence reached the Face at 230 ms and playback
 acknowledgement at 2.19 s. These are measured drain acknowledgements from
 individual runs and include provider preparation and playback. They do not
 establish the latency of a resident Ryan worker.
+
+The retained-worker probe from `cd3df622e0` was also rerun on Motherbrain
+with the same installed Ryan Medium model. Across three fresh worker starts,
+readiness took 771–782 ms. Across nine requests after readiness, the first PCM
+packet took 200–262 ms from text submission (median 236 ms). Every run checked
+that a second request was refused while one was active, that an active request
+could be cancelled, and that dropping the worker cleaned it up. This probe
+measures synthesis only and uses no microphone, speaker, or live Body Play.

@@ -197,6 +197,29 @@ mod tests {
 #[cfg(test)]
 mod version_tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn startup_discovery_can_outlive_a_runtime_version_sample() {
+        use super::super::generation_transport::test_support::{Response, Server};
+
+        let server = Server::start([
+            Response::Hold(r#"{"version":"0.34.1"}"#),
+            Response::Hold(r#"{"version":"0.34.1"}"#),
+        ]);
+        std::thread::scope(|scope| {
+            let endpoint = server.endpoint.as_str();
+            let discovery = scope.spawn(|| discover_provider_version(endpoint));
+            assert!(server.request().starts_with("GET /api/version "));
+
+            let sample = provider_version(endpoint, RUNTIME_SAMPLE_TIMEOUT);
+            assert!(server.request().starts_with("GET /api/version "));
+            server.send_late();
+
+            assert!(sample.unwrap_err().contains("/api/version within 0.25s"));
+            assert_eq!(discovery.join().unwrap().unwrap(), "0.34.1");
+        });
+    }
     #[test]
     fn runtime_version_is_independent_bounded_and_exactly_profile_matched() {
         let actual = decode_version(br#"{"version":"0.23.2"}"#).unwrap();
