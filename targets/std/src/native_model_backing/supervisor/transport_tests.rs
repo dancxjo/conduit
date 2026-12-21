@@ -55,7 +55,7 @@ fn pipes(sequence: u32, value: f32) -> (Sink, Source) {
 }
 #[test]
 fn partial_io_and_blocked_ack_never_publish_early_or_duplicate() {
-    let mut exchange = Exchange::new(crate::native_model_backing::Layout::Scalar);
+    let mut exchange = Exchange::prepare(crate::native_model_backing::Layout::Scalar).unwrap();
     exchange.begin(7, &(-0.0f32).to_le_bytes()).unwrap();
     assert_eq!(
         exchange.begin(8, &(1.0f32).to_le_bytes()),
@@ -84,7 +84,7 @@ fn partial_io_and_blocked_ack_never_publish_early_or_duplicate() {
 }
 #[test]
 fn cancellation_after_ready_revokes_value_and_ack_and_cannot_restart() {
-    let mut exchange = Exchange::new(crate::native_model_backing::Layout::Scalar);
+    let mut exchange = Exchange::prepare(crate::native_model_backing::Layout::Scalar).unwrap();
     exchange.begin(1, &(5.0f32).to_le_bytes()).unwrap();
     let (mut sink, mut source) = pipes(1, 5.0);
     sink.chunk = 9;
@@ -109,7 +109,7 @@ fn wrong_sequence_invalid_value_and_eof_cannot_be_acknowledged() {
         (2, 5.0, NativeBackingRefusal::Protocol),
         (1, 6.0, NativeBackingRefusal::InvalidOutput),
     ] {
-        let mut exchange = Exchange::new(crate::native_model_backing::Layout::Scalar);
+        let mut exchange = Exchange::prepare(crate::native_model_backing::Layout::Scalar).unwrap();
         exchange.begin(1, &(5.0f32).to_le_bytes()).unwrap();
         let (mut sink, mut source) = pipes(sequence, value);
         sink.chunk = 9;
@@ -118,7 +118,7 @@ fn wrong_sequence_invalid_value_and_eof_cannot_be_acknowledged() {
         assert_eq!(exchange.take(&mut sink).unwrap(), None);
         assert_eq!(sink.bytes.len(), 9);
     }
-    let mut exchange = Exchange::new(crate::native_model_backing::Layout::Scalar);
+    let mut exchange = Exchange::prepare(crate::native_model_backing::Layout::Scalar).unwrap();
     exchange.begin(1, &(5.0f32).to_le_bytes()).unwrap();
     let (mut sink, mut source) = pipes(1, 5.0);
     sink.chunk = 9;
@@ -137,7 +137,7 @@ fn actual_nonblocking_unix_pipes_keep_partial_reply_private_until_ack() {
     let (mut worker_output, mut output) = UnixStream::pair().unwrap();
     super::super::nonblocking(&input).unwrap();
     super::super::nonblocking(&output).unwrap();
-    let mut exchange = Exchange::new(crate::native_model_backing::Layout::Scalar);
+    let mut exchange = Exchange::prepare(crate::native_model_backing::Layout::Scalar).unwrap();
     exchange.begin(17, &(2.5f32).to_le_bytes()).unwrap();
     assert!(!exchange.poll(&mut input, &mut output).unwrap());
     let mut request = [0; 9];
@@ -162,7 +162,7 @@ fn actual_nonblocking_unix_pipes_keep_partial_reply_private_until_ack() {
 fn pair_waits_for_both_outputs_and_rejects_a_corrupt_second_value_before_ack() {
     use crate::native_model_backing::Layout;
     for valid in [true, false] {
-        let mut exchange = Exchange::new(Layout::Pair);
+        let mut exchange = Exchange::prepare(Layout::Pair).unwrap();
         let (mut sink, _) = pipes(1, 0.);
         sink.chunk = 13;
         assert_eq!(
@@ -205,7 +205,7 @@ fn mixed_reply_requires_every_integer_and_float_byte_before_ack() {
     ]
     .concat();
     for corrupt in [None, Some(7), Some(11)] {
-        let mut exchange = Exchange::new(Layout::Mixed);
+        let mut exchange = Exchange::prepare(Layout::Mixed).unwrap();
         let (mut sink, _) = pipes(1, 0.);
         sink.chunk = 17;
         assert_eq!(
@@ -257,7 +257,7 @@ fn sequence_requires_exact_width_and_zero_padding_before_ack() {
         Some((16, 2)),
         Some((16, 3)),
     ] {
-        let mut exchange = Exchange::new(layout);
+        let mut exchange = Exchange::prepare(layout).unwrap();
         let (mut sink, _) = pipes(1, 0.);
         sink.chunk = 22;
         exchange.begin(1, &payload).unwrap();
