@@ -21,6 +21,7 @@ fn catalogs() -> (StartupCatalog, ProfileCatalog) {
             conduit_core::kind_id(conduit_audio::AUDIO_PCM_INFO_ID),
         )
         .unwrap();
+    conduit_semantic_catalog::install_text_pipeline_catalogs(&mut startup, &mut profile).unwrap();
     conduit_semantic_catalog::install_microphone_pcm_catalogs(&mut startup, &mut profile).unwrap();
     conduit_tongues::install_speech_recognition_catalog(&mut startup, &mut profile).unwrap();
     conduit_tongues::install_speech_catalogs(&mut startup, &mut profile).unwrap();
@@ -129,8 +130,7 @@ fn live_chat_face_routes_committed_text_without_acoustic_effects() {
 #[test]
 fn committed_speech_input_exposes_the_turn_before_text_projection() {
     let source = include_str!("../../../plots/live-transcript/main.conduit");
-    let (mut startup, mut profile) = catalogs();
-    conduit_semantic_catalog::install_text_pipeline_catalogs(&mut startup, &mut profile).unwrap();
+    let (startup, profile) = catalogs();
 
     let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
     let authored =
