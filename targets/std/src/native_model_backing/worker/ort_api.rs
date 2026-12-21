@@ -21,6 +21,7 @@ pub struct NativeSession {
     layout: Layout,
     bindings: Box<[Bindings]>,
     io: *mut u8,
+    output_base: *mut u8,
 }
 pub fn file_digest(path: &std::path::Path) -> Result<[u8; 32], NativeBackingRefusal> {
     let mut file = std::fs::File::open(path).map_err(|_| NativeBackingRefusal::Io)?;
@@ -50,16 +51,13 @@ impl NativeSession {
         layout: Layout,
         io: *mut u8,
     ) -> Result<Self, NativeBackingRefusal> {
-        if io.is_null()
-            || layout.bytes() > MAX_PAYLOAD
-            || (0..layout.count()).any(|i| {
-                let range = layout.range(i);
-                !(io.addr() + range.start).is_multiple_of(range.len())
-                    || !MAX_PAYLOAD.is_multiple_of(range.len())
-            })
-        {
-            return Err(NativeBackingRefusal::BackingPreparation);
+        let regions = layout.tensor_regions()?;
+        regions.span(io.addr())?;
+        if layout.bytes() > MAX_PAYLOAD {
+            return Err(NativeBackingRefusal::UnsupportedProfile);
         }
+        // SAFETY: the worker mapped the exact checked span for this layout.
+        let output_base = unsafe { io.add(regions.output_start()) };
         // Pin the verified inode across loading; replacement of the configured path
         // cannot substitute an unchecked runtime between hashing and dlopen.
         let mut runtime =
@@ -135,7 +133,7 @@ impl NativeSession {
                     &mut memory,
                 ),
             )?;
-            // Shape specializations share one I/O page. The worker has exactly
+            // Shape specializations share one I/O mapping. The worker has exactly
             // one in-flight call, and selects only one set of bindings per Run.
             for &width in layout.widths() {
                 let shape = [width as i64];
@@ -147,7 +145,11 @@ impl NativeSession {
                     }
                     let port = index % MAX_PORTS;
                     let range = layout.active_range(port, width);
-                    let offset = (index / MAX_PORTS) * MAX_PAYLOAD + range.start;
+                    let offset = regions.offset(
+                        index >= MAX_PORTS,
+                        range.clone(),
+                        layout.elements()[port].byte_width() as usize,
+                    )?;
                     let region = io.add(offset).cast();
                     check(
                         api,
@@ -174,6 +176,7 @@ impl NativeSession {
             layout,
             bindings: bindings.into_boxed_slice(),
             io,
+            output_base,
         })
     }
     pub fn infer(&mut self, values: &[u8]) -> Result<[u8; MAX_PAYLOAD], NativeBackingRefusal> {
@@ -192,13 +195,13 @@ impl NativeSession {
             .iter()
             .position(|&w| w == width)
             .ok_or(NativeBackingRefusal::InvalidInput)?];
-        // SAFETY: preparation owns a prefaulted page with disjoint, aligned
+        // SAFETY: preparation owns a prefaulted mapping with disjoint, aligned
         // input and output regions. Only the exact packed payload crosses ORT.
         unsafe {
             ptr::copy_nonoverlapping(values.as_ptr(), self.io, bytes);
             // Pre-fill each Identity output with the complement of its expected
             // bytes so an unwritten port cannot pass even for an all-ones input.
-            let output = std::slice::from_raw_parts_mut(self.io.add(MAX_PAYLOAD), bytes);
+            let output = std::slice::from_raw_parts_mut(self.output_base, bytes);
             for i in 0..count {
                 let source = &values[self.layout.active_range(self.layout.source_index(i), width)];
                 for (dst, src) in output[self.layout.active_range(i, width)]
@@ -232,7 +235,7 @@ impl NativeSession {
         let mut result = [0; MAX_PAYLOAD];
         // SAFETY: Run completed into the original, prebound output region.
         unsafe {
-            ptr::copy_nonoverlapping(self.io.add(MAX_PAYLOAD), result.as_mut_ptr(), bytes);
+            ptr::copy_nonoverlapping(self.output_base, result.as_mut_ptr(), bytes);
         }
         Ok(result)
     }

@@ -115,25 +115,9 @@ fn prepare_and_run(context: &WorkerContext) -> Result<(), NativeBackingRefusal> 
     {
         return Err(NativeBackingRefusal::UnsupportedProfile);
     }
-    let io = unsafe {
-        libc::mmap(
-            std::ptr::null_mut(),
-            4096,
-            libc::PROT_READ | libc::PROT_WRITE,
-            libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
-            -1,
-            0,
-        )
-    };
-    if io == libc::MAP_FAILED {
-        return Err(NativeBackingRefusal::BackingPreparation);
-    }
-    let io_span = BackingSpan {
-        start: io as u64,
-        end: io as u64 + 4096,
-        role: BackingRole::FixedIo,
-    };
     let layout = context.layout;
+    let regions = layout.tensor_regions()?;
+    let (io, io_span) = regions.map_for_worker()?;
     let mut native = unsafe {
         ort_api::NativeSession::prepare(
             &context.bootstrap.profile,
