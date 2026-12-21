@@ -151,3 +151,18 @@ includes the actual test executables, logs, receipts and earlier failures.
 The refreshed delivery preserves the feature code; Candidate and relevant
 post-merge Integration remain required on the delivered source. No ONNX checker,
 ORT execution, rendered Patchbay proof or parent #5219 completion is claimed.
+
+### Checking outputs already in custody
+
+`PreparedModelTensorIo::validate_outputs_with_resources` checks an output
+bundle alongside borrowed payloads that the caller already holds. Each
+resource-backed output requires one matching port and the complete encoded
+reference, including its version. The validator checks the declared extent
+before hashing the bytes and applies the port's numeric policy to the same
+slice. It rejects missing, extra and duplicate bindings. Inline outputs
+continue to use their own contents.
+
+This operation opens no files and grants no access. A Host must independently
+admit the storage and keep the exact version alive through use. A descriptor
+alone still cannot establish finite floating-point contents. This check
+does not implement an ORT session or transfer ownership of output storage.
