@@ -49,10 +49,12 @@ speaker test acknowledged all three sentences and the distinct reply
 passed. Two other cases in that batch timed out at Ollama discovery over the
 SSH tunnel before they could start conversation.
 
-## Ryan ONNX on Motherbrain
+## Historical Piper runtime measurements
 
-The same three-sentence proof can select the installed Ryan Medium runtime.
-On Motherbrain's USB output, Ryan played all three sentences and the distinct
+An earlier three-sentence proof used the Ryan Medium checkpoint through
+Piper's Python runtime. Pete's intended backend is the Rust Tongues ONNX
+backend used by Netherwick's `pete-mouth`. The timings below describe the
+previous runtime. On Motherbrain's USB output, that trial played all three sentences and the distinct
 same-Wake follow-up in order with zero reported underruns. The first sentence
 reached the Chat Face at 174 ms and playback acknowledgement at 8.70 s. In the
 eSpeak rerun, the same sentence reached the Face at 230 ms and playback

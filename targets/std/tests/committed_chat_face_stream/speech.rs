@@ -19,22 +19,6 @@ use conduit_std_host::{
 
 pub(super) fn selected_speech_provider() -> EspeakDiscovery {
     let required = |key| std::path::PathBuf::from(std::env::var_os(key).expect(key));
-    match (
-        std::env::var_os("CONDUIT_PROOF_RYAN_PYTHON"),
-        std::env::var_os("CONDUIT_PROOF_RYAN_RUNTIME"),
-    ) {
-        (Some(python), Some(runtime)) => {
-            return EspeakDiscovery::inspect_ryan(
-                std::path::Path::new(&python),
-                std::path::Path::new(&runtime),
-            )
-            .unwrap()
-            .declare_ryan_english()
-            .unwrap();
-        }
-        (None, None) => {}
-        _ => panic!("select both CONDUIT_PROOF_RYAN_PYTHON and CONDUIT_PROOF_RYAN_RUNTIME"),
-    }
     let discovery = EspeakDiscovery::inspect(
         &required("CONDUIT_PROOF_ESPEAK"),
         &required("CONDUIT_PROOF_ESPEAK_DATA"),
