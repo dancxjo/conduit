@@ -127,3 +127,15 @@ action, so there was no second spoken reading. A control using the first cue
 for both questions stopped at the unchanged acoustic calibration gate (0.292
 training correlation and 2.01 dB held-out attenuation). None of these runs
 establishes a successful spoken follow-up.
+
+A repeat of the control passed calibration and completed both clock turns
+with the same known Forebrain cue. Both recognized “What time is it?” and
+produced distinct, acknowledged Motherbrain speaker Plays in the fixture.
+The same microphone handle captured 32,440 and 32,400 frames while the
+respective Plays were active, and 3,600 and 5,040 frames after them. The
+second question did not use another wake. The original digital Ryan file
+also recognized as “What time is it?” when submitted directly to the same
+Forebrain Whisper executable and model. The failed Ryan follow-up therefore
+requires the room or capture path to reproduce. This fixture retains no raw
+room audio and uses eSpeak for the clock reply. It does not qualify Ryan
+through the installed spoken Mask.
