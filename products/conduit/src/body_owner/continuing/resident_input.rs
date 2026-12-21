@@ -1,6 +1,7 @@
 //! Select the owner-bound resident input routes for one funded Body Play.
 use super::{alarm_output, patchbay_receiver, Owner};
 use conduit_body::{BodyPlan, BodyPlayIdentity, Wake};
+use conduit_std_host::body_execution::spoken_encounter::PendingSpokenChat;
 use conduit_std_host::{
     body_execution::{
         BodyFaceContributionObserver, BodyRunRequest, BodyStartedAcknowledgment,
@@ -188,9 +189,13 @@ pub(super) fn run<W: Write, T: TimerAdapter>(
 
 /// Only the spoken Mask can pair an interaction with its qualified recognition.
 /// A plain interaction never acquires recognition provenance from its text.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "move one bounded recognized action inline without a heap allocation per turn"
+)]
 pub(crate) enum ResidentChatInput<'a> {
     Typed(&'a conduit_face::FaceInteraction),
-    Recognized(&'a conduit_std_host::spoken_face_mask::SpokenChatAction),
+    Recognized(PendingSpokenChat<'a>),
 }
 
 impl<'a> From<&'a conduit_face::FaceInteraction> for ResidentChatInput<'a> {
@@ -199,8 +204,8 @@ impl<'a> From<&'a conduit_face::FaceInteraction> for ResidentChatInput<'a> {
     }
 }
 
-impl<'a> From<&'a conduit_std_host::spoken_face_mask::SpokenChatAction> for ResidentChatInput<'a> {
-    fn from(action: &'a conduit_std_host::spoken_face_mask::SpokenChatAction) -> Self {
+impl<'a> From<PendingSpokenChat<'a>> for ResidentChatInput<'a> {
+    fn from(action: PendingSpokenChat<'a>) -> Self {
         Self::Recognized(action)
     }
 }
@@ -223,15 +228,25 @@ impl Owner {
         let committed = self
             .current_chat_contribution()?
             .ok_or("Chat has no current publication")?;
-        let (interaction, admission) = match input.into() {
-            ResidentChatInput::Typed(action) => (
-                action,
-                queue.submit_resident_chat_action(committed, &face, show, action)?,
-            ),
-            ResidentChatInput::Recognized(action) => (
-                action.interaction(),
-                action.submit_to_resident_chat(committed, &face, show, queue)?,
-            ),
+        let recognized;
+        let typed_turn;
+        let (interaction, admission, turn) = match input.into() {
+            ResidentChatInput::Typed(action) => {
+                let (admission, identity) =
+                    queue.submit_resident_chat_action_with_turn(committed, &face, show, action)?;
+                typed_turn = identity;
+                (action, admission, typed_turn.as_str())
+            }
+            ResidentChatInput::Recognized(pending) => {
+                let (action, admission) =
+                    pending.submit(&self.session, committed, &face, show, queue)?;
+                recognized = action;
+                (
+                    recognized.interaction(),
+                    admission,
+                    recognized.message().turn_identity.as_str(),
+                )
+            }
         };
         let BodyLiveForeAdmission::Accepted { sequence } = admission else {
             return Err("resident Chat input queue is full".into());
@@ -240,6 +255,7 @@ impl Owner {
         Ok(serde_json::json!({
             "schema": "conduit.chat/installed-send-admission@1",
             "interaction_id": interaction.identity.as_str(),
+            "turn_identity": turn,
             "active_play_id": self.current_play_id(),
             "queue_sequence": sequence,
         }))

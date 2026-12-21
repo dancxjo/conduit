@@ -1,8 +1,8 @@
 //! The owner supplies continuity from its retained Play and monotonic clock.
 use super::{host, Owner};
 use conduit_plot::PortableExpressionProgram;
-use host::body_execution::spoken_follow_up::{ActiveSpokenFollowUp, PreparedSpokenFollowUp};
-use host::spoken_face_mask::{PreparedSpokenEncounter, SpokenEncounterTurn};
+use host::body_execution::spoken_encounter::OwnerEncounter;
+use host::body_execution::spoken_follow_up::PreparedSpokenFollowUp;
 use std::time::Instant;
 
 const FOLLOW: &str = include_str!("../../../../plots/live-conversation/follow-up.conduit");
@@ -22,49 +22,19 @@ fn program(source: &str, entry: &str) -> PortableExpressionProgram {
     PortableExpressionProgram::from_canonical_hex(hex).unwrap()
 }
 
-pub(super) struct Encounter<F> {
-    policy: PreparedSpokenEncounter,
-    names: conduit_text::AddressSet,
-    follow: F,
-}
-
-impl Encounter<PreparedSpokenFollowUp> {
-    pub(super) fn new(owner: &Owner, given: &str, aliases: &[&str]) -> Self {
-        let name = &owner.session.evidence().friendly_name;
-        Self {
-            policy: PreparedSpokenEncounter::prepare(&program(ENCOUNTER, "spoken-encounter"))
-                .unwrap(),
-            names: conduit_text::AddressSet::for_person(given, name.as_str(), aliases).unwrap(),
-            follow: PreparedSpokenFollowUp::prepare(&program(FOLLOW, "spoken-follow-up")).unwrap(),
-        }
-    }
-
-    pub(super) fn bind(self, owner: &Owner) -> Encounter<ActiveSpokenFollowUp> {
-        Encounter {
-            policy: self.policy,
-            names: self.names,
-            follow: self.follow.bind(owner.current_play_id().unwrap().clone()),
-        }
-    }
-}
-
-impl Encounter<ActiveSpokenFollowUp> {
-    pub(super) fn turn(&mut self, owner: &Owner) -> SpokenEncounterTurn<'_> {
-        SpokenEncounterTurn {
-            policy: &self.policy,
-            addresses: &self.names,
-            current_follow_up: self
-                .follow
-                .current(owner.current_play_id().unwrap(), Instant::now())
-                .unwrap(),
-        }
-    }
-
-    pub(super) fn admitted(&mut self, owner: &Owner) {
-        self.follow
-            .admitted(owner.current_play_id().unwrap(), Instant::now())
-            .unwrap();
-    }
+pub(super) fn prepare(
+    owner: &Owner,
+    given: &str,
+    aliases: &[&str],
+) -> OwnerEncounter<PreparedSpokenFollowUp> {
+    OwnerEncounter::prepare(
+        &owner.session,
+        given,
+        aliases,
+        &program(ENCOUNTER, "spoken-encounter"),
+        &program(FOLLOW, "spoken-follow-up"),
+    )
+    .unwrap()
 }
 
 #[test]
@@ -108,5 +78,235 @@ fn spoken_follow_up_is_source_timed_and_play_scoped() {
             Err(FollowUpRefusal::ClockRegression)
         );
         assert!(state.current(&play, end).unwrap());
+    }
+}
+
+#[test]
+fn prepared_address_cannot_cross_a_signed_rename_or_bind_without_a_play() {
+    use conduit_body::{BodyRenameRequest, BODY_RENAME_REQUEST_SCHEMA};
+    use host::body_execution::spoken_encounter::EncounterRefusal;
+    let (root, mut owner) = super::named_fixture("Pete Oakesworth");
+    assert!(matches!(
+        prepare(&owner, "Pete", &[]).bind(&owner.session),
+        Err(EncounterRefusal::NoPlay)
+    ));
+    assert!(matches!(
+        OwnerEncounter::prepare(
+            &owner.session,
+            "Pete",
+            &["pete"],
+            &program(ENCOUNTER, "spoken-encounter"),
+            &program(FOLLOW, "spoken-follow-up")
+        ),
+        Err(EncounterRefusal::Names(
+            conduit_text::AddressConfigurationError::DuplicateName
+        ))
+    ));
+    let pending = prepare(&owner, "Pete", &["Buddy"]);
+    let ad = owner.host.advertisement();
+    let evidence = owner.session.evidence();
+    let mut request = BodyRenameRequest {
+        schema: BODY_RENAME_REQUEST_SCHEMA.into(),
+        body_id: evidence.body_id.clone(),
+        host_id: ad.host_id.clone(),
+        boot_id: ad.boot_id.clone(),
+        expected_sequence: evidence.last_sequence(),
+        nonce: [3; 32],
+        new_name: "Robin".into(),
+        attribution: "isolated encounter test".into(),
+        signature: vec![],
+    };
+    // Fixture-only Ed25519 key pair.
+    request.sign(&[17; 32]);
+    let authorized = request
+        .authorize(&[
+            208, 74, 178, 50, 116, 43, 180, 171, 58, 19, 104, 189, 70, 21, 228, 230, 208, 34, 74,
+            183, 26, 1, 107, 175, 133, 32, 163, 50, 201, 119, 135, 55,
+        ])
+        .unwrap();
+    owner
+        .session
+        .rename(&authorized, &ad.host_id, &ad.boot_id)
+        .unwrap();
+    assert!(matches!(
+        pending.bind(&owner.session),
+        Err(EncounterRefusal::NameChanged)
+    ));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+// A qualified clip exercises the spoken Mask without claiming a
+// microphone capture or acknowledging any speaker output.
+pub(super) fn read_property(
+    face: &conduit_face::Face,
+    show: &conduit_face::MaskShow,
+    input: &super::PreparedTurn,
+    property: &str,
+    sequence: u64,
+    current: &mut OwnerEncounter<host::body_execution::spoken_follow_up::ActiveSpokenFollowUp>,
+    owner: &Owner,
+) {
+    use conduit_std_host::spoken_face_mask::{
+        SpokenDelivery, SpokenFaceSession, SpokenTurnOutcome,
+    };
+    use host::body_execution::spoken_encounter::{OwnerSpokenRoute, SpokenObservation};
+    if sequence == 1 {
+        assert_unadmitted_stays_closed(current, owner, face, show);
+    }
+    let encounter = current.turn(&owner.session, Instant::now()).unwrap();
+    if sequence == 1 {
+        assert!(!encounter.current_follow_up);
+        for (prefix, index) in [("Pete", 0), ("Pete Oakesworth", 1), ("Buddy", 2)] {
+            assert_eq!(
+                encounter
+                    .addresses
+                    .detect_borrowed(&format!("{prefix}, what time is it?"))
+                    .unwrap(),
+                Some((index, "what time is it?"))
+            );
+        }
+        assert_eq!(
+            encounter
+                .addresses
+                .detect_borrowed("Oakesworth, what time is it?")
+                .unwrap(),
+            None
+        );
+    }
+    let mut reader = SpokenFaceSession::new(face.clone(), show.clone()).unwrap();
+    assert!(reader.next_segment().unwrap().is_none());
+    let turn = input.qualified_turn();
+    let event = conduit_tongues::decode_recognition_event(turn.user_event().unwrap()).unwrap();
+    let message = conduit_tongues::committed_user_message(&event)
+        .unwrap()
+        .unwrap();
+    let subject = format!("body/{}", face.basis.body_id.as_ref().unwrap().as_str());
+    let canonical = face
+        .properties
+        .iter()
+        .find(|p| p.subject == subject && p.name == conduit_face::BODY_CANONICAL_NAME_PROPERTY)
+        .unwrap();
+    let conduit_face::FacePropertyValue::Text(name) = &canonical.value else {
+        panic!("missing name")
+    };
+    assert_eq!(name, "Pete Oakesworth");
+    let names = encounter.addresses;
+    assert!(
+        matches!(
+            names.detect(&message.text).unwrap(),
+            conduit_text::AddressDetection::Addressed(_)
+        ),
+        "missing address in {:?}",
+        message.text
+    );
+    let routed = current
+        .route(
+            &owner.session,
+            &mut reader,
+            SpokenObservation {
+                face,
+                show,
+                turn: &turn,
+                sequence,
+                now: Instant::now(),
+            },
+        )
+        .unwrap();
+    assert!(
+        matches!(routed, OwnerSpokenRoute::Reading(_)),
+        "expected reading for {:?}",
+        message.text
+    );
+    assert!(
+        current
+            .turn(&owner.session, Instant::now())
+            .unwrap()
+            .current_follow_up
+    );
+    let packet = reader.next_segment().unwrap().unwrap();
+    assert_eq!(packet.show_id, show.show_id.as_str());
+    assert_eq!(packet.face_revision, face.revision);
+    let Some(conduit_face::FaceUtteranceProvenance::Property(reference)) = packet.clause_provenance
+    else {
+        panic!("reading lacks property provenance")
+    };
+    assert_eq!(face.properties[*reference.index() as usize].name, property);
+    if property == conduit_face::BODY_CANONICAL_NAME_PROPERTY {
+        assert_eq!(packet.segment.text, "My name is Pete Oakesworth.");
+    }
+    eprintln!("Resident {property} reading: {:?}", packet.segment.text);
+    let receipt = reader
+        .acknowledge(SpokenDelivery::Cancelled)
+        .unwrap()
+        .unwrap();
+    assert_eq!(receipt.outcome, SpokenTurnOutcome::Cancelled);
+}
+
+fn assert_unadmitted_stays_closed(
+    current: &mut OwnerEncounter<host::body_execution::spoken_follow_up::ActiveSpokenFollowUp>,
+    owner: &Owner,
+    face: &conduit_face::Face,
+    show: &conduit_face::MaskShow,
+) {
+    use host::body_execution::spoken_encounter::{
+        EncounterRefusal, OwnerSpokenRoute, SpokenObservation,
+    };
+    let mut reader =
+        host::spoken_face_mask::SpokenFaceSession::new(face.clone(), show.clone()).unwrap();
+    for (sequence, text) in [
+        (7, "An unrelated remark."),
+        (8, "Pete, discuss this idea."),
+        (9, "Pete, continue."),
+    ] {
+        let input = super::controlled::controlled_turn(text, sequence);
+        let turn = input.qualified_turn();
+        let observation = SpokenObservation {
+            face,
+            show,
+            turn: &turn,
+            sequence,
+            now: Instant::now(),
+        };
+        let mut foreign = face.clone();
+        foreign.basis.wake_id = None;
+        assert!(matches!(
+            current.route(
+                &owner.session,
+                &mut reader,
+                SpokenObservation {
+                    face: &foreign,
+                    ..observation
+                }
+            ),
+            Err(EncounterRefusal::WrongFace)
+        ));
+        match current
+            .route(&owner.session, &mut reader, observation)
+            .unwrap()
+        {
+            OwnerSpokenRoute::PerceptionOnly if sequence == 7 => {}
+            OwnerSpokenRoute::Chat(_pending) if sequence == 8 => {}
+            OwnerSpokenRoute::Chat(pending) if sequence == 9 => {
+                let mut stale = show.clone();
+                stale.face_revision += 1;
+                assert!(pending
+                    .submit(
+                        &owner.session,
+                        owner.current_chat_contribution().unwrap().unwrap(),
+                        face,
+                        &stale,
+                        owner.runtime_chat.as_ref().unwrap(),
+                    )
+                    .is_err());
+            }
+            _ => panic!("unexpected admission for {text}"),
+        }
+        assert!(
+            !current
+                .turn(&owner.session, Instant::now())
+                .unwrap()
+                .current_follow_up
+        );
+        assert_eq!(owner.local_face_snapshot().unwrap().revision, face.revision);
     }
 }
