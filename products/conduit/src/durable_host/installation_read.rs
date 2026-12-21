@@ -100,15 +100,7 @@ fn read(
     explicit_configuration_reselection: bool,
     checked_image: Option<&mut Option<[u8; 32]>>,
 ) -> Result<Installation, String> {
-    let bytes = bounded_read(path, 64 * 1024)?;
-    let value: Installation =
-        serde_json::from_slice(&bytes).map_err(|error| format!("installation state: {error}"))?;
-    if value.schema != INSTALL_SCHEMA
-        || value.host_id.is_empty()
-        || !valid_digest(&value.release_bundle_sha256)
-    {
-        return Err("installation state is invalid".into());
-    }
+    let (value, bytes) = read_envelope(path)?;
     if let Some(selection) = &value.selected_speech {
         if explicit_reselection {
             selection.validate_for_reselection()?;
@@ -165,4 +157,37 @@ fn read(
         *checked_image = drive_image_digest;
     }
     Ok(value)
+}
+
+fn read_envelope(path: &Path) -> Result<(Installation, Vec<u8>), String> {
+    let bytes = bounded_read(path, 64 * 1024)?;
+    let value: Installation =
+        serde_json::from_slice(&bytes).map_err(|error| format!("installation state: {error}"))?;
+    if value.schema != INSTALL_SCHEMA
+        || value.host_id.is_empty()
+        || !valid_digest(&value.release_bundle_sha256)
+    {
+        return Err("installation state is invalid".into());
+    }
+    Ok((value, bytes))
+}
+
+/// Historical review can outlive the equipment catalog that produced the
+/// installation. Return only the checked Body, never an installation that
+/// could be mistaken for a current validated Host or an admission.
+#[cfg(target_os = "linux")]
+pub(super) fn retained_body_for_review(directory: &Path) -> Result<conduit_body::Body, String> {
+    let root = directory.canonicalize().map_err(|e| e.to_string())?;
+    let (envelope, _) = read_envelope(&root.join("installation.json"))?;
+    if envelope.joined_body_state.is_some() {
+        return Err("workset review requires the original owner".into());
+    }
+    let binding = envelope
+        .body_state
+        .as_ref()
+        .ok_or("no retained owner Body")?;
+    if Path::new(&binding.biography_path) != root.join("body/biography.json") {
+        return Err("workset review requires the owner's retained biography".into());
+    }
+    Ok(checked_biography(binding)?.body)
 }

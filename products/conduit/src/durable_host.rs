@@ -39,21 +39,7 @@ pub(crate) use body_status::run as body_status;
 mod ambient_owner_upgrade;
 
 #[cfg(target_os = "linux")]
-pub(crate) fn migrate_ambient_workset(
-    state_dir: &Path,
-    expected_body: &str,
-    expected_workload_revision: u64,
-    prepare_only: bool,
-    add_patchbay: bool,
-) -> Result<(), String> {
-    ambient_owner_upgrade::migrate(
-        state_dir,
-        expected_body,
-        expected_workload_revision,
-        prepare_only,
-        add_patchbay,
-    )
-}
+pub(crate) mod workset_review;
 
 use installation_read::{read_installation, read_installation_for_equipment_change};
 #[path = "durable_host/installation_configured.rs"]
