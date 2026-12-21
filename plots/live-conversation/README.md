@@ -197,3 +197,17 @@ The probe exercised the shared runtime constructor before native worker
 memory grants, typed model Host Calls and Mask execution are connected.
 Its output checks occur after the native run, so they do not establish
 pre-admitted allocation bounds.
+
+The isolated Forebrain probe also ran with Linux address-space ceilings
+and core dumps disabled. The two short requests completed at 384 MiB
+(about 314 MiB peak RSS). At 192 MiB ORT preparation refused; at 256 MiB
+the process loaded and then aborted on allocation. Repeated inference on
+one combined three-sentence request refused at 384 and 512 MiB. At 768 MiB
+all eight runs completed, taking 605–638 ms per inference and reaching
+538,944 KiB peak RSS. Feeding the same material as four ordered clauses
+completed 16 calls under a 512 MiB ceiling. Individual calls took 56–230 ms
+and peak RSS was 378,292 KiB. The 384 MiB clause trial completed its first
+two calls before refusing the third. These are observed process limits
+for the probe inputs, not a worker admission profile or worst-case bounds.
+The observed abort also requires a supervisor terminal distinct from
+successful output or graceful refusal.
