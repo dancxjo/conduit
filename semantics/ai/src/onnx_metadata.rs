@@ -1,7 +1,7 @@
 //! Bounded preparation-time ONNX signature inspection. No graph execution or I/O.
 //!
-//! The first profile excludes attributes, sparse tensors, local functions and
-//! training graphs. This prevents uninspected nested external tensor references.
+//! The first profile admits primitive and inline tensor attributes. It excludes
+//! nested graphs, sparse tensors, local functions and training graphs.
 
 use crate::{
     onnx_wire::{Fields, Value},
@@ -112,21 +112,13 @@ pub fn inspect_onnx(bytes: &[u8], expected_sha256: [u8; 32]) -> Result<OnnxMetad
     let mut graph_name = None;
     visit(graph.ok_or(Refusal::MissingField)?, |field, value| {
         match field {
-            1 => visit(raw(value)?, |f, _| {
-                if matches!(f, 5 | 10) {
-                    Err(Refusal::Unsupported)
-                } else {
-                    Ok(())
-                }
+            1 => visit(raw(value)?, |f, v| match f {
+                5 => inspect_attribute(raw(v)?),
+                10 => Err(Refusal::Unsupported),
+                _ => Ok(()),
             })?,
             2 => set(&mut graph_name, text(value, false)?)?,
-            5 => visit(raw(value)?, |f, v| {
-                if f == 13 || (f == 14 && integer(v)? != 0) {
-                    Err(Refusal::ExternalData)
-                } else {
-                    Ok(())
-                }
-            })?,
+            5 => inspect_inline_tensor(raw(value)?)?,
             11 | 12 => {
                 if result.inputs.len() + result.outputs.len() == 32 {
                     return Err(Refusal::PortBound);
@@ -152,6 +144,45 @@ pub fn inspect_onnx(bytes: &[u8], expected_sha256: [u8; 32]) -> Result<OnnxMetad
         return Err(Refusal::MissingField);
     }
     Ok(result)
+}
+
+fn inspect_inline_tensor(bytes: &[u8]) -> Result<(), Refusal> {
+    visit(bytes, |field, value| {
+        if field == 13 || (field == 14 && integer(value)? != 0) {
+            return Err(Refusal::ExternalData);
+        }
+        Ok(())
+    })
+}
+
+fn inspect_attribute(bytes: &[u8]) -> Result<(), Refusal> {
+    let mut attribute_type = None;
+    let mut payload_type = None;
+    visit(bytes, |field, value| {
+        let kind = match (field, value) {
+            (1 | 13, Value::Bytes(_)) => return Ok(()),
+            (20, Value::Integer(kind)) => return set(&mut attribute_type, kind),
+            (2, Value::Fixed32) => 1,
+            (3, Value::Integer(_)) => 2,
+            (4, Value::Bytes(_)) => 3,
+            (5, Value::Bytes(tensor)) => {
+                inspect_inline_tensor(tensor)?;
+                4
+            }
+            (7, Value::Fixed32 | Value::Bytes(_)) => 6,
+            (8, Value::Integer(_) | Value::Bytes(_)) => 7,
+            (9, Value::Bytes(_)) => 8,
+            _ => return Err(Refusal::Unsupported),
+        };
+        if matches!(kind, 1..=4) || payload_type != Some(kind) {
+            set(&mut payload_type, kind)?;
+        }
+        Ok(())
+    })?;
+    if attribute_type.is_none() || payload_type != attribute_type {
+        return Err(Refusal::Unsupported);
+    }
+    Ok(())
 }
 
 fn port(bytes: &[u8], input: bool, ir: u64) -> Result<OnnxPort, Refusal> {
