@@ -3,17 +3,18 @@ use super::*;
 
 impl BodyLiveForeQueue {
     pub fn submit(&self, canonical: &[u8]) -> Result<BodyLiveForeAdmission, String> {
-        self.submit_with_admission(canonical, || Ok(()))
-    }
-
-    pub(super) fn submit_with_admission(
-        &self,
-        canonical: &[u8],
-        admit: impl FnOnce() -> Result<(), String>,
-    ) -> Result<BodyLiveForeAdmission, String> {
         if self.control.stop_requested() {
             return Err("live Fore Play is cancelling".into());
         }
+        self.validate_submission(canonical)?;
+        self.stage_submission(|slot| {
+            slot.clear();
+            slot.extend_from_slice(canonical);
+            Ok(())
+        })
+    }
+
+    pub(super) fn validate_submission(&self, canonical: &[u8]) -> Result<(), String> {
         if canonical.len() > self.port.byte_capacity as usize {
             return Err("live Fore value exceeds its sealed byte bound".into());
         }
@@ -35,6 +36,17 @@ impl BodyLiveForeQueue {
             conduit_todo_plot::TodoCommand::decode_info(canonical)
                 .map_err(|error| format!("waiting checkpoint command: {error:?}"))?;
         }
+        Ok(())
+    }
+
+    /// The free slot remains private until encoding and ledger admission succeed.
+    pub(super) fn stage_submission(
+        &self,
+        stage: impl FnOnce(&mut Vec<u8>) -> Result<(), String>,
+    ) -> Result<BodyLiveForeAdmission, String> {
+        if self.control.stop_requested() {
+            return Err("live Fore Play is cancelling".into());
+        }
         let mut state = self.state.lock().expect("live Fore queue lock poisoned");
         if state.play.is_none()
             && self.port.value_kind.as_str() == conduit_face::FACE_INTERACTION_VALUE_KIND
@@ -55,17 +67,12 @@ impl BodyLiveForeQueue {
         if state.submitted == self.maximum_items {
             return Err("live Fore selected item bound is exhausted".into());
         }
-        if state.free.is_empty() {
+        let Some(&index) = state.free.last() else {
             return Ok(BodyLiveForeAdmission::Full);
-        }
-        admit()?;
-        let index = state
-            .free
-            .pop()
-            .expect("checked free slot under queue lock");
+        };
+        stage(&mut state.slots[index])?;
+        state.free.pop();
         let sequence = u64::from(state.submitted);
-        state.slots[index].clear();
-        state.slots[index].extend_from_slice(canonical);
         state.queued.push_back(index);
         state.submitted += 1;
         drop(state);

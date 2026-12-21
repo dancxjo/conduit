@@ -179,7 +179,7 @@ impl NativeSession {
             output_base,
         })
     }
-    pub fn infer(&mut self, values: &[u8]) -> Result<[u8; MAX_PAYLOAD], NativeBackingRefusal> {
+    pub fn infer(&mut self, values: &[u8]) -> Result<&[u8], NativeBackingRefusal> {
         let count = self.layout.count();
         let mut input_names = [ptr::null(); MAX_PORTS];
         let mut output_names = [ptr::null(); MAX_PORTS];
@@ -232,12 +232,11 @@ impl NativeSession {
         if outputs != binding.output {
             return Err(NativeBackingRefusal::InvalidOutput);
         }
-        let mut result = [0; MAX_PAYLOAD];
-        // SAFETY: Run completed into the original, prebound output region.
-        unsafe {
-            ptr::copy_nonoverlapping(self.output_base, result.as_mut_ptr(), bytes);
-        }
-        Ok(result)
+        // SAFETY: synchronous Run completed into the original bindings.
+        // Preparation checked the pointer and exact extent for this width.
+        // The worker owns the mapping for the session lifetime. Borrowing
+        // the session prevents another Run while the reply is being packed.
+        Ok(unsafe { std::slice::from_raw_parts(self.output_base, bytes) })
     }
 }
 unsafe fn check(api: &OrtApi, status: OrtStatusPtr) -> Result<(), NativeBackingRefusal> {

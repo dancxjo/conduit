@@ -13,7 +13,7 @@ use conduit_face::{
 /// request may retry its exact segment while it remains on the current Face.
 #[derive(Clone, Copy)]
 pub(super) enum ReplyCursor {
-    Delivered(ChatReplyPosition),
+    Consumed(ChatReplyPosition),
     Interrupted(ChatReplyPosition),
 }
 
@@ -40,7 +40,7 @@ impl SpokenFaceSession {
             .into_iter()
             .find(|segment| match self.reply_cursor {
                 None => true,
-                Some(ReplyCursor::Delivered(previous)) => {
+                Some(ReplyCursor::Consumed(previous)) => {
                     (*segment.turn(), *segment.index()) > (previous.turn, previous.index)
                 }
                 Some(ReplyCursor::Interrupted(previous)) => *segment.turn() > previous.turn,
@@ -85,13 +85,13 @@ impl SpokenFaceSession {
             return Err(SpokenFaceRefusal::SpeechPressure);
         }
         let next = match self.reply_cursor {
-            Some(ReplyCursor::Delivered(previous)) if previous.turn == reply.turn => {
+            Some(ReplyCursor::Consumed(previous)) if previous.turn == reply.turn => {
                 previous.index.checked_add(1) == Some(reply.index)
             }
             Some(ReplyCursor::Interrupted(previous)) if previous.turn == reply.turn => {
                 reply == previous
             }
-            Some(ReplyCursor::Delivered(previous) | ReplyCursor::Interrupted(previous)) => {
+            Some(ReplyCursor::Consumed(previous) | ReplyCursor::Interrupted(previous)) => {
                 reply.turn > previous.turn && reply.index == 0
             }
             None => reply.index == 0,
@@ -155,6 +155,9 @@ impl SpokenFaceSession {
         .map_err(SpokenFaceRefusal::Interaction)
     }
 }
+
+#[cfg(test)]
+mod text_readout_tests;
 
 #[cfg(test)]
 mod tests {

@@ -97,7 +97,7 @@ fn face_interaction_plan_binds_chat_input_alongside_face_output() {
     assert_eq!(queue.status().queue_accepted, 0);
     assert!(queue.funded_interaction_backing_bytes().is_some());
 
-    let face = connected_chat_face();
+    let face = connected_chat().face().unwrap();
     let bytes = terminal_chat_interaction(&face);
     assert!(queue.submit(&bytes).is_err());
     queue.mark_play_started();
@@ -137,10 +137,22 @@ fn face_interaction_queue_admits_its_ledger_before_exposing_the_value() {
     )
     .unwrap();
     queue.mark_play_started();
-    let face = connected_chat_face();
+    let chat = connected_chat();
+    let face = chat.face().unwrap();
     let show = available_mask_show(&face);
     let bytes = committed_spoken_chat_interaction(&face);
     let interaction = conduit_face::FaceInteraction::decode(&bytes).unwrap();
+    let mut slot = Vec::with_capacity(bytes.len());
+    let probe = crate::allocation_probe::begin();
+    interaction.encode_prepared(&mut slot).unwrap();
+    assert_eq!(probe.finish(), 0);
+    assert_eq!(slot, bytes);
+    let mut short = vec![0xa5; bytes.len() - 1];
+    assert_eq!(
+        interaction.encode_prepared(&mut short),
+        Err(conduit_face::FaceInteractionRefusal::OversizeValue)
+    );
+    assert_eq!(short, vec![0xa5; bytes.len() - 1]);
     let mut ledger = conduit_face::FaceInteractionLedger::new(1, 2).unwrap();
     assert_eq!(
         queue.submit(&bytes).unwrap(),
@@ -155,6 +167,17 @@ fn face_interaction_queue_admits_its_ledger_before_exposing_the_value() {
     assert!(ledger.check_admit(&interaction).is_ok());
     queue.acknowledge(0).unwrap();
 
+    // Failed encoding or admission cannot publish the partial slot or consume
+    // the next sequence. The following real interaction reuses the same slot.
+    assert!(queue
+        .stage_submission(|slot| {
+            slot.clear();
+            slot.push(0);
+            Err("refused admission".into())
+        })
+        .is_err());
+    queue.with_front(|front, _| assert!(front.is_none()));
+
     let mut stale = face.clone();
     stale.revision += 1;
     assert!(queue
@@ -168,12 +191,27 @@ fn face_interaction_queue_admits_its_ledger_before_exposing_the_value() {
         BodyLiveForeAdmission::Accepted { sequence: 1 }
     );
     queue.with_front(|front, _| {
+        let (_, delivered) = front.unwrap();
+        let probe = crate::allocation_probe::begin();
+        let message = chat.submitted_message(delivered, &ledger).unwrap();
+        assert_eq!(probe.finish(), 0);
+        assert_eq!(message, "What did I tell you earlier?");
         assert_eq!(front, Some((1, bytes.as_slice())));
         assert_eq!(
             ledger.check_admit(&interaction),
             Err(conduit_face::FaceInteractionRefusal::DuplicateDelivery)
         );
     });
+    queue.acknowledge(1).unwrap();
+    ledger
+        .finish_front(conduit_face::FaceInteractionDisposition::Accepted {
+            operation_request_id: "chat/accepted-1".into(),
+        })
+        .unwrap();
+    assert_eq!(
+        chat.submitted_message(&bytes, &ledger),
+        Err(conduit_chat::ChatSubmissionRefusal::NoAdmittedInteraction)
+    );
 }
 
 #[test]
@@ -209,7 +247,7 @@ fn face_interaction_plan_refuses_an_additional_input() {
     .is_err());
 }
 
-fn connected_chat_face() -> conduit_face::Face {
+fn connected_chat() -> conduit_chat::ChatFaceState {
     use conduit_chat::{ChatConnectionState, ChatFaceConfiguration, ChatFaceState};
 
     let mut chat = ChatFaceState::new(ChatFaceConfiguration {
@@ -223,7 +261,7 @@ fn connected_chat_face() -> conduit_face::Face {
     })
     .unwrap();
     chat.set_connection(ChatConnectionState::Connected).unwrap();
-    chat.face().unwrap()
+    chat
 }
 
 fn terminal_chat_interaction(face: &conduit_face::Face) -> Vec<u8> {

@@ -205,6 +205,26 @@ impl FaceInteraction {
         bytes
     }
 
+    /// Replace a prepared slot without growth. A short slot is left untouched.
+    pub fn encode_prepared(&self, slot: &mut Vec<u8>) -> Result<(), FaceInteractionRefusal> {
+        let length = interaction_encoded_len(
+            [
+                self.identity.as_str().len(),
+                self.face_id.len(),
+                self.show_id.len(),
+                self.action_id.len(),
+                self.target.len(),
+            ],
+            &self.arguments,
+        )?;
+        if length > slot.capacity() {
+            return Err(FaceInteractionRefusal::OversizeValue);
+        }
+        slot.clear();
+        self.write_encoded(|part| slot.extend_from_slice(part));
+        Ok(())
+    }
+
     /// Check an admitted delivery without allocating or decoding a second interaction.
     pub fn matches_encoding(&self, bytes: &[u8]) -> bool {
         let mut remaining = Some(bytes);

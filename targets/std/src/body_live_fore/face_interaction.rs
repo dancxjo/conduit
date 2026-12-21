@@ -81,7 +81,11 @@ impl BodyLiveForeQueue {
             }
             Err(refusal) => return Err(format!("live Fore FaceInteraction ledger: {refusal:?}")),
         }
-        self.submit_with_admission(&interaction.encode(), || {
+        self.stage_submission(|slot| {
+            interaction
+                .encode_prepared(slot)
+                .map_err(|refusal| format!("live Fore FaceInteraction encoding: {refusal:?}"))?;
+            self.validate_submission(slot)?;
             ledger
                 .admit(interaction)
                 .map_err(|refusal| format!("live Fore FaceInteraction ledger: {refusal:?}"))

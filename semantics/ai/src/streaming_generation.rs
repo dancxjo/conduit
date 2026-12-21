@@ -18,13 +18,30 @@ pub const MAXIMUM_GENERATED_TEXT_IN_FLIGHT_ITEMS: u16 = 8;
 pub fn encode_generated_text_chunk(
     chunk: &GeneratedTextChunk,
 ) -> Result<alloc::vec::Vec<u8>, GeneratedTextFlowRefusal> {
-    let mut encoded =
-        alloc::vec::Vec::with_capacity(GENERATED_TEXT_CHUNK_HEADER_BYTES + chunk.text().len());
-    encoded.extend_from_slice(GENERATED_TEXT_CHUNK_MAGIC);
-    encoded.extend_from_slice(&chunk.sequence().to_le_bytes());
-    encoded.extend_from_slice(&(chunk.text().len() as u32).to_le_bytes());
-    encoded.extend_from_slice(chunk.text().as_bytes());
+    let mut encoded = alloc::vec![0; generated_text_chunk_encoded_len(chunk)];
+    encode_generated_text_chunk_into(chunk, &mut encoded)?;
     Ok(encoded)
+}
+
+/// Exact byte extent of this checked chunk, including its canonical header.
+pub fn generated_text_chunk_encoded_len(chunk: &GeneratedTextChunk) -> usize {
+    GENERATED_TEXT_CHUNK_HEADER_BYTES + chunk.text().len()
+}
+
+/// Write one canonical chunk without allocating. A short destination is untouched.
+pub fn encode_generated_text_chunk_into(
+    chunk: &GeneratedTextChunk,
+    destination: &mut [u8],
+) -> Result<usize, GeneratedTextFlowRefusal> {
+    let length = generated_text_chunk_encoded_len(chunk);
+    let encoded = destination
+        .get_mut(..length)
+        .ok_or(GeneratedTextFlowRefusal::ChunkOverflow)?;
+    encoded[..8].copy_from_slice(GENERATED_TEXT_CHUNK_MAGIC);
+    encoded[8..16].copy_from_slice(&chunk.sequence().to_le_bytes());
+    encoded[16..20].copy_from_slice(&(chunk.text().len() as u32).to_le_bytes());
+    encoded[20..].copy_from_slice(chunk.text().as_bytes());
+    Ok(length)
 }
 
 pub fn decode_generated_text_chunk(
@@ -153,6 +170,24 @@ mod tests {
         assert_eq!(decode_generated_text_chunk(&expected).unwrap(), chunk);
         assert!(!include_str!("streaming_generation.rs")
             .contains(concat!("pub struct ", "GeneratedTextChunk")));
+    }
+
+    #[test]
+    fn borrowed_chunk_encoding_is_atomic_and_preserves_spare_bytes() {
+        let mut bytes = [0xa5; MAXIMUM_GENERATED_TEXT_CHUNK_VALUE_BYTES + 1];
+        for text in ["hé".into(), "a".repeat(MAXIMUM_GENERATED_TEXT_CHUNK_BYTES)] {
+            bytes.fill(0xa5);
+            let chunk = GeneratedTextChunk::new(MAXIMUM_GENERATED_TEXT_CHUNKS - 1, text).unwrap();
+            let n = generated_text_chunk_encoded_len(&chunk);
+            assert_eq!(
+                encode_generated_text_chunk_into(&chunk, &mut bytes[..n - 1]),
+                Err(GeneratedTextFlowRefusal::ChunkOverflow)
+            );
+            assert!(bytes.iter().all(|byte| *byte == 0xa5));
+            assert_eq!(encode_generated_text_chunk_into(&chunk, &mut bytes), Ok(n));
+            assert_eq!(decode_generated_text_chunk(&bytes[..n]).unwrap(), chunk);
+            assert!(bytes[n..].iter().all(|byte| *byte == 0xa5));
+        }
     }
 
     #[test]

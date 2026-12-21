@@ -1,5 +1,5 @@
 //! Owns one prepared native reservation; replies become visible only after checks.
-use super::{layout::MAX_WIRE, Layout, MAX_PAYLOAD};
+use super::{layout::MAX_WIRE, Layout};
 use super::{
     protocol::{self, Bootstrap, Prepared},
     worker::{file_digest, Snapshot},
@@ -240,21 +240,23 @@ impl PreparedNativeModel {
         if self.layout != Layout::Scalar {
             return Err(NativeBackingRefusal::InvalidInput);
         }
-        Ok(self
-            .take_values(id)?
-            .map(|v| f32::from_le_bytes(v[..4].try_into().unwrap())))
+        self.take_values(id, |bytes| f32::from_le_bytes(bytes.try_into().unwrap()))
     }
-    pub(crate) fn take_values(
+    /// Consume the exact reply in place after ACK. The callback cannot
+    /// retain a borrow across another request or session retirement.
+    pub(crate) fn take_values<T>(
         &mut self,
         id: NativeRequestId,
-    ) -> Result<Option<[u8; MAX_PAYLOAD]>, NativeBackingRefusal> {
+        consume: impl FnOnce(&[u8]) -> T,
+    ) -> Result<Option<T>, NativeBackingRefusal> {
         self.check(id)?;
         let result = self.exchange.take(
             self.input
                 .as_mut()
                 .ok_or(NativeBackingRefusal::ProviderLost)?,
         );
-        let result = self.checked(result)?;
+        let consumed = result.map(|value| value.map(consume));
+        let result = self.checked(consumed)?;
         if result.is_some() {
             self.current = None;
             self.last = Some(id);

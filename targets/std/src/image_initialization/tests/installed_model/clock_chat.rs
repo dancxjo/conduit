@@ -206,6 +206,7 @@ fn run_joint_reading(
         revision: 0,
         ingress: &ingress,
         awaiting: None,
+        readout: Vec::new(),
         answered: false,
         reader: None,
         read: false,
@@ -290,6 +291,7 @@ struct JointFace<'a> {
     input: Option<std::sync::mpsc::SyncSender<u64>>,
     revision: u64,
     awaiting: Option<String>,
+    readout: Vec<String>,
     answered: bool,
     terminal: AttachedReader,
     reader: Option<crate::spoken_face_mask::SpokenFaceSession>,
@@ -327,33 +329,7 @@ impl JointFace<'_> {
         if self.answered {
             return;
         }
-        if let Some(turn) = self.awaiting.as_deref() {
-            let reply = chat.fragment();
-            let matches_turn = |p: &conduit_face::FaceProperty| matches!(&p.value, conduit_face::FacePropertyValue::Identity(id) if id == turn);
-            if reply.properties.iter().any(|p| {
-                p.name == conduit_chat::CHAT_CLOSED_BODY_REPLY_TURN_PROPERTY && matches_turn(p)
-            }) {
-                let response = reply
-                    .text
-                    .iter()
-                    .filter(|text| {
-                        reply.properties.iter().any(|p| {
-                            p.name == "chat/reply-to-turn"
-                                && p.subject == text.subject
-                                && matches_turn(p)
-                        })
-                    })
-                    .map(|t| t.text.as_str())
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                assert_activity_reply(&response);
-                eprintln!("Same-Wake activity reply: {response:?}");
-                self.answered = true;
-                self.awaiting = None;
-                self.control
-                    .request_stop(crate::RunControlRequestId::new("joint-reply").unwrap())
-                    .unwrap();
-            }
+        if self.awaiting.is_some() && is_clock {
             return;
         }
         let play = chat.scope().body_play();
@@ -391,6 +367,51 @@ impl JointFace<'_> {
         )
         .unwrap()
         .face;
+        if let Some(turn) = self.awaiting.as_deref() {
+            let show = self.terminal.present(&face);
+            let reader = self.reader.as_mut().unwrap();
+            reader.refresh_silently(face.clone(), show.clone()).unwrap();
+            while let Some(position) = reader.begin_next_body_reply(&face, &show).unwrap() {
+                assert_eq!(usize::from(position.index), self.readout.len());
+                let text = reader.take_text_readout().unwrap().unwrap();
+                assert_eq!(text.show_id, show.show_id.as_str());
+                let [clause] = text.clauses.as_slice() else {
+                    panic!("one committed segment")
+                };
+                eprintln!("Mask reply segment {}: {clause:?}", position.index);
+                self.readout.push(clause.clone());
+            }
+            self.terminal.retire();
+            let matches_turn = |p: &conduit_face::FaceProperty| matches!(&p.value, conduit_face::FacePropertyValue::Identity(id) if id == turn);
+            if chat.properties.iter().any(|p| {
+                p.name == conduit_chat::CHAT_CLOSED_BODY_REPLY_TURN_PROPERTY && matches_turn(p)
+            }) {
+                let response = self.readout.join(" ");
+                let published = chat
+                    .text
+                    .iter()
+                    .filter(|text| {
+                        chat.properties.iter().any(|p| {
+                            p.name == "chat/reply-to-turn"
+                                && p.subject == text.subject
+                                && matches_turn(p)
+                        })
+                    })
+                    .map(|text| text.text.as_str())
+                    .collect::<Vec<_>>();
+                assert_eq!(self.readout, published);
+                assert_activity_reply(&response);
+                eprintln!("Same-Wake Mask readout: {response:?}");
+                self.answered = true;
+                self.awaiting = None;
+                self.control
+                    .request_stop(crate::RunControlRequestId::new("joint-reply").unwrap())
+                    .unwrap();
+            }
+            return;
+        }
+        // The current Show must offer submission when requesting input.
+        // While the model replies, that same action can be under pressure.
         assert!(
             face.actions
                 .iter()
