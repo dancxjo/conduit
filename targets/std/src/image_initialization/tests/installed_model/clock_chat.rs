@@ -8,8 +8,8 @@ use conduit_std_offers::{
 #[test]
 #[ignore = "requires the selected local Ollama model"]
 fn clock_and_chat_share_the_selected_face_base() {
-    let weather = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let endpoint = weather.local_addr().unwrap();
+    let (endpoint, weather, start) =
+        crate::ambient_home_observation::tests::weather_fixture_after_start();
     let adapter = discover();
     let projection = AmbientFaceProjection::Clock;
     let source_kind = conduit_semantic_catalog::AMBIENT_CLOCK_KIND;
@@ -62,7 +62,7 @@ fn clock_and_chat_share_the_selected_face_base() {
     .unwrap();
     // SAFETY: this fixture owns the bound loopback endpoint and its exact grant.
     // No photo acquisition or physical playback is selected.
-    let host = unsafe {
+    let mut host = unsafe {
         StdHost::from_selected_ambient_owner_image_with_conversation(
             config,
             &image,
@@ -76,7 +76,7 @@ fn clock_and_chat_share_the_selected_face_base() {
             None,
             crate::ambient_home_observation::AmbientConversationEquipment {
                 local_model: Some(Box::new(adapter)),
-                body: Some(body.body_id),
+                body: Some(body.body_id.clone()),
             },
         )
     }
@@ -94,5 +94,230 @@ fn clock_and_chat_share_the_selected_face_base() {
             "missing {kind}"
         );
     }
-    chat_plan(&host, &chat);
+    use conduit_body::{
+        BodyConversationContext, BodyPlan, BodyPlotPlan, HostPresenceClock, HostPresenceClockScale,
+        HostPresenceTable, ResidentPlot,
+    };
+    let clock = crate::ambient_home_observation::tests::funded_image::selected_ambient_plot(
+        &host, projection,
+    );
+    let body = body
+        .admit_plot(clock.plot.clone(), "sign/admit-clock".into())
+        .unwrap();
+    let (body, wake) = body.wake(2, "sign/wake".into()).unwrap();
+    let table = HostPresenceTable::new(
+        body.body_id.clone(),
+        HostPresenceClock::new(
+            "proof/presence".into(),
+            HostPresenceClockScale::Milliseconds,
+            1,
+            0,
+        )
+        .unwrap(),
+        30000,
+    )
+    .unwrap();
+    let context = BodyConversationContext::from_current_truth(
+        "Pete Oakesworth",
+        &body,
+        &wake,
+        &table,
+        None,
+        &[],
+    )
+    .unwrap();
+    host.install_body_conversation_context(&context).unwrap();
+    let plan = chat_plan(&host, &chat);
+    let ingress_control = crate::RunControl::default();
+    let ingress =
+        crate::BodyLiveForeQueue::for_resident_chat_plan(&plan, ingress_control.clone()).unwrap();
+    let chat_plot = ResidentPlot::new(
+        plan.source_document_id.clone(),
+        plan.checked_plot_id.clone(),
+    );
+    let plan = BodyPlan::seal(
+        &wake,
+        vec![
+            BodyPlotPlan {
+                plot: chat_plot,
+                plan,
+            },
+            clock,
+        ],
+    )
+    .unwrap();
+    let started = std::sync::OnceLock::new();
+    let mut observer = JointFace {
+        body: &body,
+        plan: &plan,
+        wake: &started,
+        control: &ingress_control,
+        clock: None,
+        chat: None,
+        reader: None,
+        read: false,
+    };
+    let (done, end) = std::sync::mpsc::channel();
+    let outcome = std::thread::scope(|scope| {
+        let stop = ingress_control.clone();
+        scope.spawn(move || {
+            if end
+                .recv_timeout(std::time::Duration::from_secs(20))
+                .is_err()
+            {
+                let _ =
+                    stop.request_stop(crate::RunControlRequestId::new("joint-deadline").unwrap());
+            }
+        });
+        let outcome = host.run_selected_image_body_plan_with_resident_chat_to(
+            crate::body_execution::BodyRunRequest {
+                wake: &wake,
+                plan: &plan,
+                control: &ingress_control,
+                keyboard: None,
+            },
+            &ingress,
+            &mut Vec::new(),
+            &mut crate::ThreadTimer,
+            &mut observer,
+            |_, active| {
+                started.set(active.clone()).unwrap();
+                start.send(()).unwrap();
+                Ok(crate::body_execution::BodyStartedAcknowledgment::LifecycleOnly)
+            },
+        );
+        done.send(()).unwrap();
+        outcome
+    })
+    .unwrap();
+    assert!(
+        outcome.report().failure.is_none(),
+        "{:?}",
+        outcome.report().failure
+    );
+    assert!(observer.read, "{:?}", outcome.report().terminal);
+    weather.join().unwrap();
+    for frame in [observer.clock.unwrap(), observer.chat.unwrap()] {
+        assert!(frame.scope().is_retired());
+        assert_eq!(frame.scope().body_play(), &outcome.report().play);
+    }
+}
+
+use crate::body_execution::CommittedFaceContribution;
+struct JointFace<'a> {
+    body: &'a conduit_body::Body,
+    plan: &'a conduit_body::BodyPlan,
+    wake: &'a std::sync::OnceLock<conduit_body::Wake>,
+    control: &'a crate::RunControl,
+    clock: Option<CommittedFaceContribution>,
+    chat: Option<CommittedFaceContribution>,
+    reader: Option<crate::spoken_face_mask::SpokenFaceSession>,
+    read: bool,
+}
+impl crate::body_execution::BodyFaceContributionObserver for JointFace<'_> {
+    fn contribute(
+        &mut self,
+        frame: CommittedFaceContribution,
+    ) -> Result<(), crate::body_execution::ReturnedFaceContribution> {
+        use crate::spoken_face_mask::{available_mask_show, ReaderCommand, SpokenFaceSession};
+        use conduit_face::{
+            BodyFace, FaceContext, FaceContribution, FaceContributionRole, FaceFocus, FaceNames,
+            FaceUtteranceProvenance,
+        };
+        let is_clock = frame
+            .fragment()
+            .properties
+            .iter()
+            .any(|p| p.name == "local-time");
+        if is_clock {
+            self.clock = Some(frame);
+        } else {
+            self.chat = Some(frame);
+        }
+        let (Some(clock), Some(chat)) = (&self.clock, &self.chat) else {
+            return Ok(());
+        };
+        assert!(!clock.scope().is_retired() && !chat.scope().is_retired());
+        assert_eq!(clock.scope().body_play(), chat.scope().body_play());
+        let clock = clock.fragment();
+        let chat = chat.fragment();
+        assert_ne!(clock.basis.checked_plot_id, chat.basis.checked_plot_id);
+        let face = BodyFace::project_with_inspection_routes(
+            self.body,
+            self.wake.get().unwrap(),
+            self.plan,
+            if self.reader.is_some() { 2 } else { 1 },
+            FaceContext::Overview,
+            FaceFocus::Body,
+            vec![
+                FaceContribution::from_face(FaceContributionRole::Foreground, chat.clone()),
+                FaceContribution::from_face(FaceContributionRole::Inspection, clock.clone()),
+            ],
+            FaceNames {
+                body_name: Some("Pete Oakesworth"),
+                resident_plots: &[],
+            },
+            &[&chat.basis, &clock.basis],
+        )
+        .unwrap()
+        .face;
+        assert!(
+            face.actions
+                .iter()
+                .any(|a| a.identity == conduit_chat::CHAT_SEND_ACTION
+                    && a.availability.is_available())
+        );
+        // A fixture Show exercises reader correlation without claiming a physical delivery.
+        let show = available_mask_show(&face);
+        let Some(reader) = self.reader.as_mut() else {
+            let mut reader = SpokenFaceSession::new(face, show).unwrap();
+            assert!(reader.next_segment().unwrap().is_none());
+            self.reader = Some(reader);
+            return Ok(());
+        };
+        if !is_clock || self.read {
+            return Ok(());
+        }
+        let prior = reader.show().clone();
+        reader.refresh_silently(face.clone(), show.clone()).unwrap();
+        assert!(matches!(
+            reader.command(&face, &prior, ReaderCommand::ReadCurrentTime, 1),
+            Err(crate::spoken_face_mask::SpokenFaceRefusal::StaleShow)
+        ));
+        assert!(reader.next_segment().unwrap().is_none());
+        let names = conduit_text::AddressSet::new(&["Pete Oakesworth", "Pete"]).unwrap();
+        let conduit_text::AddressDetection::Addressed(turn) =
+            names.detect("Pete, what time is it?").unwrap()
+        else {
+            panic!("address")
+        };
+        let command = ReaderCommand::requested_reading(turn.utterance()).unwrap();
+        reader.command(&face, &show, command, 1).unwrap();
+        let packet = reader.next_segment().unwrap().unwrap();
+        let Some(FaceUtteranceProvenance::Property(source)) = packet.clause_provenance else {
+            panic!("missing clock source")
+        };
+        let property = &face.properties[*source.index() as usize];
+        assert_eq!(property.name, "local-time");
+        assert!(clock.properties.contains(property));
+        let conduit_face::FacePropertyValue::Text(value) = &property.value else {
+            panic!("clock did not publish a civil time")
+        };
+        use chrono::Timelike;
+        let minute = chrono::NaiveTime::parse_from_str(value, "%H:%M:%S").unwrap();
+        assert_eq!(
+            packet.segment.text,
+            format!(
+                "It is {}:{:02} {}.",
+                (minute.hour() + 11) % 12 + 1,
+                minute.minute(),
+                if minute.hour() < 12 { "AM" } else { "PM" }
+            )
+        );
+        self.read = true;
+        self.control
+            .request_stop(crate::RunControlRequestId::new("joint-read").unwrap())
+            .unwrap();
+        Ok(())
+    }
 }

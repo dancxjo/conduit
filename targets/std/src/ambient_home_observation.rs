@@ -123,4 +123,4 @@ unsafe impl NativeSourceWorkerProvider for PreparedAmbientHomeObservation {
 
 #[cfg(test)]
 #[path = "ambient_home_observation/tests.rs"]
-mod tests;
+pub(crate) mod tests;
