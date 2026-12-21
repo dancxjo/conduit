@@ -51,6 +51,7 @@ impl SpokenBatch {
             }
             let (text, rest) = remaining.split_at(end);
             segments.push(SpokenSegment {
+                chat_reply: None,
                 face_id: face.identity.as_str().into(),
                 face_revision: face.revision,
                 show_id: show.show_id.as_str().into(),
