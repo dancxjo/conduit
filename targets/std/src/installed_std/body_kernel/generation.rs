@@ -28,7 +28,8 @@ fn output_bound(gear: &PlannedGear) -> Result<usize, String> {
 pub(super) fn backing_bytes(gear: &PlannedGear) -> Result<usize, String> {
     // Retained play identity and one reusable Host Call output buffer.
     output_bound(gear)?
-        .checked_add(std::mem::size_of::<Generation<'_>>() + 128)
+        .checked_add(conduit_ai::MAXIMUM_GENERATED_TURN_EVENT_BYTES)
+        .and_then(|n| n.checked_add(std::mem::size_of::<Generation<'_>>() + 128))
         .ok_or_else(|| "Body generation backing overflow".into())
 }
 
@@ -84,6 +85,13 @@ impl<'a> Generation<'a> {
                 play.as_str(),
             )?,
         }))
+    }
+
+    pub(super) fn retained_backing_bytes(&self) -> Result<usize, String> {
+        std::mem::size_of::<Self>()
+            .checked_add(self.output.capacity())
+            .and_then(|n| n.checked_add(self.host.play_capacity()))
+            .ok_or_else(|| "Body generation retained backing overflow".into())
     }
 
     pub(super) fn is_pending(&self) -> bool {

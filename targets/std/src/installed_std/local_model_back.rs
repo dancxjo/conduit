@@ -24,6 +24,12 @@ pub(super) struct LocalModelBack {
     turns: Option<TurnOutput>,
 }
 
+impl LocalModelBack {
+    pub(super) fn turn_storage_bytes(&self) -> Option<usize> {
+        self.turns.as_ref().map(|turn| turn.bytes.len())
+    }
+}
+
 struct TurnOutput {
     completed: u16,
     bytes: Box<[u8]>,

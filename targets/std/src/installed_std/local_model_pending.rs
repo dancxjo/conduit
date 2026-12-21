@@ -38,6 +38,9 @@ impl<'a> InstalledLocalModelHost<'a> {
             play: play.into(),
         })
     }
+    pub(super) fn play_capacity(&self) -> usize {
+        self.play.capacity()
+    }
     pub(super) fn is_pending(&self) -> bool {
         self.pending.is_some()
     }

@@ -4,6 +4,7 @@ use conduit_core::PlannedGear;
 use conduit_kernel::NodeId;
 
 pub(super) struct SpeechCommit {
+    pub(super) reserved_bytes: usize,
     node: NodeId,
     host: super::super::generated_speech_commit_back::GeneratedSpeechCommitHost,
 }
@@ -79,6 +80,7 @@ impl SpeechCommit {
             .and_then(|map| map.node_for_placement(&gear.placement_id))
             .ok_or("speech commitment has no exact lowered node")?;
         Ok(Some(Self {
+            reserved_bytes: backing_bytes(gear)?,
             node,
             host: super::super::generated_speech_commit_back::GeneratedSpeechCommitHost::from_placement(gear)?,
         }))

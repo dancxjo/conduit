@@ -95,6 +95,17 @@ pub(crate) use lifecycle::{lifecycle_bytes, result_bytes, wake_bytes};
 
 fn back_bytes(driver: &InstalledBack) -> Result<usize, String> {
     match driver {
+        InstalledBack::LocalModel(back) => back
+            .turn_storage_bytes()
+            .ok_or_else(|| "IMAGE model driver has no bounded turn storage".into()),
+        InstalledBack::CommittedChatFace(_) => {
+            Ok(super::super::committed_chat_face_back::funded_backing_bytes())
+        }
+        InstalledBack::BodyConversationContext(_) => Ok(core::mem::size_of::<
+            super::super::body_conversation_context_back::BodyConversationContextHost<'_>,
+        >()),
+        // Driver state is inline. The prepared Host Call routes own the workspaces.
+        InstalledBack::BodyChatPrompt(_) | InstalledBack::GeneratedSpeechCommit(_) => Ok(0),
         InstalledBack::LocalExpression(back) => back
             .qualified_retained_backing_bytes()
             .ok_or("Body residence expression backing is unqualified".into()),
@@ -176,6 +187,15 @@ impl BodyKernel<'_> {
                 installed += 1;
             }
             add(&mut bytes, back_bytes(driver)?)?;
+        }
+        if let Some(route) = &self.generation {
+            add(&mut bytes, route.retained_backing_bytes()?)?;
+        }
+        if let Some(route) = &self.speech_commit {
+            add(&mut bytes, route.reserved_bytes)?;
+        }
+        if self.chat_prompt.is_some() {
+            add(&mut bytes, chat_prompt::backing_bytes())?;
         }
         if installed == 0 {
             return Err("IMAGE memory receipt requires actual installed Back".into());
