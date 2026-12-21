@@ -18,6 +18,8 @@ pub use generated::{
 };
 
 mod endpoint_pcm;
+mod endpoint_settings;
+pub use endpoint_settings::*;
 mod energy_endpoint;
 pub use endpoint_pcm::*;
 pub use energy_endpoint::*;
