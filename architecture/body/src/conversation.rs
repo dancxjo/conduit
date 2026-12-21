@@ -99,6 +99,67 @@ impl BodyConversationContext {
         line_availability: &[LineAvailabilitySign],
         revision: u64,
     ) -> Result<Self, BodyConversationContextRefusal> {
+        Self::project(
+            display_name,
+            body,
+            wake,
+            Some(presence),
+            plan.map(|p| &p.plan_id),
+            plan.into_iter(),
+            line_availability,
+            revision,
+        )
+    }
+
+    /// Project the aggregate Play authenticated by the retained startup evidence.
+    /// A biography proves membership, but carries no live presence leases or Line observations.
+    pub fn from_retained_startup(
+        evidence: &crate::BodyBiographyEvidence,
+        plan: &crate::BodyPlan,
+        play: &crate::BodyPlayIdentity,
+    ) -> Result<Self, BodyConversationContextRefusal> {
+        evidence
+            .startup_for_play(plan, play)
+            .map_err(|_| BodyConversationContextRefusal::WrongPlan)?;
+        let wake = evidence
+            .wakes
+            .iter()
+            .find(|w| w.wake_id == play.wake_id)
+            .ok_or(BodyConversationContextRefusal::WrongWake)?;
+        let revision = wake
+            .events
+            .iter()
+            .filter(|event| matches!(event, crate::WakeLifecycleEvent::PlayStarted { .. }))
+            .count() as u64;
+        let plans = plan.plots.iter().map(|part| &part.plan).chain(
+            plan.mask_topologies
+                .iter()
+                .flat_map(|topology| &topology.chains)
+                .map(|chain| &chain.plan),
+        );
+        Self::project(
+            &evidence.friendly_name,
+            &evidence.body,
+            wake,
+            None,
+            Some(&plan.plan_id),
+            plans,
+            &[],
+            revision,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn project<'a>(
+        display_name: &str,
+        body: &Body,
+        wake: &Wake,
+        presence: Option<&HostPresenceTable>,
+        plan_id: Option<&PlanId>,
+        plans: impl Iterator<Item = &'a Plan>,
+        line_availability: &[LineAvailabilitySign],
+        revision: u64,
+    ) -> Result<Self, BodyConversationContextRefusal> {
         if display_name.is_empty() || display_name.len() > MAXIMUM_BODY_DISPLAY_NAME_BYTES {
             return Err(BodyConversationContextRefusal::InvalidDisplayName);
         }
@@ -112,11 +173,13 @@ impl BodyConversationContext {
         if wake.body_id != body.body_id || wake.workload_revision != body.workload_revision {
             return Err(BodyConversationContextRefusal::WrongWake);
         }
-        if presence.body_id != body.body_id {
-            return Err(BodyConversationContextRefusal::WrongPresenceBody);
-        }
-        if presence.leases.len() > MAXIMUM_CONVERSATION_HOSTS {
-            return Err(BodyConversationContextRefusal::HostCapacityExceeded);
+        if let Some(presence) = presence {
+            if presence.body_id != body.body_id {
+                return Err(BodyConversationContextRefusal::WrongPresenceBody);
+            }
+            if presence.leases.len() > MAXIMUM_CONVERSATION_HOSTS {
+                return Err(BodyConversationContextRefusal::HostCapacityExceeded);
+            }
         }
         if wake.workset.len() > MAXIMUM_CONVERSATION_PLOTS {
             return Err(BodyConversationContextRefusal::PlotCapacityExceeded);
@@ -125,15 +188,18 @@ impl BodyConversationContext {
             .plans
             .iter()
             .find(|candidate| candidate.state == WakePlanState::Playing);
-        let (current_plan_id, active_play_id) = match (playing, plan) {
-            (Some(current), Some(plan)) if current.plan_id == plan.plan_id => {
-                (Some(plan.plan_id.clone()), current.active_play_id.clone())
+        let (current_plan_id, active_play_id) = match (playing, plan_id) {
+            (Some(current), Some(id)) if &current.plan_id == id => {
+                (Some(id.clone()), current.active_play_id.clone())
             }
             (None, None) => (None, None),
             _ => return Err(BodyConversationContextRefusal::WrongPlan),
         };
+        if plan_id.is_none() && !line_availability.is_empty() {
+            return Err(BodyConversationContextRefusal::InvalidLine);
+        }
         let mut lines = Vec::new();
-        if let Some(plan) = plan {
+        for plan in plans {
             for admitted in plan
                 .fragments
                 .iter()
@@ -161,8 +227,6 @@ impl BodyConversationContext {
                     availability_sign_id: availability.map(|sign| sign.sign_id.clone()),
                 });
             }
-        } else if !line_availability.is_empty() {
-            return Err(BodyConversationContextRefusal::InvalidLine);
         }
         let mut signs: Vec<_> = wake
             .sign_ids
@@ -185,8 +249,8 @@ impl BodyConversationContext {
                 revision,
             },
             hosts: presence
-                .leases
-                .iter()
+                .into_iter()
+                .flat_map(|table| &table.leases)
                 .map(|lease| BodyConversationHost {
                     host_id: lease.host_id.clone(),
                     present: lease.state == HostPresenceState::Available,
