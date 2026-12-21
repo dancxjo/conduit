@@ -1,33 +1,55 @@
 //! Exercise the installed owner's combined IMAGE entrance with a real local model.
+mod events;
 mod terminal;
 use super::*;
 use conduit_std_offers::{
     AmbientFaceProjection, AMBIENT_CLOCK_SOURCE_IMPLEMENTATION, AMBIENT_CLOCK_SOURCE_RESOURCE,
     AMBIENT_HOME_SOURCE_BASE, RESIDENT_CHAT_WORKSPACE_BYTES, TIME_EVERY_IMPLEMENTATION,
 };
+use events::Event;
 use terminal::AttachedReader;
 
 #[test]
 #[ignore = "requires the selected local Ollama model"]
 fn clock_and_chat_share_the_selected_face_base() {
-    run_joint_reading(
-        interactions::controlled::controlled_turn("Pete, what time is it?", 1),
-        None,
-    );
+    let (frames, events) = events::channel();
+    run_joint_reading(None, frames, events);
 }
 
 #[test]
 #[ignore = "requires local Ollama, Whisper equipment and 16 kHz mono S16LE clock and activity questions"]
 fn whisper_clock_question_reaches_the_acknowledged_joint_face() {
-    run_joint_reading(
-        whisper_turn("CONDUIT_PROOF_CLOCK_PCM", 1),
-        Some(whisper_turn("CONDUIT_PROOF_ACTIVITY_PCM", 2)),
-    );
+    let mut adapter = whisper_adapter();
+    let clips = [
+        recorded_samples("CONDUIT_PROOF_CLOCK_PCM"),
+        recorded_samples("CONDUIT_PROOF_ACTIVITY_PCM"),
+    ];
+    let (request, start) = std::sync::mpsc::sync_channel(1);
+    let (frames, events) = events::channel();
+    let ready = frames.0.clone();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            for (index, samples) in clips.iter().enumerate() {
+                let Ok(sequence) = start.recv() else { return };
+                assert_eq!(sequence, index as u64 + 1);
+                let turn = whisper_turn(&mut adapter, samples, sequence);
+                if ready
+                    .send(Event::Recognized(turn, std::time::Instant::now()))
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        });
+        run_joint_reading(Some(request), frames, events);
+    });
 }
 
+use interactions::controlled::PreparedTurn;
 fn run_joint_reading(
-    question: interactions::controlled::PreparedTurn,
-    follow_up: Option<interactions::controlled::PreparedTurn>,
+    input: Option<std::sync::mpsc::SyncSender<u64>>,
+    mut frames: events::Frames,
+    events: std::sync::mpsc::Receiver<Event>,
 ) {
     let (endpoint, weather, start) =
         crate::ambient_home_observation::tests::weather_fixture_after_start();
@@ -168,7 +190,7 @@ fn run_joint_reading(
     )
     .unwrap();
     let started = std::sync::OnceLock::new();
-    let expect_reply = follow_up.is_some();
+    let expect_reply = input.is_some();
     let mut observer = JointFace {
         body: &body,
         plan: &plan,
@@ -177,15 +199,15 @@ fn run_joint_reading(
         clock: None,
         chat: None,
         terminal: AttachedReader::prepare(),
-        question,
+        input,
+        revision: 0,
         ingress: &ingress,
-        follow_up,
         awaiting: None,
         answered: false,
         reader: None,
         read: false,
     };
-    let (done, end) = std::sync::mpsc::channel();
+    let (done, end) = std::sync::mpsc::sync_channel(1);
     let outcome = std::thread::scope(|scope| {
         let stop = ingress_control.clone();
         scope.spawn(move || {
@@ -195,6 +217,20 @@ fn run_joint_reading(
             {
                 let _ =
                     stop.request_stop(crate::RunControlRequestId::new("joint-deadline").unwrap());
+            }
+        });
+        let reader = &mut observer;
+        scope.spawn(move || {
+            // Bound shutdown even if the kernel panics before sending Stop.
+            while let Ok(event) = events.recv_timeout(std::time::Duration::from_secs(20)) {
+                match event {
+                    Event::Frame(frame) => reader.contribute(frame),
+                    Event::Recognized(turn, ready) => {
+                        eprintln!("Recognition dispatch delay {:?}", ready.elapsed());
+                        reader.recognized(turn);
+                    }
+                    Event::Stop => break,
+                }
             }
         });
         let outcome = host.run_selected_image_body_plan_with_resident_chat_to(
@@ -207,14 +243,15 @@ fn run_joint_reading(
             &ingress,
             &mut Vec::new(),
             &mut crate::ThreadTimer,
-            &mut observer,
+            &mut frames,
             |_, active| {
                 started.set(active.clone()).unwrap();
                 start.send(()).unwrap();
                 Ok(crate::body_execution::BodyStartedAcknowledgment::LifecycleOnly)
             },
         );
-        done.send(()).unwrap();
+        let _ = frames.0.send(Event::Stop);
+        let _ = done.send(());
         outcome
     })
     .unwrap();
@@ -241,23 +278,19 @@ struct JointFace<'a> {
     clock: Option<CommittedFaceContribution>,
     chat: Option<CommittedFaceContribution>,
     ingress: &'a crate::BodyLiveForeQueue,
-    follow_up: Option<interactions::controlled::PreparedTurn>,
+    input: Option<std::sync::mpsc::SyncSender<u64>>,
+    revision: u64,
     awaiting: Option<String>,
     answered: bool,
     terminal: AttachedReader,
-    question: interactions::controlled::PreparedTurn,
     reader: Option<crate::spoken_face_mask::SpokenFaceSession>,
     read: bool,
 }
-impl crate::body_execution::BodyFaceContributionObserver for JointFace<'_> {
-    fn contribute(
-        &mut self,
-        frame: CommittedFaceContribution,
-    ) -> Result<(), crate::body_execution::ReturnedFaceContribution> {
+impl JointFace<'_> {
+    fn contribute(&mut self, frame: CommittedFaceContribution) {
         use crate::spoken_face_mask::{ReaderCommand, SpokenFaceSession};
         use conduit_face::{
             BodyFace, FaceContext, FaceContribution, FaceContributionRole, FaceFocus, FaceNames,
-            FaceUtteranceProvenance,
         };
         let is_clock = frame
             .fragment()
@@ -270,49 +303,51 @@ impl crate::body_execution::BodyFaceContributionObserver for JointFace<'_> {
             self.chat = Some(frame);
         }
         let (Some(clock), Some(chat)) = (&self.clock, &self.chat) else {
-            return Ok(());
+            return;
         };
         assert!(!clock.scope().is_retired() && !chat.scope().is_retired());
         assert_eq!(clock.scope().body_play(), chat.scope().body_play());
-        if self.read {
-            if let Some(turn) = self.awaiting.as_deref() {
-                let reply = chat.fragment();
-                let matches_turn = |p: &conduit_face::FaceProperty| matches!(&p.value, conduit_face::FacePropertyValue::Identity(id) if id == turn);
-                if reply.properties.iter().any(|p| {
-                    p.name == conduit_chat::CHAT_CLOSED_BODY_REPLY_TURN_PROPERTY && matches_turn(p)
-                }) {
-                    let response = reply
-                        .text
-                        .iter()
-                        .filter(|text| {
-                            reply.properties.iter().any(|p| {
-                                p.name == "chat/reply-to-turn"
-                                    && p.subject == text.subject
-                                    && matches_turn(p)
-                            })
+        if self.answered {
+            return;
+        }
+        if let Some(turn) = self.awaiting.as_deref() {
+            let reply = chat.fragment();
+            let matches_turn = |p: &conduit_face::FaceProperty| matches!(&p.value, conduit_face::FacePropertyValue::Identity(id) if id == turn);
+            if reply.properties.iter().any(|p| {
+                p.name == conduit_chat::CHAT_CLOSED_BODY_REPLY_TURN_PROPERTY && matches_turn(p)
+            }) {
+                let response = reply
+                    .text
+                    .iter()
+                    .filter(|text| {
+                        reply.properties.iter().any(|p| {
+                            p.name == "chat/reply-to-turn"
+                                && p.subject == text.subject
+                                && matches_turn(p)
                         })
-                        .map(|t| t.text.as_str())
-                        .collect::<Vec<_>>()
-                        .join(" ");
-                    assert_activity_reply(&response);
-                    eprintln!("Same-Wake activity reply: {response:?}");
-                    self.answered = true;
-                    self.awaiting = None;
-                    self.control
-                        .request_stop(crate::RunControlRequestId::new("joint-reply").unwrap())
-                        .unwrap();
-                }
+                    })
+                    .map(|t| t.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                assert_activity_reply(&response);
+                eprintln!("Same-Wake activity reply: {response:?}");
+                self.answered = true;
+                self.awaiting = None;
+                self.control
+                    .request_stop(crate::RunControlRequestId::new("joint-reply").unwrap())
+                    .unwrap();
             }
-            return Ok(());
+            return;
         }
         let clock = clock.fragment();
         let chat = chat.fragment();
         assert_ne!(clock.basis.checked_plot_id, chat.basis.checked_plot_id);
+        self.revision += 1;
         let face = BodyFace::project_with_inspection_routes(
             self.body,
             self.wake.get().unwrap(),
             self.plan,
-            if self.reader.is_some() { 2 } else { 1 },
+            self.revision,
             FaceContext::Overview,
             FaceFocus::Body,
             vec![
@@ -334,14 +369,17 @@ impl crate::body_execution::BodyFaceContributionObserver for JointFace<'_> {
                     && a.availability.is_available())
         );
         if self.reader.is_some() && !is_clock {
-            return Ok(());
+            return;
         }
         let show = self.terminal.present(&face);
         let Some(reader) = self.reader.as_mut() else {
             let mut reader = SpokenFaceSession::new(face, show).unwrap();
             assert!(reader.next_segment().unwrap().is_none());
             self.reader = Some(reader);
-            return Ok(());
+            if let Some(sender) = &self.input {
+                sender.try_send(1).unwrap();
+            }
+            return;
         };
         let prior = reader.show().clone();
         assert_ne!(prior.show_id, show.show_id);
@@ -353,8 +391,53 @@ impl crate::body_execution::BodyFaceContributionObserver for JointFace<'_> {
             Err(crate::spoken_face_mask::SpokenFaceRefusal::StaleShow)
         ));
         assert!(reader.next_segment().unwrap().is_none());
+        if self.input.is_none() {
+            self.recognized(interactions::controlled::controlled_turn(
+                "Pete, what time is it?",
+                1,
+            ));
+        }
+    }
+
+    fn recognized(&mut self, question: PreparedTurn) {
+        use conduit_face::FaceUtteranceProvenance;
+        let clock = self.clock.as_ref().unwrap();
+        let chat = self.chat.as_ref().unwrap();
+        assert!(!clock.scope().is_retired() && !chat.scope().is_retired());
+        let clock = clock.fragment();
+        let reader = self.reader.as_mut().unwrap();
+        let face = reader.face().clone();
+        assert_eq!(face.revision, self.revision);
+        let show = reader.show().clone();
         let names = conduit_text::AddressSet::new(&["Pete Oakesworth", "Pete"]).unwrap();
-        let turn = self.question.qualified_turn();
+        if self.read {
+            let input = question.qualified_turn();
+            let SpokenRecognitionInteraction::Chat(action) = reader
+                .route_recognized_interaction(&face, &show, &input, Some(&names), 2)
+                .unwrap()
+            else {
+                panic!("expected Chat")
+            };
+            assert_eq!(
+                action.message().text.trim(),
+                "What are you doing right now?"
+            );
+            assert_eq!(
+                action
+                    .submit_to_resident_chat(
+                        self.chat.as_ref().unwrap(),
+                        &face,
+                        &show,
+                        self.ingress
+                    )
+                    .unwrap(),
+                crate::BodyLiveForeAdmission::Accepted { sequence: 0 }
+            );
+            self.awaiting = Some(action.message().turn_identity.clone());
+            self.terminal.retire();
+            return;
+        }
+        let turn = question.qualified_turn();
         let event = conduit_tongues::decode_recognition_event(turn.user_event().unwrap()).unwrap();
         let message = conduit_tongues::committed_user_message(&event)
             .unwrap()
@@ -408,37 +491,13 @@ impl crate::body_execution::BodyFaceContributionObserver for JointFace<'_> {
             .unwrap();
         assert_eq!(receipt.outcome, SpokenTurnOutcome::Cancelled);
         self.read = true;
-        if let Some(follow_up) = self.follow_up.take() {
-            let input = follow_up.qualified_turn();
-            let SpokenRecognitionInteraction::Chat(action) = reader
-                .route_recognized_interaction(&face, &show, &input, Some(&names), 2)
-                .unwrap()
-            else {
-                panic!("expected Chat")
-            };
-            assert_eq!(
-                action.message().text.trim(),
-                "What are you doing right now?"
-            );
-            assert_eq!(
-                action
-                    .submit_to_resident_chat(
-                        self.chat.as_ref().unwrap(),
-                        &face,
-                        &show,
-                        self.ingress
-                    )
-                    .unwrap(),
-                crate::BodyLiveForeAdmission::Accepted { sequence: 0 }
-            );
-            self.awaiting = Some(action.message().turn_identity.clone());
-            self.terminal.retire();
-            return Ok(());
+        if let Some(sender) = &self.input {
+            sender.try_send(2).unwrap();
+            return;
         }
         self.terminal.retire();
         self.control
             .request_stop(crate::RunControlRequestId::new("joint-read").unwrap())
             .unwrap();
-        Ok(())
     }
 }
