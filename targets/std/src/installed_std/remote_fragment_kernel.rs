@@ -86,6 +86,7 @@ pub struct InstalledRemoteFragment {
     model_stream: streaming_model::StreamWork,
     recognized_turn_commit_hosts:
         Vec<Option<super::recognized_turn_commit_back::RecognizedTurnCommitHost>>,
+    speech_endpoint_hosts: Vec<Option<super::speech_endpoint_back::SpeechEndpointHost>>,
     speech_window_hosts:
         Vec<Option<super::speech_recognition_adapter_back::SpeechWindowToClipHost>>,
     speech_result_stream_hosts:
@@ -173,6 +174,7 @@ impl InstalledRemoteFragment {
         let scheduler = tables.install(drivers, values, signs)?;
         let recognized_turn_commit_hosts =
             super::recognized_turn_commit_back::prepare_hosts(fragment);
+        let speech_endpoint_hosts = super::speech_endpoint_back::prepare_hosts(fragment);
         let speech_window_hosts =
             super::speech_recognition_adapter_back::prepare_window_hosts(fragment);
         let speech_result_stream_hosts =
@@ -216,6 +218,7 @@ impl InstalledRemoteFragment {
             model_output_buffer: Vec::with_capacity(model_output_bytes),
             model_stream: streaming_model::StreamWork::default(),
             recognized_turn_commit_hosts,
+            speech_endpoint_hosts,
             speech_window_hosts,
             speech_result_stream_hosts,
             generated_speech_commit_hosts,
@@ -342,6 +345,33 @@ impl InstalledRemoteFragment {
                     },
                 )
                 .map_err(|error| format!("complete remote speech-window operation: {error:?}"))?;
+            return Ok(true);
+        }
+        if contract == conduit_std_offers::SPEECH_ENDPOINT_OPERATION {
+            let bytes = self
+                .speech_endpoint_hosts
+                .get_mut(usize::from(request.node.0))
+                .and_then(Option::as_mut)
+                .ok_or("remote speech endpoint has no admitted host")?
+                .execute(input)?;
+            let output = bytes
+                .map(|bytes| self.scheduler.store_host_value(bytes))
+                .transpose()
+                .map_err(|error| format!("store remote utterance clip: {error:?}"))?
+                .map(|value| BoundedValueRef::new(value, maximum_output_bytes))
+                .transpose()
+                .map_err(|error| format!("bound remote utterance clip: {error:?}"))?;
+            self.scheduler
+                .complete_host_call(
+                    request.node,
+                    request.request,
+                    HostCallOutcome {
+                        disposition: HostCallDisposition::Completed,
+                        output,
+                        failure: None,
+                    },
+                )
+                .map_err(|error| format!("complete remote speech endpoint: {error:?}"))?;
             return Ok(true);
         }
         if contract == conduit_std_offers::SPEECH_RESULT_TO_EVENT_OPERATION {

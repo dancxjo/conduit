@@ -170,6 +170,7 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
             | conduit_std_offers::FINITE_MICROPHONE_PCM_IMPLEMENTATION
             | conduit_std_offers::CONVERTED_FINITE_MICROPHONE_PCM_IMPLEMENTATION
             | conduit_std_offers::SPEECH_WINDOW_TO_CLIP_STD_IMPLEMENTATION
+            | conduit_std_offers::SPEECH_ENDPOINT_STD_IMPLEMENTATION
             | conduit_std_offers::SPEECH_RESULT_TO_EVENT_STREAM_STD_IMPLEMENTATION
             | conduit_std_offers::RECOGNIZED_TURN_COMMIT_IMPLEMENTATION => 0,
             #[cfg(test)]
