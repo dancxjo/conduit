@@ -350,7 +350,9 @@ pub use quantity_observation_face::{
     MAX_REPORTED_QUANTITY_OBSERVATIONS,
 };
 mod inspection_fragment_memory;
-pub use inspection_fragment_memory::inspection_fragment_backing_bytes;
+pub use inspection_fragment_memory::{
+    inspection_fragment_backing_bytes, interactive_inspection_fragment_backing_bytes,
+};
 
 mod quantity_observation_snapshot_face;
 pub use quantity_observation_snapshot_face::{

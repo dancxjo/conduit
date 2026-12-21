@@ -1,6 +1,8 @@
 //! Supervisor-owned, bounded current body-context feed.
+mod started;
 
 use conduit_body::BodyConversationContext;
+use conduit_core::OfferGeneration;
 use sha2::{Digest, Sha256};
 use std::sync::{Arc, Mutex};
 
@@ -10,12 +12,14 @@ pub struct BodyConversationContextSource {
 }
 
 struct SourceState {
-    basis: SourceBasis,
+    body_sha256: [u8; 32],
+    basis: Option<SourceBasis>,
     encoded: Box<[u8]>,
     encoded_len: usize,
     staging: Box<[u8]>,
     fingerprint: [u8; 32],
     lost: bool,
+    _image_memory: Option<crate::kernel_preparation::ImageMemoryLease>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -61,21 +65,53 @@ pub(crate) enum BodyConversationContextPoll<T> {
 
 impl BodyConversationContextSource {
     pub(crate) fn new(context: &BodyConversationContext) -> Result<Self, String> {
-        let mut encoded = vec![0; conduit_chat::MAXIMUM_BODY_CHAT_CONTEXT_BYTES].into_boxed_slice();
-        let encoded_len =
-            conduit_chat::encode_body_conversation_context_slice(context, &mut encoded)
-                .map_err(|error| format!("Body conversation context: {error:?}"))?;
-        let fingerprint = Sha256::digest(&encoded[..encoded_len]).into();
-        Ok(Self {
+        let source = Self::prepare_for_body(&context.body_id);
+        source
+            .replace(context)
+            .map_err(|error| format!("Body conversation context: {error:?}"))?;
+        Ok(source)
+    }
+
+    pub(crate) fn prepare_for_body(body: &conduit_body::BodyId) -> Self {
+        Self::allocate(body, None)
+    }
+
+    pub(crate) fn prepare_for_image(
+        body: &conduit_body::BodyId,
+        memory: &crate::kernel_preparation::StagedImageMemory<'_>,
+    ) -> Result<Self, String> {
+        let bytes = 2 * conduit_chat::MAXIMUM_BODY_CHAT_CONTEXT_BYTES
+            + core::mem::size_of::<Mutex<SourceState>>()
+            + 2 * core::mem::size_of::<usize>()
+            + crate::kernel_preparation::ImageMemoryLease::owned_backing_bytes();
+        Ok(Self::allocate(body, Some(memory.reserve(bytes)?)))
+    }
+
+    fn allocate(
+        body: &conduit_body::BodyId,
+        image_memory: Option<crate::kernel_preparation::ImageMemoryLease>,
+    ) -> Self {
+        Self {
             shared: Arc::new(Mutex::new(SourceState {
-                basis: SourceBasis::from_context(context),
-                encoded,
-                encoded_len,
+                body_sha256: Sha256::digest(body.as_str().as_bytes()).into(),
+                basis: None,
+                encoded: vec![0; conduit_chat::MAXIMUM_BODY_CHAT_CONTEXT_BYTES].into_boxed_slice(),
+                encoded_len: 0,
                 staging: vec![0; conduit_chat::MAXIMUM_BODY_CHAT_CONTEXT_BYTES].into_boxed_slice(),
-                fingerprint,
+                fingerprint: [0; 32],
                 lost: false,
+                _image_memory: image_memory,
             })),
-        })
+        }
+    }
+
+    pub(crate) fn belongs_to(&self, body: &conduit_body::BodyId) -> bool {
+        let state = self
+            .shared
+            .lock()
+            .expect("Body context source lock poisoned");
+        let digest: [u8; 32] = Sha256::digest(body.as_str().as_bytes()).into();
+        state.body_sha256 == digest
     }
 
     pub fn replace(
@@ -91,31 +127,33 @@ impl BodyConversationContextSource {
         }
         let current = state.basis;
         let candidate = SourceBasis::from_context(context);
-        if candidate.body_sha256 != current.body_sha256 {
+        if candidate.body_sha256 != state.body_sha256 {
             return Err(BodyConversationContextUpdateRefusal::DifferentBody);
         }
-        if candidate.wake_sequence < current.wake_sequence
-            || (candidate.wake_sequence == current.wake_sequence
-                && candidate.revision < current.revision)
-        {
+        if current.is_some_and(|current| {
+            candidate.wake_sequence < current.wake_sequence
+                || (candidate.wake_sequence == current.wake_sequence
+                    && candidate.revision < current.revision)
+        }) {
             return Err(BodyConversationContextUpdateRefusal::StaleBasis);
         }
         let staging_len =
             conduit_chat::encode_body_conversation_context_slice(context, &mut state.staging)
                 .map_err(|_| BodyConversationContextUpdateRefusal::InvalidContext)?;
-        if candidate == current {
+        if Some(candidate) == current {
             return if state.staging[..staging_len] == state.encoded[..state.encoded_len] {
                 Ok(BodyConversationContextReplacement::Coalesced)
             } else {
                 Err(BodyConversationContextUpdateRefusal::ConflictingBasis)
             };
         }
-        if candidate.wake_sequence == current.wake_sequence
-            && candidate.wake_sha256 != current.wake_sha256
-        {
+        if current.is_some_and(|current| {
+            candidate.wake_sequence == current.wake_sequence
+                && candidate.wake_sha256 != current.wake_sha256
+        }) {
             return Err(BodyConversationContextUpdateRefusal::ConflictingBasis);
         }
-        state.basis = candidate;
+        state.basis = Some(candidate);
         let SourceState {
             encoded, staging, ..
         } = &mut *state;
@@ -144,7 +182,7 @@ impl BodyConversationContextSource {
         if state.lost {
             return BodyConversationContextPoll::Lost;
         }
-        if delivered == Some(state.fingerprint) {
+        if state.basis.is_none() || delivered == Some(state.fingerprint) {
             return BodyConversationContextPoll::Pending;
         }
         BodyConversationContextPoll::Current {
@@ -160,6 +198,93 @@ impl BodyConversationContextSource {
             .lock()
             .expect("Body context source lock poisoned");
         state.encoded.len() + state.staging.len()
+    }
+}
+
+impl crate::StdHost {
+    pub fn install_body_conversation_context(
+        &mut self,
+        context: &conduit_body::BodyConversationContext,
+    ) -> Result<(), String> {
+        if let Some(source) = &self.body_conversation_context {
+            source
+                .replace(context)
+                .map_err(|error| format!("replace Body conversation context: {error:?}"))?;
+            return Ok(());
+        }
+        self.select_body_conversation_context(BodyConversationContextSource::new(context)?)
+    }
+
+    /// Reserve a context mailbox for this Body before sealing its next Wake.
+    /// Reads wait until the owner supplies the exact current context.
+    pub fn prepare_body_conversation_context(
+        &mut self,
+        body: &conduit_body::BodyId,
+    ) -> Result<(), String> {
+        if let Some(source) = &self.body_conversation_context {
+            return if source.belongs_to(body) {
+                Ok(())
+            } else {
+                Err("installed Body context belongs to a different Body".into())
+            };
+        }
+        self.select_body_conversation_context(BodyConversationContextSource::prepare_for_body(body))
+    }
+
+    fn select_body_conversation_context(
+        &mut self,
+        source: BodyConversationContextSource,
+    ) -> Result<(), String> {
+        if self.image_identity().is_some() {
+            return Err("checked IMAGE did not initialize this Body conversation context".into());
+        }
+        let offer = conduit_std_offers::body_conversation_context_std_offer();
+        let newly_offered = !self
+            .advertisement
+            .capabilities
+            .iter()
+            .any(|installed| installed.capability_id == offer.capability_id);
+        let refresh = if newly_offered {
+            let mut next = self.advertisement.clone();
+            next.capabilities.push(offer);
+            next.capabilities
+                .sort_by(|left, right| left.capability_id.cmp(&right.capability_id));
+            next.offer_generation = OfferGeneration(
+                next.offer_generation
+                    .0
+                    .checked_add(1)
+                    .ok_or_else(|| "Body context offer generation exhausted".to_string())?,
+            );
+            let backing = self
+                .native_source
+                .as_ref()
+                .and_then(|source| source.backing.as_ref());
+            let ledger = self.kernel_resources.prepare_capability_refresh(
+                &self.advertisement,
+                &next,
+                backing,
+            )?;
+            Some((next, ledger))
+        } else {
+            None
+        };
+        self.body_conversation_context = Some(source);
+        if let Some((advertisement, ledger)) = refresh {
+            if let Some(backing) = self
+                .native_source
+                .as_mut()
+                .and_then(|source| source.backing.as_mut())
+            {
+                backing.adopt_refreshed_ledger(&ledger);
+            }
+            self.kernel_resources = ledger;
+            self.advertisement = advertisement;
+        }
+        Ok(())
+    }
+
+    pub fn body_conversation_context_source(&self) -> Option<BodyConversationContextSource> {
+        self.body_conversation_context.clone()
     }
 }
 
@@ -208,6 +333,47 @@ mod tests {
             lines: vec![],
             recent_sign_ids: vec![],
         }
+    }
+
+    #[test]
+    fn prepared_context_waits_for_current_body_publication() {
+        let initial = context(4, true);
+        let source = BodyConversationContextSource::prepare_for_body(&initial.body_id);
+        assert_eq!(
+            source.poll_after(None, |_| panic!("unpublished context")),
+            BodyConversationContextPoll::<()>::Pending
+        );
+        let mut foreign = initial.clone();
+        let other = conduit_body::Body::born(
+            conduit_core::SourceDocumentId::from("source/foreign"),
+            conduit_core::CheckedPlotId::from("checked/foreign"),
+            1,
+            conduit_core::SignId::from("sign/foreign/born"),
+        )
+        .unwrap();
+        let (_, other_wake) = other
+            .wake(
+                initial.wake_sequence,
+                conduit_core::SignId::from("sign/foreign/wake"),
+            )
+            .unwrap();
+        foreign.body_id = other_wake.body_id.clone();
+        foreign.basis.body_id = other_wake.body_id;
+        foreign.wake_id = other_wake.wake_id.clone();
+        foreign.basis.wake_id = other_wake.wake_id;
+        assert!(BodyConversationContextSource::new(&foreign).is_ok());
+        assert_eq!(
+            source.replace(&foreign),
+            Err(BodyConversationContextUpdateRefusal::DifferentBody)
+        );
+        assert_eq!(
+            source.replace(&initial),
+            Ok(BodyConversationContextReplacement::Published)
+        );
+        assert!(matches!(
+            source.poll_after(None, |_| ()),
+            BodyConversationContextPoll::Current { .. }
+        ));
     }
 
     #[test]

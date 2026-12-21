@@ -69,6 +69,7 @@ mod runtime_storage;
 mod scheduler_storage;
 mod streaming_model;
 mod timer;
+mod whisper_clip;
 mod worker_text;
 pub use host_work::{RemoteHostWork, RemoteHostWorkRef};
 
@@ -97,6 +98,7 @@ pub struct InstalledRemoteFragment {
     vision_call_identity: Option<vision::VisionCallIdentity>,
     deadlines: timer::MemberDeadlines,
     pending_body_context: Option<HostCallRequest>,
+    pending_whisper_clip: Option<whisper_clip::PendingClip>,
     delivered_body_context: Option<[u8; 32]>,
     data_text_hosts: super::data_text_host::DataTextGenerationHosts<'static>,
 }
@@ -224,6 +226,7 @@ impl InstalledRemoteFragment {
             vision_call_identity,
             deadlines: timer::MemberDeadlines::new(),
             pending_body_context: None,
+            pending_whisper_clip: None,
             delivered_body_context: None,
             data_text_hosts,
         })
@@ -642,6 +645,7 @@ impl InstalledRemoteFragment {
     }
     pub fn cancel(&mut self) -> Result<(), String> {
         self.pending_body_context = None;
+        self.pending_whisper_clip = None;
         for host in self.speech_window_hosts.iter_mut().flatten() {
             host.cancel();
         }
