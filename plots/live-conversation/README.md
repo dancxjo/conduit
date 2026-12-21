@@ -108,3 +108,11 @@ fixture and Motherbrain spoke the first clock reading. Capture continued
 during and after the reply. The second clip reached the recognizer but failed
 the exact clock-question check, so that run did not demonstrate two successful
 room turns.
+
+The bounded native Tongues worker fixture is in
+`proof/audio/playback-reference/native/tongues_ryan_worker.rs`. On Forebrain,
+the same loaded process reported readiness in 578 ms and returned first PCM
+in 204, 80 and 75 ms for three requests. A request announcing 1,025 bytes was
+rejected before payload input and produced no response bytes. This establishes
+worker framing and warm synthesis for the pinned Tongues runtime above.
+Installation through the spoken Mask and physical playback are separate proofs.
