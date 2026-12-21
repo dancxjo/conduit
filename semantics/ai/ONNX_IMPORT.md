@@ -210,7 +210,7 @@ and publication, plus subsequent lookup. An independent owned encoding
 outside the probe verifies byte equality. This local storage path does
 not yet supply a native ORT output buffer or an installed speech route.
 
-### Checking outputs already in custody
+### Checking tensors already in custody
 
 `PreparedModelTensorIo::validate_outputs_with_resources` checks an output
 bundle alongside borrowed payloads that the caller already holds. Each
@@ -220,7 +220,13 @@ before hashing the bytes and applies the port's numeric policy to the same
 slice. It rejects missing, extra and duplicate bindings. Inline outputs
 continue to use their own contents.
 
-This operation opens no files and grants no access. A Host must independently
+At a receiving Fore, `validate_inputs_with_resources` applies the receiving
+signature to the same immutable generation. Bind each `ModelTensorResource`
+by the input port name and keep the original encoded reference intact.
+Even an IEEE input requires its bytes and exact version. A finite-only
+input rejects a non-finite value that an IEEE producer was allowed to emit.
+
+Neither check opens files or grants access. A Host must independently
 admit the storage and keep the exact version alive through use. A descriptor
 alone still cannot establish finite floating-point contents. This check
 does not implement an ORT session or transfer ownership of output storage.
