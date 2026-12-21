@@ -190,8 +190,71 @@ fn utterance_source_checks_with_bounded_silence() {
         )
     };
     expand(source).unwrap();
+    for setting in [
+        "minimum-rms-millionths = 999",
+        "minimum-rms-millionths = 1000001",
+        "onset-window-frames = 2",
+        "onset-window-frames = 25",
+    ] {
+        let invalid = source.replace("trailing-silence-frames = 40", setting);
+        assert!(expand(&invalid).is_err());
+    }
     for frames in [39, 121] {
         let invalid = source.replace("frames = 40", &format!("frames = {frames}"));
         assert!(expand(&invalid).is_err());
     }
+}
+
+#[test]
+fn quiet_intermittent_onset_requires_both_checked_settings() {
+    // Thirty 10 ms speech frames separated by quieter frames. No three
+    // consecutive frames qualify. The original samples must remain unchanged.
+    let inputs = (0..11)
+        .map(|block| {
+            let mut pcm = [0u8; 3200];
+            for (frame, samples) in pcm.as_chunks_mut::<320>().0.iter_mut().enumerate() {
+                let level: i16 = if block < 6 && frame % 2 == 0 {
+                    180
+                } else {
+                    100
+                };
+                for (index, sample) in samples.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+                    sample.copy_from_slice(
+                        &(if index % 2 == 0 { level } else { -level }).to_le_bytes(),
+                    );
+                }
+            }
+            let header = PcmFrameHeader::new(
+                PcmSampleRepresentation::Signed16LittleEndian,
+                16_000,
+                PcmChannelLayout::Mono,
+                1600,
+                7,
+                block * 1600,
+                false,
+            )
+            .unwrap();
+            ExternalForeInput {
+                front_port_id: "audio".into(),
+                track: ConnectionTrack::Payload,
+                bytes: header.encode_frame(&pcm).unwrap(),
+            }
+        })
+        .collect::<Vec<_>>();
+    for setting in [
+        "",
+        "(minimum-rms-millionths = 4500)",
+        "(onset-window-frames = 5)",
+    ] {
+        let mut output = Clips::default();
+        run_pcm_endpoint(setting, &inputs, &mut output);
+        assert!(output.0.is_empty());
+    }
+    let mut output = Clips::default();
+    run_pcm_endpoint(
+        "(minimum-rms-millionths = 4500, onset-window-frames = 5)",
+        &inputs,
+        &mut output,
+    );
+    assert_eq!(output.0, [(0, 7, 0, 99 * 160)]);
 }

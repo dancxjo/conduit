@@ -1,6 +1,6 @@
 //! Bounded utterance windows for clip-only recognizers.
 //!
-//! Uses the pinned Tongues Energy VAD threshold and conversational timings.
+//! Defaults to the Tongues Energy VAD threshold and conversational timings.
 //! The clip limit includes pre-roll, so every emitted window fits PcmClip.
 
 use crate::{EndpointPcmFramer, EndpointPcmRefusal, ENDPOINT_FRAME_BYTES, ENDPOINT_FRAME_SAMPLES};
@@ -12,7 +12,6 @@ const MINIMUM_SPEECH: usize = 25;
 const END_SILENCE: usize = crate::DEFAULT_TRAILING_SILENCE_FRAMES as usize;
 const MAXIMUM_FRAMES: usize =
     conduit_audio::MAXIMUM_PCM_CLIP_FRAMES as usize / ENDPOINT_FRAME_SAMPLES;
-const ENERGY_THRESHOLD: f32 = 0.02;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EnergyEndpointReason {
@@ -39,7 +38,13 @@ impl EnergyEndpoint {
         if !(1..MAXIMUM_FRAMES).contains(&frames) {
             return None;
         }
-        Some(Self {
+        let mut settings = crate::EndpointSettings::from_configuration(&[])?;
+        settings.trailing = frames;
+        Some(Self::configured(settings))
+    }
+
+    fn configured(settings: crate::EndpointSettings) -> Self {
+        Self {
             framer: EndpointPcmFramer::default(),
             window: Window {
                 pcm: vec![0; Self::backing_bytes()].into_boxed_slice(),
@@ -47,9 +52,9 @@ impl EnergyEndpoint {
                 onset: 0,
                 speech: 0,
                 silence: 0,
-                trailing_frames: frames,
+                settings,
             },
-        })
+        }
     }
     pub const fn backing_bytes() -> usize {
         MAXIMUM_FRAMES * ENDPOINT_FRAME_BYTES
@@ -139,6 +144,14 @@ impl QueuedEnergyEndpoint {
         })
     }
 
+    pub fn configured(settings: crate::EndpointSettings) -> Self {
+        Self {
+            endpoint: EnergyEndpoint::configured(settings),
+            output: vec![0; EnergyEndpoint::backing_bytes()].into_boxed_slice(),
+            pending: None,
+        }
+    }
+
     pub const fn backing_bytes() -> usize {
         2 * EnergyEndpoint::backing_bytes()
     }
@@ -186,10 +199,10 @@ impl QueuedEnergyEndpoint {
 struct Window {
     pcm: Box<[u8]>,
     frames: usize,
-    onset: usize,
+    onset: u32,
     speech: usize,
     silence: usize,
-    trailing_frames: usize,
+    settings: crate::EndpointSettings,
 }
 
 impl Window {
@@ -199,18 +212,17 @@ impl Window {
         frame: &[u8; ENDPOINT_FRAME_BYTES],
         consume: &mut impl FnMut(u64, &[u8], EnergyEndpointReason),
     ) {
-        let speech = is_speech(frame);
+        let speech = is_speech(frame, self.settings.minimum_rms);
         let offset = self.frames * ENDPOINT_FRAME_BYTES;
         self.pcm[offset..offset + ENDPOINT_FRAME_BYTES].copy_from_slice(frame);
         self.frames += 1;
         if self.speech == 0 {
-            if speech {
-                self.onset += 1;
-                if self.onset == START {
-                    self.speech = START;
-                }
-            } else {
-                self.onset = 0;
+            // Three qualifying frames within the selected finite window.
+            // With the default width all three must be consecutive.
+            self.onset = ((self.onset << 1) | u32::from(speech)) & self.settings.onset_mask;
+            if self.onset.count_ones() as usize == START {
+                self.speech = START;
+            } else if !speech {
                 self.retain_tail(PRE_ROLL);
             }
             return;
@@ -222,7 +234,7 @@ impl Window {
         } else {
             self.silence += 1;
         }
-        let reason = if self.silence == self.trailing_frames {
+        let reason = if self.silence == self.settings.trailing {
             EnergyEndpointReason::Silence
         } else if self.frames == MAXIMUM_FRAMES {
             EnergyEndpointReason::MaximumDuration
@@ -264,7 +276,7 @@ impl Window {
     }
 }
 
-fn is_speech(frame: &[u8; ENDPOINT_FRAME_BYTES]) -> bool {
+fn is_speech(frame: &[u8; ENDPOINT_FRAME_BYTES], threshold: f32) -> bool {
     let sum: f32 = frame
         .as_chunks::<2>()
         .0
@@ -274,7 +286,7 @@ fn is_speech(frame: &[u8; ENDPOINT_FRAME_BYTES]) -> bool {
             sample * sample
         })
         .sum();
-    (sum / ENDPOINT_FRAME_SAMPLES as f32).sqrt() >= ENERGY_THRESHOLD
+    (sum / ENDPOINT_FRAME_SAMPLES as f32).sqrt() >= threshold
 }
 
 #[cfg(test)]

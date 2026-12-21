@@ -245,3 +245,54 @@ fn pcm(clock: u64, start: u64, frame: &[u8]) -> Vec<u8> {
     .encode_frame(frame)
     .unwrap()
 }
+
+#[test]
+fn intermittent_quiet_speech_keeps_exact_samples_and_rejects_incomplete_onsets() {
+    use conduit_core::{ConfigurationEntry, ConfigurationValue};
+    let field = |name: &str, value| ConfigurationEntry {
+        key: name.into(),
+        value: ConfigurationValue::U64(value),
+    };
+    let threshold = field("minimum-rms-millionths", 4500);
+    let onset = field("onset-window-frames", 5);
+    assert!(
+        crate::EndpointSettings::from_configuration(&[threshold.clone(), threshold.clone()])
+            .is_none()
+    );
+    assert!(crate::EndpointSettings::from_configuration(&[field("unknown", 5)]).is_none());
+    let settings = crate::EndpointSettings::from_configuration(&[onset, threshold]).unwrap();
+    let mut endpoint = QueuedEnergyEndpoint::configured(settings);
+    let mut expected = Vec::new();
+    for frame in 0..99 {
+        let level: i16 = if frame < 60 && frame % 2 == 0 {
+            180
+        } else {
+            100
+        };
+        let samples: Vec<_> = [level, -level]
+            .into_iter()
+            .flat_map(i16::to_le_bytes)
+            .collect::<Vec<_>>()
+            .repeat(ENDPOINT_FRAME_SAMPLES / 2);
+        expected.extend_from_slice(&samples);
+        assert_eq!(
+            endpoint.push(&pcm(7, (frame * ENDPOINT_FRAME_SAMPLES) as u64, &samples)),
+            Ok(EndpointAdmission::Accepted)
+        );
+        if frame < 98 {
+            assert!(endpoint.pending().is_none());
+        }
+    }
+    let clip = endpoint.pending().unwrap();
+    assert_eq!((clip.clock, clip.start_frame), (7, 0));
+    assert_eq!(clip.pcm, expected);
+    endpoint.reset();
+    // Two qualifying frames per five cannot open a clip, even over a long run.
+    for frame in 0..160 {
+        let samples = [if frame < 100 && frame % 5 < 2 { 16 } else { 0 }; ENDPOINT_FRAME_BYTES];
+        endpoint
+            .push(&pcm(8, (frame * ENDPOINT_FRAME_SAMPLES) as u64, &samples))
+            .unwrap();
+        assert!(endpoint.pending().is_none());
+    }
+}

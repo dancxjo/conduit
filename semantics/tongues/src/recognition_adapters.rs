@@ -28,7 +28,7 @@ use crate::{
 use speaking::{SegmentId, TextRole};
 
 pub const SPEECH_ENDPOINT_TO_CLIPS_KIND: &str = "speech/endpoint-to-clips";
-pub const SPEECH_ENDPOINT_TO_CLIPS_REVISION: &str = "conduit.speech/endpoint-to-clips@2";
+pub const SPEECH_ENDPOINT_TO_CLIPS_REVISION: &str = "conduit.speech/endpoint-to-clips@3";
 pub const SPEECH_WINDOW_TO_CLIP_KIND: &str = "speech/window-to-clip";
 pub const SPEECH_WINDOW_TO_CLIP_REVISION: &str = "conduit.speech/window-to-clip@1";
 pub const SPEECH_RESULT_TO_EVENT_STREAM_KIND: &str = "speech/result-to-event-stream";
@@ -156,12 +156,6 @@ pub fn speech_window_to_clip_definition() -> KindProjection {
     }
 }
 
-/// Each endpoint frame spans 10 ms of normalized audio.
-pub const TRAILING_SILENCE_FRAMES: &str = "trailing-silence-frames";
-pub const DEFAULT_TRAILING_SILENCE_FRAMES: u64 = 40;
-pub const MIN_TRAILING_SILENCE_FRAMES: u64 = 40;
-pub const MAX_TRAILING_SILENCE_FRAMES: u64 = 120;
-
 /// Endpoint normalized PCM into successive finite utterances. Closing the
 /// input closes the clip flow; it is not the delimiter for an utterance.
 pub fn speech_endpoint_to_clips_semantic_contract() -> Kind {
@@ -190,21 +184,7 @@ pub fn speech_endpoint_to_clips_semantic_contract() -> Kind {
             max_queue_bytes: conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32,
         },
     );
-    kind.startup_parameters
-        .push(conduit_core::FrontStartupParameter {
-            name: TRAILING_SILENCE_FRAMES.into(),
-            value_type: kind_id("value/count"),
-            has_default: true,
-        });
-    kind.configuration
-        .push(conduit_core::KindConfigurationField {
-            key: TRAILING_SILENCE_FRAMES.into(),
-            default_value: conduit_core::ConfigurationValue::U64(DEFAULT_TRAILING_SILENCE_FRAMES),
-            rule: conduit_core::KindConfigurationRule::U64Range {
-                minimum: MIN_TRAILING_SILENCE_FRAMES,
-                maximum: MAX_TRAILING_SILENCE_FRAMES,
-            },
-        });
+    crate::endpoint_settings::declare(&mut kind);
     kind
 }
 

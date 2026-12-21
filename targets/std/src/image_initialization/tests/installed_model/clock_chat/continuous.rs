@@ -17,11 +17,27 @@ impl ExternalForeOutputAdapter for Clips {
 #[test]
 #[ignore = "requires local Ollama, Whisper and two 16 kHz mono S16LE recordings"]
 fn continuous_utterances_reach_the_joint_face() {
+    run_continuous(1, "");
+}
+
+#[test]
+#[ignore = "requires local Ollama, Whisper and two 16 kHz mono S16LE recordings"]
+fn quiet_continuous_utterances_reach_the_joint_face() {
+    run_continuous(
+        25,
+        "(minimum-rms-millionths = 2500, onset-window-frames = 12)",
+    );
+}
+
+fn run_continuous(divisor: i16, settings: &str) {
     let mut samples = recorded_samples("CONDUIT_PROOF_CLOCK_PCM");
     samples.extend([0; 16000]);
     let second = samples.len();
     samples.extend(recorded_samples("CONDUIT_PROOF_ACTIVITY_PCM"));
     samples.extend([0; 16000]);
+    for sample in &mut samples {
+        *sample /= divisor;
+    }
     let inputs = samples
         .chunks(1600)
         .enumerate()
@@ -55,7 +71,7 @@ fn continuous_utterances_reach_the_joint_face() {
     let (send, receive) = std::sync::mpsc::sync_channel(2);
     std::thread::scope(|scope| {
         scope.spawn(move || {
-            crate::installed_std::run_pcm_endpoint("", &inputs, &mut Clips(send));
+            crate::installed_std::run_pcm_endpoint(settings, &inputs, &mut Clips(send));
         });
         scope.spawn(move || {
             // Start only after the first acknowledged Face. Once listening,
