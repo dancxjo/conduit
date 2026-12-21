@@ -259,7 +259,7 @@ fn run_residents(recorded: Option<(std::sync::mpsc::SyncSender<u64>, Receiver<Pr
     let current = state::load(&root).unwrap().unwrap();
     assert_eq!(current.body_id, retained.body_id);
     assert_eq!(current.body.workset.len(), 3);
-    let mut prepared = Some(encounter::Encounter::new(&owner, "Pete", &[]));
+    let mut prepared = Some(encounter::prepare(&owner, "Pete", &["Buddy"]));
     let mut worker = owner.start_service_run(&root, 30_000, false, 0).unwrap();
     let until = Instant::now() + Duration::from_secs(40);
     let mut encounter = None;
@@ -303,17 +303,19 @@ fn run_residents(recorded: Option<(std::sync::mpsc::SyncSender<u64>, Receiver<Pr
                 };
                 if let Some(input) = questions.poll(readings + 1, question) {
                     let (mask, _execution) = present(&face);
-                    let current =
-                        encounter.get_or_insert_with(|| prepared.take().unwrap().bind(&owner));
-                    read_property(
+                    let current = encounter.get_or_insert_with(|| {
+                        prepared.take().unwrap().bind(&owner.session).unwrap()
+                    });
+                    let turn = current.turn(&owner.session, Instant::now()).unwrap();
+                    encounter::read_property(
                         &face,
                         mask.show().unwrap(),
                         &input,
                         property,
                         readings + 1,
-                        current.turn(&owner),
+                        turn,
                     );
-                    current.admitted(&owner);
+                    current.admitted(&owner.session, Instant::now()).unwrap();
                     readings += 1;
                 }
                 std::thread::sleep(Duration::from_millis(5));
@@ -337,10 +339,10 @@ fn run_residents(recorded: Option<(std::sync::mpsc::SyncSender<u64>, Receiver<Pr
             if let Some(input) = questions.poll(3, "What are you doing right now?") {
                 let face = owner.local_face_snapshot().unwrap();
                 let current = encounter.as_mut().unwrap();
-                let turn = current.turn(&owner);
+                let turn = current.turn(&owner.session, Instant::now()).unwrap();
                 assert!(turn.current_follow_up);
                 expected_turn = Some(send_recognition(&mut owner, &face, &input, turn));
-                current.admitted(&owner);
+                current.admitted(&owner.session, Instant::now()).unwrap();
                 spoken = true;
             }
         }
@@ -408,75 +410,6 @@ fn completed_reply(owner: &Owner, turn: &str) -> Option<String> {
             .collect::<Vec<_>>()
             .join(" "),
     )
-}
-
-// A qualified clip exercises the spoken Mask without claiming a
-// microphone capture or acknowledging any speaker output.
-fn read_property(
-    face: &conduit_face::Face,
-    show: &conduit_face::MaskShow,
-    input: &PreparedTurn,
-    property: &str,
-    sequence: u64,
-    encounter: host::spoken_face_mask::SpokenEncounterTurn<'_>,
-) {
-    use conduit_std_host::spoken_face_mask::{
-        SpokenDelivery, SpokenFaceSession, SpokenTurnOutcome,
-    };
-    let mut reader = SpokenFaceSession::new(face.clone(), show.clone()).unwrap();
-    assert!(reader.next_segment().unwrap().is_none());
-    let turn = input.qualified_turn();
-    let event = conduit_tongues::decode_recognition_event(turn.user_event().unwrap()).unwrap();
-    let message = conduit_tongues::committed_user_message(&event)
-        .unwrap()
-        .unwrap();
-    let subject = format!("body/{}", face.basis.body_id.as_ref().unwrap().as_str());
-    let canonical = face
-        .properties
-        .iter()
-        .find(|p| p.subject == subject && p.name == conduit_face::BODY_CANONICAL_NAME_PROPERTY)
-        .unwrap();
-    let conduit_face::FacePropertyValue::Text(name) = &canonical.value else {
-        panic!("missing name")
-    };
-    assert_eq!(name, "Pete Oakesworth");
-    let names = encounter.addresses;
-    assert!(
-        matches!(
-            names.detect(&message.text).unwrap(),
-            conduit_text::AddressDetection::Addressed(_)
-        ),
-        "missing address in {:?}",
-        message.text
-    );
-    let routed = reader
-        .route_encounter(face, show, &turn, encounter, sequence)
-        .unwrap();
-    assert!(
-        matches!(
-            routed,
-            host::spoken_face_mask::SpokenRecognitionInteraction::Reading(_)
-        ),
-        "expected reading for {:?}",
-        message.text
-    );
-    let packet = reader.next_segment().unwrap().unwrap();
-    assert_eq!(packet.show_id, show.show_id.as_str());
-    assert_eq!(packet.face_revision, face.revision);
-    let Some(conduit_face::FaceUtteranceProvenance::Property(reference)) = packet.clause_provenance
-    else {
-        panic!("reading lacks property provenance")
-    };
-    assert_eq!(face.properties[*reference.index() as usize].name, property);
-    if property == conduit_face::BODY_CANONICAL_NAME_PROPERTY {
-        assert_eq!(packet.segment.text, "My name is Pete Oakesworth.");
-    }
-    eprintln!("Resident {property} reading: {:?}", packet.segment.text);
-    let receipt = reader
-        .acknowledge(SpokenDelivery::Cancelled)
-        .unwrap()
-        .unwrap();
-    assert_eq!(receipt.outcome, SpokenTurnOutcome::Cancelled);
 }
 
 // Submit the second Chat turn through the same live Fore, preserving its
