@@ -538,6 +538,8 @@ mod hosted;
 #[cfg(feature = "alloc")]
 pub use hosted::{Store as HostedValueStore, ValueStorePreparationError};
 
+#[cfg(feature = "alloc")]
+mod confirmed_delivery_signs;
 mod remote_sign;
 use remote_sign::RemoteLifecycleSign;
 pub use remote_sign::{remote_sign_storage_bytes, RemoteCordDirection, RemoteLifecycleIdentity};
@@ -978,6 +980,7 @@ pub struct HostedSignLog {
     remote_len: u16,
     remote_used_bytes: u32,
     retention_gap: Option<SignRetentionGap>,
+    last_evicted_consumption: Option<u32>,
     debug_observer: Option<alloc::boxed::Box<dyn debug_observation::HostedDebugObserver>>,
 }
 
@@ -1026,6 +1029,7 @@ impl HostedSignLog {
             remote_len: 0,
             remote_used_bytes: 0,
             retention_gap: None,
+            last_evicted_consumption: None,
             debug_observer: None,
         })
     }
@@ -1068,6 +1072,14 @@ impl HostedSignLog {
     }
 
     fn evict_transient(&mut self, eviction: (usize, Option<SignRetentionGap>), charge: u32) {
+        let event = KernelEvent::from(self.entries[eviction.0].expect("retained eviction slot"));
+        if event.kind == KernelEventKind::ValueConsumed {
+            self.last_evicted_consumption = Some(
+                event
+                    .sequence
+                    .max(self.last_evicted_consumption.unwrap_or(event.sequence)),
+            );
+        }
         self.entries[eviction.0..usize::from(self.len)].rotate_left(1);
         self.len -= 1;
         self.entries[usize::from(self.len)] = None;
