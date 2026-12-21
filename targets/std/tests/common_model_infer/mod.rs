@@ -15,6 +15,7 @@ use conduit_std_host::{
 };
 use std::{collections::BTreeMap, time::Duration};
 mod linear;
+#[allow(unused_imports)] // Some test binaries use only the Host and Plan helpers.
 pub use linear::*;
 pub struct NoTimer;
 impl TimerAdapter for NoTimer {
