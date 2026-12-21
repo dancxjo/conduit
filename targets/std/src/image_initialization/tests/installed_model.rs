@@ -168,7 +168,13 @@ fn two_generated_chat_turns_close_in_one_funded_wake() {
     let ingress =
         crate::BodyLiveForeQueue::for_resident_chat_plan(&plan.plots[0].plan, control.clone())
             .unwrap();
+    let started_wake = std::sync::OnceLock::new();
     let mut observer = Replies {
+        body: &body,
+        wake: &started_wake,
+        turns: Default::default(),
+        previous: None,
+        revision: 0,
         ingress: &ingress,
         control: &control,
         play: None,
@@ -217,6 +223,7 @@ fn two_generated_chat_turns_close_in_one_funded_wake() {
                 stale.active_play_id = "play/stale".into();
                 assert!(mailbox.acknowledge_started(&stale, started).is_err());
                 assert_eq!(current(), context);
+                started_wake.set(started.clone()).unwrap();
                 Ok(BodyStartedAcknowledgment::LifecycleOnly)
             },
         );
@@ -378,95 +385,5 @@ fn chat_plan(host: &StdHost, authoring: &conduit_plot::ExpandedAuthoringPlot) ->
     .unwrap()
 }
 
-struct Replies<'a> {
-    ingress: &'a crate::BodyLiveForeQueue,
-    control: &'a crate::RunControl,
-    play: Option<conduit_body::BodyPlayIdentity>,
-    submitted: u16,
-    closed: u16,
-    replies: [String; 2],
-    sent_at: Option<std::time::Instant>,
-    first_text: Option<std::time::Duration>,
-}
-
-impl crate::body_execution::BodyFaceContributionObserver for Replies<'_> {
-    fn contribute(
-        &mut self,
-        committed: crate::body_execution::CommittedFaceContribution,
-    ) -> Result<(), crate::body_execution::ReturnedFaceContribution> {
-        let play = self
-            .play
-            .get_or_insert_with(|| committed.scope().body_play().clone());
-        assert_eq!(play, committed.scope().body_play());
-        let fragment = committed.fragment();
-        let closed = fragment
-            .properties
-            .iter()
-            .find_map(|property| {
-                if property.name != conduit_chat::CHAT_CLOSED_BODY_REPLY_TURN_PROPERTY {
-                    return None;
-                }
-                let conduit_face::FacePropertyValue::Identity(identity) = &property.value else {
-                    panic!("closed reply must retain its accepted human turn identity");
-                };
-                Some(match identity.as_str() {
-                    "proof/chat/1" => 1,
-                    "proof/chat/2" => 2,
-                    other => panic!("unexpected committed turn {other}"),
-                })
-            })
-            .unwrap_or(0);
-        if let Some(sent) = self.sent_at {
-            let turn = format!("proof/chat/{}", self.submitted);
-            let mut text = fragment.text.iter().filter(|text| {
-                !text.text.trim().is_empty() && fragment.properties.iter().any(|property| {
-                    property.subject == text.subject
-                        && property.name == "chat/reply-to-turn"
-                        && matches!(&property.value, conduit_face::FacePropertyValue::Identity(value) if value == &turn)
-                })
-            }).map(|text| text.text.as_str()).peekable();
-            if self.first_text.is_none() && text.peek().is_some() {
-                self.first_text = Some(sent.elapsed());
-            }
-            if closed > self.closed {
-                assert_eq!(closed, self.submitted);
-                let elapsed = sent.elapsed();
-                let reply = text.collect::<Vec<_>>().join(" ");
-                eprintln!(
-                    "Chat {closed} first committed text {:?}, closed {elapsed:?}, reply {reply:?}",
-                    self.first_text
-                        .take()
-                        .expect("reply closed without committed text")
-                );
-                self.replies[usize::from(closed - 1)] = reply;
-                self.closed = closed;
-                self.sent_at = None;
-            }
-        } else if self.closed == 2 {
-            return Ok(());
-        }
-        if self.closed == 2 {
-            self.control
-                .request_stop(crate::RunControlRequestId::new("chat-proof-two-replies").unwrap())
-                .unwrap();
-        } else if self.closed == self.submitted {
-            let wording = ["What is your full name?", "What are you doing right now?"];
-            let input = conduit_tongues::encode_committed_user_message(
-                &conduit_tongues::CommittedUserMessage {
-                    turn_identity: format!("proof/chat/{}", self.submitted + 1),
-                    role: "user".into(),
-                    source: conduit_tongues::FACE_ACTION_CHAT_SOURCE.into(),
-                    text: wording[usize::from(self.submitted)].into(),
-                },
-            )
-            .unwrap();
-            self.sent_at = Some(std::time::Instant::now());
-            assert!(matches!(
-                self.ingress.submit(&input).unwrap(),
-                crate::BodyLiveForeAdmission::Accepted { .. }
-            ));
-            self.submitted += 1;
-        }
-        Ok(())
-    }
-}
+mod interactions;
+use interactions::Replies;
