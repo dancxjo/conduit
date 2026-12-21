@@ -26,6 +26,7 @@ pub fn body_chat_prompt_std_offer() -> CapabilityOffer {
     )
 }
 
+#[cfg(feature = "speech")]
 pub fn body_chat_turn_prompt_std_offer() -> CapabilityOffer {
     prompt_offer(
         conduit_chat::body_chat_turn_prompt_semantic_contract(
