@@ -12,6 +12,15 @@ pub(super) static FACTORY: BackFactory = BackFactory {
     prepare,
 };
 
+fn close_profiles(
+    contract: &conduit_core::KindSemanticContract,
+) -> impl Iterator<Item = &conduit_core::TerminalTransductionProfile> {
+    contract.laws.iter().filter_map(|law| match law {
+        conduit_core::KindSemanticLaw::TerminalTransduction(profile) => Some(profile),
+        _ => None,
+    })
+}
+
 fn budget(p: &PlannedGear) -> Result<BackBudget, String> {
     let offer = flow_merge_text_offer();
     if p.kind_id != offer.kind_id
@@ -23,6 +32,10 @@ fn budget(p: &PlannedGear) -> Result<BackBudget, String> {
         || p.inputs != offer.inputs
         || p.outputs != offer.outputs
         || p.semantic_contract != offer.semantic_contract
+        || !p
+            .terminal_transductions
+            .iter()
+            .eq(close_profiles(&offer.semantic_contract))
         || p.limits != offer.limits
         || !p.configuration.is_empty()
         || p.base.is_some()
@@ -64,7 +77,11 @@ mod tests {
     #[test]
     fn installed_merge_funds_one_text_envelope_and_keeps_both_closes() {
         let offer = flow_merge_text_offer();
-        let planned = conduit_core::planned_gear_from_parts! {
+        let profiles = close_profiles(&offer.semantic_contract)
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(profiles.len(), 2);
+        let mut planned = conduit_core::planned_gear_from_parts! {
             placement_id: "placement/text-merge".into(),
             gear_id: "merge".into(),
             kind_id: offer.kind_id,
@@ -83,7 +100,7 @@ mod tests {
             inputs: offer.inputs,
             outputs: offer.outputs,
             semantic_contract: offer.semantic_contract,
-            terminal_transductions: vec![],
+            terminal_transductions: profiles,
             host_calls: offer.host_calls,
             resources: vec![],
             authority: vec![],
@@ -100,5 +117,8 @@ mod tests {
         let contracts = <InstalledBack as StepBack<2>>::terminal_transductions(&driver);
         assert_eq!(contracts[0].unwrap().input, PortId(0));
         assert_eq!(contracts[1].unwrap().input, PortId(1));
+        planned.terminal_transductions.pop();
+        assert!((factory.budget)(&planned).is_err());
+        assert!((factory.prepare)(&planned, &mut values).is_err());
     }
 }
