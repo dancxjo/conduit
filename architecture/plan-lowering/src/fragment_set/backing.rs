@@ -72,8 +72,11 @@ pub fn lowered_local_fragment_set_backing_bytes(value: &LoweredFragmentSet) -> O
             add(&mut bytes, id.0.capacity())?;
         }
         for (_, _, binding) in &identity.resources {
-            if binding.protected.is_some() || binding.compute.is_some() {
+            if binding.protected.is_some() {
                 return None;
+            }
+            if let Some(compute) = &binding.compute {
+                add(&mut bytes, compute.shared_hosted_backing()?.0.capacity())?;
             }
             add(&mut bytes, binding.pool_id.0.capacity())?;
             add(&mut bytes, binding.class_id.0.capacity())?;

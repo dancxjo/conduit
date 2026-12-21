@@ -20,6 +20,25 @@ pub(super) struct PoolUsage {
 }
 
 impl PoolUsage {
+    pub(super) fn local_clone_backing_bytes(&self) -> Option<usize> {
+        let Some(pool) = &self.compute else {
+            return self.tick_clone_backing_bytes();
+        };
+        if pool.architecture_base_kind != conduit_core::ArchitectureBaseKind::HostedOs
+            || pool.service_guarantee != conduit_core::ComputeServiceGuarantee::Shared
+            || pool.protected_preemption.is_some()
+            || !pool.topology_groups.is_empty()
+            || !self.groups.is_empty()
+        {
+            return None;
+        }
+        self.pool_id
+            .0
+            .len()
+            .checked_add(self.class_id.0.len())?
+            .checked_add(pool.architecture_base_id.0.len())
+    }
+
     pub(super) fn tick_clone_backing_bytes(&self) -> Option<usize> {
         if self.compute.is_some() || !self.groups.is_empty() {
             return None;

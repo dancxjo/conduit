@@ -78,3 +78,26 @@ fn late_pool_failure_and_unknown_group_change_no_counters() {
     assert!(PoolUsage::reserve_all(&mut pools, &[binding("absent", 1)]).is_err());
     assert_eq!(pools, occupied);
 }
+
+#[test]
+fn local_shared_compute_accounts_for_the_base_and_refuses_other_shapes() {
+    let mut usage = pool("lanes");
+    let mut reservation = binding("lanes", 1).compute.unwrap();
+    assert!(usage.local_clone_backing_bytes().is_none());
+    assert!(reservation.shared_hosted_backing().is_none());
+
+    usage.groups.clear();
+    usage.compute.as_mut().unwrap().topology_groups.clear();
+    reservation.topology_group_id = None;
+    let base = reservation.shared_hosted_backing().unwrap();
+    assert_eq!(base.as_str(), "base");
+    assert_eq!(
+        usage.local_clone_backing_bytes(),
+        Some(usage.pool_id.0.len() + usage.class_id.0.len() + base.0.len())
+    );
+    assert!(usage.tick_clone_backing_bytes().is_none());
+    usage.compute.as_mut().unwrap().service_guarantee = ComputeServiceGuarantee::Exclusive;
+    reservation.service_guarantee = ComputeServiceGuarantee::Exclusive;
+    assert!(usage.local_clone_backing_bytes().is_none());
+    assert!(reservation.shared_hosted_backing().is_none());
+}

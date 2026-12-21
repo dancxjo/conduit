@@ -154,6 +154,16 @@ fn two_generated_chat_turns_close_in_one_funded_wake() {
         }],
     )
     .unwrap();
+    assert!(plan.plots[0].plan.fragments[0]
+        .placements
+        .iter()
+        .any(|gear| {
+            gear.kind_id.as_str() == conduit_ai::LLM_STREAM_GENERATE_TURNS_KIND
+                && gear
+                    .resources
+                    .iter()
+                    .any(|binding| binding.compute.is_some())
+        }));
     let control = crate::RunControl::default();
     let ingress =
         crate::BodyLiveForeQueue::for_resident_chat_plan(&plan.plots[0].plan, control.clone())

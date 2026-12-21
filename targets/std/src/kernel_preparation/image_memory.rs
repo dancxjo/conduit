@@ -112,7 +112,7 @@ impl KernelResourceLedger {
         for pool in &self.pools {
             bytes = add(
                 bytes,
-                pool.tick_clone_backing_bytes()
+                pool.local_clone_backing_bytes()
                     .ok_or("IMAGE Tick cannot clone compute pools")?,
             )?;
         }
@@ -151,13 +151,17 @@ impl KernelResourceLedger {
                 .flat_map(|fragment| &fragment.placements)
             {
                 for binding in &placement.resources {
-                    if binding.compute.is_some()
-                        || binding.protected.is_some()
-                        || (binding.content.is_some() && !body_residence)
+                    if binding.protected.is_some() || (binding.content.is_some() && !body_residence)
                     {
                         return Err("IMAGE Tick resource payload is unsupported".into());
                     }
                     bytes = add(bytes, core::mem::size_of::<ResourceBinding>())?;
+                    if let Some(compute) = &binding.compute {
+                        let base = compute
+                            .shared_hosted_backing()
+                            .ok_or("unsupported IMAGE compute reservation")?;
+                        bytes = add(bytes, base.as_str().len())?;
+                    }
                     bytes = add(bytes, binding.pool_id.0.len())?;
                     bytes = add(bytes, binding.class_id.0.len())?;
                     if let Some(content) = &binding.content {

@@ -54,8 +54,14 @@ fn identities(map: &KernelIdentityMap) -> Result<usize, String> {
         add(&mut bytes, id.0.capacity())?;
     }
     for (_, _, binding) in &map.resources {
-        if binding.compute.is_some() || binding.protected.is_some() {
+        if binding.protected.is_some() {
             return Err("IMAGE tick memory does not support external resource payloads".into());
+        }
+        if let Some(compute) = &binding.compute {
+            let base = compute
+                .shared_hosted_backing()
+                .ok_or("unsupported IMAGE compute reservation")?;
+            add(&mut bytes, base.0.capacity())?;
         }
         add(&mut bytes, binding.pool_id.0.capacity())?;
         add(&mut bytes, binding.class_id.0.capacity())?;
