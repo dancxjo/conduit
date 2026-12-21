@@ -46,6 +46,15 @@ fn prompt_offer(
     artifact: &str,
     maximum_message_bytes: u32,
 ) -> CapabilityOffer {
+    let response_bytes = if contract
+        .outputs
+        .iter()
+        .any(|p| p.port_id.as_str() == "body-message")
+    {
+        conduit_chat::BodyChatMessage::MAXIMUM_BYTES as u32
+    } else {
+        0
+    };
     let target_kind = contract.kind_id.clone();
     let operation = |id, input, output| HostCallRequirement {
         contract_id: HostCallContractId::from(id),
@@ -75,7 +84,7 @@ fn prompt_offer(
                 operation(
                     BODY_CHAT_RESPONSE_OPERATION,
                     conduit_chat::BodyChatMessage::MAXIMUM_BYTES as u32,
-                    conduit_chat::BodyChatMessage::MAXIMUM_BYTES as u32,
+                    response_bytes,
                 ),
             ],
             resource_requirements: vec![],

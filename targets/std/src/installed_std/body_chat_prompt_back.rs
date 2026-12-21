@@ -247,6 +247,9 @@ impl BodyChatPromptHost {
                     .record_response(input)
                     .map_err(|error| format!("Body Chat response: {error:?}"))?;
                 self.output.clear();
+                if self.committed_turn {
+                    return Ok(None);
+                }
                 self.output.extend_from_slice(input);
                 Ok(Some(&self.output))
             }

@@ -273,7 +273,7 @@ fn run_chat_turns(recognized_follow_up: Option<interactions::controlled::Prepare
                 Ok(BodyStartedAcknowledgment::LifecycleOnly)
             },
         );
-        finished.send(()).unwrap();
+        let _ = finished.send(()); // The deadline may already have fired.
         result
     })
     .unwrap();
