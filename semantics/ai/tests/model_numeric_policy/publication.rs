@@ -1,5 +1,5 @@
 //! Exercise data generations with real borrowed named-output validation.
-//! Descriptor construction is a fixture operation, outside measured calls.
+//! Compare prepared descriptor bytes with an independent owned encoding.
 use super::*;
 use conduit_data::DataGenerationRefusal as G;
 
@@ -40,7 +40,14 @@ fn changing_output_extents_keep_exact_versions_without_growing_payload_storage()
         SAMPLES as u64,
     );
     let io = PreparedModelTensorIo::prepare(&signature).unwrap();
-    let reader = PreparedNamedTensorBundleView::prepare().unwrap();
+    let template = bundle("output", TensorElement::F32, false, &[0; 4]);
+    let mut writer = PreparedTensorGenerationOutput::prepare(
+        "output",
+        TensorElement::F32,
+        &[SAMPLES as u64],
+        template.get()[0].value.axes.as_slice(),
+    )
+    .unwrap();
     let mut receipts = Vec::new();
     for size in [BYTES, 20_992 * 4] {
         let mut bytes = vec![0; size];
@@ -48,15 +55,17 @@ fn changing_output_extents_keep_exact_versions_without_growing_payload_storage()
             .last_chunk_mut::<4>()
             .unwrap()
             .copy_from_slice(&0.25f32.to_le_bytes());
-        let (candidate, storage) = allocation_probe::observe(|| store.stage(&bytes).unwrap());
-        assert_eq!((storage.allocations, storage.reallocations), (0, 0));
-        let encoded = descriptor(candidate.encoded_reference());
-        let view = reader.read(&encoded).unwrap();
-        let (published, storage) = allocation_probe::observe(|| {
-            io.publish_tensor_output(&view, "output", candidate)
-                .unwrap()
+        let ((published, view), storage) = allocation_probe::observe(|| {
+            let candidate = store.stage(&bytes).unwrap();
+            let view = writer.write(&candidate, &[(size / 4) as u64]).unwrap();
+            (
+                io.publish_tensor_output(&view, "output", candidate)
+                    .unwrap(),
+                view,
+            )
         });
         assert_eq!((storage.allocations, storage.reallocations), (0, 0));
+        assert_eq!(view.encoded(), descriptor(published));
         receipts.push((published.to_vec(), bytes));
     }
     assert_eq!(store.generation_count(), 2);
@@ -128,4 +137,51 @@ fn refused_or_abandoned_candidates_never_become_readable_or_reuse_a_version() {
         Err(G::GenerationNotRetained)
     );
     assert_eq!(store.load_encoded(&current).unwrap(), bytes);
+}
+
+#[test]
+fn generation_descriptor_checks_the_complete_shape_and_recovers_after_refusal() {
+    use NamedTensorOutputRefusal as E;
+    let axes = vec![
+        TensorAxis {
+            role: TensorAxisRole::Feature,
+            identity: None,
+            unit: None
+        };
+        4
+    ];
+    let prepare = |shape: &[u64]| {
+        PreparedTensorGenerationOutput::prepare("output", TensorElement::F32, shape, &axes)
+    };
+    assert!(matches!(prepare(&[1, 1, 1, 0]), Err(E::Template)));
+    assert!(matches!(prepare(&[2, 1, 1, u64::MAX]), Err(E::Template)));
+    let mut writer = prepare(&[1, 1, 1, 8]).unwrap();
+    let mut store = residence();
+    let candidate = store.stage(&[0; 16]).unwrap();
+    for shape in [&[4][..], &[1, 1, 2, 2], &[1, 1, 1, 0], &[1, 1, 1, 9]] {
+        assert!(matches!(
+            writer.write(&candidate, shape),
+            Err(E::MetadataMismatch)
+        ));
+    }
+    assert!(matches!(
+        writer.write(&candidate, &[1, 1, 1, 3]),
+        Err(E::InvalidTensor)
+    ));
+    let mut other = PreparedTensorGenerationStore::new(
+        DataGenerationNamespace::new("test/integer").unwrap(),
+        TensorElement::I32,
+        1,
+        16,
+        16,
+    )
+    .unwrap();
+    let integer = other.stage(&[0; 16]).unwrap();
+    assert!(matches!(
+        writer.write(&integer, &[1, 1, 1, 4]),
+        Err(E::MetadataMismatch)
+    ));
+    let view = writer.write(&candidate, &[1, 1, 1, 4]).unwrap();
+    assert_eq!(view.values().next().unwrap().dimensions(), &[1, 1, 1, 4]);
+    assert_eq!(store.generation_count(), 0);
 }

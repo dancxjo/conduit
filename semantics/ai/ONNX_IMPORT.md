@@ -175,9 +175,16 @@ resource alongside inline outputs. A failed check or cancellation before
 publication leaves the version unreadable. Published versions remain
 immutable until the store is dropped. Full storage refuses another result.
 
+For one resource output, `PreparedTensorGenerationOutput` prepares the port,
+dtype, axes and maximum shape once. Only the trailing dimension may vary.
+Each write binds the staged reference and digest, then checks the complete
+canonical descriptor against the actual extents. Writing grants no access
+and leaves publication to the checked caller.
+
 The tests use synthetic F32 payloads of 29,696 and 20,992 samples. The
-allocation probes cover staging, validation with publication, and lookup.
-They exclude fixture descriptor construction. This local storage path does
+allocation probes cover staging through descriptor construction, validation
+and publication, plus subsequent lookup. An independent owned encoding
+outside the probe verifies byte equality. This local storage path does
 not yet supply a native ORT output buffer or an installed speech route.
 
 ### Checking outputs already in custody
