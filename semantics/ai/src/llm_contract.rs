@@ -126,7 +126,12 @@ impl LlmSemanticContract {
                 has_default: true,
             })
             .collect(),
-            shorthand: None,
+            // Use the same unique path as the expanded Gear and its Back.
+            // A pool compares the entire Fore, including this pair.
+            shorthand: match (self.inputs.as_slice(), self.outputs.as_slice()) {
+                ([input], [output]) => Some((input.port_id.clone(), output.port_id.clone())),
+                _ => None,
+            },
             kind_id: self.kind_id,
             kind_contract_revision: self.kind_contract_revision,
             inputs: self.inputs,
@@ -340,8 +345,10 @@ pub fn install_llm_semantic_catalog(
             kind,
             startup_parameters,
         })?;
+        let kind = contract.into_capability_contract();
+        startup.insert_fore(kind.kind_id.as_str(), kind.checked_front())?;
         profile
-            .insert_kind(contract.into_capability_contract())
+            .insert_kind(kind)
             .map_err(|error| error.to_string())?;
     }
     fn parameter(name: &str, default: u64) -> StartupParameterSignature {

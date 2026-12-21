@@ -538,3 +538,18 @@ positive finite admitted count. Consumers receive the same pool through an
 explicit `Pool` startup parameter, rather than accidentally allocating separate
 pools. See the
 [shared pool expansion tests](https://github.com/dancxjo/conduit/blob/dev/architecture/plot/src/canonical_expansion_tests.rs).
+
+A pool can also use an installed Kind's complete checked Fore directly.
+For example, with the language model catalog installed, a containing Plot
+can declare this pool and pass `workers` to a consumer with a `Pool` startup
+parameter.
+
+```conduit
+pool workers: llm/generate-stream(size = 2)
+```
+
+The checker looks for a local Plot first, then a catalog Fore. A startup
+signature alone is insufficient. This declaration carries the exact request
+and closing chunk stream ports into planning. It selects no machine, grants
+no authority and makes no promise about a particular model. A consumer
+requiring a specific model must establish that separately during admission.
