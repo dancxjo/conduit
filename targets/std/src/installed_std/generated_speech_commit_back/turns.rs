@@ -43,7 +43,7 @@ impl TurnCommit {
                 }
                 queue.extend(
                     committer
-                        .push(chunk.delta().text())
+                        .push_generated_chunk(chunk.delta().text())
                         .map_err(|why| format!("commit turn speech: {why:?}"))?,
                 );
                 self.chunks += 1;
