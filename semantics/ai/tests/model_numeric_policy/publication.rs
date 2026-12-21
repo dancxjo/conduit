@@ -56,7 +56,17 @@ fn changing_output_extents_keep_exact_versions_without_growing_payload_storage()
             .unwrap()
             .copy_from_slice(&0.25f32.to_le_bytes());
         let ((published, view), storage) = allocation_probe::observe(|| {
-            let candidate = store.stage(&bytes).unwrap();
+            let mut destination = core::ptr::null();
+            let candidate = store
+                .stage_with::<G>(size, |slot| {
+                    destination = slot.as_ptr();
+                    slot.last_chunk_mut::<4>()
+                        .unwrap()
+                        .copy_from_slice(&0.25f32.to_le_bytes());
+                    Ok(slot.len())
+                })
+                .unwrap();
+            assert_eq!(candidate.bytes().as_ptr(), destination);
             let view = writer.write(&candidate, &[(size / 4) as u64]).unwrap();
             (
                 io.publish_tensor_output(&view, "output", candidate)

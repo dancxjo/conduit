@@ -181,6 +181,14 @@ Each write binds the staged reference and digest, then checks the complete
 canonical descriptor against the actual extents. Writing grants no access
 and leaves publication to the checked caller.
 
+For a known output extent, `PreparedTensorGenerationStore::stage_with`
+lets a producer fill the unpublished byte slot directly. The store checks
+capacity and whole elements before calling the producer. The producer must
+report the exact number of bytes written. Cancellation, a short fill or
+an overreported extent leaves the slot unpublished. A subsequent fill sees
+zeroed bytes. The byte slice promises no native tensor alignment. The owner
+still checks the descriptor and numeric policy before publication.
+
 The tests use synthetic F32 payloads of 29,696 and 20,992 samples. The
 allocation probes cover staging through descriptor construction, validation
 and publication, plus subsequent lookup. An independent owned encoding
