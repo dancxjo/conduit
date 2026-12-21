@@ -64,6 +64,7 @@ struct QueueState {
     kernel_closed: bool,
     play_terminal: bool,
     play_started: bool,
+    fragment_play_sequence: Option<u64>,
     started_at: Option<Instant>,
     idle_stop: Option<crate::RunControlRequestId>,
 }
@@ -132,6 +133,7 @@ impl BodyLiveForeQueue {
                 kernel_closed: false,
                 play_terminal: false,
                 play_started: false,
+                fragment_play_sequence: None,
                 started_at: None,
                 idle_stop: None,
             })),
@@ -208,6 +210,7 @@ impl BodyLiveForeQueue {
                 kernel_closed: false,
                 play_terminal: false,
                 play_started: false,
+                fragment_play_sequence: None,
                 started_at: None,
                 idle_stop: None,
             })),
@@ -308,6 +311,7 @@ impl BodyLiveForeQueue {
                 kernel_closed: false,
                 play_terminal: false,
                 play_started: false,
+                fragment_play_sequence: None,
                 started_at: None,
                 idle_stop: None,
             })),
@@ -369,8 +373,17 @@ impl BodyLiveForeQueue {
     }
 
     pub(crate) fn mark_play_started(&self) {
+        self.mark_started(None);
+    }
+
+    pub(crate) fn mark_fragment_play_started(&self, play_sequence: u64) {
+        self.mark_started(Some(play_sequence));
+    }
+
+    fn mark_started(&self, fragment_play_sequence: Option<u64>) {
         let mut state = self.state.lock().expect("live Fore queue lock poisoned");
         state.play_started = true;
+        state.fragment_play_sequence = fragment_play_sequence;
         state.started_at = Some(Instant::now());
         drop(state);
         self.control.signal_activity();

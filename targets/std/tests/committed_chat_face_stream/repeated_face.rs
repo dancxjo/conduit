@@ -146,16 +146,27 @@ struct Replies<'a> {
 }
 
 impl ExternalForeOutputAdapter for Replies<'_> {
-    fn deliver(&mut self, delivery: ExternalForeDelivery) -> Result<(), String> {
+    fn deliver(&mut self, _: ExternalForeDelivery) -> Result<(), String> {
+        Err("the Chat Mask requires committed Face evidence".into())
+    }
+
+    fn deliver_committed(
+        &mut self,
+        committed: conduit_std_host::CommittedForeValue<'_>,
+        delivery: ExternalForeDelivery,
+    ) -> Result<(), String> {
         if delivery.track != ConnectionTrack::Payload {
             return Ok(());
         }
-        let face: Face = serde_json::from_slice(&delivery.bytes).map_err(|why| why.to_string())?;
+        assert_eq!(committed.bytes(), delivery.bytes.as_slice());
+        let face: Face =
+            serde_json::from_slice(committed.bytes()).map_err(|why| why.to_string())?;
         assert_eq!(face.basis.body_id.as_ref(), Some(&self.context.body_id));
         assert_eq!(face.basis.wake_id.as_ref(), Some(&self.context.wake_id));
         if self.first.is_none() {
             self.started = Instant::now();
             self.first = Some(recognized_input::submit_question(
+                &committed,
                 &face,
                 self.ingress,
                 "What is your full name? Answer with just your full name.",
@@ -203,6 +214,7 @@ impl ExternalForeOutputAdapter for Replies<'_> {
             if self.closed == 1 {
                 self.started = Instant::now();
                 self.follow_up = Some(recognized_input::submit_question(
+                    &committed,
                     &face,
                     self.ingress,
                     "Are you awake? Answer in one short sentence.",

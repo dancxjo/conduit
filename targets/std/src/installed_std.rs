@@ -967,7 +967,7 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
     #[cfg(test)]
     let play_start_probe = crate::allocation_probe::begin();
     if let Some(queue) = live_fore {
-        queue.mark_play_started();
+        queue.mark_fragment_play_started(play_sequence);
     }
     let mut accepted_stop = None;
     let terminal_disposition = loop {

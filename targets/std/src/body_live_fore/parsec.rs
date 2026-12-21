@@ -96,6 +96,7 @@ impl BodyLiveForeQueue {
                 kernel_closed: false,
                 play_terminal: false,
                 play_started: false,
+                fragment_play_sequence: None,
                 started_at: None,
                 idle_stop: None,
             })),

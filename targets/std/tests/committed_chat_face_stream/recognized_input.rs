@@ -14,6 +14,7 @@ use conduit_std_host::{
 use sha2::{Digest, Sha256};
 
 pub(super) fn submit_question(
+    committed: &conduit_std_host::CommittedForeValue<'_>,
     face: &Face,
     ingress: &BodyLiveForeQueue,
     text: &str,
@@ -81,8 +82,20 @@ pub(super) fn submit_question(
     let SpokenRecognitionInteraction::Chat(action) = routed else {
         return Err("controlled recognition did not yield a Chat action".into());
     };
+    let unstarted = BodyLiveForeQueue::for_local_unseeded_flow_fragment(
+        committed.scope().fragment,
+        "human",
+        RunControl::default(),
+        1,
+        1,
+    )
+    .unwrap();
+    assert!(action
+        .submit_to_chat_input(committed, &show, &unstarted)
+        .is_err());
+    assert_eq!(unstarted.status().queue_accepted, 0);
     assert_eq!(
-        action.submit_to_chat_input(face, &show, ingress)?,
+        action.submit_to_chat_input(committed, &show, ingress)?,
         BodyLiveForeAdmission::Accepted { sequence }
     );
     Ok(action.message().turn_identity.clone())
