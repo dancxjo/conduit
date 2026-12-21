@@ -434,6 +434,12 @@ impl BodyLiveForeQueue {
             .map(|(port, bytes)| (port, bytes.as_slice()))
     }
 
+    pub(crate) fn can_share_live_wait(&self, other: &Self) -> bool {
+        self.initial.is_none()
+            && self.wait_timeout.is_none()
+            && self.control.same_source(&other.control)
+    }
+
     pub(crate) fn observed_generation(&self) -> u64 {
         self.control.activity_generation()
     }
