@@ -105,6 +105,8 @@ pub(super) fn validate_model(
                             }
                         }
                 })
+                || (layout == Layout::Expand
+                    && tensor.numeric_policy != ModelTensorNumericPolicy::FiniteOnly)
                 || tensor.maximum_bytes != extent as u64
             {
                 return Err(ModelComputeRefusal::UnsupportedShape);

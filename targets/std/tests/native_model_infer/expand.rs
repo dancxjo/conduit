@@ -7,17 +7,30 @@ use conduit_data::{tensor_content_digest, TensorBacking};
 fn large_expand_crosses_the_native_worker_and_commits_distinct_generations() {
     let source = include_str!("../fixtures/model-expand-f32.conduit");
     let (mut host, plan) = common::host_plan(source, |signature| {
-        let model = fixture::imported(
-            signature,
-            include_bytes!("../fixtures/model-expand-f32.onnx"),
-            "model/scalar-expand@1",
-            "scalar-expand",
-            "tensor/f32@1",
-            &[("scalar", "x", "y")],
-        );
+        let model = || {
+            fixture::imported(
+                signature.clone(),
+                include_bytes!("../fixtures/model-expand-f32.onnx"),
+                "model/scalar-expand@1",
+                "scalar-expand",
+                "tensor/f32@1",
+                &[("scalar", "x", "y")],
+            )
+        };
+        use conduit_std_host::{
+            hosted_native_model::NativeModelPrepareRefusal,
+            native_model_backing::NativeBackingRefusal,
+        };
         let mut profile = fixture::profile();
+        let retained = 118_784 * u64::from(profile.maximum_calls);
+        assert!(matches!(
+            prepare_native_model(model(), fixture::worker(), fixture::profile(), fixture::grant()),
+            Err(NativeModelPrepareRefusal::Native(NativeBackingRefusal::InsufficientBacking { private_required, .. })) if private_required >= retained
+        ));
         profile.maximum_calls = 2;
-        Box::new(prepare_native_model(model, fixture::worker(), profile, fixture::grant()).unwrap())
+        Box::new(
+            prepare_native_model(model(), fixture::worker(), profile, fixture::grant()).unwrap(),
+        )
     });
     let mut prior = None;
     for value in [0.25f32, -1.5] {
@@ -62,4 +75,24 @@ fn large_expand_crosses_the_native_worker_and_commits_distinct_generations() {
             reference.extent.bytes, sink.length, probe.calls
         );
     }
+    let inputs = [ExternalForeInput {
+        front_port_id: "inputs".into(),
+        track: ConnectionTrack::Payload,
+        bytes: fixture::scalar(1.0f32.to_bits()).encode().unwrap(),
+    }];
+    let mut sink = allocation::Sink::new();
+    let result = host.run_external_plot_to(
+        plan.fragments[0].clone(),
+        &inputs,
+        &mut sink,
+        &mut Vec::new(),
+        &mut allocation::Probe::default(),
+    );
+    allocation::stop();
+    assert_eq!(sink.calls, 0);
+    let error = result.expect_err("third call exceeds the admitted budget");
+    assert!(
+        error.contains("code: HostCallDenied, detail: 82"),
+        "{error}"
+    );
 }
