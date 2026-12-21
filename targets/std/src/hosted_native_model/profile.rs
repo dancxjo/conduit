@@ -69,9 +69,11 @@ pub(super) fn validate_model(
     }
     Ok(())
 }
+pub(super) const CPU_PROVIDER: &str = "CPUExecutionProvider";
+
 pub(super) fn runtime(layout: Layout, digest: [u8; 32]) -> ModelComputeRuntimeIdentity {
     ModelComputeRuntimeIdentity {
-        provider_name: "CPUExecutionProvider".into(),
+        provider_name: CPU_PROVIDER.into(),
         runtime_name: "onnxruntime".into(),
         runtime_version: "1.23.2".into(),
         runtime_build_identity: digest.iter().map(|b| format!("{b:02x}")).collect(),

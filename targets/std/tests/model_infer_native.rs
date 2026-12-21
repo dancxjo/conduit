@@ -20,7 +20,10 @@ use conduit_ai::{
 use conduit_core::{ConnectionTrack, ObservationKind, TerminalDisposition};
 use conduit_data::NamedTensorBundle;
 use conduit_plot::rust_binding::NativeRustBinding;
-use conduit_std_host::{hosted_native_model::prepare_native_model, ExternalForeInput};
+use conduit_std_host::{
+    hosted_native_model::{prepare_native_model, prepare_native_model_for_provider},
+    ExternalForeInput,
+};
 use sha2::{Digest, Sha256};
 #[test]
 #[ignore = "explicit installed runtime required; cargo xtask check model-native-inference"]
@@ -259,18 +262,36 @@ fn native_pair_swaps_distinct_named_inputs_in_one_ordinary_play() {
     let (mut host, plan) = common::host_plan(
         include_str!("fixtures/model-pair-f32.conduit"),
         |signature| {
-            let model = fixture::imported(
-                signature,
-                include_bytes!("fixtures/model-pair-f32.onnx"),
-                "model/pair-swap@1",
-                "bounded-pair-swap",
-                &[("left", "a", "c"), ("right", "b", "d")],
-            );
-            let prepared = prepare_native_model(
-                model,
+            let model = || {
+                fixture::imported(
+                    signature.clone(),
+                    include_bytes!("fixtures/model-pair-f32.onnx"),
+                    "model/pair-swap@1",
+                    "bounded-pair-swap",
+                    &[("left", "a", "c"), ("right", "b", "d")],
+                )
+            };
+            // A missing executable distinguishes early refusal from worker launch.
+            assert!(matches!(
+                prepare_native_model_for_provider(
+                    model(),
+                    std::path::Path::new("/absent/worker"),
+                    fixture::profile(),
+                    fixture::grant(),
+                    "CUDAExecutionProvider",
+                ),
+                Err(
+                    conduit_std_host::hosted_native_model::NativeModelPrepareRefusal::Compute(
+                        conduit_ai::ModelComputeRefusal::ProviderUnavailable
+                    )
+                )
+            ));
+            let prepared = prepare_native_model_for_provider(
+                model(),
                 fixture::worker(),
                 fixture::profile(),
                 fixture::grant(),
+                "CPUExecutionProvider",
             )
             .unwrap();
             assert_eq!(
