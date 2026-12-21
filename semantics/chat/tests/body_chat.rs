@@ -237,6 +237,16 @@ fn canonical_body_chat_is_an_ordinary_checked_plot() {
     conduit_ai::install_model_text_catalog(&mut startup, &mut profile).unwrap();
     install_body_chat_catalog(&mut startup, &mut profile).unwrap();
     let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
+    let resident =
+        expand_canonical_plot_for_authoring(&checked, "resident-body-chat", &profile).unwrap();
+    let [resident_input] = resident.input_bindings.as_slice() else {
+        panic!("resident chat must offer exactly one interaction input");
+    };
+    let [resident_output] = resident.output_bindings.as_slice() else {
+        panic!("resident chat must expose exactly one Face");
+    };
+    assert_eq!(resident_input.front_port_id.as_str(), "chat-interaction");
+    assert_eq!(resident_output.front_port_id.as_str(), "chat-face");
     let authored = expand_canonical_plot_for_authoring(&checked, "body-chat", &profile).unwrap();
     assert_eq!(authored.input_bindings.len(), 1);
     assert_eq!(
