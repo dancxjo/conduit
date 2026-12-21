@@ -54,6 +54,11 @@ fn prompt_uses_bounded_owned_history_and_current_body_truth() {
     let first = state.request(b"What are you doing?").unwrap();
     let prompt = String::from_utf8(first.encoded_request).unwrap();
     assert!(prompt.contains("Roseau"));
+    let object: serde_json::Value = serde_json::from_str(&prompt).unwrap();
+    assert_eq!(object["schema"], "conduit.body/chat-prompt-value@4");
+    let positions = ["body", "history", "current_message", "instruction"]
+        .map(|field| prompt.find(&format!("\"{field}\":")).unwrap());
+    assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
     assert!(prompt.contains("\"present_hosts\":1"));
     assert!(prompt.contains("\"active_plots\":1"));
     assert!(!prompt.contains("Latimer"));

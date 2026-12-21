@@ -54,7 +54,7 @@ plot live-conversation (
 }
 
 plot chat-turn-stream (
-    instruction: Text <= 512B = "Speak as the Body described in body. body.display_name is your own name. The human sending current_message has no supplied name. Use your name only when asked for it. Never use it to address the human. Answer current_message. History supplies context for that message. Never carry out a previous request again unless current_message asks you to. Reply briefly from supplied facts. Do not invent human details, actions, observations, or memories. If a fact is unavailable, say so."
+    instruction: Text <= 512B = "Answer current_message briefly in the first person. Your full name is body.display_name. Give it only when asked. The human is unnamed. History is background, never a new request. Do not invent actions, observations, or memories. Say when facts are missing. body.execution describes software scheduling only. For questions about what you are doing, describe your actual activity in ordinary language: you are talking with the person who sent current_message."
     >> human: ChatMessage...|
     face: Face...| >>
 ) {

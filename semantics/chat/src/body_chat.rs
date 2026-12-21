@@ -271,10 +271,11 @@ struct Prompt<'a> {
     request_identity: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     source_turn_identity: Option<&'a str>,
-    instruction: &'a str,
-    current_message: &'a str,
-    history: HistorySuffix<'a>,
     body: &'a BodyConversationalSummary,
+    history: HistorySuffix<'a>,
+    current_message: &'a str,
+    // Keep the author's interpretation of the facts next to the current turn.
+    instruction: &'a str,
 }
 
 struct HistorySuffix<'a> {
@@ -371,7 +372,7 @@ impl BodyChatPromptState {
         let mut skip = 0;
         let request_identity = loop {
             let mut digest = Sha256::new();
-            digest.update(b"conduit-body-chat-request-v1\0");
+            digest.update(b"conduit-body-chat-request-context-first-v1\0");
             if let Some(identity) = source_turn_identity {
                 digest.update(b"admitted-turn\0");
                 digest.update((identity.len() as u64).to_le_bytes());
@@ -390,7 +391,7 @@ impl BodyChatPromptState {
             }
             let request_identity = format!("body-chat-request/{:x}", digest.finalize());
             let prompt = Prompt {
-                schema: "conduit.body/chat-prompt-value@2",
+                schema: "conduit.body/chat-prompt-value@4",
                 request_identity: &request_identity,
                 source_turn_identity,
                 instruction,

@@ -1,4 +1,5 @@
 //! Supervisor-owned, bounded current body-context feed.
+mod started;
 
 use conduit_body::BodyConversationContext;
 use conduit_core::OfferGeneration;

@@ -247,6 +247,22 @@ impl StdHost {
         if !self.kernel_resources.has_image_bounds() {
             return Err("selected live input requires IMAGE-bound Host".into());
         }
+        let context = if queues.iter().any(|queue| queue.is_resident_chat_input()) {
+            Some(
+                self.body_conversation_context_source()
+                    .ok_or("resident Chat requires a current context source")?,
+            )
+        } else {
+            None
+        };
+        let mut started = started;
+        let acknowledge = |play: &BodyPlayIdentity, wake: &Wake| {
+            let receipt = started(play, wake)?;
+            if let Some(source) = &context {
+                source.acknowledge_started(play, wake)?;
+            }
+            Ok::<_, String>(receipt)
+        };
         let mut custody = None;
         let report = self.run_body_plan_to_with_start_and_clock_and_creche(
             request,
@@ -259,7 +275,7 @@ impl StdHost {
             None,
             None,
             None,
-            started,
+            acknowledge,
             Some(&mut custody),
             Some(observer),
             None,

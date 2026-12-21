@@ -175,6 +175,19 @@ fn two_generated_chat_turns_close_in_one_funded_wake() {
         submitted: 0,
         closed: 0,
         replies: Default::default(),
+        sent_at: None,
+        first_text: None,
+    };
+    let mailbox = host.body_conversation_context_source().unwrap();
+    let current = || {
+        let crate::hosted_body_conversation_context::BodyConversationContextPoll::Current {
+            value,
+            ..
+        } = mailbox.poll_after(None, conduit_chat::decode_body_conversation_context)
+        else {
+            panic!("missing resident context");
+        };
+        value.unwrap()
     };
     let (finished, wait) = std::sync::mpsc::channel();
     let execution = std::thread::scope(|scope| {
@@ -199,12 +212,25 @@ fn two_generated_chat_turns_close_in_one_funded_wake() {
             &mut Vec::new(),
             &mut crate::ThreadTimer,
             &mut observer,
-            |_, _| Ok(BodyStartedAcknowledgment::LifecycleOnly),
+            |play, started| {
+                let mut stale = play.clone();
+                stale.active_play_id = "play/stale".into();
+                assert!(mailbox.acknowledge_started(&stale, started).is_err());
+                assert_eq!(current(), context);
+                Ok(BodyStartedAcknowledgment::LifecycleOnly)
+            },
         );
         finished.send(()).unwrap();
         result
     })
     .unwrap();
+    let acknowledged = current();
+    assert_eq!(acknowledged.basis.revision, context.basis.revision + 1);
+    assert_eq!(acknowledged.current_plan_id.as_ref(), Some(&plan.plan_id));
+    assert_eq!(
+        acknowledged.active_play_id.as_ref(),
+        Some(&execution.report().play.active_play_id)
+    );
     assert_eq!(observer.submitted, 2);
     assert_eq!(observer.closed, 2);
     assert!(
@@ -212,7 +238,16 @@ fn two_generated_chat_turns_close_in_one_funded_wake() {
         "{:?}",
         observer.replies
     );
-    assert!(!observer.replies[1].trim().is_empty());
+    let follow_up = observer.replies[1].to_lowercase();
+    assert!(
+        ["convers", "talk", "chat", "answer", "respond", "speaking", "replying"]
+            .iter()
+            .any(|word| follow_up.contains(word))
+            && !["idle", "game", "playing", "scheduler"]
+                .iter()
+                .any(|word| follow_up.contains(word)),
+        "expected the current conversation, got {follow_up:?}"
+    );
     assert_eq!(observer.play.as_ref(), Some(&execution.report().play));
     assert!(matches!(
         execution.report().terminal,
@@ -350,6 +385,8 @@ struct Replies<'a> {
     submitted: u16,
     closed: u16,
     replies: [String; 2],
+    sent_at: Option<std::time::Instant>,
+    first_text: Option<std::time::Duration>,
 }
 
 impl crate::body_execution::BodyFaceContributionObserver for Replies<'_> {
@@ -379,22 +416,34 @@ impl crate::body_execution::BodyFaceContributionObserver for Replies<'_> {
                 })
             })
             .unwrap_or(0);
-        if closed > self.closed {
-            let turn = format!("proof/chat/{closed}");
-            self.replies[usize::from(closed - 1)] = fragment
-                .text
-                .iter()
-                .filter(|text| {
-                    fragment.properties.iter().any(|property| {
-                        property.subject == text.subject
-                            && property.name == "chat/reply-to-turn"
-                            && matches!(&property.value, conduit_face::FacePropertyValue::Identity(value) if value == &turn)
-                    })
+        if let Some(sent) = self.sent_at {
+            let turn = format!("proof/chat/{}", self.submitted);
+            let mut text = fragment.text.iter().filter(|text| {
+                !text.text.trim().is_empty() && fragment.properties.iter().any(|property| {
+                    property.subject == text.subject
+                        && property.name == "chat/reply-to-turn"
+                        && matches!(&property.value, conduit_face::FacePropertyValue::Identity(value) if value == &turn)
                 })
-                .map(|text| text.text.as_str())
-                .collect::<Vec<_>>()
-                .join(" ");
-            self.closed = closed;
+            }).map(|text| text.text.as_str()).peekable();
+            if self.first_text.is_none() && text.peek().is_some() {
+                self.first_text = Some(sent.elapsed());
+            }
+            if closed > self.closed {
+                assert_eq!(closed, self.submitted);
+                let elapsed = sent.elapsed();
+                let reply = text.collect::<Vec<_>>().join(" ");
+                eprintln!(
+                    "Chat {closed} first committed text {:?}, closed {elapsed:?}, reply {reply:?}",
+                    self.first_text
+                        .take()
+                        .expect("reply closed without committed text")
+                );
+                self.replies[usize::from(closed - 1)] = reply;
+                self.closed = closed;
+                self.sent_at = None;
+            }
+        } else if self.closed == 2 {
+            return Ok(());
         }
         if self.closed == 2 {
             self.control
@@ -411,6 +460,7 @@ impl crate::body_execution::BodyFaceContributionObserver for Replies<'_> {
                 },
             )
             .unwrap();
+            self.sent_at = Some(std::time::Instant::now());
             assert!(matches!(
                 self.ingress.submit(&input).unwrap(),
                 crate::BodyLiveForeAdmission::Accepted { .. }
