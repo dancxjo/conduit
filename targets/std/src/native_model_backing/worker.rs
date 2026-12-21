@@ -234,7 +234,7 @@ fn prepare_and_run(context: &WorkerContext) -> Result<(), NativeBackingRefusal> 
             .get_mut(..padding)
             .ok_or(NativeBackingRefusal::InvalidOutput)?;
         layout.write_trailer(result.len(), tail)?;
-        super::reply::send(&mut output, u32::from(sequence), result, tail)?;
+        protocol::reply::send(&mut output, u32::from(sequence), result, tail)?;
         input
             .read_exact(&mut ack)
             .map_err(|_| NativeBackingRefusal::Io)?;

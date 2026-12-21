@@ -21,7 +21,7 @@ pub(super) struct Exchange {
 }
 impl Exchange {
     pub(super) fn prepare(layout: Layout) -> Result<Self, NativeBackingRefusal> {
-        let reply = crate::native_model_backing::reply::prepare(layout.wire_bytes())?;
+        let reply = crate::native_model_backing::protocol::reply::prepare(layout.wire_bytes())?;
         Ok(Self {
             phase: Phase::Idle,
             layout,
@@ -77,7 +77,7 @@ impl Exchange {
                 return Ok(false);
             }
         }
-        if !crate::native_model_backing::reply::poll(
+        if !crate::native_model_backing::protocol::reply::poll(
             output,
             self.request[1..5].try_into().unwrap(),
             &mut self.reply,

@@ -8,7 +8,7 @@ const HEADER: usize = 4;
 const CHUNK: usize = 4096;
 
 /// Only trusted layout metadata supplies this bound, before worker launch.
-pub(super) fn prepare(wire_bytes: usize) -> Result<Vec<u8>, R> {
+pub(in crate::native_model_backing) fn prepare(wire_bytes: usize) -> Result<Vec<u8>, R> {
     if wire_bytes == 0 {
         return Err(R::UnsupportedProfile);
     }
@@ -21,7 +21,7 @@ pub(super) fn prepare(wire_bytes: usize) -> Result<Vec<u8>, R> {
 
 /// Send the request identity, exact borrowed bytes and optional shape trailer.
 /// Keep short replies in one write without a payload-sized stack allocation.
-pub(super) fn send(
+pub(in crate::native_model_backing) fn send(
     output: &mut impl Write,
     sequence: u32,
     payload: &[u8],
@@ -52,7 +52,7 @@ pub(super) fn send(
 
 /// The caller exclusively owns the prepared destination and cursor until
 /// completion or revocation. No trailing bytes from a later frame are read.
-pub(super) fn poll(
+pub(in crate::native_model_backing) fn poll(
     input: &mut impl Read,
     sequence: [u8; HEADER],
     frame: &mut [u8],
