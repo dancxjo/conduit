@@ -203,8 +203,12 @@ impl MemberRun {
             return Err("startup commit differs from actual fragment preparation".into());
         }
         prepared.require_planned_cord_coverage()?;
-        self.active_fragments =
-            Some(host.commit_member_fragment_preparation(prepared, plan, &committed)?);
+        self.active_fragments = Some(host.commit_member_fragments_with_context(
+            prepared,
+            plan,
+            &committed,
+            Some(biography),
+        )?);
         self.scope.take();
         Ok(Reply::FragmentsCommitted { receipt })
     }

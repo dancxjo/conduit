@@ -318,3 +318,122 @@ fn authenticated_fragment_commit_requires_exact_preparation_and_retained_started
     assert_ne!(replacement.identity(), &receipt.fragments[0].play);
     f.runtime.host.release_remote_fragment(replacement).unwrap();
 }
+
+#[test]
+fn authenticated_context_commit_publishes_exact_retained_play() {
+    let mut f = context_fixture();
+    authenticate(&mut f);
+    let scope = f.session.realization().unwrap();
+    let plan = scope.plan.clone();
+    let id = f.wire_session.id;
+    let ad = f.runtime.host.advertisement().clone();
+    let Reply::FragmentsPrepared { receipt } = f
+        .runtime
+        .startup_member_command(Command::PrepareFragments {
+            session_id: id,
+            wake: Box::new(scope.wake.clone()),
+            plan: Box::new(plan.clone()),
+            global_play: f.challenge.global_play.clone(),
+        })
+        .unwrap()
+    else {
+        panic!("preparation")
+    };
+    assert!(receipt
+        .preflight_context(&plan, f.session.evidence())
+        .is_err());
+    let (play, wake) = f
+        .owner
+        .acknowledge_member_fragment_preparations(&scope.wake, &plan, &[(&ad, &receipt)])
+        .unwrap();
+    f.session
+        .started(
+            &f.identity.peer().host_id,
+            &f.identity.peer().boot_id,
+            play.clone(),
+            wake,
+        )
+        .unwrap();
+    let evidence = f.session.evidence();
+    receipt.preflight_context(&plan, evidence).unwrap();
+    let context = BodyConversationContext::from_retained_startup(evidence, &plan, &play).unwrap();
+    // Both routes must agree on the first Play when neither has observed a lease.
+    let active = f.session.realization().unwrap();
+    let clock = HostPresenceClock::new(
+        active.wake.wake_id.as_str().into(),
+        HostPresenceClockScale::Milliseconds,
+        1,
+        0,
+    )
+    .unwrap();
+    let presence = HostPresenceTable::new(evidence.body_id.clone(), clock, 30_000).unwrap();
+    let owner_context = BodyConversationContext::from_current_body_plan_truth(
+        &evidence.friendly_name,
+        &evidence.body,
+        &active.wake,
+        &presence,
+        &active.plan,
+        &[],
+        1,
+    )
+    .unwrap();
+    assert_eq!(context, owner_context);
+    assert_eq!(context.display_name, evidence.friendly_name);
+    assert_eq!(context.current_plan_id.as_ref(), Some(&plan.plan_id));
+    assert_eq!(context.active_play_id.as_ref(), Some(&play.active_play_id));
+    assert_eq!(context.basis.revision, 1);
+    assert!(context.hosts.is_empty());
+    let mut stale = play;
+    stale.play_sequence += 1;
+    assert!(BodyConversationContext::from_retained_startup(evidence, &plan, &stale).is_err());
+    assert!(matches!(
+        f.runtime
+            .startup_member_command(Command::CommitFragments {
+                session_id: id,
+                receipt: receipt.clone(),
+                biography: Box::new(evidence.clone()),
+            })
+            .unwrap(),
+        Reply::FragmentsCommitted { .. }
+    ));
+    let source = f.runtime.host.body_conversation_context_source().unwrap();
+    assert_eq!(
+        source.replace(&context).unwrap(),
+        conduit_std_host::BodyConversationContextReplacement::Coalesced
+    );
+    assert_eq!(f.runtime.host.advertisement(), &ad);
+    #[cfg(unix)]
+    {
+        assert!(matches!(
+            f.runtime
+                .startup_member_command(Command::AdvanceFragmentCords {
+                    session_id: id,
+                    receipt: receipt.clone(),
+                })
+                .unwrap(),
+            Reply::FragmentCordProgress { ready: true, .. }
+        ));
+        // The selected Plot has only one Gear, the context Source.
+        for _ in 0..8 {
+            let reply = f
+                .runtime
+                .startup_member_command(Command::DriveFragments {
+                    session_id: id,
+                    receipt: receipt.clone(),
+                })
+                .unwrap();
+            assert!(matches!(reply, Reply::FragmentRunProgress { .. }));
+            let actor = f.runtime.startup_member.as_ref().unwrap();
+            let signs = actor.active_fragments.as_ref().unwrap()[0]
+                .runtime()
+                .kernel_signs();
+            if signs
+                .events()
+                .any(|e| e.kind == conduit_kernel::KernelEventKind::HostCallCompleted)
+            {
+                return;
+            }
+        }
+        panic!("the committed context Source never completed its Host Call");
+    }
+}

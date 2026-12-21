@@ -85,13 +85,19 @@ impl<'a> CurrentPlan<'a> {
     }
 
     fn plot_plans(self) -> impl Iterator<Item = &'a Plan> {
-        let (single, plots) = match self {
-            Self::Plot(plan) => (Some(plan), &[][..]),
-            Self::Body(plan) => (None, plan.plots.as_slice()),
+        let (single, plots, masks) = match self {
+            Self::Plot(plan) => (Some(plan), &[][..], &[][..]),
+            Self::Body(plan) => (None, plan.plots.as_slice(), plan.mask_topologies.as_slice()),
         };
         single
             .into_iter()
             .chain(plots.iter().map(|plot| &plot.plan))
+            .chain(
+                masks
+                    .iter()
+                    .flat_map(|topology| &topology.chains)
+                    .map(|chain| &chain.plan),
+            )
     }
 }
 
@@ -128,7 +134,7 @@ impl BodyConversationContext {
             display_name,
             body,
             wake,
-            presence,
+            Some(presence),
             plan.map(CurrentPlan::Plot),
             line_availability,
             revision,
@@ -151,9 +157,40 @@ impl BodyConversationContext {
             display_name,
             body,
             wake,
-            presence,
+            Some(presence),
             Some(CurrentPlan::Body(plan)),
             line_availability,
+            revision,
+        )
+    }
+
+    /// Project the aggregate Play authenticated by the retained startup evidence.
+    /// A biography proves membership, but carries no live presence leases or Line observations.
+    pub fn from_retained_startup(
+        evidence: &crate::BodyBiographyEvidence,
+        plan: &crate::BodyPlan,
+        play: &crate::BodyPlayIdentity,
+    ) -> Result<Self, BodyConversationContextRefusal> {
+        evidence
+            .startup_for_play(plan, play)
+            .map_err(|_| BodyConversationContextRefusal::WrongPlan)?;
+        let wake = evidence
+            .wakes
+            .iter()
+            .find(|w| w.wake_id == play.wake_id)
+            .ok_or(BodyConversationContextRefusal::WrongWake)?;
+        let revision = wake
+            .events
+            .iter()
+            .filter(|event| matches!(event, crate::WakeLifecycleEvent::PlayStarted { .. }))
+            .count() as u64;
+        Self::project(
+            &evidence.friendly_name,
+            &evidence.body,
+            wake,
+            None,
+            Some(CurrentPlan::Body(plan)),
+            &[],
             revision,
         )
     }
@@ -162,7 +199,7 @@ impl BodyConversationContext {
         display_name: &str,
         body: &Body,
         wake: &Wake,
-        presence: &HostPresenceTable,
+        presence: Option<&HostPresenceTable>,
         plan: Option<CurrentPlan<'_>>,
         line_availability: &[LineAvailabilitySign],
         revision: u64,
@@ -180,11 +217,13 @@ impl BodyConversationContext {
         if wake.body_id != body.body_id || wake.workload_revision != body.workload_revision {
             return Err(BodyConversationContextRefusal::WrongWake);
         }
-        if presence.body_id != body.body_id {
-            return Err(BodyConversationContextRefusal::WrongPresenceBody);
-        }
-        if presence.leases.len() > MAXIMUM_CONVERSATION_HOSTS {
-            return Err(BodyConversationContextRefusal::HostCapacityExceeded);
+        if let Some(presence) = presence {
+            if presence.body_id != body.body_id {
+                return Err(BodyConversationContextRefusal::WrongPresenceBody);
+            }
+            if presence.leases.len() > MAXIMUM_CONVERSATION_HOSTS {
+                return Err(BodyConversationContextRefusal::HostCapacityExceeded);
+            }
         }
         if wake.workset.len() > MAXIMUM_CONVERSATION_PLOTS {
             return Err(BodyConversationContextRefusal::PlotCapacityExceeded);
@@ -253,8 +292,8 @@ impl BodyConversationContext {
                 revision,
             },
             hosts: presence
-                .leases
-                .iter()
+                .into_iter()
+                .flat_map(|table| &table.leases)
                 .map(|lease| BodyConversationHost {
                     host_id: lease.host_id.clone(),
                     present: lease.state == HostPresenceState::Available,

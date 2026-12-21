@@ -456,6 +456,11 @@ impl Owner {
             )
             .map_err(super::debug)?;
         // Refuse an oversized Commit while all members still hold preparations.
+        for member in members.iter() {
+            member
+                .receipt
+                .preflight_context(&proposal.plan, projected.evidence())?;
+        }
         encode_all(members, projected.evidence())?;
         for member in members.iter_mut() {
             member.carrier.confirm_fragment_cords(&member.receipt)?;
