@@ -84,21 +84,25 @@ pub(crate) fn prepare(
 }
 
 impl PreparedTurn {
-    pub(crate) fn action(
-        &self,
-        face: &Face,
-        show: &MaskShow,
-        sequence: u64,
-    ) -> Result<SpokenChatAction, String> {
+    pub(crate) fn qualified_turn(&self) -> super::host::hosted_microphone::PlaybackEchoTurn<'_> {
         let bound = self.evidence.bind_recognition_clip(&self.clip).unwrap();
-        let turn = PlaybackEchoTurnLimits {
+        PlaybackEchoTurnLimits {
             minimum_projected_frames: 1_600,
             minimum_projected_power_permille: 950,
             maximum_residual_power_permille: 180,
             minimum_addressing_residual_power_permille: 750,
         }
         .route(&self.recognition, &bound)
-        .unwrap();
+        .unwrap()
+    }
+
+    pub(crate) fn action(
+        &self,
+        face: &Face,
+        show: &MaskShow,
+        sequence: u64,
+    ) -> Result<SpokenChatAction, String> {
+        let turn = self.qualified_turn();
         let mut mask = SpokenFaceSession::new(face.clone(), show.clone())
             .map_err(|why| format!("prepare recognized input: {why:?}"))?;
         let routed = mask

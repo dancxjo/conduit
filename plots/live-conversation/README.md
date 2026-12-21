@@ -294,8 +294,14 @@ interaction without submitting input. The same Mask Plan produces a fresh
 Play for the second revision. The spoken segment must identify that Show,
 Face and revision and cite the observed clock property.
 
-The clock samples real time. The weather peer runs on loopback. The question
-enters as text. The terminal writes to memory and the reader stops at the
-spoken segment. This leaves physical playback, capture, graphical presentation,
+The clock samples real time. The weather peer runs on loopback. The
+controlled recognizer and the recorded-PCM test
+`whisper_clock_question_reaches_the_acknowledged_joint_face` both use the
+echo-qualified committed recognition event. The latter used Whisper tiny.en
+on Forebrain with synthetic 16 kHz mono input. Two other synthetic voices
+transcribed as “Beat” and were unsuitable for proving a Pete vocative.
+No aliases were inferred. Recognition is prepared before the Wake, with no
+speaker reference in the projection. The terminal writes to memory and the
+reader stops at the spoken segment. This leaves physical playback, capture, graphical presentation,
 a protected remote Mask route and adoption by the standing owner open.
 The separate generated-turn test exercises model inference.
