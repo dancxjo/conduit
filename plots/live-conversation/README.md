@@ -22,3 +22,18 @@ time to first audible speech. The proof supplied the second recognized
 question after the first reply completed. Physical microphone continuity,
 in-room listening, and the standing owner's ambient clock were outside
 this run.
+
+## Nonblocking delivery rerun
+
+At `00329239aa`, the same USB speaker proof queued each committed sentence
+for its speech worker. The controlled follow-up entered on the committed
+turn closure while the first reply was still awaiting playback
+acknowledgement.
+
+| Turn | Question submission to sentence committed | Question submission to playback acknowledgement |
+| --- | ---: | ---: |
+| Name | 244 ms | 1.81 s |
+| Follow-up | 283 ms | 4.49 s |
+
+Both replies played in order with zero reported underruns. The follow-up
+acknowledgement includes time spent queued behind the first reply.
