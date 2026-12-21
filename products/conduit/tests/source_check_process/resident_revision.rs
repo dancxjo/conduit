@@ -80,6 +80,33 @@ fn checked_chat_replacement_preserves_clock_and_patchbay_without_adoption() {
         proposal.proposed_workset,
         BodyWorkset::from_plots(proposed).unwrap()
     );
+    // Independently check the selected successor on the owner side. The
+    // displaced Plot is absent from this catalog operation.
+    let (command, mut selected) = selected_input(
+        include_str!("../../../../plots/live-conversation/main.conduit"),
+        "resident-chat-turns",
+        "fixture/resident-chat-turns",
+    );
+    let current = selected.project(&command.request).unwrap();
+    let candidate = || CheckedWorksetCandidate {
+        snapshot: &command.request.snapshot,
+        context: &command.request.context,
+        report: &current,
+    };
+    proposal
+        .verify_current(&observed, Some(candidate()))
+        .unwrap();
+    let mut drifted = proposal.clone();
+    drifted
+        .candidate_source
+        .as_mut()
+        .unwrap()
+        .snapshot
+        .generation += 1;
+    assert_eq!(
+        drifted.verify_current(&observed, Some(candidate())),
+        Err(WorksetProposalRefusal::StaleSource)
+    );
     assert_eq!(proposal.candidate_source.unwrap().snapshot, report.snapshot);
     assert_eq!(observed, before);
 }
