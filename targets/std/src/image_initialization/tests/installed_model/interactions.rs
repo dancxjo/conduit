@@ -1,4 +1,7 @@
 //! The Mask Show is a checked fixture. The Body publication and ingress are live.
+use crate as host;
+#[path = "../../../../tests/committed_chat_face_stream/controlled_action.rs"]
+mod controlled;
 use conduit_face::{
     BodyFace, FaceContext, FaceContribution, FaceContributionRole, FaceFocus, FaceInteraction,
     FaceInteractionArgument, FaceNames, MaskShow, UTF8_TEXT_VALUE_KIND,
@@ -14,6 +17,7 @@ pub(super) struct Replies<'a> {
     pub(super) ingress: &'a crate::BodyLiveForeQueue,
     pub(super) control: &'a crate::RunControl,
     pub(super) play: Option<conduit_body::BodyPlayIdentity>,
+    pub(super) recognized_follow_up: bool,
     pub(super) submitted: u16,
     pub(super) closed: u16,
     pub(super) replies: [String; 2],
@@ -115,6 +119,35 @@ impl crate::body_execution::BodyFaceContributionObserver for Replies<'_> {
                     .ingress
                     .submit_resident_chat_action(&committed, &face, &show, &old_action)
                     .is_err());
+                if self.recognized_follow_up {
+                    let action = controlled::controlled_action(
+                        &face,
+                        &show,
+                        wording[index],
+                        self.submitted.into(),
+                    )
+                    .unwrap();
+                    assert!(action
+                        .submit_to_resident_chat(&committed, &face, &old_show, self.ingress)
+                        .is_err());
+                    self.turns[index] = action.message().turn_identity.clone();
+                    assert_ne!(
+                        self.turns[index],
+                        format!(
+                            "face-interaction/{}/turn",
+                            action.interaction().identity.as_str()
+                        )
+                    );
+                    self.sent_at = Some(std::time::Instant::now());
+                    assert_eq!(
+                        action
+                            .submit_to_resident_chat(&committed, &face, &show, self.ingress)
+                            .unwrap(),
+                        crate::BodyLiveForeAdmission::Accepted { sequence: 1 }
+                    );
+                    self.submitted += 1;
+                    return Ok(());
+                }
             }
             let action = FaceInteraction::new(
                 &face,

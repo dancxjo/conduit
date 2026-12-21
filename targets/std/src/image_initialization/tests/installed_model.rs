@@ -104,6 +104,16 @@ fn checked_image_binds_only_the_exact_retained_streaming_model_and_pools() {
 #[test]
 #[ignore = "requires the selected local Ollama model"]
 fn two_generated_chat_turns_close_in_one_funded_wake() {
+    run_chat_turns(false);
+}
+
+#[test]
+#[ignore = "requires the selected local Ollama model"]
+fn recognized_follow_up_retains_its_turn_in_one_funded_wake() {
+    run_chat_turns(true);
+}
+
+fn run_chat_turns(recognized_follow_up: bool) {
     use crate::body_execution::{BodyRunRequest, BodyStartedAcknowledgment};
     use conduit_body::{
         Body, BodyConversationContext, BodyPlan, BodyPlotPlan, HostPresenceClock,
@@ -178,6 +188,7 @@ fn two_generated_chat_turns_close_in_one_funded_wake() {
         ingress: &ingress,
         control: &control,
         play: None,
+        recognized_follow_up,
         submitted: 0,
         closed: 0,
         replies: Default::default(),

@@ -36,6 +36,17 @@ impl SpokenChatAction {
         &self.interaction
     }
 
+    /// Keep the recognition turn identity when submitting through the current Body Face.
+    pub fn submit_to_resident_chat(
+        &self,
+        committed: &crate::body_execution::CommittedFaceContribution,
+        current_face: &Face,
+        show: &MaskShow,
+        ingress: &crate::BodyLiveForeQueue,
+    ) -> Result<crate::BodyLiveForeAdmission, String> {
+        ingress.submit_resident_recognition(committed, current_face, show, self)
+    }
+
     /// The owner supplies its current Face and the selected conversation Fore.
     /// Acceptance is finite staging under that Play's existing queue bounds.
     pub fn submit_to_chat_input(

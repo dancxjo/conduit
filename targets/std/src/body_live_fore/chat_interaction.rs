@@ -108,6 +108,29 @@ impl BodyLiveForeQueue {
         show: &MaskShow,
         interaction: &FaceInteraction,
     ) -> Result<BodyLiveForeAdmission, String> {
+        let text = self.checked_resident_chat_text(committed, current_face, show, interaction)?;
+        self.submit_typed_chat_message(interaction, text)
+    }
+
+    pub(crate) fn submit_resident_recognition(
+        &self,
+        committed: &CommittedFaceContribution,
+        current_face: &Face,
+        show: &MaskShow,
+        action: &crate::spoken_face_mask::SpokenChatAction,
+    ) -> Result<BodyLiveForeAdmission, String> {
+        let text =
+            self.checked_resident_chat_text(committed, current_face, show, action.interaction())?;
+        self.submit_recognized_message(text, action.message())
+    }
+
+    fn checked_resident_chat_text<'a>(
+        &self,
+        committed: &CommittedFaceContribution,
+        current_face: &Face,
+        show: &MaskShow,
+        interaction: &'a FaceInteraction,
+    ) -> Result<&'a [u8], String> {
         if !self.admits_resident_chat(committed)
             || !has_resident_chat_source(current_face, committed)
         {
@@ -115,8 +138,7 @@ impl BodyLiveForeQueue {
                 "resident Chat action has no matching current input and publication".into(),
             );
         }
-        let text = checked_chat_text(current_face, show, interaction)?;
-        self.submit_typed_chat_message(interaction, text)
+        checked_chat_text(current_face, show, interaction)
     }
 
     fn submit_typed_chat_message(
@@ -141,7 +163,16 @@ impl BodyLiveForeQueue {
         interaction: &FaceInteraction,
         message: &CommittedUserMessage,
     ) -> Result<BodyLiveForeAdmission, String> {
-        if self.checked_chat_text(committed, show, interaction)?
+        let text = self.checked_chat_text(committed, show, interaction)?;
+        self.submit_recognized_message(text, message)
+    }
+
+    fn submit_recognized_message(
+        &self,
+        text: &[u8],
+        message: &CommittedUserMessage,
+    ) -> Result<BodyLiveForeAdmission, String> {
+        if text
             != conduit_tongues::project_committed_turn_text(message)
                 .map_err(|why| format!("recognized Chat message refused: {why:?}"))?
                 .as_bytes()
