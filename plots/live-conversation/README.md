@@ -286,8 +286,16 @@ and answered “Pete, what time is it?” from the refreshed `local-time`
 property. The test checked the exact minute, the available Chat Send
 action, the common Play identity and retirement of both contributions.
 
-The clock sampled real time. The weather peer ran on loopback. The
-question entered as text and the Show came from the Mask test fixture.
-This proof stops at the spoken segment. It leaves physical playback,
-capture, graphical presentation and adoption by the standing owner open.
+The original reader check used a fixture Show. The stronger check attaches
+a local terminal provider to an observer Host. For each revision it renders
+the Body Chat heading and exact civil time into a bounded terminal frame,
+checks the write acknowledgment against the Show identity, and closes the
+interaction without submitting input. The same Mask Plan produces a fresh
+Play for the second revision. The spoken segment must identify that Show,
+Face and revision and cite the observed clock property.
+
+The clock samples real time. The weather peer runs on loopback. The question
+enters as text. The terminal writes to memory and the reader stops at the
+spoken segment. This leaves physical playback, capture, graphical presentation,
+a protected remote Mask route and adoption by the standing owner open.
 The separate generated-turn test exercises model inference.
