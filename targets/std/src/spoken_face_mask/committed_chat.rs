@@ -101,9 +101,19 @@ impl SpokenFaceSession {
         encoded_message: &[u8],
         sequence: u64,
     ) -> Result<FaceInteraction, SpokenFaceRefusal> {
-        self.check_current(current_face, current_show)?;
         let message = conduit_tongues::decode_committed_user_message(encoded_message)
             .map_err(|_| SpokenFaceRefusal::InvalidValue)?;
+        self.submit_chat_message(current_face, current_show, &message, sequence)
+    }
+
+    pub(super) fn submit_chat_message(
+        &self,
+        current_face: &Face,
+        current_show: &MaskShow,
+        message: &conduit_tongues::CommittedUserMessage,
+        sequence: u64,
+    ) -> Result<FaceInteraction, SpokenFaceRefusal> {
+        self.check_current(current_face, current_show)?;
         if !self.face.actions.iter().any(|action| {
             action.identity == CHAT_SEND_ACTION
                 && action.intent == CHAT_SEND_ACTION
@@ -119,7 +129,7 @@ impl SpokenFaceSession {
             vec![FaceInteractionArgument {
                 name: CHAT_MESSAGE_INPUT.into(),
                 value_kind: UTF8_TEXT_VALUE_KIND.into(),
-                value: message.text.into_bytes(),
+                value: message.text.as_bytes().to_vec(),
             }],
             sequence,
         )

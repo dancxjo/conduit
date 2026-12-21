@@ -278,6 +278,25 @@ fn echo_correlated_recognition_stays_in_perception_and_independent_words_reach_c
     };
     use sha2::{Digest, Sha256};
 
+    use crate::spoken_face_mask::{
+        available_mask_show, SpokenFaceSession, SpokenRecognitionInteraction,
+    };
+    let mut chat = conduit_chat::ChatFaceState::new(conduit_chat::ChatFaceConfiguration {
+        title: "Body Chat".into(),
+        history_label: "Conversation".into(),
+        input_label: "Message".into(),
+        submit_label: "Send".into(),
+        status_label: "Body".into(),
+        maximum_history_items: 8,
+        maximum_message_bytes: 256,
+    })
+    .unwrap();
+    chat.set_connection(conduit_chat::ChatConnectionState::Connected)
+        .unwrap();
+    let face = chat.face().unwrap();
+    let show = available_mask_show(&face);
+    let mut spoken = SpokenFaceSession::new(face.clone(), show.clone()).unwrap();
+
     let limits = PlaybackEchoTurnLimits {
         minimum_projected_frames: 1_600,
         minimum_projected_power_permille: 950,
@@ -296,7 +315,7 @@ fn echo_correlated_recognition_stays_in_perception_and_independent_words_reach_c
             3_500,
             true,
             RecognitionProjectionOutcome::Projected,
-            "What time is it?",
+            "Tell me about my notes.",
             PlaybackEchoTurnDisposition::EligibleForAddressing,
         ),
         (
@@ -317,7 +336,7 @@ fn echo_correlated_recognition_stays_in_perception_and_independent_words_reach_c
             4_000,
             false,
             RecognitionProjectionOutcome::MissingReference,
-            "What time is it?",
+            "Tell me about my notes.",
             PlaybackEchoTurnDisposition::EligibleForAddressing,
         ),
     ] {
@@ -358,6 +377,9 @@ fn echo_correlated_recognition_stays_in_perception_and_independent_words_reach_c
         let turn = limits.route(&recognition, &bound).unwrap();
         assert_eq!(turn.disposition, expected);
         assert!(std::ptr::eq(turn.recognition, recognition.as_slice()));
+        let interaction = spoken
+            .route_recognized_interaction(&face, &show, &turn, None, 1)
+            .unwrap();
         if expected == PlaybackEchoTurnDisposition::EligibleForAddressing {
             let event =
                 conduit_tongues::decode_recognition_event(turn.user_event().unwrap()).unwrap();
@@ -365,8 +387,19 @@ fn echo_correlated_recognition_stays_in_perception_and_independent_words_reach_c
                 .unwrap()
                 .unwrap();
             assert_eq!(message.text, words);
+            let SpokenRecognitionInteraction::Chat {
+                message: source,
+                interaction,
+            } = interaction
+            else {
+                panic!("qualified speech did not enter the ordinary chat action")
+            };
+            assert_eq!(source, message);
+            assert_eq!(interaction.action_id, conduit_chat::CHAT_SEND_ACTION);
+            assert_eq!(interaction.arguments[0].value, words.as_bytes());
         } else {
             assert!(turn.user_event().is_none());
+            assert_eq!(interaction, SpokenRecognitionInteraction::PerceptionOnly);
         }
     }
 }

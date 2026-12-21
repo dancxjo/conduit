@@ -11,6 +11,17 @@ pub enum SpokenRecognitionRoute {
     Conversation(CommittedUserMessage),
 }
 
+/// Spoken input expressed through the same acknowledged action as other Masks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpokenRecognitionInteraction {
+    PerceptionOnly,
+    Reading(ReaderResult),
+    Chat {
+        message: CommittedUserMessage,
+        interaction: FaceInteraction,
+    },
+}
+
 impl SpokenFaceSession {
     /// Route one echo-qualified turn from the selected speech input. The
     /// caller has already established this encounter's addressing authority.
@@ -44,6 +55,34 @@ impl SpokenFaceSession {
         )? {
             Some(result) => Ok(SpokenRecognitionRoute::Reading(result)),
             None => Ok(SpokenRecognitionRoute::Conversation(message)),
+        }
+    }
+
+    /// Prepare an action for the owner to admit after acoustic qualification.
+    /// Keep the committed recognition identity alongside the ordinary action.
+    pub fn route_recognized_interaction(
+        &mut self,
+        current_face: &Face,
+        current_show: &MaskShow,
+        turn: &PlaybackEchoTurn<'_>,
+        addresses: Option<&conduit_text::AddressSet>,
+        sequence: u64,
+    ) -> Result<SpokenRecognitionInteraction, SpokenFaceRefusal> {
+        match self.route_recognized_turn(current_face, current_show, turn, addresses, sequence)? {
+            SpokenRecognitionRoute::PerceptionOnly => {
+                Ok(SpokenRecognitionInteraction::PerceptionOnly)
+            }
+            SpokenRecognitionRoute::Reading(result) => {
+                Ok(SpokenRecognitionInteraction::Reading(result))
+            }
+            SpokenRecognitionRoute::Conversation(message) => {
+                let interaction =
+                    self.submit_chat_message(current_face, current_show, &message, sequence)?;
+                Ok(SpokenRecognitionInteraction::Chat {
+                    message,
+                    interaction,
+                })
+            }
         }
     }
 
