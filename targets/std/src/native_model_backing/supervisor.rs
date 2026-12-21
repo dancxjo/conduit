@@ -255,7 +255,8 @@ impl PreparedNativeModel {
                 .as_mut()
                 .ok_or(NativeBackingRefusal::ProviderLost)?,
         );
-        let result = self.checked(result.map(|value| value.map(consume)))?;
+        let consumed = result.map(|value| value.map(consume));
+        let result = self.checked(consumed)?;
         if result.is_some() {
             self.current = None;
             self.last = Some(id);
