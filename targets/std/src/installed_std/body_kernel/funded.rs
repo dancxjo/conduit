@@ -176,7 +176,8 @@ impl TickPreparationLayout {
                         | conduit_std_offers::ENVIRONMENT_RECORDING_HISTORY_IMPLEMENTATION
                         | conduit_std_offers::ENVIRONMENT_RECORDING_PAIR_HISTORY_IMPLEMENTATION
                         | conduit_std_offers::SOURCE_CHECK_IMPLEMENTATION
-                ) && !(residence.is_some() && residence::supports_back(gear))
+                ) && !generation::supports(gear)
+                    && !(residence.is_some() && residence::supports_back(gear))
                     && !(gear.implementation_id.as_str()
                         == super::super::patchbay_interaction_factory::IMPLEMENTATION
                         && interaction.iter().any(|queue| {

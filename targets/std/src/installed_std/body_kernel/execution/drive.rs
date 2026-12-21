@@ -180,10 +180,19 @@ impl BodyKernel<'_> {
                 == conduit_body_make::deployment_runtime_catalog::CRECHE_HOST_CALL
             {
                 self.cancel_creche_call(cancellation, creche.as_deref_mut())?;
-            } else if operation.contract_id.as_str()
-                == conduit_std_offers::BODY_CONVERSATION_CONTEXT_OPERATION
-            {
-                self.body_context.cancel();
+            } else if matches!(
+                operation.contract_id.as_str(),
+                conduit_std_offers::BODY_CONVERSATION_CONTEXT_OPERATION
+                    | conduit_ai::LOCAL_MODEL_OPERATION
+            ) {
+                if operation.contract_id.as_str() == conduit_ai::LOCAL_MODEL_OPERATION {
+                    self.generation
+                        .as_mut()
+                        .ok_or("Body cancellation lost its model route")?
+                        .cancel(cancellation);
+                } else {
+                    self.body_context.cancel();
+                }
                 self.scheduler
                     .complete_host_call(
                         cancellation.node,
@@ -231,6 +240,11 @@ impl BodyKernel<'_> {
         }
         self.poll_native_source()?;
         self.body_context.poll(&mut self.scheduler)?;
+        if let Some(generation) = &mut self.generation {
+            generation.poll(&mut self.scheduler, || {
+                control.stop_requested() || external_cancel()
+            })?;
+        }
         while let Some(request) = self.scheduler.next_host_request() {
             self.clock_observations.capture_new(
                 self.scheduler.signs().events(),
@@ -317,6 +331,10 @@ impl BodyKernel<'_> {
             }
             SchedulerStatus::Idle => {
                 let pending_native = self.native_source_pending()
+                    || self
+                        .generation
+                        .as_ref()
+                        .is_some_and(generation::Generation::is_pending)
                     || self
                         .face_contribution_routes
                         .iter()

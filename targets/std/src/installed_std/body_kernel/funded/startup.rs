@@ -47,6 +47,9 @@ pub(super) fn backing_bytes(
         conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION => Ok(size_of::<
             super::super::super::body_conversation_context_back::BodyConversationContextHost<'_>,
         >()),
+        _ if super::super::generation::supports(gear) => {
+            super::super::generation::backing_bytes(gear)
+        }
         _ => Err("selected IMAGE receipt has no owned accounting for this Back".into()),
     }
 }

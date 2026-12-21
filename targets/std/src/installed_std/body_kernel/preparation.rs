@@ -132,6 +132,8 @@ impl<'a> BodyKernel<'a> {
                 && !todo_checkpoint_read(operation)
                 && !face(operation)
                 && !startup::supports(operation)
+                && !(funding.is_some()
+                    && operation.contract_id.as_str() == conduit_ai::LOCAL_MODEL_OPERATION)
                 && operation.contract_id.as_str()
                     != conduit_std_offers::BODY_CONVERSATION_CONTEXT_OPERATION
                 && !native_source
@@ -467,6 +469,7 @@ impl<'a> BodyKernel<'a> {
             cleanup_diagnostic: None,
             creche: None,
             face_contribution_routes: Vec::new(),
+            generation: None,
             body_context:
                 super::super::body_conversation_context_back::BodyConversationContextHost::new(
                     context,

@@ -2,7 +2,7 @@ use super::*;
 impl<'a> BodyKernel<'a> {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare_funded(
-        partitions: &[BodyPlotPlan],
+        partitions: &'a [BodyPlotPlan],
         parent_play: &conduit_core::ActivePlayId,
         has_output: bool,
         funding: &TickPreparationLayout,
@@ -12,6 +12,7 @@ impl<'a> BodyKernel<'a> {
         interaction: &[&BodyLiveForeQueue],
         inputs: &'a [ExternalForeInput],
         context: Option<&'a crate::BodyConversationContextSource>,
+        model: Option<&'a mut (dyn crate::hosted_local_model::HostedLocalModelAdapter + 'static)>,
         residence: Option<crate::body_execution::residence::ResidenceContext<'a, '_>>,
     ) -> Result<Self, String> {
         if partitions
@@ -41,6 +42,15 @@ impl<'a> BodyKernel<'a> {
             native,
             residence,
         )?;
+        kernel.generation =
+            generation::Generation::prepare(partitions, &kernel.partitions, parent_play, model)?;
+        if kernel.generation.is_none()
+            && kernel.operations.iter().any(|operation| {
+                operation.contract_id.as_str() == conduit_ai::LOCAL_MODEL_OPERATION
+            })
+        {
+            return Err("funded Body has no exact generation route".into());
+        }
         kernel.prepare_startup_outputs(partitions, selected_playback)?;
         Ok(kernel)
     }

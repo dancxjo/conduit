@@ -83,6 +83,13 @@ impl BodyKernel<'_> {
                 .ok_or("Home Face call has no funded route")?;
             return route.dispatch(&mut self.scheduler, request);
         }
+        if operation.contract_id.as_str() == conduit_ai::LOCAL_MODEL_OPERATION {
+            return self
+                .generation
+                .as_mut()
+                .ok_or("Body model call has no prepared generation route")?
+                .dispatch(&mut self.scheduler, operation, request);
+        }
         if scalar_math::complete(operation, request, &mut self.scheduler)? {
             return Ok(());
         }

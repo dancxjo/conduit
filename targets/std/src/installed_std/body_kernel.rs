@@ -66,6 +66,7 @@ pub(crate) struct BodyKernel<'a> {
     native_source: [Option<native_source::NativeSourceRoute<'a>>; 2],
     face_contribution_routes: Vec<super::face_contribution_route::InstalledFaceRoute>,
     body_context: super::body_conversation_context_back::BodyConversationContextHost<'a>,
+    generation: Option<generation::Generation<'a>>,
     residences: residence::BodyResidences<'a>,
     #[cfg(target_os = "linux")]
     recording_observer:
@@ -93,6 +94,7 @@ pub(crate) struct BodyKernel<'a> {
     todo_checkpoint_read: Option<crate::todo_checkpoint_read_call::TodoCheckpointReadHost>,
 }
 
+mod generation;
 mod residence;
 mod result;
 pub(crate) use result::BodyKernelResult;
