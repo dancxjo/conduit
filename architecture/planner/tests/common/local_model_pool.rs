@@ -172,10 +172,17 @@ pub(super) fn build_plan_with_policy(
     hosts: &[HostAdvertisement],
     policy: conduit_core::SharedPoolSelectionPolicy,
 ) -> conduit_core::Plan {
-    let plot = expanded();
-    let placements = default_expanded_placements(&plot, hosts).unwrap();
+    plan_pool(&expanded(), hosts, policy)
+}
+
+pub(super) fn plan_pool(
+    plot: &conduit_plot::ExpandedCanonicalPlot,
+    hosts: &[HostAdvertisement],
+    policy: conduit_core::SharedPoolSelectionPolicy,
+) -> conduit_core::Plan {
+    let placements = default_expanded_placements(plot, hosts).unwrap();
     conduit_planner::plan_expanded_canonical_with_shared_pool_policies(
-        &plot,
+        plot,
         hosts,
         &placements,
         &[conduit_core::BaseImplementationId::from(
