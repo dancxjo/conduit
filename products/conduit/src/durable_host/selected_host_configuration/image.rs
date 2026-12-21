@@ -103,7 +103,7 @@ impl Selection {
             let conversation =
                 conduit_std_host::ambient_home_observation::AmbientConversationEquipment {
                     local_model,
-                    body: conversation::context_body(image, _installed)?,
+                    body: conversation::worker_context_body(image, _installed, &config.host_id)?,
                 };
             return recognition::initialize_worker(config, image, &checked, init, conversation);
         }
