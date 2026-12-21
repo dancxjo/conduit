@@ -2,8 +2,10 @@
 //! references require item counts and a tensor content digest, unlike &Text.
 use super::*;
 use crate::{
-    tensor_content_digest, DataReferenceRefusal, TensorElement, DATA_GENERATION_ACCESS_CLASS,
+    tensor::TENSOR_CONTENT_DOMAIN, DataReferenceRefusal, TensorElement,
+    DATA_GENERATION_ACCESS_CLASS,
 };
+use conduit_core::SemanticDigestBuilder;
 
 /// Local storage only. The owner admits the namespace, memory and access
 /// separately. A caller never opens external resources through a reference.
@@ -57,10 +59,10 @@ impl PreparedTensorGenerationStore {
         &mut self,
         bytes: &[u8],
     ) -> Result<TensorGenerationCandidate<'_>, DataGenerationRefusal> {
-        self.stage_slot(bytes.len(), |slot| {
-            slot.extend_from_slice(bytes);
-            Ok(())
-        })
+        let mut fill = self.begin_fill(bytes.len())?;
+        fill.slot().extend_from_slice(bytes);
+        fill.accept(bytes.len());
+        fill.finish()
     }
 
     /// Receive an exact byte extent directly into unpublished storage. The
@@ -72,42 +74,35 @@ impl PreparedTensorGenerationStore {
         length: usize,
         fill: impl FnOnce(&mut [u8]) -> Result<usize, E>,
     ) -> Result<TensorGenerationCandidate<'_>, E> {
-        self.stage_slot(length, |slot| {
-            slot.resize(length, 0);
-            if fill(slot)? != length {
-                return Err(DataGenerationRefusal::ExtentMismatch.into());
-            }
-            Ok(())
-        })
+        let mut pending = self.begin_fill(length)?;
+        pending.fill_next(length, fill)?;
+        Ok(pending.finish()?)
     }
 
-    fn stage_slot<E: From<DataGenerationRefusal>>(
+    /// Reserve one unpublished slot. Dropping the fill cancels it without
+    /// retaining bytes, issuing a reference or consuming a generation.
+    pub fn begin_fill(
         &mut self,
         length: usize,
-        fill: impl FnOnce(&mut Vec<u8>) -> Result<(), E>,
-    ) -> Result<TensorGenerationCandidate<'_>, E> {
+    ) -> Result<TensorGenerationFill<'_>, DataGenerationRefusal> {
         let new_total = self.store.check_capacity(length)?;
         let width = self.element.byte_width();
         if length == 0 || !(length as u64).is_multiple_of(width) {
-            return Err(DataGenerationRefusal::ExtentMismatch.into());
+            return Err(DataGenerationRefusal::ExtentMismatch);
         }
         let sequence = self
             .sequence
             .checked_add(1)
             .ok_or(DataGenerationRefusal::GenerationCapacityExhausted)?;
-        let slot = &mut self.store.generations[self.store.generation_count].encoded;
-        slot.clear();
-        fill(slot)?;
-        let digest = tensor_content_digest(slot);
-        self.store.seal_slot(
-            digest,
-            sequence,
-            Some(length as u64 / width),
-            &mut self.reference,
-        )?;
-        self.sequence = sequence;
-        Ok(TensorGenerationCandidate {
+        self.store.generations[self.store.generation_count]
+            .encoded
+            .clear();
+        Ok(TensorGenerationFill {
             owner: self,
+            length,
+            received: 0,
+            digest: SemanticDigestBuilder::new(TENSOR_CONTENT_DOMAIN),
+            sequence,
             new_total,
         })
     }
@@ -151,5 +146,82 @@ impl<'a> TensorGenerationCandidate<'a> {
     pub fn publish(self) -> &'a [u8] {
         self.owner.store.commit(self.new_total);
         &self.owner.reference
+    }
+}
+
+/// Exclusive progress on one tensor. The producer owns scheduling, request
+/// correlation and transport errors. No partial tensor can be read back.
+#[must_use]
+pub struct TensorGenerationFill<'a> {
+    owner: &'a mut PreparedTensorGenerationStore,
+    length: usize,
+    received: usize,
+    digest: SemanticDigestBuilder,
+    sequence: u64,
+    new_total: usize,
+}
+
+impl<'a> TensorGenerationFill<'a> {
+    fn slot(&mut self) -> &mut Vec<u8> {
+        let store = &mut self.owner.store;
+        &mut store.generations[store.generation_count].encoded
+    }
+
+    fn accept(&mut self, count: usize) {
+        let store = &self.owner.store;
+        let bytes = &store.generations[store.generation_count].encoded;
+        self.digest
+            .update(&bytes[self.received..self.received + count]);
+        self.received += count;
+    }
+
+    pub fn remaining(&self) -> usize {
+        self.length - self.received
+    }
+
+    /// Invoke the producer once with at most the offered byte budget. Short
+    /// writes may split elements. An error leaves the cursor unchanged, so
+    /// a caller can yield on pressure or drop the fill on terminal failure.
+    /// Zero progress and counts beyond the offered region are invalid.
+    pub fn fill_next<E: From<DataGenerationRefusal>>(
+        &mut self,
+        budget: usize,
+        produce: impl FnOnce(&mut [u8]) -> Result<usize, E>,
+    ) -> Result<usize, E> {
+        let offered = budget.min(self.remaining());
+        if offered == 0 {
+            return Err(DataGenerationRefusal::ExtentMismatch.into());
+        }
+        let start = self.received;
+        let slot = self.slot();
+        slot.truncate(start);
+        slot.resize(start + offered, 0);
+        let written = produce(&mut slot[start..])?;
+        if written == 0 || written > offered {
+            return Err(DataGenerationRefusal::ExtentMismatch.into());
+        }
+        self.accept(written);
+        Ok(written)
+    }
+
+    /// Seal the complete extent once. Publication still requires the owner
+    /// to validate the resulting candidate against its model contract.
+    pub fn finish(self) -> Result<TensorGenerationCandidate<'a>, DataGenerationRefusal> {
+        if self.remaining() != 0 {
+            return Err(DataGenerationRefusal::ExtentMismatch);
+        }
+        let digest = self.digest.finish();
+        let owner = self.owner;
+        owner.store.seal_slot(
+            digest,
+            self.sequence,
+            Some(self.length as u64 / owner.element.byte_width()),
+            &mut owner.reference,
+        )?;
+        owner.sequence = self.sequence;
+        Ok(TensorGenerationCandidate {
+            owner,
+            new_total: self.new_total,
+        })
     }
 }

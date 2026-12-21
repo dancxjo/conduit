@@ -189,6 +189,21 @@ an overreported extent leaves the slot unpublished. A subsequent fill sees
 zeroed bytes. The byte slice promises no native tensor alignment. The owner
 still checks the descriptor and numeric policy before publication.
 
+For fragmented delivery, `begin_fill` checks the complete extent before
+the first read. Each `fill_next` call offers at most its byte budget and
+calls the producer once. Only reported progress updates the cursor and
+the incremental content digest. The caller decides whether to yield on
+pressure or drop the fill on cancellation, EOF or provider loss. A fill
+may span partial elements. Only an exact total can become a candidate.
+Model validation still independently verifies the completed payload and
+its numeric policy before publication.
+
+The Unix test sends 118,784 bytes through a socket pair in 4,093-byte
+fragments with a 1,601-byte read budget. It checks pressure, exact message
+boundaries and allocation counts. This exercises the storage API with a
+real nonblocking reader. The native worker protocol still uses small
+fixed frames.
+
 The tests use synthetic F32 payloads of 29,696 and 20,992 samples. The
 allocation probes cover staging through descriptor construction, validation
 and publication, plus subsequent lookup. An independent owned encoding

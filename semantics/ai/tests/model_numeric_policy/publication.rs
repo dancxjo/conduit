@@ -195,3 +195,132 @@ fn generation_descriptor_checks_the_complete_shape_and_recovers_after_refusal() 
     assert_eq!(view.values().next().unwrap().dimensions(), &[1, 1, 1, 4]);
     assert_eq!(store.generation_count(), 0);
 }
+
+#[cfg(unix)]
+#[test]
+fn fragmented_nonblocking_tensor_is_published_only_after_exact_receipt() {
+    use std::io::{ErrorKind, Read, Write};
+    use std::os::unix::net::UnixStream;
+    #[derive(Debug, PartialEq)]
+    enum Failure {
+        Store(G),
+        Transport(ErrorKind),
+    }
+    impl From<G> for Failure {
+        fn from(value: G) -> Self {
+            Self::Store(value)
+        }
+    }
+    let (mut sender, mut receiver) = UnixStream::pair().unwrap();
+    receiver.set_nonblocking(true).unwrap();
+    let mut store = residence();
+    let signature = bounded_signature(
+        TensorElement::F32,
+        false,
+        Policy::FiniteOnly,
+        SAMPLES as u64,
+    );
+    let io = PreparedModelTensorIo::prepare(&signature).unwrap();
+    let template = bundle("output", TensorElement::F32, false, &[0; 4]);
+    let mut writer = PreparedTensorGenerationOutput::prepare(
+        "output",
+        TensorElement::F32,
+        &[SAMPLES as u64],
+        template.get()[0].value.axes.as_slice(),
+    )
+    .unwrap();
+    let bytes: Vec<_> = (0..SAMPLES)
+        .flat_map(|n| (n as f32).to_le_bytes())
+        .collect();
+    let mut read = |slot: &mut [u8]| {
+        receiver
+            .read(slot)
+            .map_err(|e| Failure::Transport(e.kind()))
+    };
+    let (reference, storage) = allocation_probe::observe(|| {
+        let mut fill = store.begin_fill(BYTES).unwrap();
+        for chunk in bytes.chunks(4093) {
+            let before = fill.remaining();
+            assert_eq!(
+                fill.fill_next(1601, &mut read),
+                Err(Failure::Transport(ErrorKind::WouldBlock))
+            );
+            assert_eq!(fill.remaining(), before);
+            sender.write_all(chunk).unwrap();
+            let mut left = chunk.len();
+            while left > 0 {
+                let count = fill.fill_next(1601, &mut read).unwrap();
+                assert!(count <= 1601);
+                left -= count;
+            }
+            assert_eq!(fill.remaining(), before - chunk.len());
+        }
+        sender.write_all(b"next").unwrap();
+        assert_eq!(
+            fill.fill_next(1, &mut read),
+            Err(Failure::Store(G::ExtentMismatch))
+        );
+        let candidate = fill.finish().unwrap();
+        assert_eq!(candidate.bytes(), bytes);
+        let view = writer.write(&candidate, &[SAMPLES as u64]).unwrap();
+        io.publish_tensor_output(&view, "output", candidate)
+            .unwrap()
+    });
+    assert_eq!((storage.allocations, storage.reallocations), (0, 0));
+    let reference = reference.to_vec();
+    assert_eq!(store.load_encoded(&reference).unwrap(), bytes);
+    let mut next = [0; 4];
+    receiver.read_exact(&mut next).unwrap();
+    assert_eq!(&next, b"next");
+}
+
+#[test]
+fn interrupted_fills_never_seal_stale_bytes_or_consume_slots() {
+    let mut store = residence();
+    {
+        let mut fill = store.begin_fill(8).unwrap();
+        fill.fill_next::<G>(3, |slot| {
+            slot.fill(1);
+            Ok(3)
+        })
+        .unwrap();
+    }
+    let mut short = store.begin_fill(8).unwrap();
+    short
+        .fill_next::<G>(8, |slot| {
+            slot.fill(2);
+            Ok(7)
+        })
+        .unwrap();
+    assert_eq!(short.finish().err(), Some(G::ExtentMismatch));
+    assert_eq!((store.generation_count(), store.retained_bytes()), (0, 0));
+    let mut fill = store.begin_fill(8).unwrap();
+    assert_eq!(
+        fill.fill_next::<G>(0, |_| unreachable!()),
+        Err(G::ExtentMismatch)
+    );
+    fill.fill_next::<G>(8, |slot| {
+        assert_eq!(slot, &[0; 8]);
+        slot.fill(3);
+        Ok(1)
+    })
+    .unwrap();
+    for count in [0, 8] {
+        assert_eq!(
+            fill.fill_next::<G>(usize::MAX, |slot| {
+                assert_eq!(slot, &[0; 7]);
+                slot.fill(4);
+                Ok(count)
+            }),
+            Err(G::ExtentMismatch)
+        );
+        assert_eq!(fill.remaining(), 7);
+    }
+    fill.fill_next::<G>(7, |slot| {
+        assert_eq!(slot, &[0; 7]);
+        slot.fill(5);
+        Ok(7)
+    })
+    .unwrap();
+    assert_eq!(fill.finish().unwrap().bytes(), &[3, 5, 5, 5, 5, 5, 5, 5]);
+}

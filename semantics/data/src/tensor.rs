@@ -132,8 +132,10 @@ impl TensorValue {
     }
 }
 
+pub(crate) const TENSOR_CONTENT_DOMAIN: &str = "data/tensor-content@1";
+
 pub fn tensor_content_digest(payload: &[u8]) -> [u8; 32] {
-    semantic_digest("data/tensor-content@1", payload)
+    semantic_digest(TENSOR_CONTENT_DOMAIN, payload)
 }
 
 pub(crate) fn validate_axis_identity(identity: Option<&str>) -> Result<(), TensorRefusal> {
