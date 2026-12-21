@@ -236,7 +236,9 @@ impl StdHost {
                 live_queues,
                 fore_inputs,
                 self.body_conversation_context.as_ref(),
-                self.local_model.as_deref_mut(),
+                self.local_model
+                    .as_deref_mut()
+                    .map(|adapter| (request.plan.plots.as_slice(), adapter)),
                 residence
                     .map(|selection| -> Result<_, String> {
                         Ok(super::residence::ResidenceContext {

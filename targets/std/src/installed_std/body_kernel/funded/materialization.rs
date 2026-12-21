@@ -2,7 +2,7 @@ use super::*;
 impl<'a> BodyKernel<'a> {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare_funded(
-        partitions: &'a [BodyPlotPlan],
+        partitions: &[BodyPlotPlan],
         parent_play: &conduit_core::ActivePlayId,
         has_output: bool,
         funding: &TickPreparationLayout,
@@ -12,7 +12,10 @@ impl<'a> BodyKernel<'a> {
         interaction: &[&BodyLiveForeQueue],
         inputs: &'a [ExternalForeInput],
         context: Option<&'a crate::BodyConversationContextSource>,
-        model: Option<&'a mut (dyn crate::hosted_local_model::HostedLocalModelAdapter + 'static)>,
+        model: Option<(
+            &'a [BodyPlotPlan],
+            &'a mut (dyn crate::hosted_local_model::HostedLocalModelAdapter + 'static),
+        )>,
         residence: Option<crate::body_execution::residence::ResidenceContext<'a, '_>>,
     ) -> Result<Self, String> {
         if partitions
@@ -42,8 +45,17 @@ impl<'a> BodyKernel<'a> {
             native,
             residence,
         )?;
-        kernel.generation =
-            generation::Generation::prepare(partitions, &kernel.partitions, parent_play, model)?;
+        if let Some((selected, adapter)) = model {
+            if !std::ptr::eq(selected, partitions) {
+                return Err("selected generation differs from the funded Body plots".into());
+            }
+            kernel.generation = generation::Generation::prepare(
+                selected,
+                &kernel.partitions,
+                parent_play,
+                Some(adapter),
+            )?;
+        }
         if kernel.generation.is_none()
             && kernel.operations.iter().any(|operation| {
                 operation.contract_id.as_str() == conduit_ai::LOCAL_MODEL_OPERATION
