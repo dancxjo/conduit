@@ -2,6 +2,7 @@
 use super::*;
 pub(super) const FACTORIES: &[&BackFactory] = &[
     &super::super::ambient_home_factory::FACTORY,
+    &super::super::resident_chat_route::FACTORY,
     &super::super::quantity_observation_factory::FACTORY,
     &super::super::reported_generation_factory::FACTORY,
     &super::super::reported_generation_factory::PAIR_FACTORY,

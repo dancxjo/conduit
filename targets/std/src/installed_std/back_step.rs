@@ -283,7 +283,7 @@ installed_step_dispatch!(
     CalendarProposal,
     CalendarProvider,
     AmbientHome,
-    QuantityObservationFace,
+    FaceContribution,
     ReportedGenerationFace,
     TickFace,
     BoolFace,

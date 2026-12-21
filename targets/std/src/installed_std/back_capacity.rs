@@ -13,7 +13,7 @@ impl InstalledBack {
                 .unwrap_or(usize::MAX),
             Self::MeasurementPlot(back) => back.retained_backing_bytes(),
             Self::AmbientHome(back)
-            | Self::QuantityObservationFace(back)
+            | Self::FaceContribution(back)
             | Self::ReportedGenerationFace(back) => {
                 back.retained_backing_bytes().unwrap_or(usize::MAX)
             }

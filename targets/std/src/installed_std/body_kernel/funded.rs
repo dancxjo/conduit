@@ -166,6 +166,7 @@ impl TickPreparationLayout {
                         | conduit_std_offers::AMBIENT_WALLPAPER_FACE_IMPLEMENTATION
                         | conduit_std_offers::AMBIENT_HOME_FACE_IMPLEMENTATION
                         | conduit_std_offers::QUANTITY_OBSERVATION_FACE_IMPLEMENTATION
+                        | conduit_std_offers::RESIDENT_CHAT_FACE_IMPLEMENTATION
                         | conduit_std_offers::REPORTED_GENERATION_FACE_IMPLEMENTATION
                         | conduit_std_offers::REPORTED_GENERATION_PAIR_FACE_IMPLEMENTATION
                         | conduit_std_offers::AMBIENT_HOME_SOURCE_IMPLEMENTATION
@@ -235,6 +236,8 @@ impl TickPreparationLayout {
                     gear.implementation_id.as_str(),
                 )
                 .is_some()
+                    || gear.implementation_id.as_str()
+                        == conduit_std_offers::RESIDENT_CHAT_FACE_IMPLEMENTATION
                     || gear.implementation_id.as_str()
                         == conduit_std_offers::QUANTITY_OBSERVATION_FACE_IMPLEMENTATION
                     || gear.implementation_id.as_str()

@@ -87,6 +87,7 @@ fn package_catalog() -> PackageCatalogContribution {
                 .expect("shipped original recording Source descriptor"),
             conduit_std_offers::environment_recording_pair_history_offer()
                 .expect("shipped paired recording Source descriptor"),
+            conduit_std_offers::resident_chat_face_offer(),
             conduit_std_offers::quantity_observation_face_offer()
                 .expect("shipped reported quantity Face descriptor"),
             conduit_std_offers::reported_generation_face_offer()
@@ -127,6 +128,7 @@ fn package_catalog() -> PackageCatalogContribution {
                 .collect::<Vec<_>>();
             if conduit_std_offers::AmbientFaceProjection::for_implementation(&implementation)
                 .is_some()
+                || implementation == conduit_std_offers::RESIDENT_CHAT_FACE_IMPLEMENTATION
             {
                 prerequisites.push(PrerequisiteNode::Base(
                     conduit_std_offers::AMBIENT_HOME_FACE_BASE.into(),
@@ -176,6 +178,7 @@ fn package_catalog() -> PackageCatalogContribution {
                 conduit_std_offers::ENVIRONMENT_RECORDING_HISTORY_IMPLEMENTATION
                     | conduit_std_offers::ENVIRONMENT_RECORDING_PAIR_HISTORY_IMPLEMENTATION
                     | conduit_std_offers::QUANTITY_OBSERVATION_FACE_IMPLEMENTATION
+                    | conduit_std_offers::RESIDENT_CHAT_FACE_IMPLEMENTATION
                     | conduit_std_offers::REPORTED_GENERATION_FACE_IMPLEMENTATION
                     | conduit_std_offers::REPORTED_GENERATION_PAIR_FACE_IMPLEMENTATION
                     | conduit_std_offers::AMBIENT_HOME_SOURCE_IMPLEMENTATION

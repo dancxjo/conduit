@@ -105,7 +105,7 @@ fn back_bytes(driver: &InstalledBack) -> Result<usize, String> {
             .retained_backing_bytes()
             .ok_or_else(|| "tick backing overflow".into()),
         InstalledBack::AmbientHome(back)
-        | InstalledBack::QuantityObservationFace(back)
+        | InstalledBack::FaceContribution(back)
         | InstalledBack::ReportedGenerationFace(back) => back
             .retained_backing_bytes()
             .ok_or_else(|| "Home Face gate backing overflow".into()),

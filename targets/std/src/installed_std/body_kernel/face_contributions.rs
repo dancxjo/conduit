@@ -95,6 +95,11 @@ pub(super) fn is_face_contribution_call(operation: &LoweredHostCall) -> bool {
     }
     let contracts = [
         (
+            conduit_chat::RESIDENT_CHAT_FACE_PUBLICATION_KIND,
+            conduit_std_offers::RESIDENT_CHAT_PROJECT_CALL,
+            conduit_std_offers::RESIDENT_CHAT_CUSTODY_CALL,
+        ),
+        (
             conduit_semantic_catalog::QUANTITY_OBSERVATION_FACE_KIND,
             conduit_std_offers::QUANTITY_OBSERVATION_PROJECT_CALL,
             conduit_std_offers::QUANTITY_OBSERVATION_CUSTODY_CALL,

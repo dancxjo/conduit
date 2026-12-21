@@ -11,9 +11,15 @@ fn vec_bytes<T>(value: &alloc::vec::Vec<T>) -> Option<usize> {
 /// actions/temporal arrays or semantic relationship/composition payloads refuse, rather
 /// than silently omitting newly introduced owners.
 pub fn inspection_fragment_backing_bytes(f: &FaceFragment) -> Option<usize> {
-    if !f.actions.is_empty()
-        || f.actions.capacity() != 0
-        || !f.temporal_references.is_empty()
+    if f.actions.capacity() != 0 {
+        return None;
+    }
+    interactive_inspection_fragment_backing_bytes(f)
+}
+
+/// Also account for the bounded typed actions of an interactive contribution.
+pub fn interactive_inspection_fragment_backing_bytes(f: &FaceFragment) -> Option<usize> {
+    if !f.temporal_references.is_empty()
         || f.temporal_references.capacity() != 0
         || !f.temporal_facts.is_empty()
         || f.temporal_facts.capacity() != 0
@@ -32,6 +38,7 @@ pub fn inspection_fragment_backing_bytes(f: &FaceFragment) -> Option<usize> {
         vec_bytes(&f.properties)?,
         vec_bytes(&f.text)?,
         vec_bytes(&f.disclosures)?,
+        vec_bytes(&f.actions)?,
     ] {
         n = n.checked_add(size)?;
     }
@@ -70,6 +77,35 @@ pub fn inspection_fragment_backing_bytes(f: &FaceFragment) -> Option<usize> {
     }
     for d in &f.disclosures {
         n = n.checked_add(d.subject.capacity())?;
+    }
+    for action in &f.actions {
+        n = n
+            .checked_add(action.identity.capacity())?
+            .checked_add(action.intent.capacity())?
+            .checked_add(action.target.capacity())?
+            .checked_add(action.name.capacity())?
+            .checked_add(vec_bytes(&action.arguments)?)?;
+        match &action.availability {
+            FaceActionAvailability::Available => {}
+            FaceActionAvailability::Unavailable {
+                reason_code,
+                explanation,
+            }
+            | FaceActionAvailability::Refused {
+                reason_code,
+                explanation,
+            } => {
+                n = n
+                    .checked_add(reason_code.capacity())?
+                    .checked_add(explanation.capacity())?;
+            }
+        }
+        for argument in &action.arguments {
+            n = n
+                .checked_add(argument.name.capacity())?
+                .checked_add(argument.value_name.capacity())?
+                .checked_add(argument.contract.retained_backing_bytes()?)?;
+        }
     }
     Some(n)
 }
