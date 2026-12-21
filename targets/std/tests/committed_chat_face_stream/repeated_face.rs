@@ -6,6 +6,16 @@ const FOLLOW_UP: &str = "tongues/proof/follow-up/turn";
 #[test]
 #[ignore = "requires an installed Ollama model and selected eSpeak installation"]
 fn live_mask_acknowledges_two_replies_in_one_wake() {
+    run_repeated_face(false);
+}
+
+#[test]
+#[ignore = "requires an installed Ollama model, eSpeak installation, and selected ALSA speaker"]
+fn live_mask_plays_two_replies_on_selected_speaker_in_one_wake() {
+    run_repeated_face(true);
+}
+
+fn run_repeated_face(speaker: bool) {
     let endpoint = std::env::var("CONDUIT_PROOF_OLLAMA").unwrap();
     let model = std::env::var("CONDUIT_PROOF_OLLAMA_MODEL").unwrap();
     let memory_mib = std::env::var("CONDUIT_PROOF_OLLAMA_MEMORY_MIB")
@@ -67,7 +77,11 @@ fn live_mask_acknowledges_two_replies_in_one_wake() {
         context,
         ingress: &ingress,
         control: &control,
-        speech: SpokenProof::new(selected_speech_provider(), artifacts.path()),
+        speech: if speaker {
+            SpokenProof::selected_speaker(selected_speech_provider())
+        } else {
+            SpokenProof::new(selected_speech_provider(), artifacts.path())
+        },
         text: [String::new(), String::new()],
         last: None,
         closed: 0,
