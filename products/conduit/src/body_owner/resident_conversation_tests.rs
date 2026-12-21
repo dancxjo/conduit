@@ -150,7 +150,7 @@ fn prepare(
 #[test]
 #[ignore = "requires explicitly selected Ollama equipment"]
 fn three_residents_share_one_owner_wake() {
-    let (root, prior) = fixture();
+    let (root, prior) = named_fixture("Pete Oakesworth");
     let retained = prior.session.evidence().clone();
     let config = StdHostConfig {
         host_id: prior.host.advertisement().host_id.clone(),
@@ -254,7 +254,14 @@ fn send(owner: &mut Owner, face: &conduit_face::Face, text: &str, sequence: u64)
     use conduit_std_host::terminal_face_mask::TerminalMaskExecution;
     let (mask, mut execution) = present(face);
     let show = mask.show().unwrap();
-    read_clock(face, show);
+    read_property(face, show, "Pete, what time is it?", "local-time", 1);
+    read_property(
+        face,
+        show,
+        "Pete, what is your full name?",
+        conduit_face::BODY_CANONICAL_NAME_PROPERTY,
+        2,
+    );
     let action = face
         .actions
         .iter()
@@ -306,7 +313,13 @@ fn completed_reply(owner: &Owner, turn: &str) -> Option<String> {
 
 // A controlled committed input exercises the spoken Mask without claiming a
 // microphone capture or acknowledging any speaker output.
-fn read_clock(face: &conduit_face::Face, show: &conduit_face::MaskShow) {
+fn read_property(
+    face: &conduit_face::Face,
+    show: &conduit_face::MaskShow,
+    question: &str,
+    property: &str,
+    sequence: u64,
+) {
     use conduit_std_host::spoken_face_mask::{
         SpokenDelivery, SpokenFaceSession, SpokenTurnOutcome,
     };
@@ -318,8 +331,8 @@ fn read_clock(face: &conduit_face::Face, show: &conduit_face::MaskShow) {
     assert!(reader.next_segment().unwrap().is_none());
     let message = committed_user_message(&RecognitionEvent::CommittedSegment {
         role: TextRole::Recognition,
-        segment_id: SegmentId("fixture-clock-question".into()),
-        text: "Pete, what time is it?".into(),
+        segment_id: SegmentId(format!("fixture-reading-{sequence}")),
+        text: question.into(),
         words: Vec::new(),
         language: None,
         speaker_id: None,
@@ -327,10 +340,20 @@ fn read_clock(face: &conduit_face::Face, show: &conduit_face::MaskShow) {
     })
     .unwrap()
     .unwrap();
-    let names = conduit_text::AddressSet::new(&["Pete Oakesworth", "Pete"]).unwrap();
+    let subject = format!("body/{}", face.basis.body_id.as_ref().unwrap().as_str());
+    let canonical = face
+        .properties
+        .iter()
+        .find(|p| p.subject == subject && p.name == conduit_face::BODY_CANONICAL_NAME_PROPERTY)
+        .unwrap();
+    let conduit_face::FacePropertyValue::Text(name) = &canonical.value else {
+        panic!("missing name")
+    };
+    assert_eq!(name, "Pete Oakesworth");
+    let names = conduit_text::AddressSet::new(&[name, "Pete"]).unwrap();
     let encoded = encode_committed_user_message(&message).unwrap();
     reader
-        .command_committed_reading(face, show, &encoded, Some(&names), 1)
+        .command_committed_reading(face, show, &encoded, Some(&names), sequence)
         .unwrap()
         .unwrap();
     let packet = reader.next_segment().unwrap().unwrap();
@@ -338,16 +361,13 @@ fn read_clock(face: &conduit_face::Face, show: &conduit_face::MaskShow) {
     assert_eq!(packet.face_revision, face.revision);
     let Some(conduit_face::FaceUtteranceProvenance::Property(reference)) = packet.clause_provenance
     else {
-        panic!("clock reading lacks property provenance")
+        panic!("reading lacks property provenance")
     };
-    assert_eq!(
-        face.properties[*reference.index() as usize].name,
-        "local-time"
-    );
-    eprintln!(
-        "Clock reading on the resident Face: {:?}",
-        packet.segment.text
-    );
+    assert_eq!(face.properties[*reference.index() as usize].name, property);
+    if property == conduit_face::BODY_CANONICAL_NAME_PROPERTY {
+        assert_eq!(packet.segment.text, "My name is Pete Oakesworth.");
+    }
+    eprintln!("Resident {property} reading: {:?}", packet.segment.text);
     let receipt = reader
         .acknowledge(SpokenDelivery::Cancelled)
         .unwrap()

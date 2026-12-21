@@ -4,6 +4,10 @@ use std::fs;
 const SOURCE: &str = "plot alpha {\n show: face/text(\"Alpha\")\n \"first output\" >> show\n}\nplot beta {\n show: face/text(\"Beta\")\n \"second output\" >> show\n}.";
 
 fn fixture() -> (std::path::PathBuf, Owner) {
+    named_fixture("Two checked Plots")
+}
+
+fn named_fixture(name: &str) -> (std::path::PathBuf, Owner) {
     let root = std::env::temp_dir().join(super::super::super::super::fresh_identity(
         "service-workset",
         "resume",
@@ -38,7 +42,7 @@ fn fixture() -> (std::path::PathBuf, Owner) {
             plot.expanded.checked_plot_id.clone(),
         )
     };
-    let mut owner = Owner::open(host, resident(&a), None, "Two checked Plots").unwrap();
+    let mut owner = Owner::open(host, resident(&a), None, name).unwrap();
     let ad = owner.host.advertisement();
     owner
         .session
