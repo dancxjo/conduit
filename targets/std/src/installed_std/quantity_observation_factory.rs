@@ -47,7 +47,7 @@ fn prepare(
     _: &mut conduit_kernel::HostedValueStore,
 ) -> Result<InstalledBack, String> {
     let budget = budget(placement)?;
-    Ok(InstalledBack::QuantityObservationFace(
+    Ok(InstalledBack::FaceContribution(
         FaceContributionBack::prepare_resident(
             placement.placement_id.clone(),
             budget.maximum_value_bytes,

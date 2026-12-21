@@ -356,3 +356,59 @@ fn prepared_store_requires_prepared_reference_output() {
     assert_eq!(store.generation_count(), 0);
     assert_eq!(store.retained_bytes(), 0);
 }
+
+#[test]
+fn tensor_generations_require_exact_items_profile_authority_class_and_namespace() {
+    use conduit_core::BoundedResourceRef;
+    use conduit_data::{DataGenerationRefusal as G, PreparedTensorGenerationStore, TensorElement};
+    let prepare = |scope| {
+        PreparedTensorGenerationStore::new(namespace(scope), TensorElement::F32, 2, 12, 16).unwrap()
+    };
+    let mut store = prepare("a");
+    for short in [0, 1, 3, 5] {
+        assert!(matches!(
+            store.stage(&[0; 5][..short]),
+            Err(G::ExtentMismatch)
+        ));
+    }
+    assert!(matches!(store.stage(&[0; 16]), Err(G::ValueTooLarge)));
+    assert_eq!(store.retained_bytes(), 0);
+    let first = store.stage(&[1; 12]).unwrap().publish().to_vec();
+    assert!(matches!(
+        store.stage(&[2; 8]),
+        Err(G::ByteCapacityExhausted)
+    ));
+    let second = store.stage(&[2; 4]).unwrap().publish().to_vec();
+    assert_eq!(store.retained_bytes(), 16);
+    assert_eq!(store.load_encoded(&first).unwrap(), [1; 12]);
+    assert_eq!(store.load_encoded(&second).unwrap(), [2; 4]);
+    let mut other = prepare("b");
+    let foreign = other.stage(&[1; 12]).unwrap().publish().to_vec();
+    assert_eq!(store.load_encoded(&foreign), Err(G::GenerationNotRetained));
+    let original = BoundedResourceRef::decode(&first).unwrap();
+    assert_eq!(original.extent.items, Some(3));
+    let mut wrong = original.clone();
+    wrong.extent.items = Some(2);
+    assert_eq!(
+        store.load_encoded(&wrong.encode().unwrap()),
+        Err(G::ExtentMismatch)
+    );
+    wrong.extent.items = None;
+    assert_eq!(
+        store.load_encoded(&wrong.encode().unwrap()),
+        Err(G::Reference(DataReferenceRefusal::ItemExtent))
+    );
+    wrong = original.clone();
+    wrong.content_profile = TensorElement::I32.resource_profile().into();
+    assert_eq!(
+        store.load_encoded(&wrong.encode().unwrap()),
+        Err(G::Reference(DataReferenceRefusal::WrongContentKind))
+    );
+    wrong = original;
+    wrong.access_class = "test/wrong".into();
+    assert_eq!(
+        store.load_encoded(&wrong.encode().unwrap()),
+        Err(G::Reference(DataReferenceRefusal::WrongAccessClass))
+    );
+    assert_eq!(store.load_encoded(&first).unwrap(), [1; 12]);
+}

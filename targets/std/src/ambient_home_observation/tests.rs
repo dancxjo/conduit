@@ -430,7 +430,7 @@ fn weather_fixture() -> (SocketAddr, std::thread::JoinHandle<()>) {
 }
 
 #[cfg(target_os = "linux")]
-fn weather_fixture_after_start() -> (
+pub(crate) fn weather_fixture_after_start() -> (
     SocketAddr,
     std::thread::JoinHandle<()>,
     std::sync::mpsc::SyncSender<()>,
@@ -552,7 +552,7 @@ fn ambient_home_source_connects_the_typed_timer_observation_and_face() {
 
 #[cfg(target_os = "linux")]
 #[path = "tests/funded_image.rs"]
-mod funded_image;
+pub(crate) mod funded_image;
 
 #[path = "tests/spoken_refresh.rs"]
 mod spoken_refresh;

@@ -25,6 +25,7 @@ pub const COMMITTED_TURN_TO_TEXT_KIND: &str = "speech/committed-turn-to-text";
 pub const COMMITTED_TURN_TO_TEXT_REVISION: &str = "conduit.speech/committed-turn-to-text@1";
 pub const RECOGNITION_EVENT_VALUE_KIND: &str = "speech/recognition-event@1";
 pub const CHAT_MESSAGE_VALUE_KIND: &str = "chat/message@1";
+pub const FACE_ACTION_CHAT_SOURCE: &str = "committed-face-action";
 
 /// The Conduit transport envelope for one Tongues StreamEvent.
 ///
@@ -150,8 +151,21 @@ pub fn committed_user_message(
 pub fn project_committed_turn_text(
     message: &CommittedUserMessage,
 ) -> Result<&str, StreamingRecognitionRefusal> {
+    if message.source != "committed-external-speech" {
+        return Err(StreamingRecognitionRefusal::InvalidEvent);
+    }
+    validate_chat_message(message)?;
+    Ok(&message.text)
+}
+
+fn validate_chat_message(
+    message: &CommittedUserMessage,
+) -> Result<(), StreamingRecognitionRefusal> {
     if message.role != "user"
-        || message.source != "committed-external-speech"
+        || !matches!(
+            message.source.as_str(),
+            "committed-external-speech" | FACE_ACTION_CHAT_SOURCE
+        )
         || message.turn_identity.is_empty()
         || message.turn_identity.len() > 256
         || message.text.is_empty()
@@ -159,19 +173,37 @@ pub fn project_committed_turn_text(
     {
         return Err(StreamingRecognitionRefusal::InvalidEvent);
     }
-    Ok(&message.text)
+    Ok(())
 }
 
 pub fn encode_committed_user_message(
     message: &CommittedUserMessage,
 ) -> Result<Vec<u8>, StreamingRecognitionRefusal> {
-    project_committed_turn_text(message)?;
+    validate_chat_message(message)?;
     let encoded =
         serde_json::to_vec(message).map_err(|_| StreamingRecognitionRefusal::InvalidEvent)?;
     if encoded.len() > MAXIMUM_COMMITTED_USER_MESSAGE_BYTES {
         return Err(StreamingRecognitionRefusal::BoundExceeded);
     }
     Ok(encoded)
+}
+
+/// Encode using backing already reserved by the caller.
+pub fn encode_committed_user_message_into(
+    message: &CommittedUserMessage,
+    output: &mut [u8],
+) -> Result<usize, StreamingRecognitionRefusal> {
+    validate_chat_message(message)?;
+    let limit = output.len().min(MAXIMUM_COMMITTED_USER_MESSAGE_BYTES);
+    let mut output = std::io::Cursor::new(&mut output[..limit]);
+    serde_json::to_writer(&mut output, message).map_err(|error| {
+        if error.is_io() {
+            StreamingRecognitionRefusal::BoundExceeded
+        } else {
+            StreamingRecognitionRefusal::InvalidEvent
+        }
+    })?;
+    Ok(output.position() as usize)
 }
 
 /// Read the bounded message Flow value without discarding its turn identity.
@@ -183,14 +215,15 @@ pub fn decode_committed_user_message(
     }
     let message =
         serde_json::from_slice(encoded).map_err(|_| StreamingRecognitionRefusal::InvalidEvent)?;
-    project_committed_turn_text(&message)?;
+    validate_chat_message(&message)?;
     Ok(message)
 }
 
 pub fn project_encoded_committed_turn_text(
     encoded: &[u8],
 ) -> Result<Vec<u8>, StreamingRecognitionRefusal> {
-    Ok(decode_committed_user_message(encoded)?.text.into_bytes())
+    let message = decode_committed_user_message(encoded)?;
+    Ok(project_committed_turn_text(&message)?.as_bytes().to_vec())
 }
 
 fn flow_port(name: &str, value_kind: &str, direction: PortDirection) -> PortDescriptor {
@@ -206,6 +239,41 @@ fn flow_port(name: &str, value_kind: &str, direction: PortDirection) -> PortDesc
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typed_chat_action_round_trips_without_becoming_speech() {
+        let message = CommittedUserMessage {
+            turn_identity: "face-interaction/test/turn".into(),
+            role: "user".into(),
+            source: FACE_ACTION_CHAT_SOURCE.into(),
+            text: "What did I tell you earlier?".into(),
+        };
+        let bytes = encode_committed_user_message(&message).unwrap();
+        assert_eq!(decode_committed_user_message(&bytes).unwrap(), message);
+        assert_eq!(
+            project_encoded_committed_turn_text(&bytes),
+            Err(StreamingRecognitionRefusal::InvalidEvent)
+        );
+    }
+
+    #[test]
+    fn committed_message_serialization_matches_existing_bytes_and_refuses_short_backing() {
+        let message = CommittedUserMessage {
+            role: "user".into(),
+            source: "committed-external-speech".into(),
+            turn_identity: "tongues/whisper-fixture/turn".into(),
+            text: "A quote: \"time\". Qué hora es?".into(),
+        };
+        let expected = encode_committed_user_message(&message).unwrap();
+        let mut output = [0; MAXIMUM_COMMITTED_USER_MESSAGE_BYTES];
+        let written = encode_committed_user_message_into(&message, &mut output).unwrap();
+        assert_eq!(&output[..written], expected);
+        assert_eq!(
+            encode_committed_user_message_into(&message, &mut output[..written - 1]),
+            Err(StreamingRecognitionRefusal::BoundExceeded),
+        );
+    }
+
     use speaking::{SegmentId, StreamEvent, TextRole};
 
     fn committed(role: TextRole, text: &str) -> StreamEvent {

@@ -28,8 +28,10 @@ impl OllamaDiscovery {
         if model.is_empty() || model.len() > conduit_ai::MAXIMUM_LOCAL_MODEL_IDENTITY_BYTES {
             return Err("local model name is empty or exceeds the identity bound".to_string());
         }
-        let runtime_version =
-            bounded_command("ollama", &["--version"], MAXIMUM_RUNTIME_IDENTITY_BYTES)?;
+        // Preserve the installed offer spelling while observing the service
+        // actually selected by endpoint, including a forwarded loopback.
+        let version = runtime_state::discover_provider_version(endpoint)?;
+        let runtime_version = format!("ollama version is {version}");
         let tags: TagsResponse =
             serde_json::from_slice(&curl_json(endpoint, "/api/tags", None)?)
                 .map_err(|error| format!("decode local Ollama inventory: {error}"))?;
@@ -59,7 +61,7 @@ impl OllamaDiscovery {
             .ok_or_else(|| "local model metadata has no exact context length".to_string())?;
         Ok(Self {
             endpoint: endpoint.into(),
-            runtime_version: runtime_version.trim().to_string(),
+            runtime_version,
             model_name: selected.name,
             model_content_identity: selected.digest,
             model_bytes: selected.size,
@@ -76,18 +78,8 @@ impl OllamaDiscovery {
     pub fn initialize(
         self,
         admitted_memory_mib: u32,
-        profiles: Vec<LocalModelKindProfile>,
-    ) -> Result<OllamaLocalModelAdapter, String> {
-        self.initialize_checked(admitted_memory_mib, profiles, |_| Ok(()))
-            .map(|(adapter, ())| adapter)
-    }
-
-    pub(crate) fn initialize_checked<T>(
-        self,
-        admitted_memory_mib: u32,
         mut profiles: Vec<LocalModelKindProfile>,
-        check: impl FnOnce(&LocalModelOffer) -> Result<T, String>,
-    ) -> Result<(OllamaLocalModelAdapter, T), String> {
+    ) -> Result<OllamaLocalModelAdapter, String> {
         if profiles.contains(&LocalModelKindProfile::Generate)
             && !profiles.contains(&LocalModelKindProfile::GenerateFlow)
         {
@@ -153,7 +145,6 @@ impl OllamaDiscovery {
         offer
             .validate()
             .map_err(|error| format!("local Ollama offer validation: {error:?}"))?;
-        let checked = check(&offer)?;
         let adapter = OllamaLocalModelAdapter {
             offer,
             endpoint: self.endpoint,
@@ -162,7 +153,6 @@ impl OllamaDiscovery {
             active_stream: None,
             generation_worker: None,
             generation_transport: None,
-            _image_backing: None,
         };
         if needs_completion {
             // One token is not enough for every completion-capable model to
@@ -176,6 +166,38 @@ impl OllamaDiscovery {
                 return Err("local model warmup produced no output".to_string());
             }
         }
-        Ok((adapter, checked))
+        Ok(adapter)
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::super::generation_transport::test_support::{Response, Server};
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn discovery_binds_offer_to_the_selected_server_version() {
+        let server = Server::start([
+            Response::Json(r#"{"version":"fixture-version"}"#),
+            Response::Json(
+                r#"{"models":[{"name":"fixture:latest","digest":"fixture","size":4096,"details":{"family":"llama","parameter_size":"1B","quantization_level":"Q4"}}]}"#,
+            ),
+            Response::Json(
+                r#"{"model_info":{"llama.context_length":4096},"capabilities":["completion"]}"#,
+            ),
+        ]);
+        let discovery = OllamaDiscovery::discover_at(&server.endpoint, "fixture:latest").unwrap();
+        assert_eq!(
+            discovery.runtime_version,
+            "ollama version is fixture-version"
+        );
+        for path in ["/api/version", "/api/tags", "/api/show"] {
+            let request = server
+                .requests
+                .recv_timeout(Duration::from_secs(1))
+                .unwrap();
+            assert_eq!(request.split_whitespace().nth(1), Some(path));
+        }
     }
 }

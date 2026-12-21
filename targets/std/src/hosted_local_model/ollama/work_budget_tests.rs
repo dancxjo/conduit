@@ -194,7 +194,6 @@ pub(in crate::hosted_local_model::ollama) fn finite_adapter_fixture() -> OllamaL
         active_stream: None,
         generation_worker: None,
         generation_transport: None,
-        _image_backing: None,
     }
 }
 

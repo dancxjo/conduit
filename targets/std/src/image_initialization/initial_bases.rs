@@ -11,6 +11,7 @@ pub(crate) struct InitialBases<'a> {
     pub(crate) compiler:
         Option<crate::selected_native_source::image_immediate::PreparedImageImmediate>,
     pub(crate) worker: Option<crate::selected_native_source::image_worker::PreparedImageWorker<'a>>,
+    pub(crate) conversation_context: Option<crate::BodyConversationContextSource>,
     pub(crate) local_model: Option<super::local_model::InitialLocalModel>,
     pub(crate) recognition: Option<super::InitialWhisper>,
     pub(crate) microphone: Option<super::finite_microphone::InitialMicrophone>,
@@ -304,8 +305,9 @@ impl InitialBases<'_> {
         if let Some(microphone) = self.microphone.take() {
             _host.microphone = Some(microphone.adapter);
         }
+        _host.body_conversation_context = self.conversation_context.take();
         if let Some(model) = self.local_model.take() {
-            _host.local_model = Some(Box::new(model.adapter));
+            _host.local_model = Some(model.adapter);
         }
         if let Some(recognition) = self.recognition.take() {
             _host.speech_recognition = Some(recognition.adapter);

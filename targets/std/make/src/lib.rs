@@ -17,8 +17,8 @@ mod directory_initialization;
 mod environment_recording_history_initialization;
 #[cfg(target_os = "linux")]
 mod linux_builder;
-mod local_model_initialization;
 mod microphone_initialization;
+mod model_initialization;
 mod playback_initialization;
 mod quantity_initialization;
 mod recognition_initialization;
@@ -83,11 +83,14 @@ fn package_catalog() -> PackageCatalogContribution {
     let mut implementations: BTreeMap<_, _> = conduit_std_offers::supported_nucleus_offers()
         .into_iter()
         .chain(recognition_initialization::capabilities())
+        .chain(conduit_std_offers::resident_chat_processing_offers())
         .chain([
             conduit_std_offers::environment_recording_history_offer()
                 .expect("shipped original recording Source descriptor"),
             conduit_std_offers::environment_recording_pair_history_offer()
                 .expect("shipped paired recording Source descriptor"),
+            conduit_std_offers::resident_chat_face_offer(),
+            conduit_std_offers::body_conversation_context_std_offer(),
             conduit_std_offers::quantity_observation_face_offer()
                 .expect("shipped reported quantity Face descriptor"),
             conduit_std_offers::reported_generation_face_offer()
@@ -97,6 +100,7 @@ fn package_catalog() -> PackageCatalogContribution {
             conduit_std_offers::body_wake_offer(),
             conduit_std_offers::patchbay_interaction_offer(),
             conduit_std_offers::startup_chime_offer(),
+            conduit_std_offers::audio_play_alsa_hw_offer(),
             conduit_std_offers::silent_startup_chime_offer(),
             conduit_std_offers::measurement_plot_std_offer(),
             conduit_std_offers::ambient_home_source_offer()
@@ -128,6 +132,7 @@ fn package_catalog() -> PackageCatalogContribution {
                 .collect::<Vec<_>>();
             if conduit_std_offers::AmbientFaceProjection::for_implementation(&implementation)
                 .is_some()
+                || implementation == conduit_std_offers::RESIDENT_CHAT_FACE_IMPLEMENTATION
             {
                 prerequisites.push(PrerequisiteNode::Base(
                     conduit_std_offers::AMBIENT_HOME_FACE_BASE.into(),
@@ -170,6 +175,9 @@ fn package_catalog() -> PackageCatalogContribution {
                     conduit_std_offers::AMBIENT_HOME_SOURCE_BASE.into(),
                 ));
             }
+            if implementation == conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION {
+                prerequisites.push(PrerequisiteNode::Base("audio/speaker".into()));
+            }
             prerequisites.sort();
             prerequisites.dedup();
             let mut targets = if matches!(
@@ -177,6 +185,7 @@ fn package_catalog() -> PackageCatalogContribution {
                 conduit_std_offers::ENVIRONMENT_RECORDING_HISTORY_IMPLEMENTATION
                     | conduit_std_offers::ENVIRONMENT_RECORDING_PAIR_HISTORY_IMPLEMENTATION
                     | conduit_std_offers::QUANTITY_OBSERVATION_FACE_IMPLEMENTATION
+                    | conduit_std_offers::RESIDENT_CHAT_FACE_IMPLEMENTATION
                     | conduit_std_offers::REPORTED_GENERATION_FACE_IMPLEMENTATION
                     | conduit_std_offers::REPORTED_GENERATION_PAIR_FACE_IMPLEMENTATION
                     | conduit_std_offers::AMBIENT_HOME_SOURCE_IMPLEMENTATION
@@ -215,7 +224,6 @@ fn package_catalog() -> PackageCatalogContribution {
         })
         .collect();
     implementations.extend([
-        local_model_initialization::metadata(),
         (
             conduit_body_make::deployment_runtime_catalog::CRECHE_IMPLEMENTATION.into(),
             creche_initialization::metadata(),
@@ -225,7 +233,7 @@ fn package_catalog() -> PackageCatalogContribution {
             source_check_initialization::metadata(),
         ),
     ]);
-    microphone_initialization::with_finite_pcm(PackageCatalogContribution {
+    let mut catalog = microphone_initialization::with_finite_pcm(PackageCatalogContribution {
         initialization_contracts: BTreeMap::from([
             (
                 CPU_IMPLEMENTATION.into(),
@@ -284,10 +292,6 @@ fn package_catalog() -> PackageCatalogContribution {
                 regional_initialization::contract(),
             ),
             (
-                conduit_std_offers::LOCAL_MODEL_IMAGE_DRIVER.into(),
-                local_model_initialization::contract(),
-            ),
-            (
                 conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION.into(),
                 recognition_initialization::whisper_initialization_contract(),
             ),
@@ -306,7 +310,6 @@ fn package_catalog() -> PackageCatalogContribution {
         ]),
         implementations,
         dependencies: BTreeMap::from([
-            local_model_initialization::base_dependency(),
             creche_initialization::resource_dependency(),
             source_check_initialization::resource_dependency(),
             (
@@ -319,7 +322,9 @@ fn package_catalog() -> PackageCatalogContribution {
             ),
         ]),
         ..Default::default()
-    })
+    });
+    model_initialization::contribute(&mut catalog);
+    catalog
 }
 
 fn maxima() -> HostBounds {
@@ -410,7 +415,7 @@ impl HostMakePackage for HostedMakePackage {
                 regional_initialization::offer(),
                 playback_initialization::offer(),
                 recognition_initialization::offer(),
-                local_model_initialization::offer(),
+                model_initialization::offer(),
                 microphone_initialization::offer(),
                 microphone_initialization::converted_offer(),
                 offer("clock/monotonic", "hosted/monotonic-clock@1", "base-clock"),

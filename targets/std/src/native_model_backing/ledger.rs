@@ -56,7 +56,9 @@ impl BackingLedger {
             return Err(NativeBackingRefusal::InvalidLedger);
         }
 
-        if self.profile != super::profile::PROFILE
+        if !super::Layout::ALL
+            .iter()
+            .any(|layout| self.profile == layout.backing_profile())
             || self.private_bytes == 0
             || self.shared_pool.capacity_bytes == 0
             || !self.shared_pool.persistent_session_and_metadata
