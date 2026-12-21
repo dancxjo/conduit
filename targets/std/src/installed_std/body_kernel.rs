@@ -65,6 +65,7 @@ pub(crate) struct BodyKernel<'a> {
     creche: Option<CrecheRoute>,
     native_source: [Option<native_source::NativeSourceRoute<'a>>; 2],
     face_contribution_routes: Vec<super::face_contribution_route::InstalledFaceRoute>,
+    body_context: super::body_conversation_context_back::BodyConversationContextHost<'a>,
     residences: residence::BodyResidences<'a>,
     #[cfg(target_os = "linux")]
     recording_observer:
@@ -187,6 +188,7 @@ impl<'a> BodyKernel<'a> {
             has_fore_output,
             &[],
             None,
+            None,
             #[cfg(target_os = "linux")]
             None,
             None,
@@ -218,6 +220,7 @@ impl<'a> BodyKernel<'a> {
             has_fore_output,
             &[],
             sources.as_ref(),
+            None,
             #[cfg(target_os = "linux")]
             selected_file,
             None,
@@ -253,6 +256,7 @@ impl<'a> BodyKernel<'a> {
             true,
             &[queue],
             sources.as_ref(),
+            None,
             #[cfg(target_os = "linux")]
             selected_file,
             None,

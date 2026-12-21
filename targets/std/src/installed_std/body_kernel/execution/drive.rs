@@ -180,6 +180,21 @@ impl BodyKernel<'_> {
                 == conduit_body_make::deployment_runtime_catalog::CRECHE_HOST_CALL
             {
                 self.cancel_creche_call(cancellation, creche.as_deref_mut())?;
+            } else if operation.contract_id.as_str()
+                == conduit_std_offers::BODY_CONVERSATION_CONTEXT_OPERATION
+            {
+                self.body_context.cancel();
+                self.scheduler
+                    .complete_host_call(
+                        cancellation.node,
+                        cancellation.request,
+                        HostCallOutcome {
+                            disposition: HostCallDisposition::Cancelled,
+                            output: None,
+                            failure: None,
+                        },
+                    )
+                    .map_err(|error| format!("Body context cancellation: {error:?}"))?;
             } else if super::super::face_contributions::is_face_contribution_call(operation) {
                 self.scheduler
                     .complete_host_call(
@@ -215,6 +230,7 @@ impl BodyKernel<'_> {
             }
         }
         self.poll_native_source()?;
+        self.body_context.poll(&mut self.scheduler)?;
         while let Some(request) = self.scheduler.next_host_request() {
             self.clock_observations.capture_new(
                 self.scheduler.signs().events(),

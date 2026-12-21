@@ -98,6 +98,12 @@ impl BodyKernel<'_> {
                     format_args!("Body request value: {error:?}"),
                 )
             })?;
+        if operation.contract_id.as_str() == conduit_std_offers::BODY_CONVERSATION_CONTEXT_OPERATION
+        {
+            self.body_context.accept(request, input)?;
+            self.body_context.poll(&mut self.scheduler)?;
+            return Ok(());
+        }
         if operation.contract_id.as_str() == conduit_std_offers::STARTUP_CHIME_OPERATION {
             let Some(InstalledBack::StartupChime(back)) =
                 self.scheduler.drivers().get(usize::from(request.node.0))

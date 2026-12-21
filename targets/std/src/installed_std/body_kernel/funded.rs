@@ -167,6 +167,7 @@ impl TickPreparationLayout {
                         | conduit_std_offers::AMBIENT_HOME_FACE_IMPLEMENTATION
                         | conduit_std_offers::QUANTITY_OBSERVATION_FACE_IMPLEMENTATION
                         | conduit_std_offers::RESIDENT_CHAT_FACE_IMPLEMENTATION
+                        | conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION
                         | conduit_std_offers::REPORTED_GENERATION_FACE_IMPLEMENTATION
                         | conduit_std_offers::REPORTED_GENERATION_PAIR_FACE_IMPLEMENTATION
                         | conduit_std_offers::AMBIENT_HOME_SOURCE_IMPLEMENTATION

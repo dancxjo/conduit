@@ -11,6 +11,7 @@ impl<'a> BodyKernel<'a> {
         native: Option<native_source::NativeBodySource<'a, '_>>,
         interaction: &[&BodyLiveForeQueue],
         inputs: &'a [ExternalForeInput],
+        context: Option<&'a crate::BodyConversationContextSource>,
         residence: Option<crate::body_execution::residence::ResidenceContext<'a, '_>>,
     ) -> Result<Self, String> {
         if partitions
@@ -33,6 +34,7 @@ impl<'a> BodyKernel<'a> {
             has_output,
             interaction,
             None,
+            context,
             #[cfg(target_os = "linux")]
             None,
             Some(funding),

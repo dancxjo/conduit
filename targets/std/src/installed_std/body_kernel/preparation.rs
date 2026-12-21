@@ -11,6 +11,7 @@ impl<'a> BodyKernel<'a> {
         has_fore_output: bool,
         live: &[&BodyLiveForeQueue],
         parsec_sources: Option<&std::sync::Arc<crate::flow_activation::ParsecSourcePlans>>,
+        context: Option<&'a crate::BodyConversationContextSource>,
         #[cfg(target_os = "linux")] selected_file: Option<
             &'a crate::text_file::SelectedTextFileResidence,
         >,
@@ -101,6 +102,18 @@ impl<'a> BodyKernel<'a> {
             )?
         };
         let native_source = native_source::prepare(native, &fragments, &lowered.partitions)?;
+        let context_calls = lowered
+            .partitions
+            .iter()
+            .flat_map(|part| &part.host_calls)
+            .filter(|operation| {
+                operation.contract_id.as_str()
+                    == conduit_std_offers::BODY_CONVERSATION_CONTEXT_OPERATION
+            })
+            .count();
+        if context_calls > 1 || (context_calls == 1 && (funding.is_none() || context.is_none())) {
+            return Err("Body context requires one funded call and a prepared owner source".into());
+        }
         for operation in lowered.partitions.iter().flat_map(|part| &part.host_calls) {
             if keyboard(&operation.contract_id) || button(&operation.contract_id) {
                 if !has_keyboard {
@@ -119,6 +132,8 @@ impl<'a> BodyKernel<'a> {
                 && !todo_checkpoint_read(operation)
                 && !face(operation)
                 && !startup::supports(operation)
+                && operation.contract_id.as_str()
+                    != conduit_std_offers::BODY_CONVERSATION_CONTEXT_OPERATION
                 && !native_source
                     .iter()
                     .flatten()
@@ -452,6 +467,10 @@ impl<'a> BodyKernel<'a> {
             cleanup_diagnostic: None,
             creche: None,
             face_contribution_routes: Vec::new(),
+            body_context:
+                super::super::body_conversation_context_back::BodyConversationContextHost::new(
+                    context,
+                ),
             native_source,
             residences,
             #[cfg(target_os = "linux")]

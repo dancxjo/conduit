@@ -235,6 +235,7 @@ impl StdHost {
                 }),
                 live_queues,
                 fore_inputs,
+                self.body_conversation_context.as_ref(),
                 residence
                     .map(|selection| -> Result<_, String> {
                         Ok(super::residence::ResidenceContext {
