@@ -32,8 +32,9 @@ impl DurableHostRuntime {
             .birth_root
             .as_deref()
             .ok_or("member service has no installed state")?;
-        let retained = crate::durable_host::current_joined_credential(root)?;
-        let pinned = crate::durable_host::current_joined_owner_pin(root)?;
+        let mut checked_image = None;
+        let (retained, pinned) =
+            crate::durable_host::current_joined_drive_custody(root, &mut checked_image)?;
         let actual = self.host.advertisement();
         let actual_offer_digest: [u8; 32] = sha2::Sha256::digest(
             serde_json::to_vec(actual).map_err(|_| "startup offer encoding failed")?,
@@ -89,7 +90,7 @@ impl DurableHostRuntime {
             )?),
             cancellation_play: [0; 64],
             remaining_frames,
-            checked_drive_image: None,
+            checked_drive_image: checked_image,
             #[cfg(unix)]
             armed_tcp: None,
             authentication: Authentication::Pending {
@@ -130,7 +131,9 @@ impl DurableHostRuntime {
             .birth_root
             .as_deref()
             .ok_or("member service has no installed state")?;
-        let mut checked_image = None;
+        // Reuse only exact equipment verification. Resume still reads the current
+        // installation, credential and independent owner pin after the challenge.
+        let mut checked_image = current.checked_drive_image;
         let (credential, pinned) =
             crate::durable_host::current_joined_drive_custody(root, &mut checked_image)?;
         validate_custody(
