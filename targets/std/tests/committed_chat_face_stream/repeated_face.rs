@@ -132,7 +132,9 @@ fn run_repeated_face(speaker: bool, graphical_follow_up: bool) {
     );
     let follow_up = reader.text[1].to_lowercase();
     assert!(
-        follow_up.contains("awake") && !follow_up.contains("not awake"),
+        follow_up.contains("awake")
+            && !follow_up.contains("not awake")
+            && !follow_up.contains("pete oakesworth"),
         "{:?}",
         reader.text
     );

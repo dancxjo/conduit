@@ -22,6 +22,8 @@ use crate::{
 
 pub const BODY_CHAT_PROMPT_KIND: &str = "body/chat-prompt";
 pub const BODY_CHAT_TURN_PROMPT_KIND: &str = "body/chat-turn-prompt";
+pub const MAXIMUM_BODY_CHAT_INSTRUCTION_BYTES: usize = 512;
+pub(crate) const DEFAULT_BODY_CHAT_INSTRUCTION: &str = "Answer as this body, briefly and only from the supplied current body truth and explicitly labeled conversation history. Never claim an action occurred merely because it was requested.";
 pub const BODY_CONVERSATION_CONTEXT_KIND: &str = "body/conversation-context";
 pub const BODY_CONVERSATION_CONTEXT_REVISION: &str = "conduit.body/conversation-context@2";
 pub const BODY_CHAT_PROMPT_REVISION: &str = "conduit.body/chat-prompt@3";
@@ -270,7 +272,7 @@ struct Prompt<'a> {
     request_identity: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     source_turn_identity: Option<&'a str>,
-    instruction: &'static str,
+    instruction: &'a str,
     current_message: &'a str,
     history: &'a VecDeque<BodyChatHistoryItem>,
     body: &'a BodyConversationalSummary,
@@ -320,7 +322,7 @@ impl BodyChatPromptState {
         &mut self,
         message: &[u8],
     ) -> Result<BodyChatGenerationRequest, BodyChatRefusal> {
-        self.request_with_turn(message, None)
+        self.request_with_turn(message, None, DEFAULT_BODY_CHAT_INSTRUCTION)
     }
 
     pub fn request_for_turn(
@@ -328,16 +330,30 @@ impl BodyChatPromptState {
         message: &[u8],
         identity: &str,
     ) -> Result<BodyChatGenerationRequest, BodyChatRefusal> {
+        self.request_for_turn_with_instruction(message, identity, DEFAULT_BODY_CHAT_INSTRUCTION)
+    }
+
+    pub fn request_for_turn_with_instruction(
+        &mut self,
+        message: &[u8],
+        identity: &str,
+        instruction: &str,
+    ) -> Result<BodyChatGenerationRequest, BodyChatRefusal> {
+        if instruction.trim().is_empty() || instruction.len() > MAXIMUM_BODY_CHAT_INSTRUCTION_BYTES
+        {
+            return Err(BodyChatRefusal::PromptBoundExceeded);
+        }
         if identity.is_empty() || identity.len() > 256 {
             return Err(BodyChatRefusal::MalformedContext);
         }
-        self.request_with_turn(message, Some(identity))
+        self.request_with_turn(message, Some(identity), instruction)
     }
 
     fn request_with_turn(
         &mut self,
         message: &[u8],
         source_turn_identity: Option<&str>,
+        instruction: &str,
     ) -> Result<BodyChatGenerationRequest, BodyChatRefusal> {
         let message = decode_message(message)?;
         let model_context_sha256 = self.model_context_sha256;
@@ -350,6 +366,11 @@ impl BodyChatPromptState {
                 digest.update((identity.len() as u64).to_le_bytes());
                 digest.update(identity.as_bytes());
             }
+            if instruction != DEFAULT_BODY_CHAT_INSTRUCTION {
+                digest.update(b"authored-instruction\0");
+                digest.update((instruction.len() as u64).to_le_bytes());
+                digest.update(instruction.as_bytes());
+            }
             digest.update(model_context_sha256);
             digest.update(message.get().as_bytes());
             for item in &recent_history {
@@ -361,7 +382,7 @@ impl BodyChatPromptState {
                 schema: "conduit.body/chat-prompt-value@2",
                 request_identity: &request_identity,
                 source_turn_identity,
-                instruction: "Answer as this body, briefly and only from the supplied current body truth and explicitly labeled conversation history. Never claim an action occurred merely because it was requested.",
+                instruction,
                 current_message: message.get(),
                 history: &recent_history,
                 body: &self.model_context,
@@ -538,10 +559,29 @@ pub fn body_chat_prompt_semantic_contract() -> Kind {
 pub fn body_chat_turn_prompt_semantic_contract(turn_kind: &str) -> Kind {
     let mut definition = body_chat_prompt_definition();
     definition.kind_id = kind_id(BODY_CHAT_TURN_PROMPT_KIND);
-    definition.kind_contract_revision = KindIdentity::from("conduit.body/chat-turn-prompt@1");
+    definition.kind_contract_revision = KindIdentity::from("conduit.body/chat-turn-prompt@2");
     definition.inputs[0].value_kind = kind_id(turn_kind);
     definition.outputs[1].value_kind = kind_id(turn_kind);
-    semantic_contract(definition, body_chat_prompt_limits())
+    let mut contract = semantic_contract(definition, body_chat_prompt_limits());
+    contract
+        .startup_parameters
+        .push(conduit_core::FrontStartupParameter {
+            name: "instruction".into(),
+            value_type: kind_id("value/text"),
+            has_default: true,
+        });
+    contract
+        .configuration
+        .push(conduit_core::KindConfigurationField {
+            key: "instruction".into(),
+            default_value: conduit_core::ConfigurationValue::Text(
+                DEFAULT_BODY_CHAT_INSTRUCTION.into(),
+            ),
+            rule: conduit_core::KindConfigurationRule::TextBytes {
+                maximum: MAXIMUM_BODY_CHAT_INSTRUCTION_BYTES as u32,
+            },
+        });
+    contract
 }
 
 #[cfg(feature = "plot-catalog")]

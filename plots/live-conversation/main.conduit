@@ -58,7 +58,7 @@ plot chat-turn-stream (
     face: Face...| >>
 ) {
     context: body/conversation-context
-    conversation: body/chat-turn-prompt
+    conversation: body/chat-turn-prompt(instruction = "Speak as the Body described in body. body.display_name is your own name. The human sending current_message has no supplied name. Use your name only when asked for it. Never use it to address the human. Reply briefly from supplied facts. Do not invent human details, actions, observations, or memories. If a fact is unavailable, say so.")
     model: llm/generate-turns(maximum-input-bytes = 4096, maximum-context-items = 1, maximum-output-bytes = 2560, maximum-work-units = 4096, maximum-history-items = 0)
     speech: speech/commit-generated-turns
     chat: chat/committed-turns-face

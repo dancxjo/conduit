@@ -46,7 +46,7 @@ plot publication (
     request: GenerationRequest...| >>
 ) {
     context: body/conversation-context
-    prompt: body/chat-turn-prompt
+    prompt: body/chat-turn-prompt(instruction = "Use the reviewed conversation instructions.")
     commit: speech/commit-generated-text
     chat: chat/committed-reply-face
 
@@ -301,6 +301,10 @@ impl ExternalForeOutputAdapter for GatedReply<'_> {
                 serde_json::from_slice(&delivery.bytes).map_err(|why| why.to_string())?;
             assert_eq!(prompt["source_turn_identity"], HUMAN_TURN);
             assert_eq!(prompt["current_message"], "Introduce yourself.");
+            assert_eq!(
+                prompt["instruction"],
+                "Use the reviewed conversation instructions."
+            );
             assert!(!self.saw_request);
             self.saw_request = true;
             self.first_chunk = Some(Instant::now());

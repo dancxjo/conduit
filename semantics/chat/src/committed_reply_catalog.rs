@@ -63,7 +63,11 @@ pub fn install_committed_chat_face_catalog(
 ) -> Result<(), alloc::string::String> {
     startup.insert(conduit_plot::KindSignature {
         kind: crate::BODY_CHAT_TURN_PROMPT_KIND.into(),
-        startup_parameters: vec![],
+        startup_parameters: vec![conduit_plot::StartupParameterSignature {
+            name: "instruction".into(),
+            value_type: "Text".into(),
+            default: Some(crate::body_chat::DEFAULT_BODY_CHAT_INSTRUCTION.into()),
+        }],
     })?;
     profile
         .insert_kind(crate::body_chat_turn_prompt_semantic_contract(

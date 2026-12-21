@@ -150,6 +150,7 @@ impl BodyChatPromptBack {}
 pub(super) struct BodyChatPromptHost {
     state: Option<conduit_chat::BodyChatPromptState>,
     committed_turn: bool,
+    instruction: Option<String>,
     output: Vec<u8>,
 }
 
@@ -158,6 +159,7 @@ impl BodyChatPromptHost {
         Self {
             state: None,
             committed_turn,
+            instruction: None,
             output: Vec::with_capacity(conduit_chat::MAXIMUM_BODY_CHAT_PROMPT_BYTES),
         }
     }
@@ -191,7 +193,15 @@ impl BodyChatPromptHost {
                 let request = if self.committed_turn {
                     let turn = conduit_tongues::decode_committed_user_message(input)
                         .map_err(|error| format!("Body Chat turn: {error:?}"))?;
-                    state.request_for_turn(turn.text.as_bytes(), &turn.turn_identity)
+                    if let Some(instruction) = self.instruction.as_deref() {
+                        state.request_for_turn_with_instruction(
+                            turn.text.as_bytes(),
+                            &turn.turn_identity,
+                            instruction,
+                        )
+                    } else {
+                        state.request_for_turn(turn.text.as_bytes(), &turn.turn_identity)
+                    }
                 } else {
                     state.request(input)
                 }
@@ -234,7 +244,11 @@ pub(super) fn prepare_hosts(
         .placements
         .iter()
         .map(|placement| {
-            selected(placement).then(|| BodyChatPromptHost::new(uses_committed_turn(placement)))
+            selected(placement).then(|| {
+                let mut host = BodyChatPromptHost::new(uses_committed_turn(placement));
+                host.instruction = planned_instruction(placement).map(str::to_owned);
+                host
+            })
         })
         .collect()
 }
@@ -242,6 +256,16 @@ pub(super) fn prepare_hosts(
 fn uses_committed_turn(placement: &PlannedGear) -> bool {
     placement.implementation_id.as_str()
         == conduit_std_offers::BODY_CHAT_TURN_PROMPT_STD_IMPLEMENTATION
+}
+
+fn planned_instruction(placement: &PlannedGear) -> Option<&str> {
+    let [entry] = placement.configuration.as_slice() else {
+        return None;
+    };
+    match (entry.key.as_str(), &entry.value) {
+        ("instruction", conduit_core::ConfigurationValue::Text(value)) => Some(value),
+        _ => None,
+    }
 }
 
 fn validate(placement: &PlannedGear) -> Result<usize, String> {
@@ -259,6 +283,18 @@ fn validate(placement: &PlannedGear) -> Result<usize, String> {
         || placement.host_calls != offer.host_calls
     {
         return Err("planned Body Chat prompt identity does not match installation".into());
+    }
+    if uses_committed_turn(placement) {
+        if !placement.configuration.is_empty()
+            && !planned_instruction(placement).is_some_and(|text| {
+                !text.trim().is_empty()
+                    && text.len() <= conduit_chat::MAXIMUM_BODY_CHAT_INSTRUCTION_BYTES
+            })
+        {
+            return Err("planned Body Chat instruction exceeds its admitted text contract".into());
+        }
+    } else if !placement.configuration.is_empty() {
+        return Err("legacy Body Chat prompt has no configured instruction".into());
     }
     Ok(offer.host_calls[1].maximum_input_bytes as usize)
 }
