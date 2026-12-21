@@ -280,3 +280,52 @@ fn late_or_early_segments_cannot_be_rebound_to_a_different_human() {
         vec![segment(2, 0, "Hello.")]
     );
 }
+
+#[test]
+fn targeted_projection_refuses_ambiguous_or_split_turn_citations() {
+    use conduit_chat::{committed_chat_replies_for_turn as project, CHAT_REPLY_TO_TURN_PROPERTY};
+    let mut state = chat(8);
+    state.receive_committed_human("turn/a", b"A").unwrap();
+    state
+        .receive_reply_for_current_turn(segment(1, 0, "A."))
+        .unwrap();
+    state.finish_body_reply_stream().unwrap();
+    state.receive_committed_human("turn/b", b"B").unwrap();
+    let first = segment(2, 0, "B.");
+    let second = segment(2, 1, "C.");
+    for item in [first.clone(), second.clone()] {
+        state.receive_reply_for_current_turn(item).unwrap();
+    }
+    let face = state.face().unwrap();
+    assert_eq!(project(&face, "turn/b").unwrap(), [first, second]);
+    assert!(project(&face, "turn/new").unwrap().is_empty());
+    assert_eq!(project(&face, ""), Err(ChatStateRefusal::MalformedMessage));
+    let citation = |subject: &str| {
+        face.properties
+            .iter()
+            .position(|p| p.subject == subject && p.name == CHAT_REPLY_TO_TURN_PROPERTY)
+            .unwrap()
+    };
+    let last = citation("chat/reply/2/1");
+    for index in [last, citation("chat/reply/1/0")] {
+        let mut changed = face.clone();
+        changed.properties[index].value =
+            FacePropertyValue::Identity(if index == last { "turn/c" } else { "turn/b" }.into());
+        assert_eq!(
+            project(&changed, "turn/b"),
+            Err(ChatStateRefusal::InvalidFace)
+        );
+    }
+    let mut duplicate = face.clone();
+    duplicate.properties.push(face.properties[last].clone());
+    assert_eq!(
+        project(&duplicate, "turn/b"),
+        Err(ChatStateRefusal::InvalidFace)
+    );
+    let mut missing = face;
+    missing.properties.remove(last);
+    assert_eq!(
+        project(&missing, "turn/b"),
+        Err(ChatStateRefusal::InvalidFace)
+    );
+}
