@@ -15,7 +15,9 @@ pub(crate) fn sign_startup_member_challenge(
     challenge: &conduit_std_host::body_execution::StartupOwnerChallenge,
     now: u64,
 ) -> Result<[u8; 64], String> {
-    let owner = membership::selected_owner_pin(state_dir)?;
+    // Recheck the independent pin against the exact credential being signed.
+    // The signing boundary separately checks that credential against disk.
+    let owner = membership::selected_contact_for_credential(state_dir, credential)?.owner;
     challenge.validate(&owner, now)?;
     if challenge.body_id != credential.body_id
         || challenge.part_id != credential.part_id

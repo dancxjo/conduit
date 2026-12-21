@@ -407,3 +407,25 @@ fn foreign_begin_preserves_unexpired_pending_proof_and_authenticated_preparation
         Reply::Released { .. }
     ));
 }
+
+#[test]
+fn resume_rechecks_joined_credential_after_challenge() {
+    let mut f = fixture();
+    let (challenge, _) = begin(&mut f);
+    let now = crate::durable_host::current_time_millis().unwrap();
+    let signature = f.identity.sign_startup_challenge(&challenge, now).unwrap();
+    let path = f.joined.root.join("body/membership-credential.json");
+    let retained = std::fs::read(&path).unwrap();
+    std::fs::write(&path, b"changed").unwrap();
+    let outcome = f.runtime.startup_member_command(Command::Resume {
+        session_id: f.wire_session.id,
+        challenge,
+        owner_signature: Signature(signature),
+    });
+    std::fs::write(path, retained).unwrap();
+    let Err(error) = outcome else {
+        panic!("Resume accepted a replaced membership credential");
+    };
+    assert!(error.contains("membership credential"), "{error}");
+    assert!(!f.runtime.startup_member_custody_retained());
+}
