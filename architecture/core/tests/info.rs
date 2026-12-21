@@ -148,3 +148,23 @@ fn semantic_digests_bind_exact_contract_and_canonical_value() {
         Scalar::ZERO.semantic_digest()
     );
 }
+
+#[test]
+fn incremental_identity_preserves_the_v1_domain_and_ignores_fragmentation() {
+    use conduit_core::{semantic_digest, SemanticDigestBuilder};
+
+    let bytes: Vec<u8> = (0..=128).collect();
+    let expected = [
+        29, 81, 210, 173, 188, 174, 252, 229, 118, 152, 181, 88, 216, 218, 141, 156, 12, 103, 200,
+        242, 225, 99, 40, 12, 221, 1, 148, 198, 102, 160, 156, 20,
+    ];
+    assert_eq!(semantic_digest("value/test", &bytes), expected);
+    for split in 0..=bytes.len() {
+        let mut digest = SemanticDigestBuilder::new("value/test");
+        digest.update(&bytes[..split]);
+        digest.update(&[]);
+        digest.update(&bytes[split..]);
+        assert_eq!(digest.finish(), expected);
+    }
+    assert_ne!(semantic_digest("value/rest", &bytes), expected);
+}
