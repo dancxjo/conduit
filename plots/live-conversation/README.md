@@ -83,6 +83,36 @@ This check does not adopt a workset, start a Play or prove aggregate capacity.
 The legacy migration still refuses a model-equipped owner. Keep
 `--prepare-only` in place when checking equipment.
 
+### Install resident Chat once and start it again
+
+On a stopped, Lulled Linux owner with the reviewed headless Ambient IMAGE
+and matching `stream-generate-turns` selection, the local operator can run
+
+```sh
+conduit body install-resident-chat --state-dir "$owner" \
+  --expected-body "$body" --expected-workload-revision "$revision"
+```
+
+This command preserves the current stock Ambient Home and Patchbay. It
+accepts those two residents alone or with the reviewed finite conversation
+whose checked identity starts with `abda2061`. The policy compares the full
+Source and checked identities, rejects other worksets and installs only the
+bundled `resident-chat-turns`. The receipt identifies the private preparation
+Boot and both worksets. The Body remains Lulled.
+
+After starting the installed Host service, use the ordinary Body controls.
+Run the first command again after Lull or after restarting the service.
+
+```sh
+conduit body start --state-dir "$owner" --maximum-millis 900000
+conduit body face --state-dir "$owner" --json
+conduit body lull --state-dir "$owner"
+```
+
+Use the current Chat action on the new Face for each turn. A fresh Wake
+requires a fresh Show. This preserves the resident configuration across
+Wakes. It does not restore a previous transcript or attach a microphone.
+
 ## Selected-speaker run for #7407
 
 The native `live_mask_plays_two_replies_on_selected_speaker_in_one_wake` proof
