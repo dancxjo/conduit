@@ -5,7 +5,7 @@ mod common_source_recurrence;
 mod kernel;
 
 const OWNER: &str = include_str!("../../../semantics/audio/dsp/one-pole.conduit");
-const RECURRENCE: &str = include_str!("fixtures/one-pole-recurrence.conduit");
+const RECURRENCE: &str = include_str!("../../../semantics/audio/dsp/one-pole-stream.conduit");
 
 fn command(ty: &StructuredInfoType, sample: i32, reset: bool, cancelled: bool) -> Vec<u8> {
     let StructuredInfoTypeShape::Variant { cases, .. } = ty.shape() else {

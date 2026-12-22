@@ -51,3 +51,11 @@ frame/state inputs, gapped admission, held output pressure and normal closure.
 The Value-profile case proves recurrence continuation from committed state;
 the Flow case proves transport of caller-supplied frame/state items. Neither
 introduces hidden feedback or establishes physical playback.
+
+
+The [bounded stream Source](one-pole-stream.conduit) shows the signal and
+coefficient supplied together for each accepted frame. It initializes zero
+history and admits up to 64 frames. Its output carries low and high samples
+or a typed refusal. The existing hosted recurrence proof exercises the same
+underlying Scan and combine Plot with a selectable initial state. The stream
+Fore and its fixed initializer are checked through authoring expansion.
