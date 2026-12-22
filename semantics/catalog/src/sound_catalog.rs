@@ -25,6 +25,13 @@ pub fn install_sound_catalogs(
             let fore = kind.checked_front();
             install_semantic_contract(startup, profile, kind)?;
             startup.insert_fore(super::DSP_DEMAND_KIND, fore)?;
+        } else if contract.kind_id.as_str() == super::DSP_GAIN_KIND {
+            let kind = super::dsp_gain_semantic_contract();
+            startup.insert(startup_signature(&contract))?;
+            startup.insert_fore(super::DSP_GAIN_KIND, kind.checked_front())?;
+            profile
+                .insert_kind(kind)
+                .map_err(|error| error.to_string())?;
         } else if contract.kind_id.as_str() == super::AUDIO_TONE_KIND {
             install_semantic_contract(startup, profile, super::audio_tone_semantic_contract())?;
         } else if contract.kind_id.as_str() == super::AUDIO_CONTINUOUS_TONE_KIND {
@@ -137,7 +144,14 @@ fn install_contract(
     contract: super::StandardKindContract,
     revision: &'static str,
 ) -> Result<(), String> {
-    startup.insert(KindSignature {
+    startup.insert(startup_signature(&contract))?;
+    profile
+        .insert_kind(contract.into_semantic_contract(revision))
+        .map_err(|error| error.to_string())
+}
+
+fn startup_signature(contract: &super::StandardKindContract) -> KindSignature {
+    KindSignature {
         kind: contract.kind_id.as_str().to_string(),
         startup_parameters: contract
             .configuration
@@ -148,10 +162,7 @@ fn install_contract(
                 default: Some(configuration_source(&field.default_value)),
             })
             .collect(),
-    })?;
-    profile
-        .insert_kind(contract.into_semantic_contract(revision))
-        .map_err(|error| error.to_string())
+    }
 }
 
 fn configuration_source(value: &ConfigurationValue) -> String {

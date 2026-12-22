@@ -243,15 +243,17 @@ fn ordinary_plot_runs_authored_dsp_blocks_into_admitted_playback() {
         "plot instrument {
  render: audio/render-demand
  instrument: audio/dsp/render-periodic
+ gain: audio/dsp/gain-block(gain-q8 = 128)
  output: audio/play
  render.demand >> instrument.render
- instrument.audio >> output.audio
+ instrument.audio >> gain.source-audio
+ gain.audio >> output.audio
 }
 ",
     )
     .unwrap();
-    assert_eq!(fragment.placements.len(), 3);
-    assert_eq!(fragment.connections.len(), 2);
+    assert_eq!(fragment.placements.len(), 4);
+    assert_eq!(fragment.connections.len(), 3);
     let instrument = fragment
         .placements
         .iter()
@@ -263,6 +265,21 @@ fn ordinary_plot_runs_authored_dsp_blocks_into_admitted_playback() {
     );
     assert!(instrument.host_calls.is_empty());
     assert!(instrument.authority.is_empty());
+    let gain = fragment
+        .placements
+        .iter()
+        .find(|placement| placement.kind_id.as_str() == conduit_semantic_catalog::DSP_GAIN_KIND)
+        .unwrap();
+    assert_eq!(
+        gain.implementation_id.as_str(),
+        conduit_std_offers::DSP_GAIN_IMPLEMENTATION
+    );
+    assert_eq!(
+        gain.configuration[0].value,
+        conduit_core::ConfigurationValue::U64(128)
+    );
+    assert!(gain.host_calls.is_empty());
+    assert!(gain.authority.is_empty());
 
     let control = RunControl::default();
     let mut timer = StopAfterFourBlocks {

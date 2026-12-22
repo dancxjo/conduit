@@ -10,9 +10,11 @@ use conduit_plot::{
 };
 
 mod controls;
+mod gain_block;
 mod pcm_block;
 pub use controls::DspBlockControl;
 use controls::PreparedDspControl;
+pub use gain_block::{DspGainBlockRefusal, PreparedDspGainBlock};
 pub use pcm_block::{DspPcmBlockRefusal, PreparedDspPcmBlock};
 
 const MAXIMUM_FRAME_EXPRESSIONS: usize = 32;

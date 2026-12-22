@@ -407,5 +407,7 @@ pub mod installed_model {
 
 mod dsp_demand;
 pub use dsp_demand::*;
+mod dsp_gain;
+pub use dsp_gain::*;
 mod pcm_block;
 pub use pcm_block::*;

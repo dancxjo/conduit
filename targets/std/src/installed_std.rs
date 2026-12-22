@@ -32,6 +32,8 @@ mod creche_back;
 mod deadline_host;
 mod distance_frequency_back;
 mod dsp_demand_back;
+mod dsp_gain_back;
+mod dsp_gain_step;
 mod episode_context_back;
 mod episode_integration_back;
 mod episode_loop_back;

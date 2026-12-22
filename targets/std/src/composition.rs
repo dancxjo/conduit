@@ -407,6 +407,7 @@ pub(super) fn build_advertisement(
     capabilities.push(conduit_std_offers::audio_tone_offer());
     capabilities.push(conduit_std_offers::pcm16_block_offer());
     capabilities.push(conduit_std_offers::dsp_demand_offer());
+    capabilities.push(conduit_std_offers::dsp_gain_offer());
     capabilities.push(conduit_std_offers::body_wake_offer());
     if playback.is_some() {
         capabilities.push(conduit_std_offers::audio_play_alsa_hw_offer());

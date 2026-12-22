@@ -188,7 +188,7 @@ pub fn music_synth_configuration() -> Vec<KindConfigurationField> {
     ]
 }
 
-fn u64_configuration(
+pub(crate) fn u64_configuration(
     key: &str,
     default_value: u64,
     minimum: u64,

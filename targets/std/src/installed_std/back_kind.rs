@@ -230,6 +230,7 @@ pub(super) enum InstalledBack {
     FaceTee(FaceTeeBack),
     AudioRenderDemand(AudioRenderDemandBack),
     DspDemand(Box<crate::flow_activation::PreparedDspDemandBack>),
+    DspGain(Box<super::dsp_gain_step::DspGainBack>),
     AudioPlay(AudioPlayBack),
     AudioTone(AudioToneBack),
     MeasurementPlot(Box<super::measurement_plot_back::MeasurementPlotBack>),
