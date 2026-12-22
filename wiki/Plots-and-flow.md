@@ -463,7 +463,9 @@ Forward references, cycles and shadowing are refused. A definition belongs
 to that invocation and cannot connect independent timed ports or sample a
 Current. Ordinary startup definitions in a Plot body keep their existing
 meaning. The earlier `let … in` spelling remains accepted and lowers to the
-same checked operations. Formatting preserves either spelling.
+same checked operations. Formatting preserves either spelling. The canonical
+parser and Patchbay provenance tests cover invocation definitions. Source-owned
+parser coverage is tracked in [S7](https://github.com/dancxjo/conduit/issues/6452).
 
 ## Text and source spelling
 
