@@ -12,6 +12,8 @@ fn margin_uses_the_first_distinct_profile_in_a_complete_exact_ranking() {
         display(&[
             ("result_generation", read(state, "generation")),
             ("gallery_generation", 9),
+            ("winner_slot", read(state, "winner")),
+            ("binding_slot", 42),
             ("score", read(state, "score")),
             ("separation", read(state, "separation")),
             ("comparison_complete", read(state, "comparison_complete")),

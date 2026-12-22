@@ -76,12 +76,18 @@ pub(super) fn verify_margin(
     };
     let incomplete = samples(partial);
     let samples = samples(result);
-    let mut eligible = |hits: &[proof::RankedSample], current, consent, minimum| {
+    let mut eligible = |hits: &[proof::RankedSample], current, consent, minimum, slot, revision| {
         let state = rank(expected as u64, hits);
         let visible = display(&[
             ("result_generation", read(&state, "generation")),
             ("gallery_generation", current),
             ("consent_current", consent),
+            ("result_consent_revision", 4),
+            ("current_consent_revision", revision),
+            ("winner_slot", read(&state, "winner")),
+            ("binding_slot", slot),
+            ("binding_revision", 9),
+            ("current_binding_revision", 9),
             ("score", read(&state, "score")),
             ("separation", read(&state, "separation")),
             ("minimum_separation", minimum),
@@ -89,9 +95,12 @@ pub(super) fn verify_margin(
         ]);
         (read(&state, "winner"), read(&state, "separation"), visible)
     };
-    assert_eq!(eligible(&samples, generation, 1, 3), (7, 3, true));
-    assert!(!eligible(&samples, generation, 1, 4).2);
-    assert!(!eligible(&samples, generation + 1, 1, 3).2);
-    assert!(!eligible(&samples, generation, 0, 3).2);
-    assert!(!eligible(&incomplete, generation, 1, 3).2);
+    assert_eq!(eligible(&samples, generation, 1, 3, 7, 4), (7, 3, true));
+    assert!(!eligible(&samples, generation, 1, 4, 7, 4).2);
+    assert!(!eligible(&samples, generation + 1, 1, 3, 7, 4).2);
+    assert!(!eligible(&samples, generation, 0, 3, 7, 5).2);
+    // Same search, same gallery. A new grant cannot revive the old result.
+    assert!(!eligible(&samples, generation, 1, 3, 7, 6).2);
+    assert!(!eligible(&samples, generation, 1, 3, 6, 4).2);
+    assert!(!eligible(&incomplete, generation, 1, 3, 7, 4).2);
 }
