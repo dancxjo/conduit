@@ -8,6 +8,19 @@ pub fn evaluate(
     consent: u64,
     indexed: u64,
 ) -> bool {
+    let bytes = input(program, same_manifest, consent, indexed);
+    let mut prepared = conduit_plot::PreparedPortableExpressionEvaluator::new(program).unwrap();
+    let result = prepared.evaluate(&bytes).unwrap();
+    assert_eq!(result, program.evaluate(&bytes).unwrap());
+    result == [1]
+}
+
+pub fn input(
+    program: &conduit_plot::PortableExpressionProgram,
+    same_manifest: bool,
+    consent: u64,
+    indexed: u64,
+) -> Vec<u8> {
     let StructuredInfoTypeShape::Record { fields, .. } = program.input_type.shape() else {
         panic!()
     };
@@ -25,12 +38,8 @@ pub fn evaluate(
             StructuredFieldValue::new(field.name(), value).unwrap()
         })
         .collect();
-    let bytes = StructuredInfoValue::record(program.input_type.clone(), values)
+    StructuredInfoValue::record(program.input_type.clone(), values)
         .unwrap()
         .canonical_bytes()
-        .unwrap();
-    let mut prepared = conduit_plot::PreparedPortableExpressionEvaluator::new(program).unwrap();
-    let result = prepared.evaluate(&bytes).unwrap();
-    assert_eq!(result, program.evaluate(&bytes).unwrap());
-    result == [1]
+        .unwrap()
 }

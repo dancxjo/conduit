@@ -161,7 +161,6 @@ pub(super) fn verify(
     let (prior, json, body) = super::gallery_current::recover(root, 10);
     let owner = Current::open(&prior, &json).unwrap();
     let reference = BoundedResourceRef::decode(&owner.manifest).unwrap();
-    assert!(owner.permits_search(&reference));
     let (reader, gear) = storage(&reference, "manifest", false);
     let m = ExactVectorManifest::read(&c, &reader, &gear).unwrap();
     let pages: Vec<_> = m
@@ -179,8 +178,11 @@ pub(super) fn verify(
             maintain: false,
         },
     };
-    let (adapter, lookup) = m
-        .reopen("process/consumer", c.clone(), grant.clone(), &pages)
+    let (adapter, lookup) = owner
+        .with_search(&m, || {
+            m.reopen("process/consumer", c.clone(), grant.clone(), &pages)
+                .unwrap()
+        })
         .unwrap();
     let query = SimilarityQuery {
         embedding: embed(repeat),
@@ -211,7 +213,11 @@ pub(super) fn verify(
         ("process/restarted", restarted, replay),
     ] {
         assert_ne!(source, window);
-        let (other, _) = m.reopen(process, c.clone(), grant.clone(), &pages).unwrap();
+        let (other, _) = owner
+            .with_search(&m, || {
+                m.reopen(process, c.clone(), grant.clone(), &pages).unwrap()
+            })
+            .unwrap();
         let other_query = SimilarityQuery {
             embedding: embed(values),
             ..query.clone()
@@ -246,7 +252,9 @@ pub(super) fn verify(
     assert!(Current::open(&withdrawal, &json).is_none());
     let revoked = Current::open(&withdrawal, &persisted).unwrap();
     assert_eq!(revoked.manifest, owner.manifest);
-    assert!(!revoked.permits_search(&reference));
+    assert!(revoked
+        .with_search(&m, || panic!("withdrawn gallery opened"))
+        .is_none());
     assert!(!revoked.consent_current && revoked.binding.is_none());
     // Keep the pre-withdrawal result in flight. No new query is authorized
     // by the continued existence of the old pages.
@@ -283,8 +291,9 @@ pub(super) fn verify(
     );
     let current = BoundedResourceRef::decode(&recovered.manifest).unwrap();
     assert_eq!(&current, candidate.manifest().root().reference());
-    assert!(!recovered.permits_search(&reference));
-    assert!(recovered.permits_search(&current));
+    assert!(recovered
+        .with_search(&m, || panic!("old manifest opened"))
+        .is_none());
     let mut next = c.clone();
     next.generation = candidate.proposed_mutation().generation;
     assert!(matches!(
@@ -298,8 +307,12 @@ pub(super) fn verify(
         .iter()
         .map(|r| storage(r, "revised", false))
         .collect();
-    let (adapter, lookup) = updated
-        .reopen("process/revised", next, grant, &reads)
+    let (adapter, lookup) = recovered
+        .with_search(&updated, || {
+            updated
+                .reopen("process/revised", next, grant, &reads)
+                .unwrap()
+        })
         .unwrap();
     assert!(matches!(
         lookup.locate(best),

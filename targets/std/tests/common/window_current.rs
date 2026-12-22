@@ -46,21 +46,73 @@ impl Current {
     }
 }
 
-#[path = "gallery_expression.rs"]
-mod checked;
-impl Current {
-    pub fn permits_search(&self, selected: &BoundedResourceRef) -> bool {
-        let program = checked::expression(
-            include_str!("../../../../plots/live-conversation/familiarity-query.conduit"),
-            "familiarity-query",
-        );
-        query::evaluate(
-            &program,
-            self.manifest == selected.encode().unwrap(),
-            self.consent_revision,
-            self.indexed_consent_revision,
-        )
-    }
-}
+#[path = "../replan_common/expression.rs"]
+#[allow(dead_code)]
+mod installed;
 #[path = "../../../../plots/live-conversation/proof/query.rs"]
 mod query;
+use conduit_std_host::{ExternalForeInput, StdHostConfig};
+impl Current {
+    pub fn with_search<T>(
+        &self,
+        manifest: &super::ExactVectorManifest,
+        open: impl FnOnce() -> T,
+    ) -> Option<T> {
+        let (mut case, program) = installed::case_for_source(
+            StdHostConfig {
+                host_id: "host/gallery-policy".into(),
+                boot_id: "boot/gallery-policy".into(),
+                offer_generation: OfferGeneration(1),
+            },
+            include_str!("../../../../plots/live-conversation/familiarity-query.conduit"),
+            "familiarity-query",
+            true,
+        );
+        let same = self.manifest == manifest.root().reference().encode().unwrap();
+        let input = [ExternalForeInput {
+            front_port_id: "evidence".into(),
+            track: ConnectionTrack::Payload,
+            bytes: query::input(
+                &program,
+                same,
+                self.consent_revision,
+                self.indexed_consent_revision,
+            ),
+        }];
+        let expected = query::evaluate(
+            &program,
+            same,
+            self.consent_revision,
+            self.indexed_consent_revision,
+        );
+        let mut decision = None;
+        for plan in [&case.previous, &case.candidate] {
+            let mut outputs = installed::Outputs::default();
+            let report = case
+                .host
+                .run_external_plot_to(
+                    plan.fragments[0].clone(),
+                    &input,
+                    &mut outputs,
+                    &mut std::io::sink(),
+                    &mut installed::NoTimer,
+                )
+                .unwrap();
+            assert!(matches!(
+                report.observations.last().map(|item| &item.kind),
+                Some(ObservationKind::PlanTerminal {
+                    disposition: TerminalDisposition::Completed
+                })
+            ));
+            let [delivery] = outputs.0.as_slice() else {
+                panic!("one query decision")
+            };
+            assert_eq!(delivery.front_port_id.as_str(), "eligible");
+            assert_eq!(delivery.track, ConnectionTrack::Payload);
+            let eligible = InfoBool::decode(&delivery.bytes).unwrap().get();
+            assert_eq!(eligible, expected);
+            decision = Some(eligible);
+        }
+        decision?.then(open)
+    }
+}
