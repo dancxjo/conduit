@@ -77,6 +77,30 @@ pub(super) unsafe fn require_cpu(
     Ok(())
 }
 
+/// Check the live CPU allocation after a synchronous Run, before reading it.
+/// The caller keeps the numeric OrtValue alive and excludes concurrent writes.
+/// A pre-bound output must still point at its exact prepared region.
+pub(super) unsafe fn result_span(
+    api: &OrtApi,
+    value: *mut OrtValue,
+    bytes: usize,
+    bound: Option<*mut c_void>,
+) -> Result<*mut c_void, NativeBackingRefusal> {
+    use NativeBackingRefusal::InvalidOutput;
+    if value.is_null() || bytes == 0 || bytes > isize::MAX as usize {
+        return Err(InvalidOutput);
+    }
+    let mut actual = ptr::null_mut();
+    let mut reported = 0;
+    unsafe {
+        require_cpu(api, value).map_err(|_| InvalidOutput)?;
+        check(api, (api.GetTensorSizeInBytes)(value, &mut reported)).map_err(|_| InvalidOutput)?;
+        check(api, (api.GetTensorMutableData)(value, &mut actual)).map_err(|_| InvalidOutput)?;
+    }
+    check_region(bound.unwrap_or(actual), bytes, actual, reported).map_err(|_| InvalidOutput)?;
+    Ok(actual)
+}
+
 /// The value must be a live numeric tensor created by this API. Its backing
 /// page remains owned by the worker. Query the concrete shape only during
 /// preparation and release the temporary ORT descriptor on every result.

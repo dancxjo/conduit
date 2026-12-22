@@ -64,17 +64,10 @@ unsafe fn copy_result(
     if value.is_null() {
         return Err(InvalidOutput);
     }
-    let mut bytes = 0;
-    let mut data = ptr::null_mut();
     unsafe {
         let n = storage::with_shape(api, value, |kind, axes| extent(kind, axes, dst.len()))?;
-        storage::require_cpu(api, value)?;
-        check(api, (api.GetTensorSizeInBytes)(value, &mut bytes))?;
-        if n.checked_mul(4) != Some(bytes) {
-            return Err(InvalidOutput);
-        }
-        check(api, (api.GetTensorMutableData)(value, &mut data))?;
-        let data = data.cast::<f32>();
+        let bytes = n.checked_mul(size_of::<f32>()).ok_or(InvalidOutput)?;
+        let data = storage::result_span(api, value, bytes, None)?.cast::<f32>();
         if data.is_null() || !data.is_aligned() {
             return Err(InvalidOutput);
         }

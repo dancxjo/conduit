@@ -274,8 +274,20 @@ impl NativeSession {
         if outputs != binding.output {
             return Err(NativeBackingRefusal::InvalidOutput);
         }
-        // SAFETY: synchronous Run completed into the original bindings.
-        // Preparation checked the pointer and exact extent for this width.
+        for (port, &value) in outputs[..count].iter().enumerate() {
+            let range = self.layout.output_range(port, output_width);
+            // SAFETY: preparation admitted each range in this mapping.
+            // Run has returned and the original bindings remain live.
+            unsafe {
+                storage::result_span(
+                    self.api,
+                    value,
+                    range.len(),
+                    Some(self.output_base.add(range.start).cast()),
+                )?;
+            }
+        }
+        // SAFETY: every active output still covers its exact CPU region.
         // The worker owns the mapping for the session lifetime. Borrowing
         // the session prevents another Run while the reply is being packed.
         Ok(unsafe { std::slice::from_raw_parts(self.output_base, output_bytes) })
