@@ -4,6 +4,21 @@ The `chat-turn-stream` Plot sends ordered committed replies through the shared
 Chat Face for graphical and spoken Masks. Run the deterministic owner Face
 checks with `cargo xtask check owner-face`.
 
+## When a follow-up can omit the name
+
+In the resident owner proof, [the encounter Plot](encounter.conduit)
+requires a qualified user event and either an address or a current
+follow-up. [The follow-up Plot](follow-up.conduit) decides how long the
+window lasts with `elapsed < 30s`. The owner measures elapsed time on
+the same Play’s monotonic clock and supplies a Duration. At exactly 30
+seconds the window has closed.
+
+Changing the comparison to `elapsed < 1250ms` shortens the window without
+changing the Host. The boundary tests check the final nanosecond before
+expiry and the expiry instant. This policy governs address continuity.
+It does not increase the model’s turn allowance or establish that a room
+microphone is listening.
+
 ## What reaches the next prompt
 
 In `chat-turn-stream`, the model sends each event to both

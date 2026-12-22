@@ -48,15 +48,22 @@ fn spoken_follow_up_is_source_timed_and_play_scoped() {
         PreparedSpokenFollowUp::prepare(&program(ENCOUNTER, "spoken-encounter")),
         Err(FollowUpRefusal::Contract)
     ));
+    let count = FOLLOW.replace("Duration", "Count").replace("30s", "30000");
+    assert!(matches!(
+        PreparedSpokenFollowUp::prepare(&program(&count, "spoken-follow-up")),
+        Err(FollowUpRefusal::Contract)
+    ));
     for (source, limit) in [
-        (FOLLOW.to_string(), 30000),
-        (FOLLOW.replace("30000", "1250"), 1250),
+        (FOLLOW.to_string(), Duration::from_secs(30)),
+        (FOLLOW.replace("30s", "30000ms"), Duration::from_secs(30)),
+        (FOLLOW.replace("30s", "1250ms"), Duration::from_millis(1250)),
+        (FOLLOW.replace("30s", "750us"), Duration::from_micros(750)),
     ] {
         let mut state = PreparedSpokenFollowUp::prepare(&program(&source, "spoken-follow-up"))
             .unwrap()
             .bind(play.clone());
-        let before = start + Duration::from_millis(limit - 1);
-        let end = start + Duration::from_millis(limit);
+        let end = start + limit;
+        let before = end - Duration::from_nanos(1);
         assert!(!state.current(&play, start).unwrap());
         assert!(state.admitted(&other, start).is_err());
         state.admitted(&play, start).unwrap();
