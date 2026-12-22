@@ -107,6 +107,16 @@ consent revision still lags. It requires the exact current manifest and
 equal revisions. This conservative rule pauses the entire gallery when
 the search would include an ineligible profile.
 
+Before opening a search adapter the fixture owner compares the selected
+manifest reference with the recovered one. That fact and both revisions
+enter the checked query Plot. The harness prepares two Plans for the same
+Plot with distinct installed expression Backs and reuses them across
+revisions. Both must complete with a single decision matching the reference
+evaluation. The installed decision controls whether the adapter is opened.
+The refusal cases fail if the opening callback runs. Running both Plans
+is a conformance check. The harness still connects separate Plays and
+does not implement continuous admission on a live microphone route.
+
 The owner then reconciles the staged page under fresh write authority,
 publishes the new manifest and records the applied consent revision.
 Another Boot recovers only the remaining tone. The old manifest still
