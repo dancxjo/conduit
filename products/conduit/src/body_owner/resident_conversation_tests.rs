@@ -164,8 +164,8 @@ fn run_residents(
     }
     let mailbox = owner.host.body_conversation_context_source().unwrap();
     let mut prepared = Some(encounter::prepare(&owner, "Pete", &["Buddy", "Hey Pete"]));
-    let budget = if output.is_some() {
-        room::SERVICE_MILLIS
+    let budget = if let Some(lab) = &output {
+        lab.service_millis()
     } else {
         30_000
     };

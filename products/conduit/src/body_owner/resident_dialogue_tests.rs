@@ -16,8 +16,8 @@ enum Route {
 #[derive(Default)]
 pub(super) struct Dialogue {
     observation: u64,
-    routes: [Option<Route>; 4],
-    observed: [[u8; 32]; 6],
+    routes: [Option<Route>; 6],
+    observed: [[u8; 32]; 9],
     reply: Option<reply::Readout>,
     draining: bool,
 }
@@ -42,12 +42,17 @@ impl Dialogue {
                 if let Some(path) = std::env::var_os("CONDUIT_PROOF_ROOM_AUDIT") {
                     use std::io::Write;
                     use Route::{Chat, Reading};
+                    let renewal = lab.last == 6;
+                    let count = if renewal { 9 } else { 6 };
                     std::fs::File::create_new(path)
                         .unwrap()
-                        .write_all(self.observed.as_flattened())
+                        .write_all(self.observed[..count].as_flattened())
                         .unwrap();
-                    assert_eq!(self.observation, 6);
-                    assert_eq!(self.routes, [Reading, Chat, Reading, Chat].map(Some));
+                    assert_eq!(self.observation, count as u64);
+                    assert_eq!(self.routes[..4], [Reading, Chat, Reading, Chat].map(Some));
+                    if renewal {
+                        assert_eq!(self.routes[4..], [Reading, Reading].map(Some));
+                    }
                 }
                 return true;
             }
