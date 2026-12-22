@@ -85,6 +85,14 @@ type SharedGainResult = {
     context: SharedExcitationControl
     outcome: GainOutcome
 }
+type PeriodicInstrumentFeedback = {
+    feedback1_q14: I32 in -8192..=8192
+    feedback2_q14: I32 in -4096..=4096
+}
+type PeriodicInstrumentFrameControl =
+    keep
+    | feedback PeriodicInstrumentFeedback
+
 type SharedExcitationStage =
     context SharedExcitationControl
     | noise NoiseStepOutcome
@@ -96,6 +104,7 @@ type SharedExcitationStage =
     | excitation_context IndependentExcitationContext
     | excitation IndependentExcitationResult
     | tick Boolean
+    | instrument_control PeriodicInstrumentFrameControl
     | rejected
 
 type SharedExcitationProfileSeed = {

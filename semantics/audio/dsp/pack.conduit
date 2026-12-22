@@ -12,6 +12,8 @@ pack audio/dsp (
     ship periodic-instrument-pcm
     ship periodic-instrument-start
     ship PeriodicInstrumentStart
+    ship PeriodicInstrumentFrameControl
+    ship PeriodicInstrumentFeedback
     ship experimental-q14-two-source
     ship experimental-q14-frame
     ship oscillator-prepare

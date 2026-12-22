@@ -172,8 +172,13 @@ checks the exact PCM bytes and contiguous positions through sealed Play.
 The [periodic instrument PCM Plot](instrument-pcm.conduit) composes the
 package's existing frame DSP, an initialized Scan and the block Gear.
 The checked default is the same 440 Hz, nonzero-feedback state produced by
-`periodic-instrument-start`. An incoming Empty tick clocks one frame.
+`periodic-instrument-start`. Each `PeriodicInstrumentFrameControl` clocks
+one frame. `keep` retains the current coefficients. `feedback` replaces
+the two Q14 coefficients before that frame, with the filter history and
+oscillator phase carried forward. This surface applies explicit frame-level
+changes without smoothing.
 Initialization, the 64-frame Scan ceiling, mono 48 kHz profile and block
 boundaries are visible in the authored graph. The hosted proof runs the
 entire chain in one sealed Play and checks two full blocks and a short
-tail against reference samples. This is offline digital execution.
+tail against reference samples, with coefficient changes at frames 12
+and 30. This is offline digital execution.

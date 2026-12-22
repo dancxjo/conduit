@@ -6,7 +6,7 @@ use conduit_composite::{
 use conduit_kernel::scheduler::RemoteIngressOutcome;
 use conduit_plot::*;
 
-fn prepare() -> common_source_recurrence::Fixture {
+fn prepare() -> (common_source_recurrence::Fixture, StructuredInfoType) {
     let package = conduit_semantic_catalog::prepare_dsp_source_package().unwrap();
     let stage = package
         .checked
@@ -79,12 +79,69 @@ fn prepare() -> common_source_recurrence::Fixture {
         fixture.plan.source_document_id,
         package.checked.source_document_id
     );
-    fixture
+    let command = &package
+        .checked
+        .native_types
+        .iter()
+        .find(|ty| ty.name == "PeriodicInstrumentFrameControl")
+        .unwrap()
+        .value_type;
+    (fixture, command.clone())
+}
+
+fn control(ty: &StructuredInfoType, feedback: Option<[i32; 2]>) -> Vec<u8> {
+    let StructuredInfoTypeShape::Variant { cases, .. } = ty.shape() else {
+        panic!("typed instrument control");
+    };
+    let tag = if feedback.is_some() {
+        "feedback"
+    } else {
+        "keep"
+    };
+    let payload_type = cases
+        .iter()
+        .find(|case| case.tag() == tag)
+        .unwrap()
+        .payload_type();
+    let payload = if let Some([first, second]) = feedback {
+        let StructuredInfoTypeShape::Record { fields, .. } = payload_type.shape() else {
+            panic!("checked filter coefficient record");
+        };
+        StructuredInfoValue::record(
+            payload_type.clone(),
+            fields
+                .iter()
+                .map(|field| {
+                    let number = match field.name() {
+                        "feedback1_q14" => first,
+                        "feedback2_q14" => second,
+                        name => panic!("unexpected filter coefficient {name}"),
+                    };
+                    StructuredFieldValue::new(
+                        field.name(),
+                        StructuredInfoValue::leaf(
+                            field.value_type().clone(),
+                            number.to_le_bytes().to_vec(),
+                        )
+                        .unwrap(),
+                    )
+                    .unwrap()
+                })
+                .collect(),
+        )
+        .unwrap()
+    } else {
+        StructuredInfoValue::leaf(payload_type.clone(), vec![]).unwrap()
+    };
+    StructuredInfoValue::variant(ty.clone(), tag, payload)
+        .unwrap()
+        .canonical_bytes()
+        .unwrap()
 }
 
 #[test]
 fn packaged_instrument_renders_pcm_in_one_sealed_play() {
-    let fixture = prepare();
+    let (fixture, command) = prepare();
     let mut host = kernel::boundary::prepare(
         fixture.plan,
         &fixture.front,
@@ -96,10 +153,10 @@ fn packaged_instrument_renders_pcm_in_one_sealed_play() {
     );
     let input = &fixture.front.inputs()[0];
     let output = &fixture.front.outputs()[0];
-    let tick = ValuePayload {
+    let controls = [None, Some([-4096, 1024]), Some([8192, 4096])].map(|update| ValuePayload {
         value_kind: input.value_kind.clone(),
-        encoded: vec![],
-    };
+        encoded: control(&command, update),
+    });
     let mut captured = ValuePayload {
         value_kind: output.value_kind.clone(),
         encoded: Vec::with_capacity(541),
@@ -111,8 +168,17 @@ fn packaged_instrument_renders_pcm_in_one_sealed_play() {
         let (mut closed, mut complete) = (false, false);
         for _ in 0..16000 {
             if accepted < 34 {
-                if let RemoteIngressOutcome::Accepted { sequence } =
-                    host.admit_input(&input.port_id, accepted, &tick).unwrap()
+                if let RemoteIngressOutcome::Accepted { sequence } = host
+                    .admit_input(
+                        &input.port_id,
+                        accepted,
+                        &controls[match accepted {
+                            12 => 1,
+                            30 => 2,
+                            _ => 0,
+                        }],
+                    )
+                    .unwrap()
                 {
                     assert_eq!(sequence, accepted);
                     accepted += 1;
@@ -156,12 +222,12 @@ fn packaged_instrument_renders_pcm_in_one_sealed_play() {
         );
     }
     assert_eq!(samples.len(), 34);
-    // The 440 Hz independent frame reference includes nonzero Q14 feedback.
+    // Independent wide arithmetic keeps filter history at frames 12 and 30.
     assert_eq!(
         samples,
         [
-            0, 1, 7, 18, 33, 52, 76, 136, 147, 152, 165, 180, 193, 265, 234, 225, 235, 246, 255,
-            339, 288, 269, 276, 284, 287, 374, 312, 287, 288, 291, 290, 288, 368, 302
+            0, 1, 7, 18, 33, 52, 76, 136, 147, 152, 165, 180, 134, 217, 146, 177, 172, 184, 187,
+            270, 180, 211, 203, 211, 210, 298, 193, 226, 211, 216, 414, 513, 693, 720
         ]
     );
 }
