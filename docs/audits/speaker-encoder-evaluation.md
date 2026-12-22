@@ -67,12 +67,19 @@ profile checks precede opening both pages under fresh read grants. With
 query authority, an installed exact-search Play ranks the repeated tone
 first. A separate source read must return all 256 components unchanged.
 
-Two controlled recognition events commit identical words under distinct
+Three controlled recognition events commit identical words under distinct
 turn identities. Independent searches of repeated 440 Hz and 880 Hz tones
 select different slots. The fixture applies the later result first, checks
 each label alone, then displays both recovered names on a single private
 Face in turn order. Crossing the two intervals leaves both rows unnamed.
-The three searches of the 440 Hz tone must yield identical ranked hits.
+A held-out 1320 Hz tone has a matching interval and two distinct ranked
+scores below the repeat threshold. It stays unnamed alongside both named
+turns. A separate adverse gallery assigns the same 440 Hz features to two
+different slots. Both score as highly as the successful repeat. The tie
+must leave the row unnamed regardless of ordering.
+
+The three searches of the 440 Hz tone against the original gallery must
+yield identical ranked hits.
 Only the matching interval and producer can put the fixture name above the
 text in the native graphical Mask. An earlier interval from the same Play
 and the same frame offset on a replacement microphone Boot both leave the

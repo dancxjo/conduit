@@ -216,7 +216,7 @@ pub(super) fn verify(
     {
         let mut tied_contract = c.clone();
         tied_contract.index_identity = "proof/ambiguous".into();
-        let duplicate = query.embedding.values_f32().to_vec();
+        let duplicate = query.embedding.values_f32();
         let records = prepare_records([duplicate.clone(), duplicate]);
         let tied = ExactVectorManifest::prepare(&tied_contract, &records).unwrap();
         for item in &records {
@@ -278,7 +278,12 @@ pub(super) fn verify(
         c.bounds.maximum_results,
     );
     assert_eq!(unseen_result.hits.len(), 2);
-    assert!(unseen_result.hits[0].score.value() > unseen_result.hits[1].score.value());
+    let bins: Vec<_> = unseen_result
+        .hits
+        .iter()
+        .map(|hit| ((f64::from(hit.score.value()) + 1.0) * 1_000_000.0).round() as u64)
+        .collect();
+    assert!(bins[0] > bins[1] && bins[0] < 2_000_000);
     assert_eq!(unknown_window, active.qualify(unknown.interval()).unwrap());
     assert!(stranger
         .check(
