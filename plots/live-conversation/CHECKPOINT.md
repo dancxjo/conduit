@@ -435,3 +435,43 @@ handoff. These timings exclude the endpoint wait. Independent room
 transcription found Tokyo only. The mixer settings were restored and
 the capture handle closed. This one pass does not establish a standing
 listener, bare-name reliability, or human intelligibility.
+
+### Resumed owner with live room input
+
+The opt-in `--authorize-resident-audio` observer mode takes the **conduit
+binary test executable** containing
+`microphone_questions_share_one_resumed_owner_wake` and the same Tongues
+bundle as the room fixture. It uses a temporary named Body and installation,
+not the standing service or its keys. Allow time for workset preparation,
+discard of the first owner and reconstruction under a different Boot.
+The observer waits for the first listen before opening the USB microphone.
+The owner checks the recovered Body ID, name, workset and revision and
+requires ambient Home, Patchbay and Chat in one Play.
+
+The first two cues ask for the time and full name. Their text comes from
+the spoken Mask on the composite Face. The unaddressed activity question
+uses the same owner encounter. Each committed Chat clause is forwarded
+as it appears. A bounded lab worker handles recognition and waits for
+external player drains while the owner progresses. After those drains
+a terminal Mask question exercises the same Chat history before Lull. The
+fixture verifies the Lulled journal and removes its temporary state.
+External drain reports are not Conduit playback receipts. This exercise
+does not install a permanent listener or enroll a person.
+
+The first physical run read the clock but rejected “Hey, Pete” at a
+typed-text assertion. The fixture now uses the same spoken punctuation
+handling as the Mask. The next run passed in 139.54 seconds including
+temporary installation, recovery and Lull. The Mask read “It is 8:20 AM.”
+and “My name is Pete Oakesworth.” The unaddressed activity question
+produced “I'm currently processing your request.” The terminal question
+received a separate answer about tides. Only the three spoken turns
+were sent to the external player.
+
+Whisper took 339, 357 and 323 ms. The first Ryan packets arrived 140,
+107 and 140 ms after text handoff. The three external players drained
+75,264, 66,560 and 82,432 PCM bytes. Forward/reversed microphone scores
+were 0.607/0.154, 0.525/0.062 and 0.529/0.096. Independent transcription
+found Pete and worth on the name reading. It did not confirm the time
+or activity wording. The USB handle closed and both mixers returned to
+their initial values. These timings exclude endpointing and do not
+measure latency to the first audible word.

@@ -370,7 +370,8 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                     text = read(f, size).decode()
                     if (context_trial or readdress) and capitals[turn - 1] in re.findall('[a-z]+', text.lower()):
                         matched.add(turn)
-                    print('committed' if turn else 'Face reading', turn, index, 'bytes', size, flush=True)
+                    reading = turn == 0 or (resident and turn <= 2)
+                    print('Face reading' if reading else 'committed', turn, index, 'bytes', size, flush=True)
                     started = time.monotonic()
                     audio = queue.Queue(maxsize=2)
                     # Open the first player concurrently with synthesis. A
