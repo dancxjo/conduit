@@ -1,0 +1,157 @@
+"""Internal Forebrain/Motherbrain acoustic fixture. No enrollment or saved audio.
+Use only with the selected lab devices, an operator and a bounded test run.
+The external observer cannot certify a Conduit playback Show.
+"""
+import subprocess as sp, sys, socket, struct, os, time, tempfile, threading, array, io, wave, re
+if not __debug__ or len(sys.argv) != 4 or sys.argv[1] != '--authorize-room-audio':
+    raise SystemExit('expected --authorize-room-audio TEST_EXECUTABLE TONGUES_BUNDLE')
+from pathlib import Path
+H = Path.home()
+root = Path(sys.argv[3]).resolve(strict=True)
+voice = H / '.local/share/conduit/pete-forebrain-ryan/en_US-ryan-medium.onnx'
+ssh = ['ssh', '-T', '-oBatchMode=yes', '-oConnectTimeout=5', 'motherbrain.local']
+
+def read(f, n):
+    b = f.read(n)
+    if len(b) != n:
+        raise ValueError('early close')
+    return b
+engine = sp.Popen([root / 'probe/target/release/tongues-ryan-worker', voice, str(voice) + '.json'], env=dict(os.environ, LD_LIBRARY_PATH=str(root / 'ort')), stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.DEVNULL)
+assert read(engine.stdout, 4) == bytes(4)
+
+def synth(text):
+    b = re.sub('\\bOakesworth\\b', 'Oaks worth', text).encode()
+    assert 0 < len(b) <= 1024
+    engine.stdin.write(struct.pack('<I', len(b)) + b)
+    engine.stdin.flush()
+    data = bytearray()
+    while True:
+        n = int.from_bytes(read(engine.stdout, 4), 'little')
+        if n == 0:
+            break
+        assert n <= 8192 and n % 2 == 0 and (len(data) + n <= 1323000)
+        data.extend(read(engine.stdout, n))
+    assert data
+    return bytes(data)
+prompts = ['Hey Pete, what is your full name?', 'What color is the sky on a clear day?']
+cues = [synth(q) for q in prompts]
+print('cue frames', [len(c) // 2 for c in cues], flush=True)
+recog = H / '.local/share/conduit/pete-forebrain-recognition'
+
+def audit(pcm):
+    f = io.BytesIO()
+    with wave.open(f, 'wb') as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes(pcm)
+    fd = os.memfd_create('room')
+    os.write(fd, f.getvalue())
+    os.lseek(fd, 0, 0)
+    try:
+        return sp.check_output([recog / 'whisper-cli', '-m', recog / 'ggml-tiny.en.bin', '-f', f'/proc/self/fd/{fd}', '-l', 'en', '-nt', '-np', '-t', '4'], pass_fds=(fd,), stderr=sp.DEVNULL, timeout=15).decode().lower()
+    finally:
+        os.close(fd)
+mixer = ['amixer', '-q', '-c', 'sofhdadsp', 'sset', 'Speaker']
+before = sp.check_output(['amixer', '-c', 'sofhdadsp', 'sget', 'Speaker'], text=True)
+assert before.count('[64%] [-23.25dB] [on]') == 2
+assert all((len(c) < 2.9 * 44100 for c in cues))
+import collections, atexit
+cap = sp.Popen(ssh + ['timeout 90 arecord -q --fatal-errors -D plughw:Device,0 -t raw -f S16_LE -r16000 -c1 -d85'], stdout=sp.PIPE)
+
+def stop():
+    cap.terminate()
+    cap.wait(timeout=4)
+atexit.register(stop)
+recent = collections.deque(maxlen=40)
+count = 0
+lock = threading.Condition()
+
+def receive():
+    global count
+    while True:
+        block = cap.stdout.read(3200)
+        if len(block) != 3200:
+            return
+        with lock:
+            count += 1
+            recent.append(block)
+            lock.notify_all()
+threading.Thread(target=receive, daemon=True).start()
+with lock:
+    assert lock.wait_for(lambda: count > 0, 5)
+
+def acquire(i):
+    time.sleep(0.35)
+    with lock:
+        start = count
+    try:
+        sp.run(mixer + ['--', '-9dB'], check=True)
+        time.sleep(0.25)
+        sp.run('aplay -q --fatal-errors -D plughw:CARD=sofhdadsp,DEV=0 -t raw -r22050 -c1 -f S16_LE'.split(), input=cues[i], check=True, timeout=5)
+    finally:
+        sp.run(mixer + ['56'], check=True)
+    with lock:
+        assert lock.wait_for(lambda: count >= start + 36, 5)
+        assert count <= start + 40
+        raw = b''.join(list(recent)[-(count - start):])
+    samples = array.array('h', raw)
+    peak = max(map(abs, samples))
+    assert peak > 0
+    clip = array.array('h', (int(x * min(20, 28000 / peak)) for x in samples)).tobytes()
+    out = audit(clip)
+    print('interval', start * 1600, len(samples), 'matches', [w for w in ['pete', 'name', 'sky', 'day'] if w in out], flush=True)
+    if not all((w in out for w in [['pete', 'name'], ['sky']][i])):
+        raise RuntimeError('cue failed')
+    return struct.pack('<QI', start * 1600, len(samples)) + clip
+with tempfile.TemporaryDirectory() as td, socket.socket(socket.AF_UNIX) as server:
+    path = td + '/room.sock'
+    server.bind(path)
+    server.listen()
+    server.settimeout(55)
+    env = dict(os.environ, CONDUIT_PROOF_ROOM_SOCKET=path, CONDUIT_PROOF_WHISPER_DIR=str(recog), CONDUIT_PROOF_OLLAMA='http://127.0.0.1:11434', CONDUIT_PROOF_OLLAMA_MODEL='gemma3:latest', CONDUIT_PROOF_OLLAMA_MEMORY_MIB='6000')
+    with sp.Popen([sys.argv[2], '--ignored', 'microphone_intervals_reach_two', '--nocapture', '--test-threads=1'], env=env) as test:
+        try:
+            server.settimeout(0.4)
+            deadline = time.monotonic() + 45
+            while test.poll() is None and time.monotonic() < deadline:
+                try:
+                    c, _ = server.accept()
+                    break
+                except socket.timeout:
+                    pass
+            else:
+                raise RuntimeError('no connection')
+            with c, c.makefile('rb') as f:
+                c.settimeout(55)
+                opened = 0
+                while True:
+                    h = f.read(12)
+                    if not h:
+                        break
+                    if h == bytes(12):
+                        assert opened < 2
+                        c.sendall(acquire(opened))
+                        opened += 1
+                        continue
+                    turn, index, size = struct.unpack('<III', h)
+                    assert 0 < size <= 1024
+                    text = read(f, size).decode()
+                    print('committed', turn, index, 'bytes', size, flush=True)
+                    pcm = synth(text)
+                    with lock:
+                        output_start = count
+                    sp.run(ssh + ['timeout 32 aplay -q --fatal-errors -D plughw:Device,0 -t raw -f S16_LE -r 22050 -c1'], input=pcm, timeout=35, check=True)
+                    with lock:
+                        assert lock.wait_for(lambda: count >= output_start + 3, 2)
+                        captured = count - output_start
+                        observed = b''.join(list(recent)[-captured:]) if captured <= 40 else None
+                    c.sendall(h[:8] + struct.pack('<I', len(pcm)))
+                    if observed:
+                        transcript = audit(observed)
+                        print('acoustic markers', turn, index, [w for w in ['pete', 'worth', 'blue'] if w in transcript], flush=True)
+            assert opened == 2
+            assert test.wait(timeout=5) == 0
+        finally:
+            if test.poll() is None:
+                test.kill()

@@ -17,7 +17,7 @@ pub(super) struct Room {
 }
 impl Room {
     pub fn connect() -> Self {
-        let mut stream =
+        let stream =
             UnixStream::connect(std::env::var_os("CONDUIT_PROOF_ROOM_SOCKET").unwrap()).unwrap();
         let timeout = Some(Duration::from_secs(25));
         stream.set_read_timeout(timeout).unwrap();
@@ -72,7 +72,7 @@ pub(super) fn observe(
     let mut ack = [0; 12];
     let mut header = [0; 12];
     header[..4].copy_from_slice(&u32::try_from(position.turn).unwrap().to_le_bytes());
-    header[4..8].copy_from_slice(&u32::try_from(position.index).unwrap().to_le_bytes());
+    header[4..8].copy_from_slice(&u32::from(position.index).to_le_bytes());
     header[8..].copy_from_slice(&(text.len() as u32).to_le_bytes());
     stream
         .write_all(&header)
@@ -80,7 +80,7 @@ pub(super) fn observe(
         .and_then(|_| stream.read_exact(&mut ack))
         .map_err(|e| e.to_string())?;
     let bytes = u32::from_le_bytes(ack[8..].try_into().unwrap());
-    if header[..8] != ack[..8] || !(2..=1_323_000).contains(&bytes) || bytes % 2 != 0 {
+    if header[..8] != ack[..8] || !(2..=1_323_000).contains(&bytes) || !bytes.is_multiple_of(2) {
         return Err("invalid external drain report".into());
     }
     Ok(bytes)
