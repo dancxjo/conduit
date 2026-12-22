@@ -99,7 +99,7 @@ One USB capture handle spans both prompts and both answers. The second
 prompt starts only after the first reply drains. Each listen now streams
 100 ms microphone blocks to the existing Tongues endpoint detector. The
 fixture applies fixed 4× capture gain, a 17,000 millionths RMS threshold,
-a 12-frame onset window and 400 ms trailing silence. It retains up to
+a 12-frame onset window and 650 ms trailing silence. It retains up to
 600 ms extra lead-in within that listen so the quiet vocative survives.
 The earlier higher gain admitted room noise through the clip ceiling.
 Without the lead-in, the truncated question took the Face reading route.
@@ -114,3 +114,20 @@ The fixture still opens each listen and holds the closed-turn callback
 during a bounded handoff. It cannot certify autophony discrimination,
 continuous scheduling, the standing Body, or speech through a Plan-selected
 Ryan Back. Do not deploy this observer as a service.
+
+### Forebrain cue onset
+
+Three direct digital renders contained the opening “Why”. With silent
+padding, the first 100–200 ms measured near the room noise floor on
+Motherbrain. Even a second of digital silence failed to preserve the word.
+The Forebrain fixture now sends a ramped 460 Hz signal at about −52 dBFS
+for 500 ms through the same ALSA stream before each cue. This only affects
+the test speaker. The detector allows a 650 ms pause after the vocative.
+
+In the integrated rerun the physical intervals were 56,480 and 50,240
+frames. Whisper recovered all six words of “Why does ice float in water?”
+in order. The test refuses a missing opening word before submitting the
+recognized message. Three reply segments drained. Independent microphone
+checks found ice, water, dense and float in the first, no tracked keywords
+in the second and water in the third. These observations do not establish
+verbatim acoustic reproduction of the full reply.
