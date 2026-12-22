@@ -72,32 +72,37 @@ A decline, another participant’s confirmation, a repeated interval offered
 to the other slot, a replacement producer and a full slot must each get the corresponding
 refusal. Those offers skip window conversion and inference. Each still
 yields a committed user message from controlled recognition. The trial
-uses one ordered capture timeline and one sample per slot. It does not
+uses one ordered capture timeline and a two-sample limit per slot. The
+first slot contains 440 Hz and the second contains 880 Hz and 881 Hz from
+separate intervals. It does not
 establish real speaker quality, liveness or participant consent.
 
-The producer publishes two immutable pages and their manifest. The selected IMAGE residence Plot
+The producer publishes three immutable pages and their manifest. The selected IMAGE residence Plot
 publishes a bounded synthetic owner record and commits its reference through
 `keep ResourceRef? <= 1KiB for life`. One version covers the exact manifest
 reference, two slots with independent consent flags and optional chosen
 names, the gallery consent and binding revisions, and the indexed consent
 revision. No authority accompanies the record.
-The producer then prepares an authorized deletion, writes the remaining
-page at the successor generation and exits before publishing its manifest.
+The producer then prepares an authorized deletion, writes both remaining
+pages at the successor generation and exits before publishing its manifest.
 A replacement Boot runs the read-only Plot with no manifest input. Its recovered Current
 selects an independent snapshot read Play. The fixture checks the owner
 record against the retained reference, then selects a separate read of
 the referenced manifest. Exact content, generation and
-profile checks precede opening both pages under fresh read grants. With
+profile checks precede opening all three pages under fresh read grants. With
 query authority, an installed exact-search Play ranks the repeated tone
 first. A separate source read must return all 256 components unchanged.
 
 Three controlled recognition events commit identical words under distinct
 turn identities. Independent searches of repeated 440 Hz and 880 Hz tones
-select different slots. The fixture applies the later result first, checks
+select different slots. For 880 Hz the top two records belong to the same
+slot. A two-hit search must leave the turn unnamed. A complete search
+compares the winning score to the third hit from the other slot. The
+fixture checks the exact difference on the comparison scale. It applies the later result first, checks
 each label alone, then displays both recovered names on a single private
 Face in turn order. Crossing the two intervals leaves both rows unnamed.
-A held-out 1320 Hz tone has a matching interval and two distinct ranked
-scores below the repeat threshold. It stays unnamed alongside both named
+A held-out 1320 Hz tone has a matching interval and distinct best scores
+for the two profiles below the repeat threshold. It stays unnamed alongside both named
 turns. A separate adverse gallery assigns the same 440 Hz features to two
 different slots. Both score as highly as the successful repeat. The tie
 must leave the row unnamed regardless of ordering.
@@ -108,7 +113,7 @@ Only the matching interval and producer can put the fixture name above the
 text in the native graphical Mask. An earlier interval from the same Play
 and the same frame offset on a replacement microphone Boot both leave the
 row unnamed. So do an old result after a gallery generation change and the
-remaining singleton after deletion. The exact-repeat test maps cosine
+two records of the sole remaining profile after deletion. The exact-repeat test maps cosine
 to unsigned millionths and requires the top bin. This tests correlation
 and projection, not a calibrated threshold for people.
 
@@ -156,10 +161,10 @@ does not implement continuous admission on a live microphone route.
 
 The owner then reconciles the staged page under fresh write authority,
 publishes the new manifest and records the applied consent revision.
-Another Boot recovers only the remaining tone. The old manifest still
+Another Boot recovers both samples of the remaining profile. The old manifest still
 fails the query check. The new one passes under separate query authority.
 The recovered state feeds the display decision for the old result and
-the new singleton. The fixture retains completed Wakes through the bounded biography archive,
+the remaining profile. The fixture retains completed Wakes through the bounded biography archive,
 synchronizing and validating each segment before using the compacted Body.
 This is logical removal from the current index. Historical pages and owner records remain.
 No participant data enters this fixture.

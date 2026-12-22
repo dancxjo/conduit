@@ -36,7 +36,7 @@ impl Enrollment {
         }
     }
 
-    // The fixture supplies one ordered capture timeline, with one sample per
+    // The fixture supplies one ordered capture timeline, with up to two samples per
     // slot. A fresh request is evaluated before any model input is prepared.
     pub fn offer(
         &mut self,
