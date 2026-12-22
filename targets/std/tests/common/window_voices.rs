@@ -26,7 +26,7 @@ fn mean(vectors: &[Vec<f64>]) -> Vec<f64> {
 
 pub(super) fn compare(
     path: &std::ffi::OsStr,
-    producer: FiniteCaptureSource,
+    producers: [FiniteCaptureSource; 2],
     converter: &PreparedRecognitionWindow,
     mut encode: impl FnMut(&[u8]) -> Vec<f32>,
 ) {
@@ -39,6 +39,7 @@ pub(super) fn compare(
     let mut single = Vec::new();
     let mut pooled = Vec::new();
     for index in 0..18 {
+        let producer = producers[usize::from(index % 6 >= 3)];
         file.read_exact(&mut clip).unwrap();
         let pcm: Vec<_> = clip
             .as_chunks::<2>()
@@ -61,17 +62,34 @@ pub(super) fn compare(
         pooled.push(mean(&windows));
     }
     for (count, vectors) in [(1, single), (3, pooled)] {
-        let profiles = [mean(&vectors[..3]), mean(&vectors[6..9])];
-        for (voice, group) in vectors.chunks_exact(6).enumerate() {
-            // First three phrases only for enrollment. Third voice never enrolled.
-            for (phrase, query) in group.iter().enumerate().skip(3) {
-                let scores = profiles
-                    .each_ref()
-                    .map(|profile| profile.iter().zip(query).map(|(a, b)| a * b).sum::<f64>());
-                eprintln!(
-                    "synthetic windows={count} voice={voice} phrase={phrase} scores={scores:?}"
-                );
+        let profiles = [0, 6, 12].map(|start| mean(&vectors[start..start + 3]));
+        // Rotate the excluded voice. Only the first three sentences of
+        // the two enrolled voices enter a given comparison.
+        for excluded in 0..3 {
+            let mut correct = 0;
+            let mut lowest_genuine = 1.0_f64;
+            let mut highest_unseen = -1.0_f64;
+            for (voice, group) in vectors.chunks_exact(6).enumerate() {
+                for query in &group[3..] {
+                    let score = |slot: usize| {
+                        profiles[slot]
+                            .iter()
+                            .zip(query)
+                            .map(|(a, b)| a * b)
+                            .sum::<f64>()
+                    };
+                    if voice == excluded {
+                        highest_unseen = highest_unseen
+                            .max(score((excluded + 1) % 3))
+                            .max(score((excluded + 2) % 3));
+                    } else {
+                        let genuine = score(voice);
+                        lowest_genuine = lowest_genuine.min(genuine);
+                        correct += usize::from(genuine > score(3 - voice - excluded));
+                    }
+                }
             }
+            eprintln!("synthetic windows={count} excluded={excluded} correct={correct}/6 lowest_genuine={lowest_genuine:.6} highest_unseen={highest_unseen:.6}");
         }
     }
 }

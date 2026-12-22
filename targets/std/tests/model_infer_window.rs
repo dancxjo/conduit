@@ -215,9 +215,12 @@ fn window_through_ordinary_play() {
     // insert its examples into the independently recovered tone gallery.
     if std::env::var_os(window_gallery::PRODUCER).is_none() {
         if let Some(path) = std::env::var_os("CONDUIT_TEST_SYNTHETIC_VOICES") {
-            window_voices::compare(&path, active, &converter, |samples| {
-                encode(&mut host, &plan, samples).1
-            });
+            window_voices::compare(
+                &path,
+                [source("boot/enroll"), source("boot/query")],
+                &converter,
+                |samples| encode(&mut host, &plan, samples).1,
+            );
         }
     }
     drop(host);
