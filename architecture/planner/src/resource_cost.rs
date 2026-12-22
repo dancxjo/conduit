@@ -25,7 +25,8 @@ mod work_class;
 pub use attribution::CostSourceAttribution;
 pub use calibration::*;
 pub use demand::{
-    CostDemand, CostInput, CostedForecast, MAXIMUM_COST_INPUTS, MAXIMUM_COST_INPUT_BYTES,
+    CostDemand, CostInput, CostedForecast, PreparedServiceCalibration, MAXIMUM_COST_INPUTS,
+    MAXIMUM_COST_INPUT_BYTES,
 };
 pub use duration::CostDuration;
 pub use execution_observation::CostExecutionObservation;
@@ -69,6 +70,7 @@ pub enum CostEvidenceRefusal {
     AmbiguousEvidence,
     UnsupportedIntent,
     InvalidCalibrationPolicy,
+    CalibrationScopeChanged,
     CalibrationUpdateLimit,
     CalibrationUpdateTooSoon,
     DuplicateCompletion,

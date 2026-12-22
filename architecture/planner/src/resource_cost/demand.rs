@@ -258,6 +258,39 @@ impl<'a> CostedForecast<'a> {
     /// Preserve the original stage account separately from the calibrated mean
     /// estimate. The extra source is revalidated again at actual selection.
     pub fn with_calibration(
+        self,
+        estimate: &'a super::CostCalibrationEstimate<'a>,
+        condition: super::CostExecutionCondition,
+        now: &conduit_core::MonotonicInstant,
+    ) -> Result<Self, Refusal> {
+        if estimate.completion_record().scope() != super::CostCalibrationScope::Fulfillment {
+            return Err(Refusal::CalibrationScopeChanged);
+        }
+        self.attach_calibration(estimate, condition, now)
+    }
+
+    /// Replace only service and recompute the total with the current setup,
+    /// queue and transfer. Keep the measurement coupled to its checked demand.
+    pub fn prepare_service_calibration(
+        self,
+        estimate: &'a super::CostCalibrationEstimate<'a>,
+        condition: super::CostExecutionCondition,
+        now: &conduit_core::MonotonicInstant,
+        work: &mut conduit_core::ExactNumericWork,
+    ) -> Result<PreparedServiceCalibration<'a>, Refusal> {
+        if estimate.completion_record().scope() != super::CostCalibrationScope::Service {
+            return Err(Refusal::CalibrationScopeChanged);
+        }
+        let bound = self.attach_calibration(estimate, condition, now)?;
+        let mut stages = bound.forecast.stages();
+        stages.service = Some(estimate.duration());
+        Ok(PreparedServiceCalibration {
+            bound,
+            fulfillment: FulfillmentCostForecast::sequential(stages, work)?,
+        })
+    }
+
+    fn attach_calibration(
         mut self,
         estimate: &'a super::CostCalibrationEstimate<'a>,
         condition: super::CostExecutionCondition,
@@ -326,16 +359,20 @@ impl<'a> CostedForecast<'a> {
         self.calibration
     }
     pub fn lower_seconds(&self) -> conduit_core::ExactRational {
-        self.calibration.map_or_else(
-            || self.forecast.lower_seconds(),
-            |estimate| estimate.duration().lower().seconds(),
-        )
+        self.calibration
+            .filter(|e| e.completion_record().scope() == super::CostCalibrationScope::Fulfillment)
+            .map_or_else(
+                || self.forecast.lower_seconds(),
+                |estimate| estimate.duration().lower().seconds(),
+            )
     }
     pub fn upper_seconds(&self) -> conduit_core::ExactRational {
-        self.calibration.map_or_else(
-            || self.forecast.upper_seconds(),
-            |estimate| estimate.duration().upper().seconds(),
-        )
+        self.calibration
+            .filter(|e| e.completion_record().scope() == super::CostCalibrationScope::Fulfillment)
+            .map_or_else(
+                || self.forecast.upper_seconds(),
+                |estimate| estimate.duration().upper().seconds(),
+            )
     }
     pub fn validate_at(
         &self,
@@ -348,5 +385,24 @@ impl<'a> CostedForecast<'a> {
             estimate.source().validate_at(host, revision, now)?;
         }
         Ok(())
+    }
+}
+
+/// Numeric storage lives outside Play. The service interval is a measured
+/// total for this demand, so it cannot serve as a per-unit service rate.
+pub struct PreparedServiceCalibration<'a> {
+    bound: CostedForecast<'a>,
+    fulfillment: FulfillmentCostForecast,
+}
+impl PreparedServiceCalibration<'_> {
+    pub fn bind(&self) -> CostedForecast<'_> {
+        CostedForecast {
+            source: self.bound.source,
+            demand: self.bound.demand,
+            forecast: &self.fulfillment,
+            calibration: self.bound.calibration,
+            execution_assumption: self.bound.execution_assumption,
+            service_basis: None,
+        }
     }
 }
