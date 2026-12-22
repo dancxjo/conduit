@@ -152,10 +152,17 @@ fn prepare_and_run(context: &WorkerContext) -> Result<(), NativeBackingRefusal> 
             return Err(NativeBackingRefusal::InvalidOutput);
         }
     }
+    // A full window needs more transient CPU workspace than the scalar
+    // layouts. Seed before the ledger snapshot, validation and syscall seal.
+    let seed_bytes = if layout == Layout::Window {
+        4 * 1024 * 1024
+    } else {
+        super::profile::HEAP_SEED_BYTES
+    };
     let mut seed = Vec::new();
-    seed.try_reserve_exact(super::profile::HEAP_SEED_BYTES)
+    seed.try_reserve_exact(seed_bytes)
         .map_err(|_| NativeBackingRefusal::BackingPreparation)?;
-    seed.resize(super::profile::HEAP_SEED_BYTES, 0u8);
+    seed.resize(seed_bytes, 0u8);
     drop(seed);
     if std::fs::read_dir("/proc/self/task")
         .map_err(|_| NativeBackingRefusal::Io)?
