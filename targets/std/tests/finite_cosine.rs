@@ -45,6 +45,8 @@ fn checked_cosine(left: &Embedding, right: &Embedding) -> Result<Option<f64>, Ve
     conduit_semantic_catalog::install_flow_zip_bounded_exact_kind(
         &component,
         &float,
+        &component,
+        &float,
         count,
         &mut startup,
         &mut profiles,
@@ -117,7 +119,7 @@ fn checked_cosine(left: &Embedding, right: &Embedding) -> Result<Option<f64>, Ve
     let inputs = [("left", left), ("right", right)].map(|(port, embedding)| ExternalForeInput {
         front_port_id: port_id(port),
         track: ConnectionTrack::Payload,
-        bytes: encode_vector(vector, &float, &embedding.values_f32()),
+        bytes: common_numeric_fold::encode_vector(vector, &float, &embedding.values_f32()),
     });
     let deliveries = common_numeric_fold::run_producer(
         &producer,
@@ -126,26 +128,7 @@ fn checked_cosine(left: &Embedding, right: &Embedding) -> Result<Option<f64>, Ve
         &inputs,
     );
     let value = common_numeric_fold::finish_fold_value(fold, deliveries);
-    let finalize_id = &authored
-        .expanded
-        .provenance
-        .iter()
-        .find(|provenance| provenance.source_plot == "numeric/finish-cosine")
-        .unwrap()
-        .gear_id;
-    let finalize = authored
-        .expanded
-        .gears
-        .iter()
-        .find(|gear| gear.gear_id.as_str() == finalize_id)
-        .unwrap();
-    let ConfigurationValue::Text(encoded) = &finalize.configuration[0].value else {
-        panic!("cosine expression");
-    };
-    let program = PortableExpressionProgram::from_canonical_hex(encoded).unwrap();
-    let mut evaluator = PreparedPortableExpressionEvaluator::new(&program).unwrap();
-    let bytes = evaluator.evaluate(&value.encoded).unwrap();
-    let result = StructuredInfoValue::from_canonical_bytes(bytes).unwrap();
+    let result = common_numeric_fold::evaluate_result(&authored, "numeric/finish-cosine", &value);
     match result.shape() {
         StructuredInfoValueShape::Variant {
             tag: "zero_norm", ..
@@ -161,26 +144,6 @@ fn checked_cosine(left: &Embedding, right: &Embedding) -> Result<Option<f64>, Ve
         }
         outcome => panic!("unexpected cosine outcome {outcome:?}"),
     }
-}
-
-fn encode_vector(
-    vector: &StructuredInfoType,
-    element: &StructuredInfoType,
-    values: &[f32],
-) -> Vec<u8> {
-    let items = values
-        .iter()
-        .map(|value| {
-            StructuredInfoValue::leaf(element.clone(), value.to_le_bytes().to_vec()).unwrap()
-        })
-        .collect();
-    let value = if let StructuredInfoTypeShape::Nominal { representation, .. } = vector.shape() {
-        let payload = StructuredInfoValue::collection(representation.clone(), items).unwrap();
-        StructuredInfoValue::nominal(vector.clone(), payload).unwrap()
-    } else {
-        StructuredInfoValue::collection(vector.clone(), items).unwrap()
-    };
-    value.canonical_bytes().unwrap()
 }
 
 #[test]

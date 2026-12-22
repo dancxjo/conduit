@@ -1,13 +1,17 @@
 //! Exercise the installed producer and the receipt-backed Fold child pool.
-use conduit_composite::{BoundedFoldActivationHost, BoundedFoldAdmission, BoundedFoldState};
+use conduit_composite::{
+    BoundedActivationHost, BoundedFoldActivationHost, BoundedFoldAdmission, BoundedFoldState,
+    PreparedPlannedActivationComposite,
+};
 use conduit_core::*;
 use conduit_planner::{
-    default_expanded_placements, plan_expanded_authoring_with_activations,
-    plan_expanded_authoring_with_options, ConnectionQueueLimits, ForeBoundaryKey, PlanningOptions,
+    checked_connection_value_bytes, default_expanded_placements,
+    plan_expanded_authoring_with_activations, plan_expanded_authoring_with_connection_limits,
+    ConnectionQueueLimits, ForeBoundaryKey, PlanningOptions,
 };
 use conduit_plot::{
     CanonicalBackCatalog, CheckedSyntaxDocument, ExpandedAuthoringPlot, PortableExpressionProgram,
-    ProfileCatalog,
+    PreparedPortableExpressionEvaluator, ProfileCatalog,
 };
 use conduit_std_host::flow_activation::{
     install_planned_activation, standard_child_registry, PreparedValuePairFactory,
@@ -26,19 +30,55 @@ pub fn prepare_fold(
     mut advertisement: HostAdvertisement,
     pair: PreparedValuePairFactory,
 ) -> BoundedFoldActivationHost {
-    let activation = &authored.expanded.activations[0];
-    let count = activation.mode.maximum_items().unwrap();
-    let initial = activation.initial_accumulator_bytes.as_deref().unwrap();
-    let item = &activation.input_contract;
-    let accumulator = activation.accumulator_contract.as_ref().unwrap();
     let connection_bytes = pair.offer().limits.max_queue_bytes;
     advertisement.capabilities.push(pair.offer().clone());
-    for gear in combine
-        .expanded
-        .gears
-        .iter()
-        .chain(&authored.expanded.gears)
-    {
+    let mut registry = standard_child_registry().unwrap();
+    registry.install(pair).unwrap();
+    prepare_activation(
+        checked,
+        profiles,
+        authored,
+        combine,
+        advertisement,
+        registry,
+        connection_bytes,
+    )
+    .into_fold()
+    .unwrap()
+}
+
+#[allow(dead_code)]
+pub fn prepare_each(
+    checked: &CheckedSyntaxDocument,
+    profiles: &ProfileCatalog,
+    authored: &ExpandedAuthoringPlot,
+    child: &ExpandedAuthoringPlot,
+    advertisement: HostAdvertisement,
+    connection_bytes: u32,
+) -> BoundedActivationHost {
+    prepare_activation(
+        checked,
+        profiles,
+        authored,
+        child,
+        advertisement,
+        standard_child_registry().unwrap(),
+        connection_bytes,
+    )
+    .into_unary()
+    .unwrap()
+}
+
+fn prepare_activation(
+    checked: &CheckedSyntaxDocument,
+    profiles: &ProfileCatalog,
+    authored: &ExpandedAuthoringPlot,
+    child: &ExpandedAuthoringPlot,
+    mut advertisement: HostAdvertisement,
+    registry: conduit_composite::KernelOperationRegistry,
+    connection_bytes: u32,
+) -> PreparedPlannedActivationComposite {
+    for gear in child.expanded.gears.iter().chain(&authored.expanded.gears) {
         if gear.kind_contract_revision.as_str() != "conduitese/pure-expression-operation@1" {
             continue;
         }
@@ -55,45 +95,38 @@ pub fn prepare_fold(
             advertisement.capabilities.push(offer);
         }
     }
-    // The fold owner is driven by the receipt-backed composite API below.
-    // This fixture offer names that boundary and does not advertise a production
-    // parent-kernel Fold Back.
-    let mut coordinator = conduit_semantic_catalog::flow_fold_semantic_contract(
-        item,
-        accumulator,
-        initial,
-        None,
-        count,
-    )
-    .unwrap();
-    coordinator.inputs[0].port_id = port_id("item");
-    coordinator.outputs[0].port_id = port_id("combined");
-    coordinator.semantic_laws = flow_fold_activation_contract(
-        item,
-        accumulator,
-        initial.to_vec(),
-        None,
-        port_id("item"),
-        port_id("combined"),
-        port_id("accumulator"),
-        port_id("item"),
-        port_id("combined"),
-        count,
-    )
-    .laws;
-    coordinator.shorthand = Some((
-        coordinator.inputs[0].port_id.clone(),
-        coordinator.outputs[0].port_id.clone(),
-    ));
-    coordinator.limits.max_queue_bytes = connection_bytes;
+    // Drive the checked coordinator through the receipt-backed composite
+    // API. This offer only names the test boundary around that API.
+    let activation = &authored.expanded.activations[0];
+    let owner = authored
+        .expanded
+        .gears
+        .iter()
+        .find(|gear| gear.gear_id == activation.owner_gear_id)
+        .unwrap();
+    let coordinator = Kind {
+        kind_id: owner.kind_id.clone(),
+        kind_contract_revision: owner.kind_contract_revision.clone(),
+        startup_parameters: owner.startup_parameters.clone(),
+        shorthand: owner.shorthand.clone(),
+        inputs: owner.inputs.clone(),
+        outputs: owner.outputs.clone(),
+        configuration: vec![],
+        semantic_laws: owner.semantic_contract.laws.clone(),
+        limits: CapabilityLimits {
+            max_active_instances: 1,
+            max_queue_items: 4,
+            max_queue_bytes: connection_bytes,
+        },
+    };
     advertisement.capabilities.push(
         BackOfferBuilder::new(
             coordinator,
             Back {
-                capability_id: "fixture/fold-coordinator@1".into(),
-                execution_profile_id: "fixture/fold-coordinator@1".into(),
-                implementation_id: "fixture/fold-coordinator@1".into(),
-                artifact_id: "fixture/fold-coordinator@1".into(),
+                capability_id: "fixture/numeric-activation@1".into(),
+                execution_profile_id: "fixture/numeric-activation@1".into(),
+                implementation_id: "fixture/numeric-activation@1".into(),
+                artifact_id: "fixture/numeric-activation@1".into(),
                 host_calls: vec![],
                 resource_requirements: vec![],
                 authority_requirements: vec![],
@@ -101,23 +134,6 @@ pub fn prepare_fold(
         )
         .build(),
     );
-    let checked_fold = authored
-        .expanded
-        .gears
-        .iter()
-        .find(|gear| gear.kind_id.as_str() == "flow/fold")
-        .unwrap();
-    let offered_fold = advertisement.capabilities.last().unwrap();
-    assert_eq!(
-        checked_fold.kind_contract_revision,
-        offered_fold.kind_contract_revision
-    );
-    assert_eq!(
-        checked_fold.semantic_contract,
-        offered_fold.semantic_contract
-    );
-    assert_eq!(checked_fold.inputs, offered_fold.inputs);
-    assert_eq!(checked_fold.outputs, offered_fold.outputs);
     let hosts = [advertisement];
     let placements = default_expanded_placements(&authored.expanded, &hosts).unwrap();
     let plan = plan_expanded_authoring_with_activations(
@@ -132,11 +148,14 @@ pub fn prepare_fold(
         &boundaries(authored),
     )
     .unwrap();
-    let [PlannedActivationEntry::Fold(activation)] = plan.activations.as_slice() else {
-        panic!("one exact Fold");
+    let [planned] = plan.activations.as_slice() else {
+        panic!("one exact activation");
     };
-    let mut registry = standard_child_registry().unwrap();
-    registry.install(pair).unwrap();
+    let activation_id = match planned {
+        PlannedActivationEntry::Fold(fold) => &fold.activation_id,
+        PlannedActivationEntry::Unary(each) => &each.activation_id,
+        PlannedActivationEntry::Scan(_) => panic!("numeric collection activation"),
+    };
     let fragment = &plan.fragments[0];
     let mut activation_host = StdActivationHost::new(
         PreparationHostIdentity {
@@ -147,15 +166,7 @@ pub fn prepare_fold(
         registry,
     );
     let mut prepared = prepare_plan_on_hosts(&plan, &mut [&mut activation_host]).unwrap();
-    install_planned_activation(
-        &plan,
-        &mut prepared,
-        &activation.activation_id,
-        &mut activation_host,
-    )
-    .unwrap()
-    .into_fold()
-    .unwrap()
+    install_planned_activation(&plan, &mut prepared, activation_id, &mut activation_host).unwrap()
 }
 
 pub fn run_producer(
@@ -169,12 +180,49 @@ pub fn run_producer(
     let mut host = StdHost::from_advertisement(advertisement.clone()).unwrap();
     let hosts = [advertisement];
     let placements = default_expanded_placements(&authored.expanded, &hosts).unwrap();
-    let plan = plan_expanded_authoring_with_options(
+    let connections = authored
+        .expanded
+        .connections
+        .iter()
+        .map(|edge| {
+            let gear = |id: &GearId| {
+                authored
+                    .expanded
+                    .gears
+                    .iter()
+                    .find(|gear| &gear.gear_id == id)
+                    .unwrap()
+                    .checked_front()
+            };
+            let bytes = checked_connection_value_bytes(
+                &gear(&edge.source_gear_id),
+                &edge.source_port_id,
+                &gear(&edge.sink_gear_id),
+                &edge.sink_port_id,
+                edge.track,
+            )
+            .unwrap_or(connection_bytes);
+            (
+                (
+                    edge.source_gear_id.clone(),
+                    edge.source_port_id.clone(),
+                    edge.sink_gear_id.clone(),
+                    edge.sink_port_id.clone(),
+                ),
+                ConnectionQueueLimits {
+                    item_capacity: 1,
+                    byte_capacity: bytes.max(1),
+                },
+            )
+        })
+        .collect();
+    let plan = plan_expanded_authoring_with_connection_limits(
         authored,
         &hosts,
         &placements,
         &["conduit.base/local@1".into()],
         options(connection_bytes),
+        &connections,
         &boundaries(authored),
     )
     .unwrap();
@@ -284,4 +332,53 @@ impl ExternalForeOutputAdapter for Outputs {
         self.0.push(output);
         Ok(())
     }
+}
+
+#[allow(dead_code)]
+pub fn evaluate_result(
+    authored: &ExpandedAuthoringPlot,
+    source_plot: &str,
+    value: &ValuePayload,
+) -> StructuredInfoValue {
+    let finalize_id = &authored
+        .expanded
+        .provenance
+        .iter()
+        .find(|provenance| provenance.source_plot == source_plot)
+        .unwrap()
+        .gear_id;
+    let finalize = authored
+        .expanded
+        .gears
+        .iter()
+        .find(|gear| gear.gear_id.as_str() == finalize_id)
+        .unwrap();
+    let ConfigurationValue::Text(encoded) = &finalize.configuration[0].value else {
+        panic!("authored final expression");
+    };
+    let program = PortableExpressionProgram::from_canonical_hex(encoded).unwrap();
+    let mut evaluator = PreparedPortableExpressionEvaluator::new(&program).unwrap();
+    let bytes = evaluator.evaluate(&value.encoded).unwrap();
+    StructuredInfoValue::from_canonical_bytes(bytes).unwrap()
+}
+
+#[allow(dead_code)]
+pub fn encode_vector(
+    vector: &StructuredInfoType,
+    element: &StructuredInfoType,
+    values: &[f32],
+) -> Vec<u8> {
+    let items = values
+        .iter()
+        .map(|value| {
+            StructuredInfoValue::leaf(element.clone(), value.to_le_bytes().to_vec()).unwrap()
+        })
+        .collect();
+    let value = if let StructuredInfoTypeShape::Nominal { representation, .. } = vector.shape() {
+        let payload = StructuredInfoValue::collection(representation.clone(), items).unwrap();
+        StructuredInfoValue::nominal(vector.clone(), payload).unwrap()
+    } else {
+        StructuredInfoValue::collection(vector.clone(), items).unwrap()
+    };
+    value.canonical_bytes().unwrap()
 }

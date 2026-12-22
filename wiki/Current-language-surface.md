@@ -403,6 +403,14 @@ expects pairs from already validated, profile-compatible Embeddings.
 It emits a distinct zero-norm outcome before division. F64 arithmetic admits
 the full finite F32 component range for a positive U16 count. The result
 preserves the rounded quotient without clamping.
+The [standalone norm](../semantics/ai/finite_float_norm.conduit) folds a
+single F32 collection into its F64 Euclidean length. The
+[normalization Plot](../semantics/ai/finite_float_normalize.conduit) takes
+that result as one committed Current and makes a second traversal of the same
+collection. A finite sampler supplies the fixed norm once per element, bounded
+exact zip pairs it with that element, and an authored activation divides in F64.
+A zero norm stays a typed refusal. The result is a closing Flow with the same
+number of items as the input collection.
 
 The predicate/combine declarations in the checking fixtures are contract
 fixtures, not complete useful algorithms. Their execution is proved separately

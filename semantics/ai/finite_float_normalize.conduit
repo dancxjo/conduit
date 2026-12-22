@@ -1,0 +1,55 @@
+with flow/zip/exact/paired as NormalizePair
+
+type NormalizedComponent =
+    element F64
+    | zero_norm
+    | invalid_norm
+
+plot numeric/divide-component (
+    >> pair: NormalizePair <= 512B
+    result: NormalizedComponent >>
+) = (
+    .1 is zero_norm ? NormalizedComponent.zero_norm :
+    !(.1 is length) ? NormalizedComponent.invalid_norm :
+    .1.length <= 0x0000000000000000 ? NormalizedComponent.invalid_norm :
+    NormalizedComponent.element(value/f64(.0) / .1.length)
+)
+
+plot numeric/retain-normalized-component (
+    >> input: NormalizedComponent <= 256B
+    result: NormalizedComponent <= 256B >>
+) = (.)
+
+plot numeric/normalize-component (
+    >> pair: NormalizePair <= 512B
+    result: NormalizedComponent <= 256B >>
+) {
+    divide: numeric/divide-component()
+    retain: numeric/retain-normalized-component()
+    pair >> divide.pair
+    divide.result >> retain.input
+    retain.result >> result
+}
+
+# Second pass over the same collection. Supply one committed NormResult from
+# the first pass as Current before traversal. Each element samples that same
+# norm and produces one typed result. Close adds no component.
+plot numeric/normalize (
+    samples: type
+    capacity: U16
+    >> vector: samples <= 1024B
+    >> norm: $NormResult <= 256B
+    results: NormalizedComponent...| <= 256B >>
+) {
+    traverse: flow/traverse()
+    sample: current/sample/finite()
+    pairs: flow/zip/exact()
+    map: activate(maximum-items = capacity) numeric/normalize-component()
+    vector >> traverse.collection
+    norm >> sample.current
+    traverse.values >> sample.trigger
+    traverse.values >> pairs.left
+    sample.value >> pairs.right
+    pairs.paired >> map.pair
+    map.result >> results
+}

@@ -279,28 +279,22 @@ pub fn flow_zip_bounded_exact_semantic_contract(
 
 #[cfg(feature = "plot-catalog")]
 pub fn install_flow_zip_bounded_exact_kind(
-    element: &CheckedValueContract,
-    element_type: &StructuredInfoType,
+    left: &CheckedValueContract,
+    left_type: &StructuredInfoType,
+    right: &CheckedValueContract,
+    right_type: &StructuredInfoType,
     maximum_pairs: u16,
     startup: &mut conduit_plot::StartupCatalog,
     profile: &mut conduit_plot::ProfileCatalog,
 ) -> Result<(), alloc::string::String> {
     let kind = flow_zip_bounded_exact_semantic_contract(
-        element,
-        element_type,
-        element,
-        element_type,
+        left,
+        left_type,
+        right,
+        right_type,
         maximum_pairs,
     )?;
-    install_pair_kind(
-        kind,
-        element,
-        element_type,
-        element,
-        element_type,
-        startup,
-        profile,
-    )
+    install_pair_kind(kind, left, left_type, right, right_type, startup, profile)
 }
 
 #[cfg(test)]

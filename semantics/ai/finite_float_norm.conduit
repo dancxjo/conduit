@@ -1,0 +1,78 @@
+with data/pair/paired as NormAccumulation
+
+type NormTotal = {
+    squared: F64
+}
+type NormResult =
+    length F64
+    | zero_norm
+    | invalid_norm
+
+plot numeric/sum-square (
+    >> input: NormAccumulation
+    total: NormTotal >>
+) = ({squared: .0.squared + value/f64(.1) * value/f64(.1)})
+
+plot numeric/retain-norm-total (
+    >> input: NormTotal <= 256B
+    total: NormTotal <= 256B >>
+) = (.)
+
+plot numeric/combine-norm (
+    >> accumulator: NormTotal <= 256B
+    >> item: F32 <= 4B
+    combined: NormTotal <= 256B >>
+) {
+    pair: data/pair()
+    add: numeric/sum-square()
+    retain: numeric/retain-norm-total()
+    accumulator >> pair.left
+    item >> pair.right
+    pair.paired >> add.input
+    add.total >> retain.input
+    retain.total >> combined
+}
+
+plot numeric/finish-norm (
+    >> total: NormTotal <= 256B
+    result: NormResult >>
+) = (
+    .squared < 0x0000000000000000 ? NormResult.invalid_norm :
+    .squared == 0x0000000000000000 ? NormResult.zero_norm :
+    NormResult.length(math/sqrt-f64(.squared))
+)
+
+plot numeric/retain-norm-result (
+    >> input: NormResult <= 256B
+    result: NormResult <= 256B >>
+) = (.)
+
+plot numeric/norm-from (
+    initial: NormTotal
+    capacity: U16
+    >> elements: F32...| <= 4B
+    result: NormResult <= 256B >>
+) {
+    sum: fold(initial, maximum-items = capacity) numeric/combine-norm()
+    finish: numeric/finish-norm()
+    retain: numeric/retain-norm-result()
+    elements >> sum.item
+    sum.combined >> finish.total
+    finish.result >> retain.input
+    retain.result >> result
+}
+
+# Specialize the exact collection Type and bound separately. The closing
+# traversal carries the actual count in its sequence and terminal.
+plot numeric/norm (
+    samples: type
+    capacity: U16
+    >> vector: samples <= 1024B
+    result: NormResult <= 256B >>
+) {
+    traversal: flow/traverse()
+    reduction: numeric/norm-from(initial = {squared: 0.0}, capacity = capacity)
+    vector >> traversal.collection
+    traversal.values >> reduction.elements
+    reduction.result >> result
+}

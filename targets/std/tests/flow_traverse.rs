@@ -191,6 +191,8 @@ fn paired_dot_runs_at_two_sizes_and_refuses_mismatched_shapes() {
         conduit_semantic_catalog::install_flow_zip_bounded_exact_kind(
             &scalar,
             &left,
+            &scalar,
+            &left,
             count,
             &mut startup,
             &mut profiles,
