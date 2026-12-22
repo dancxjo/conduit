@@ -1,8 +1,4 @@
 //! One live microphone interval with overlapping equipment verification.
-#[path = "whisper_adapter.rs"]
-mod equipment;
-use super::host;
-pub(crate) use equipment::whisper_adapter;
 
 pub(crate) fn whisper_turn(
     adapter: super::host::hosted_speech_recognition::IncomingClip<'_>,

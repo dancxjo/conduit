@@ -435,3 +435,181 @@ handoff. These timings exclude the endpoint wait. Independent room
 transcription found Tokyo only. The mixer settings were restored and
 the capture handle closed. This one pass does not establish a standing
 listener, bare-name reliability, or human intelligibility.
+
+### Resumed owner with live room input
+
+The opt-in `--authorize-resident-audio` observer mode takes the **conduit
+binary test executable** containing
+`microphone_questions_share_one_resumed_owner_wake` and the same Tongues
+bundle as the room fixture. It uses a temporary named Body and installation,
+not the standing service or its keys. Allow time for workset preparation,
+discard of the first owner and reconstruction under a different Boot.
+The observer waits for the first listen before opening the USB microphone.
+The owner checks the recovered Body ID, name, workset and revision and
+requires ambient Home, Patchbay and Chat in one Play.
+
+The first cue asks for the time without an address. The owner must route
+it as perception only, with no reading or current follow-up. The observer
+requires a second opening interval before any response. Forebrain then
+asks “Hey Pete, what time is it?” followed by “What is your full name?”
+without an address. Both readings come from the composite Face through
+the spoken Mask. The test requires a current encounter before the name
+question. Only one fresh opening interval is funded by this fixture.
+A second missed address fails the trial.
+
+The unaddressed activity question
+uses the same owner encounter. Each committed Chat clause is forwarded
+as it appears. A bounded lab worker handles recognition and waits for
+external player drains while the owner progresses. After those drains
+a terminal Mask question exercises the same Chat history before Lull. The
+fixture verifies the Lulled journal and removes its temporary state.
+External drain reports are not Conduit playback receipts. This exercise
+does not install a permanent listener or enroll a person.
+
+The first physical run read the clock but rejected “Hey, Pete” at a
+typed-text assertion. The fixture now uses the same spoken punctuation
+handling as the Mask. The next run passed in 139.54 seconds including
+temporary installation, recovery and Lull. The Mask read “It is 8:20 AM.”
+and “My name is Pete Oakesworth.” The unaddressed activity question
+produced “I'm currently processing your request.” The terminal question
+received a separate answer about tides. Only the three spoken turns
+were sent to the external player.
+
+Whisper took 339, 357 and 323 ms. The first Ryan packets arrived 140,
+107 and 140 ms after text handoff. The three external players drained
+75,264, 66,560 and 82,432 PCM bytes. Forward/reversed microphone scores
+were 0.607/0.154, 0.525/0.062 and 0.529/0.096. Independent transcription
+found Pete and worth on the name reading. It did not confirm the time
+or activity wording. The USB handle closed and both mixers returned to
+their initial values. These timings exclude endpointing and do not
+measure latency to the first audible word.
+
+### Resumed owner with a streamed reply and a spoken follow-up
+
+Select `--authorize-resident-stream-audio` with the same owner test
+executable and bundle. The clock and name questions are followed by
+“Explain rain in three sentences.” and “What about snow?” without a fresh
+address. The fourth question replaces the terminal input in this mode.
+The test checks the recognized word sequences before submitting them.
+No expected reply text is supplied. The same recovered owner must remain
+active through the final external drain before Lull.
+
+The owner hands off committed clauses through a bounded queue. For a
+generated reply, the lab worker sends numbered clauses followed by an
+empty frame at the next index. The observer streams Ryan packets to one
+player while further clauses arrive. It limits a turn to 32 segments and
+30 seconds of mono PCM. Only after a successful player exit does it send
+the ordered segment lengths. The worker checks the turn, index, whole
+samples and total size before allowing another question. These reports
+share one external drain. They cannot establish individual Show outcomes.
+
+For segments one and two after the initial segment of the rain answer,
+the observer checks that the first packet was ready before the preceding
+PCM could have finished at nominal speed. This measures synthesis lead.
+An independent diagnostic compares each reference with the microphone
+near its expected position in a bounded 36-second rolling window. The
+alignment difference estimates the gap between segments. It includes
+device clock error and is meaningful only for strong matches.
+
+The original per-segment player trial passed in 172.86 seconds including
+installation, fresh Boot recovery and Lull. The owner read “It is 8:32 AM.”
+and “My name is Pete Oakesworth.” It generated three sentences about rain
+in six segments, then answered the unaddressed snow question in four
+segments. All twelve external drains arrived in order. On both generated
+turns the first two Ryan packets were logged before the observer saw the
+closed Chat reply. All eight successor packets began arriving during
+previous playback. This is observed log order and does not time the
+model's internal end of generation.
+
+Whisper took 317–346 ms per question. Microphone alignment estimated
+200, 107, 188, 120 and 135 ms between rain segments, then 191, 124 and
+182 ms between snow segments. All twelve forward scores exceeded their
+reversed controls. Neither complete acoustic intelligibility nor uninterrupted
+sample delivery follows from these measurements.
+
+Three subsequent attempts stopped at address admission before reaching
+the new single-player path. The first lost “Hey Pete” to “Hey, peace”
+and the next read the clock but decoded the second address as “Hi Pete”.
+Both substitutions also appeared in independent digital stimulus
+transcription. With the given name alone the microphone transcript was
+“What time is it?” and the digital transcript began with “B”. The
+fixture retained the original address set. A missed address ends the
+trial and does not count as a successful playback check.
+
+With “Hey Pete, what time is it?” and “Hey Pete, what is your full
+name?” as single phrases, a four-turn run passed in 159.90 seconds
+including recovery and Lull. The digital check heard “Hey P” on the
+second cue, but both microphone addresses passed. The Face readings
+were “It is 8:52 AM.” and “My name is Pete Oakesworth.” Whisper took
+302–360 ms. Ryan produced six segments about rain and three about snow.
+The USB player exited successfully once per generated reply. All eleven
+forward scores exceeded their reversed controls. Estimated gaps in ms
+were −0.4, 0.5, 1.2, 0.5 and 0.5 for rain, then 0.4 and −0.3 for snow.
+Small negative estimates reflect alignment uncertainty. The microphone
+was released and both mixers restored. This run establishes a continuous
+acoustic example within measurement precision. It does not establish
+reliable address recognition or prove every spoken word intelligible.
+
+### One address after ambient speech in the recovered owner
+
+The single-address streaming trial routed the initial “What time is it?”
+as perception only, reopened capture, read “It is 8:58 AM.” and answered
+the unaddressed name question. It stopped before Chat submission because
+the microphone recognition contained “free sentences” for “three
+sentences”. The digital cue transcription contained “three”. The earlier
+four-turn success used two addresses and does not cover this change.
+
+The single-address activity trial passed in 135.42 seconds including
+installation, recovery and Lull. It also withheld the ambient question.
+The spoken readings were “It is 9:00 AM.” and “My name is Pete Oakesworth.”
+The next unaddressed question reached Chat and the committed reply was
+“I'm currently processing your request.” The terminal Mask then received
+a reply about tides in the same Play. Whisper took 320–331 ms. The three
+external drains covered 67,584, 60,416 and 90,112 bytes. Microphone
+forward/reverse scores were 0.543/0.152, 0.514/0.103 and 0.602/0.121.
+No USB PCM handle remained open and the two mixers were restored.
+
+### Mixed readings and conversation without a turn script in the owner
+
+Use the same owner test executable and bundle with the internal room
+observer. Choose exactly one mode.
+
+- `--authorize-dialogue-audio` uses the independent Forebrain speaker.
+  It asks the time before admission, addresses Pete for his full name,
+  asks why the sky is blue, asks the time again and asks why clouds are
+  white. After playback the audit requires perception only first, then
+  reading, Chat, reading and Chat. The observer checks the full name,
+  civil minute format and topic words. These checks do not grade the
+  explanation or verify each word acoustically.
+- `--authorize-dialogue-participant` is for a consenting person present
+  at the equipment. No synthetic prompts or expected route checks run.
+  Wait for the listening notice and start with an address. Allow the
+  speaker to finish before the next question. Four answered requests
+  end the trial. This mode does not run a second transcription, collect
+  reference audio, print reply clauses or enroll the speaker. Recognized
+  conversational input can reach the selected local model.
+
+Both use the same owner encounter. The selected Mask decides whether
+an observation stays perception only, reads the Face or submits to the
+resident Chat Fore. A perception-only result can reopen once per turn.
+The 65-second owner service budget includes listening and playback.
+An empty capture or an exhausted budget can end the trial early. The
+microphone ring is bounded and the observer is external lab equipment.
+The temporary owner is separate from the installed service.
+
+The first mixed run delivered four replies but failed the intended
+experience. The clock follow-up went to Chat and produced “One time is
+it.” The original completion check missed this. The synthetic mode now
+checks routing and content after delivery. No alternate clock wording
+or recognition substitution was added.
+
+The audited synthetic run passed in 152.32 seconds including restoration
+and Lull. After withholding the first observation, the Mask read “My name
+is Pete Oakesworth.” Chat explained Rayleigh scattering in four segments.
+The Mask then read “It is 9:10 AM.” and Chat explained scattering by
+cloud droplets and ice crystals in two segments. Recognition took
+310–336 ms. All eight forward scores exceeded their reversed controls.
+Estimated join offsets were 1.6, −0.3, 0.4 and 0.5 ms. The USB handle
+closed and both mixers returned to their original settings. The prior
+misroute remains evidence of variability. No human participant trial
+was performed in this check.

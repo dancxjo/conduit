@@ -21,7 +21,11 @@ impl Readout {
         }
     }
 
-    pub(super) fn progress(&mut self, owner: &Owner) -> Option<String> {
+    pub(super) fn progress(
+        &mut self,
+        owner: &Owner,
+        output: Option<&super::room::Output>,
+    ) -> Option<String> {
         let chat = owner.current_chat_contribution().unwrap()?;
         if self.seen == Some(chat.request()) {
             return None;
@@ -52,6 +56,9 @@ impl Readout {
             let [clause] = readout.clauses.as_slice() else {
                 panic!("one committed row expected")
             };
+            if let Some(lab) = output {
+                lab.send(lab.turn, position.index, clause);
+            }
             self.segments.push(clause.clone());
         }
         self.seen = Some(chat.request());

@@ -23,6 +23,10 @@ from pathlib import Path
 
 parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
 mode = parser.add_mutually_exclusive_group(required=True)
+mode.add_argument('--authorize-dialogue-audio', action='store_true')
+mode.add_argument('--authorize-dialogue-participant', action='store_true')
+mode.add_argument('--authorize-resident-stream-audio', action='store_true')
+mode.add_argument('--authorize-resident-audio', action='store_true')
 mode.add_argument('--authorize-room-audio', action='store_true')
 mode.add_argument('--authorize-readdress-audio', action='store_true')
 mode.add_argument('--authorize-context-audio', action='store_true')
@@ -31,14 +35,23 @@ parser.add_argument('test_executable')
 parser.add_argument('bundle')
 parser.add_argument('turns', nargs='?', type=int, choices=(2, 3, 4))
 args = parser.parse_args()
-participant = args.authorize_participant_audio
+resident_stream = args.authorize_resident_stream_audio
+dialogue = args.authorize_dialogue_audio or args.authorize_dialogue_participant
+resident = args.authorize_resident_audio or resident_stream or dialogue
+participant = args.authorize_participant_audio or args.authorize_dialogue_participant
 readdress = args.authorize_readdress_audio
 context_trial = args.authorize_context_audio
-if not __debug__ or (args.turns is not None and not participant):
+if not __debug__ or (args.turns is not None and not args.authorize_participant_audio):
     parser.error('checks required and only participant mode accepts a turn count')
-turns = 4 if context_trial else 3 if readdress else (args.turns or 2)
+turns = 4 if context_trial or resident_stream or dialogue else 3 if readdress or resident else (args.turns or 2)
 test_name = 'microphone_intervals_reach_two'
-if readdress:
+if dialogue:
+    test_name = 'resident_dialogue_routes_each_microphone_turn'
+elif resident_stream:
+    test_name = 'resident_stream_accepts_another_spoken_turn_after_drain'
+elif resident:
+    test_name = 'microphone_questions_share_one_resumed_owner_wake'
+elif readdress:
     test_name = 'expired_microphone_encounter_accepts_a_fresh_address'
 elif participant:
     test_name = 'participant_microphone_reaches_committed'
@@ -58,7 +71,7 @@ def read(f, n):
     if len(b) != n:
         raise ValueError('early close')
     return b
-engine = sp.Popen(['timeout', '95', root / 'probe/target/release/tongues-ryan-worker', voice, str(voice) + '.json'], env=dict(os.environ, LD_LIBRARY_PATH=str(root / 'ort')), stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.DEVNULL)
+engine = sp.Popen(['timeout', '360' if resident else '95', root / 'probe/target/release/tongues-ryan-worker', voice, str(voice) + '.json'], env=dict(os.environ, LD_LIBRARY_PATH=str(root / 'ort')), stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.DEVNULL)
 atexit.register(engine.terminate)
 assert read(engine.stdout, 4) == bytes(4)
 
@@ -85,10 +98,7 @@ def play_reply(audio):
     total = 0
     with sp.Popen(args, stdin=sp.PIPE, bufsize=0) as speaker:
         try:
-            while True:
-                packet = audio.get(timeout=25)
-                if packet is None:
-                    break
+            for packet in audio:
                 if reference is not None:
                     reference.extend(packet)
                 view = memoryview(packet)
@@ -115,6 +125,16 @@ if context_trial:
 if readdress:
     prompts = ['Hey Pete. What is the capital of Japan?', 'What is the capital of Spain?',
                'Hey Pete. What is the capital of France?', 'What about Italy?']
+if resident:
+    prompts = ['Hey Pete, what time is it?', 'What is your full name?',
+               'What are you doing right now?']
+if resident_stream:
+    prompts[2:] = ['Explain rain in three sentences.', 'What about snow?']
+if dialogue:
+    prompts = ['Hey Pete, what is your full name?', 'Why is the sky blue?',
+               'What time is it?', 'What makes clouds white?']
+if resident:
+    prompts.insert(0, 'What time is it?')
 # Give quiet consonants enough level at the distant microphone. Limit
 # peaks on the independent cue speaker only. Do not alter Pete's output.
 def cue_pcm(question):
@@ -159,30 +179,32 @@ if not participant:
 # Tie the private SSH control socket to the lifetime of this capture.
 control_dir = tempfile.TemporaryDirectory()
 ssh[1:1] = ['-S', control_dir.name + '/capture.sock']
-cap = sp.Popen(ssh[:1] + ['-M'] + ssh[1:] + ['timeout 90 arecord -q --fatal-errors -D plughw:Device,0 -t raw -f S16_LE -r16000 -c1 -d85'], stdout=sp.PIPE)
-
-def stop():
-    cap.terminate()
-    cap.wait(timeout=4)
-    control_dir.cleanup()
-atexit.register(stop)
-recent = collections.deque(maxlen=120)
+recent = collections.deque(maxlen=360 if resident and not participant else 120)
 count = 0
 lock = threading.Condition()
 
-def receive():
-    global count
-    while True:
-        block = cap.stdout.read(3200)
-        if len(block) != 3200:
-            return
-        with lock:
-            count += 1
-            recent.append(block)
-            lock.notify_all()
-threading.Thread(target=receive, daemon=True).start()
-with lock:
-    assert lock.wait_for(lambda: count > 0, 5)
+def start_capture():
+    # Owner workset preparation and fresh Boot recovery need no room audio.
+    cap = sp.Popen(ssh[:1] + ['-M'] + ssh[1:] + ['timeout 90 arecord -q --fatal-errors -D plughw:Device,0 -t raw -f S16_LE -r16000 -c1 -d85'], stdout=sp.PIPE)
+
+    def stop():
+        cap.terminate()
+        cap.wait(timeout=4)
+        control_dir.cleanup()
+    atexit.register(stop)
+    def receive():
+        global count
+        while True:
+            block = cap.stdout.read(3200)
+            if len(block) != 3200:
+                return
+            with lock:
+                count += 1
+                recent.append(block)
+                lock.notify_all()
+    threading.Thread(target=receive, daemon=True).start()
+    with lock:
+        assert lock.wait_for(lambda: count > 0, 5)
 
 # Written only by the single diagnostic worker. Use absolute capture frames,
 # never the time at which the asynchronous inspection happened to run.
@@ -245,12 +267,94 @@ def next_packet(cursor):
     clip = array.array('h', (min(32767, max(-32768, x * 4)) for x in samples))
     return struct.pack('<Q', cursor * 1600) + clip.tobytes()
 
+def resident_reply(c, f, turn, size, overlapping, diagnostics, checks):
+    sizes = []
+    clauses = []
+
+    def audio():
+        nonlocal size
+        first = None
+        total = 0
+        while size:
+            index = len(sizes)
+            assert index < 32 and 0 < size <= 1024
+            text = read(f, size).decode()
+            if dialogue and not participant:
+                clauses.append(text)
+                print('observed clause', turn, index, repr(text), flush=True)
+            before = total
+            for packet in packets(text):
+                if total == before:
+                    now = time.monotonic()
+                    if first is None:
+                        first = now
+                    # Earliest possible end at nominal sample rate, independent
+                    # of transport and device buffering. No playback claim.
+                    margin = before / 44100 - (now - first)
+                    if margin > 0:
+                        overlapping.add((turn, index))
+                    print('Ryan segment', turn, index, 'lead ms', round(margin * 1000), flush=True)
+                total += len(packet)
+                assert total <= 1323000
+                yield packet
+            sizes.append(total - before)
+            sequence, successor, size = struct.unpack('<III', read(f, 12))
+            assert (sequence, successor) == (turn, len(sizes))
+
+    with lock:
+        start = count
+    total, reference = play_reply(audio())
+    assert sum(sizes) == total and sizes
+    with lock:
+        end = count
+    for index, length in enumerate(sizes):
+        c.sendall(struct.pack('<III', turn, index, length))
+    if participant:
+        return
+    while checks and checks[0].done():
+        checks.popleft().result()
+    if len(checks) < 2:
+        checks.append(diagnostics.submit(check_segments, turn, start, end, reference, sizes))
+    else:
+        print('acoustic observation busy', turn, flush=True)
+    return ''.join(clauses)
+
+
+def check_segments(turn, start, end, reference, sizes):
+    # Search near each nominal onset, allowing for player startup. Compare
+    # independent microphone alignments without transcribing a whole turn.
+    with lock:
+        if not lock.wait_for(lambda: count >= end + 4, 2) or start < count - len(recent):
+            print('acoustic observation unavailable', turn, flush=True)
+            return
+        offset = count - len(recent)
+        observed = b''.join(list(recent)[start - offset:end + 4 - offset])
+    cursor = 0
+    previous_end = None
+    for index, length in enumerate(sizes):
+        begin = max(0, cursor * 160 // 441 - 3200)
+        stop = (cursor + length) * 160 // 441 + 24000
+        result = compare_return(reference[cursor:cursor + length], observed[2 * begin:2 * stop])
+        cursor += length
+        if result is None:
+            print('incomplete comparison window', turn, index, flush=True)
+            previous_end = None
+            continue
+        forward, reverse, lag = result
+        onset = begin + lag
+        print('room return', turn, index, 'forward', round(forward, 3),
+              'reverse', round(reverse, 3), flush=True)
+        if previous_end is not None:
+            print('estimated reference gap ms', round((onset - previous_end) / 16, 1), flush=True)
+        previous_end = onset + length * 160 / 441
+
+
 def play_and_report(c, header, audio, diagnostics, checks):
     turn, index, _ = struct.unpack('<III', header)
     with lock:
         start = count
     try:
-        size, reference = play_reply(audio)
+        size, reference = play_reply(iter(lambda: audio.get(timeout=25), None))
     except BaseException:
         c.shutdown(socket.SHUT_RDWR)
         raise
@@ -277,6 +381,9 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
     server.listen()
     server.settimeout(55)
     env = dict(os.environ, CONDUIT_PROOF_ROOM_TURNS=str(turns), CONDUIT_PROOF_ROOM_SOCKET=path, CONDUIT_PROOF_WHISPER_DIR=str(recog), CONDUIT_PROOF_OLLAMA='http://127.0.0.1:11434', CONDUIT_PROOF_OLLAMA_MODEL='gemma3:latest', CONDUIT_PROOF_OLLAMA_MEMORY_MIB='6000')
+    env.pop('CONDUIT_PROOF_ROOM_AUDIT', None)
+    if args.authorize_dialogue_audio:
+        env['CONDUIT_PROOF_ROOM_AUDIT'] = '1'
     with sp.Popen([args.test_executable, '--ignored', test_name, '--nocapture', '--test-threads=1'], env=env) as test:
         try:
             server.settimeout(0.4)
@@ -290,8 +397,9 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
             else:
                 raise RuntimeError('no connection')
             with c, c.makefile('rb') as f:
-                c.settimeout(55)
+                c.settimeout(260 if resident else 55)
                 matched = set()
+                replies = {}
                 active = None
                 opened = 0
                 readings = 0
@@ -299,17 +407,22 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                 renewal_checked = False
                 cue = None
                 replied = False
+                overlapping = set()
                 while True:
                     h = f.read(12)
                     if not h:
                         break
+                    if opened == 0:
+                        assert h == bytes(12)
+                        c.settimeout(55)
+                        start_capture()
                     reopen = h == bytes([254]) * 12
                     if reopen or h == bytes(12):
                         if active is not None:
                             active.result(timeout=35)
                             active = None
                         if reopen:
-                            assert (participant or readdress) and opened and not replied and reopens < 2
+                            assert (participant or readdress or resident) and opened and not replied and reopens < 2
                             reopens += 1
                         else:
                             assert opened < turns and (opened == 0 or replied)
@@ -320,6 +433,12 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                             cursor = count
                         if participant:
                             print('Listening for', 'follow-up' if opened > 1 and not reopen else 'address', flush=True)
+                        elif resident:
+                            if reopen:
+                                assert opened == 1 and reopens == 1
+                                cue.result(timeout=5)
+                                renewal_checked = True
+                            cue = stimulus.submit(play_cue, opened if renewal_checked else 0)
                         elif readdress:
                             # Leave the second listen quiet until the host requests
                             # another address. A stray question must consume no turn.
@@ -341,6 +460,8 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                         c.sendall(next_packet(cursor))
                         cursor += 1
                         continue
+                    if resident and not participant:
+                        assert renewal_checked, 'response before initial address'
                     if readdress and opened == 2:
                         assert reopens == 2, 'response before fresh address'
                         renewal_checked = True
@@ -354,10 +475,18 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                     else:
                         assert turn + readings == opened
                     assert 0 < size <= 1024
+                    if dialogue or (resident and turn >= 3):
+                        assert index == 0 and not replied and active is None
+                        rendered = resident_reply(c, f, turn, size, overlapping, diagnostics, checks)
+                        if args.authorize_dialogue_audio:
+                            replies[turn] = rendered
+                        replied = True
+                        continue
                     text = read(f, size).decode()
                     if (context_trial or readdress) and capitals[turn - 1] in re.findall('[a-z]+', text.lower()):
                         matched.add(turn)
-                    print('committed' if turn else 'Face reading', turn, index, 'bytes', size, flush=True)
+                    reading = turn == 0 or (resident and turn <= 2)
+                    print('Face reading' if reading else 'committed', turn, index, 'bytes', size, flush=True)
                     started = time.monotonic()
                     audio = queue.Queue(maxsize=2)
                     # Open the first player concurrently with synthesis. A
@@ -367,6 +496,8 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                         active = speaker.submit(play_and_report, c, h, audio, diagnostics, checks)
                     for number, packet in enumerate(packets(text)):
                         if number == 0:
+                            if previous is not None and not previous.done():
+                                overlapping.add((turn, index))
                             print('first Ryan packet ms', round(1000 * (time.monotonic() - started)),
                                   'during previous playback', previous is not None and not previous.done(), flush=True)
                             if previous is not None:
@@ -378,7 +509,13 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                 if active is not None:
                     active.result(timeout=35)
             assert opened == turns and replied
-            assert test.wait(timeout=5) == 0
+            assert test.wait(timeout=45 if resident else 5) == 0
+            if args.authorize_dialogue_audio:
+                assert replies[1] == 'My name is Pete Oakesworth.', replies[1]
+                assert re.fullmatch(r'It is (?:[1-9]|1[0-2]):[0-5][0-9] [AP]M[.]', replies[3]), replies[3]
+                assert 'sky' in replies[2].lower() and 'cloud' in replies[4].lower(), replies
+            if resident_stream:
+                assert (3, 1) in overlapping and (3, 2) in overlapping, overlapping
             if readdress:
                 assert renewal_checked
             if context_trial or readdress:

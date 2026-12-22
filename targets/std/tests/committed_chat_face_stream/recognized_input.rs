@@ -3,8 +3,6 @@ use super::*;
 use conduit_std_host as host;
 #[path = "controlled_action.rs"]
 pub(super) mod controlled;
-#[path = "room_whisper.rs"]
-pub(super) mod whisper;
 
 pub(super) fn submit_question(
     committed: &conduit_std_host::CommittedForeValue<'_>,
