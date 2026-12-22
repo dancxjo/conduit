@@ -54,6 +54,27 @@ pub(super) fn verify(
         },
     };
     let embed = |v| Embedding::from_values(profile.clone(), v).unwrap();
+    let prepare_records = |tones: [Vec<f32>; 2]| {
+        tones
+            .into_iter()
+            .enumerate()
+            .map(|(i, v)| ExactVectorSearchCandidate {
+                record: VectorRecord {
+                    value: format!("slot/{i}"),
+                    embedding: embed(v),
+                    source_identity: format!("tone/{i}"),
+                    resource_identity: format!("record/{i}"),
+                    metadata: vec![],
+                    temporal_provenance: None,
+                },
+                temporal_source: TemporalSource::Event,
+                boundary: None,
+                transition: None,
+                validity: TemporalValidity::Current,
+            })
+            .collect::<Vec<_>>()
+    };
+
     const PRODUCER: &str = "CONDUIT_TEST_TONE_PRODUCER_ROOT";
     const STAGED: i32 = 73;
     let producer = std::env::var_os(PRODUCER);
@@ -105,27 +126,7 @@ pub(super) fn verify(
     if producer.is_some() {
         std::fs::create_dir(&snapshots).unwrap();
         std::fs::create_dir(root.join("state")).unwrap();
-        let records = {
-            [a, b]
-                .into_iter()
-                .enumerate()
-                .map(|(i, v)| ExactVectorSearchCandidate {
-                    record: VectorRecord {
-                        value: format!("slot/{i}"),
-                        embedding: embed(v),
-                        source_identity: format!("tone/{i}"),
-                        resource_identity: format!("record/{i}"),
-                        metadata: vec![],
-                        temporal_provenance: None,
-                    },
-                    temporal_source: TemporalSource::Event,
-                    boundary: None,
-                    transition: None,
-                    validity: TemporalValidity::Current,
-                })
-                .collect::<Vec<_>>()
-        };
-
+        let records = prepare_records([a, b]);
         let m = ExactVectorManifest::prepare(&c, &records).unwrap();
         for item in &records {
             publish(&ExactVectorSnapshot::prepare(&c, std::slice::from_ref(item)).unwrap());
@@ -210,6 +211,55 @@ pub(super) fn verify(
     assert_eq!(record.embedding.values_f32(), query.embedding.values_f32());
     let [projection, later, stranger] =
         window_face::Projection::turns([turn, second, unknown], active, &owner);
+    // Independent adverse fixture. Two distinct profiles have byte-identical
+    // features. Neither profile may win on index order or a perfect score.
+    {
+        let mut tied_contract = c.clone();
+        tied_contract.index_identity = "proof/ambiguous".into();
+        let duplicate = query.embedding.values_f32().to_vec();
+        let records = prepare_records([duplicate.clone(), duplicate]);
+        let tied = ExactVectorManifest::prepare(&tied_contract, &records).unwrap();
+        for item in &records {
+            publish(
+                &ExactVectorSnapshot::prepare(&tied_contract, std::slice::from_ref(item)).unwrap(),
+            );
+        }
+        publish(tied.root());
+        let tied_owner = Current {
+            manifest: tied.root().reference().encode().unwrap(),
+            consent_revision: owner.consent_revision,
+            indexed_consent_revision: owner.indexed_consent_revision,
+            consent_current: owner.consent_current,
+            binding_revision: owner.binding_revision,
+            bindings: owner.bindings.clone(),
+        };
+        let reads: Vec<_> = tied
+            .pages()
+            .iter()
+            .map(|r| storage(r, "ambiguous", false))
+            .collect();
+        let (adapter, _) = policy
+            .with_search(&tied_owner, &tied, || {
+                tied.reopen("process/ambiguous", tied_contract, grant.clone(), &reads)
+                    .unwrap()
+            })
+            .unwrap();
+        let tied_hits = gallery_search::search(
+            adapter,
+            serde_json::to_vec(&query).unwrap(),
+            c.bounds.maximum_results,
+        );
+        assert_eq!(tied_hits.hits.len(), 2);
+        assert_ne!(tied_hits.hits[0].value, tied_hits.hits[1].value);
+        for hit in &tied_hits.hits {
+            assert_eq!(hit.score, best.score);
+        }
+        let [first, _, _] =
+            window_face::Projection::turns([turn, second, unknown], active, &tied_owner);
+        assert!(first
+            .check(&tied_hits, &tied, c.generation, &tied_owner, window, false)
+            .is_none());
+    }
     // The held-out tone has its own valid committed interval and the same
     // words. A complete, ordered search alone cannot justify a label.
     let (unseen_adapter, _) = policy
