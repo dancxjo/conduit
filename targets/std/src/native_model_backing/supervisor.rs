@@ -94,13 +94,14 @@ impl PreparedNativeModel {
         let deadline = preparation_io::Deadline::new(
             std::time::Instant::now() + super::profile::PREPARATION_IO_TIMEOUT,
         );
-        protocol::send(
+        protocol::send_bootstrap(
             &mut deadline.io(&mut input),
             &Bootstrap {
                 profile,
                 grant,
-                graph: resource.resource().bytes().to_vec(),
+                graph_sha256: layout.graph_digest(),
             },
+            resource.resource().bytes(),
         )
         .map_err(|error| deadline.classify(error))?;
         let ready: Prepared = protocol::receive(&mut deadline.io(&mut output))

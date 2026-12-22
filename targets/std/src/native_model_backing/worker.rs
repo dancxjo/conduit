@@ -21,7 +21,7 @@ pub fn worker_main() -> Result<(), NativeBackingRefusal> {
     let bootstrap: Bootstrap = protocol::receive(&mut std::io::stdin())?;
     bootstrap.profile.validate()?;
     bootstrap.grant.validate()?;
-    let layout = Layout::identify(&bootstrap.graph)?;
+    let (layout, graph) = protocol::receive_graph(&mut std::io::stdin(), bootstrap.graph_sha256)?;
     let original = 0u8;
     let snapshot = Snapshot::capture(std::process::id())?;
     let (start, end) = snapshot.stack_at((&original as *const u8) as u64)?;
@@ -62,6 +62,7 @@ pub fn worker_main() -> Result<(), NativeBackingRefusal> {
     let context = Box::new(WorkerContext {
         layout,
         bootstrap,
+        graph,
         stack: BackingSpan {
             start: stack as u64,
             end: stack as u64 + stack_bytes as u64,
@@ -90,6 +91,7 @@ pub fn worker_main() -> Result<(), NativeBackingRefusal> {
 struct WorkerContext {
     layout: Layout,
     bootstrap: Bootstrap,
+    graph: Vec<u8>,
     stack: BackingSpan,
 }
 static mut FROZEN: bool = false;
@@ -122,7 +124,7 @@ fn prepare_and_run(context: &WorkerContext) -> Result<(), NativeBackingRefusal> 
     let mut native = unsafe {
         ort_api::NativeSession::prepare(
             &context.bootstrap.profile,
-            &context.bootstrap.graph,
+            &context.graph,
             layout,
             io.cast(),
         )

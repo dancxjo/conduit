@@ -10,7 +10,7 @@ pub const MAX_FRAME: usize = 8192;
 pub struct Bootstrap {
     pub profile: NativeCpuProfile,
     pub grant: NativeBackingGrant,
-    pub graph: Vec<u8>,
+    pub graph_sha256: [u8; 32],
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -46,3 +46,51 @@ pub fn receive<T: serde::de::DeserializeOwned>(
         .map_err(|_| NativeBackingRefusal::Io)?;
     serde_json::from_slice(&bytes).map_err(|_| NativeBackingRefusal::Protocol)
 }
+
+/// One bounded JSON control message followed by the borrowed raw model.
+/// The caller holds one preparation deadline across both writes and the reply.
+pub(super) fn send_bootstrap(
+    writer: &mut impl Write,
+    bootstrap: &Bootstrap,
+    graph: &[u8],
+) -> Result<(), NativeBackingRefusal> {
+    send(writer, bootstrap)?;
+    writer
+        .write_all(graph)
+        .and_then(|()| writer.flush())
+        .map_err(|_| NativeBackingRefusal::Io)
+}
+
+/// Resolve the extent locally before reserving storage. Only the verified
+/// contents, never the peer's digest claim alone, may reach the native loader.
+pub(super) fn receive_graph(
+    reader: &mut impl Read,
+    digest: [u8; 32],
+) -> Result<(super::Layout, Vec<u8>), NativeBackingRefusal> {
+    let layout = super::Layout::for_digest(digest).ok_or(NativeBackingRefusal::IdentityMismatch)?;
+    let graph = read_exact_graph(reader, layout.model_bytes(), digest)?;
+    Ok((layout, graph))
+}
+
+fn read_exact_graph(
+    reader: &mut impl Read,
+    extent: usize,
+    digest: [u8; 32],
+) -> Result<Vec<u8>, NativeBackingRefusal> {
+    use sha2::{Digest, Sha256};
+    let mut graph = Vec::new();
+    graph
+        .try_reserve_exact(extent)
+        .map_err(|_| NativeBackingRefusal::Capacity)?;
+    graph.resize(extent, 0);
+    reader
+        .read_exact(&mut graph)
+        .map_err(|_| NativeBackingRefusal::Io)?;
+    if <[u8; 32]>::from(Sha256::digest(&graph)) != digest {
+        return Err(NativeBackingRefusal::IdentityMismatch);
+    }
+    Ok(graph)
+}
+
+#[cfg(test)]
+mod bootstrap_tests;

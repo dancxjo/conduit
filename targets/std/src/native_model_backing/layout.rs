@@ -37,24 +37,26 @@ impl Layout {
             return Err(NativeBackingRefusal::IdentityMismatch);
         }
         let digest: [u8; 32] = Sha256::digest(graph).into();
+        Self::for_digest(digest)
+            .filter(|layout| layout.model_bytes() == graph.len())
+            .ok_or(NativeBackingRefusal::IdentityMismatch)
+    }
+    pub(super) fn for_digest(digest: [u8; 32]) -> Option<Self> {
         Self::ALL
             .into_iter()
-            .find(|layout| {
-                layout.model_bytes() == graph.len()
-                    && digest
-                        == match layout {
-                            Self::Scalar => super::profile::MODEL_SHA256,
-                            Self::Expand => [
-                                235, 54, 139, 79, 35, 96, 125, 166, 76, 181, 194, 170, 83, 193, 0,
-                                115, 168, 134, 67, 135, 127, 220, 193, 165, 110, 122, 194, 105, 99,
-                                41, 71, 193,
-                            ],
-                            Self::Pair => PAIR_DIGEST,
-                            Self::Mixed => MIXED_DIGEST,
-                            Self::Sequence => SEQUENCE_DIGEST,
-                        }
-            })
-            .ok_or(NativeBackingRefusal::IdentityMismatch)
+            .find(|layout| layout.graph_digest() == digest)
+    }
+    pub(super) fn graph_digest(self) -> [u8; 32] {
+        match self {
+            Self::Scalar => super::profile::MODEL_SHA256,
+            Self::Expand => [
+                235, 54, 139, 79, 35, 96, 125, 166, 76, 181, 194, 170, 83, 193, 0, 115, 168, 134,
+                67, 135, 127, 220, 193, 165, 110, 122, 194, 105, 99, 41, 71, 193,
+            ],
+            Self::Pair => PAIR_DIGEST,
+            Self::Mixed => MIXED_DIGEST,
+            Self::Sequence => SEQUENCE_DIGEST,
+        }
     }
     pub(crate) fn model_bytes(self) -> usize {
         match self {
