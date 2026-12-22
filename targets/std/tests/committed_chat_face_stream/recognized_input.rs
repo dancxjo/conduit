@@ -2,7 +2,9 @@
 use super::*;
 use conduit_std_host as host;
 #[path = "controlled_action.rs"]
-mod controlled;
+pub(super) mod controlled;
+#[path = "room_whisper.rs"]
+pub(super) mod whisper;
 
 pub(super) fn submit_question(
     committed: &conduit_std_host::CommittedForeValue<'_>,
@@ -10,9 +12,60 @@ pub(super) fn submit_question(
     ingress: &BodyLiveForeQueue,
     text: &str,
     sequence: u64,
-) -> Result<String, String> {
+    mut captured: Option<(
+        &room::Capture,
+        &mut room_encounter::Encounter,
+        &mut room::Room,
+    )>,
+) -> Result<Option<String>, String> {
+    use host::spoken_face_mask::{SpokenFaceSession, SpokenRecognitionInteraction};
     let show = face_fixture::available_mask_show(face);
-    let action = controlled::controlled_turn(text, sequence).action(face, &show, sequence)?;
+    let play = &committed.scope().play.active_play_id;
+    let now = Instant::now();
+    let action = match captured.as_mut() {
+        Some((capture, encounter, observer)) => {
+            let ordinal = sequence + observer.readings as u64;
+            let turn = capture.turn.qualified_turn();
+            let mut mask =
+                SpokenFaceSession::new(face.clone(), show.clone()).map_err(|e| format!("{e:?}"))?;
+            let route = mask
+                .route_encounter(face, &show, &turn, encounter.turn(play, now), sequence)
+                .map_err(|e| format!("{e:?}"))?;
+            match route {
+                SpokenRecognitionInteraction::Chat(action) => {
+                    if !matches!(capture.source, room::Source::Participant) {
+                        verify_room_address(&action.message().text, ordinal)?;
+                    }
+                    if matches!(capture.source, room::Source::Regression) {
+                        if ordinal == 0 {
+                            return Err("expected deterministic first reading".into());
+                        }
+                        verify_ice_cue(&action.message().text)?;
+                        eprintln!("Whisper recovered all six follow-up words in order");
+                    } else if matches!(capture.source, room::Source::ContextTrial) && ordinal > 0 {
+                        verify_context_cue(ordinal, &action.message().text)?;
+                        eprintln!("Whisper recovered the complete context follow-up {ordinal}");
+                    }
+                    action
+                }
+                SpokenRecognitionInteraction::Reading(result) if ordinal == 0 && result.reading => {
+                    let readout = mask
+                        .take_text_readout()
+                        .map_err(|e| format!("{e:?}"))?
+                        .ok_or("missing readout")?;
+                    let text = readout.clauses.join(" ");
+                    if matches!(capture.source, room::Source::Regression) {
+                        assert!(text.contains("Pete Oakesworth"));
+                    }
+                    observer.read_initial(&text)?;
+                    encounter.accepted(play, now);
+                    return Ok(None);
+                }
+                _ => return Err("no eligible Chat action or initial reading".into()),
+            }
+        }
+        None => controlled::controlled_turn(text, sequence).action(face, &show, sequence)?,
+    };
     let unstarted = BodyLiveForeQueue::for_local_unseeded_flow_fragment(
         committed.scope().fragment,
         "human",
@@ -29,11 +82,13 @@ pub(super) fn submit_question(
         action.submit_to_chat_input(committed, &show, ingress)?,
         BodyLiveForeAdmission::Accepted { sequence }
     );
-    Ok(action.message().turn_identity.clone())
+    if let Some((_, encounter, _)) = captured {
+        encounter.accepted(play, now);
+    }
+    Ok(Some(action.message().turn_identity.clone()))
 }
 
-#[test]
-fn spoken_action_keeps_exact_capture_interval_without_publishing_audio() {
+fn connected_face() -> Face {
     use conduit_chat::{ChatConnectionState, ChatFaceConfiguration, ChatFaceState};
     let mut chat = ChatFaceState::new(ChatFaceConfiguration {
         title: "Chat".into(),
@@ -46,7 +101,37 @@ fn spoken_action_keeps_exact_capture_interval_without_publishing_audio() {
     })
     .unwrap();
     chat.set_connection(ChatConnectionState::Connected).unwrap();
-    let face = chat.face().unwrap();
+    chat.face().unwrap()
+}
+
+#[test]
+fn physical_encounter_opens_only_on_admission_and_expires_at_the_plot_boundary() {
+    let face = connected_face();
+    let show = face_fixture::available_mask_show(&face);
+    let mut encounter = room_encounter::Encounter::prepare("Pete Oakesworth");
+    let play = conduit_core::ActivePlayId::from("play/room");
+    let now = Instant::now();
+    let text = "Hey, Pete, tell me about Mars.";
+    let addressed = controlled::controlled_turn(text, 0);
+    let question = controlled::controlled_turn("And Venus?", 1);
+    let provisional = addressed
+        .route(&face, &show, 0, Some(encounter.turn(&play, now)))
+        .unwrap();
+    assert_eq!(provisional.message().text, text);
+    assert!(question
+        .route(&face, &show, 1, Some(encounter.turn(&play, now)))
+        .is_err());
+    encounter.accepted(&play, now);
+    for (seconds, eligible) in [(29, true), (30, false)] {
+        let at = now + std::time::Duration::from_secs(seconds);
+        let result = question.route(&face, &show, 1, Some(encounter.turn(&play, at)));
+        assert_eq!(result.is_ok(), eligible);
+    }
+}
+
+#[test]
+fn spoken_action_keeps_exact_capture_interval_without_publishing_audio() {
+    let face = connected_face();
     let show = face_fixture::available_mask_show(&face);
     let first = controlled::controlled_turn("Hello", 1);
     let action = first.action(&face, &show, 1).unwrap();
@@ -60,4 +145,131 @@ fn spoken_action_keeps_exact_capture_interval_without_publishing_audio() {
     let other_words = controlled::controlled_turn("Hallo", 1);
     assert_eq!(interval, other_words.qualified_turn().interval());
     assert_eq!(action.message().text, "Hello");
+}
+
+// Reject unrelated intervals before creating a Chat action. The ordinary
+// submission path still validates the exact action against the current Show.
+pub(super) fn has_address(capture: &controlled::PreparedTurn) -> bool {
+    let turn = capture.qualified_turn();
+    let Some(bytes) = turn.user_event() else {
+        return false;
+    };
+    let event = conduit_tongues::decode_recognition_event(bytes).unwrap();
+    let message = conduit_tongues::committed_user_message(&event)
+        .unwrap()
+        .unwrap();
+    verify_room_address(&message.text, 0).is_ok()
+}
+
+#[test]
+fn unrelated_intervals_do_not_authorize_the_next_question() {
+    for (index, (text, accepted)) in [
+        ("Is anyone there?", false),
+        ("Hey, Pete!", false),
+        ("What time is it?", false),
+        ("Pete, are you there?", true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(
+            has_address(&controlled::controlled_turn(text, index as u64)),
+            accepted
+        );
+    }
+}
+
+// This checks what the two lab cues demonstrated. It is not the resident
+// encounter policy, which may also accept an addressed second turn.
+fn verify_room_address(text: &str, sequence: u64) -> Result<(), String> {
+    let addresses =
+        conduit_text::AddressSet::new(&["Pete", "Hey Pete"]).map_err(|e| format!("{e:?}"))?;
+    let addressed = addresses
+        .detect_spoken_borrowed(text)
+        .map_err(|e| format!("{e:?}"))?;
+    match (sequence, addressed) {
+        (0, Some((_, request))) if !request.trim().is_empty() => Ok(()),
+        (1.., None)
+            if sequence < u64::from(conduit_ai::MAXIMUM_GENERATED_TURNS)
+                && !text.trim().is_empty() =>
+        {
+            Ok(())
+        }
+        _ => Err("expected an addressed first turn and an unaddressed follow-up".into()),
+    }
+}
+
+#[test]
+fn room_requires_a_complete_first_address_and_independent_follow_up() {
+    for text in [
+        "Pete, can you hear me?",
+        "Hey Pete, are you there?",
+        "Hey, Pete, are you there?",
+    ] {
+        assert!(verify_room_address(text, 0).is_ok());
+        assert!(verify_room_address(text, 1).is_err());
+    }
+    for text in ["Peter, listen", "I saw Pete", "Pete", "Where are you?"] {
+        assert!(verify_room_address(text, 0).is_err());
+    }
+    assert!(verify_room_address("Why?", 1).is_ok());
+    assert!(verify_room_address("", 1).is_err());
+    for sequence in 1..u64::from(conduit_ai::MAXIMUM_GENERATED_TURNS) {
+        assert!(verify_room_address("Why?", sequence).is_ok());
+    }
+    assert!(verify_room_address("Why?", conduit_ai::MAXIMUM_GENERATED_TURNS.into()).is_err());
+}
+
+// Verify the independently spoken test cue. Never supply its words to the model.
+fn verify_ice_cue(text: &str) -> Result<(), String> {
+    verify_cue(text, "why does ice float in water")
+}
+
+fn verify_context_cue(ordinal: u64, text: &str) -> Result<(), String> {
+    let expected = match ordinal {
+        1 => "and what about france",
+        2 => "what about italy",
+        3 => "and germany",
+        _ => return Err("unexpected context follow-up".into()),
+    };
+    verify_cue(text, expected)
+}
+
+fn verify_cue(text: &str, expected: &str) -> Result<(), String> {
+    let mut words = text
+        .split(|c: char| !c.is_alphabetic())
+        .filter(|w| !w.is_empty());
+    for expected in expected.split_ascii_whitespace() {
+        if !words
+            .next()
+            .is_some_and(|word| word.eq_ignore_ascii_case(expected))
+        {
+            return Err(format!("follow-up cue missing or changed word {expected}"));
+        }
+    }
+    if words.next().is_some() {
+        return Err("extra speech after follow-up cue".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn follow_up_rejects_a_lost_opening_word() {
+    assert!(verify_ice_cue("Why does ice float in water?").is_ok());
+    assert!(verify_ice_cue("Does ice float in water?").is_err());
+    assert!(verify_ice_cue("Why does ice float?").is_err());
+    assert!(verify_ice_cue("Why does ice float in water? Again.").is_err());
+}
+
+#[test]
+fn context_trial_requires_the_complete_follow_up_in_its_own_turn() {
+    for (ordinal, full, clipped) in [
+        (1, "And what about France?", "What about France?"),
+        (2, "What about Italy?", "About Italy?"),
+        (3, "And Germany?", "Germany?"),
+    ] {
+        assert!(verify_context_cue(ordinal, full).is_ok());
+        assert!(verify_context_cue(ordinal, clipped).is_err());
+        assert!(verify_context_cue(ordinal + 1, full).is_err());
+    }
 }

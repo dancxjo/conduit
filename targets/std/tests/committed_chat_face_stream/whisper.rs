@@ -1,19 +1,8 @@
-//! Shared recorded-clip proof through the local Whisper adapter.
-pub(super) fn whisper_adapter() -> super::host::hosted_speech_recognition::WhisperSpeechAdapter {
-    use super::host::hosted_speech_recognition::{
-        read_language_coverage, WhisperDiscovery, WhisperLimits,
-    };
-    let root = std::path::PathBuf::from(std::env::var_os("CONDUIT_PROOF_WHISPER_DIR").unwrap());
-    WhisperDiscovery::inspect(root.join("whisper-cli"), root.join("ggml-tiny.en.bin"))
-        .unwrap()
-        .declare_language_coverage(read_language_coverage(&root.join("coverage.bin")).unwrap())
-        .unwrap()
-        .initialize(WhisperLimits::clip_recognition(
-            4,
-            std::time::Duration::from_secs(10),
-        ))
-        .unwrap()
-}
+//! Recorded-clip proof through the local Whisper adapter.
+#[path = "whisper_adapter.rs"]
+mod equipment;
+use super::host;
+pub(super) use equipment::whisper_adapter;
 
 pub(super) fn recorded_samples(input: &str) -> Vec<i16> {
     let bytes = std::fs::read(std::env::var_os(input).unwrap()).unwrap();

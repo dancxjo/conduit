@@ -1,9 +1,46 @@
-//! Two requests admitted in sequence against one live Chat Face.
+//! Bounded requests admitted in sequence against one live Chat Face.
 use super::*;
 use std::sync::mpsc::{self, SyncSender};
 
 #[path = "recognized_input.rs"]
 mod recognized_input;
+#[path = "room.rs"]
+mod room;
+#[path = "room_encounter.rs"]
+mod room_encounter;
+
+#[test]
+#[ignore = "requires two selected microphone intervals, Whisper, Ollama and an external acoustic observer"]
+fn microphone_intervals_reach_two_committed_spoken_replies() {
+    run_face(
+        false,
+        false,
+        "",
+        Some(room::Room::connect(room::Source::Regression)),
+    );
+}
+
+#[test]
+#[ignore = "requires four acoustic cues, Motherbrain capture, Whisper, Ollama and Ryan"]
+fn context_microphone_reaches_four_committed_spoken_replies() {
+    run_face(
+        false,
+        false,
+        "",
+        Some(room::Room::connect(room::Source::ContextTrial)),
+    );
+}
+
+#[test]
+#[ignore = "requires an opted-in participant at Motherbrain and the acoustic observer"]
+fn participant_microphone_reaches_committed_spoken_replies() {
+    run_face(
+        false,
+        false,
+        "",
+        Some(room::Room::connect(room::Source::Participant)),
+    );
+}
 
 #[test]
 #[ignore = "requires an installed Ollama model and selected eSpeak installation"]
@@ -51,6 +88,21 @@ fn run_repeated_face(
     graphical_follow_up: bool,
     first_question: &str,
 ) -> Vec<(ChatReplyPosition, String)> {
+    run_face(speaker, graphical_follow_up, first_question, None)
+}
+fn run_face(
+    speaker: bool,
+    graphical_follow_up: bool,
+    first_question: &str,
+    room: Option<room::Room>,
+) -> Vec<(ChatReplyPosition, String)> {
+    let acoustic = room.is_some();
+    let turns = room.as_ref().map_or(2, room::Room::turns);
+    let segments = usize::from(turns) * conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS;
+    let mut room = room;
+    let mut external = room.as_ref().map(|r| r.stream.try_clone().unwrap());
+    let (drained, drains) = mpsc::sync_channel(segments);
+    let first_capture = room.as_mut().map(|room| room.next(room::Listen::Address));
     let endpoint = std::env::var("CONDUIT_PROOF_OLLAMA").unwrap();
     let model = std::env::var("CONDUIT_PROOF_OLLAMA_MODEL").unwrap();
     let memory_mib = std::env::var("CONDUIT_PROOF_OLLAMA_MEMORY_MIB")
@@ -98,41 +150,66 @@ fn run_repeated_face(
         "human",
         control.clone(),
         1,
-        2,
+        turns,
     )
     .unwrap();
     let artifacts = tempfile::tempdir().unwrap();
-    // The proof admits exactly two turns. A slow speaker cannot fill this
-    // bounded queue with more than the maximum number of committed segments.
-    let (speech, pending) = mpsc::sync_channel(2 * conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS);
+    // Admit storage for every segment in the selected turn budget.
+    let (speech, pending) = mpsc::sync_channel::<SpeechWork>(segments);
     let reader = Replies {
+        encounter: acoustic.then(|| room_encounter::Encounter::prepare(&context.display_name)),
         context,
         ingress: &ingress,
         control: &control,
         speech: Some(speech),
-        text: [String::new(), String::new()],
+        text: vec![String::new(); usize::from(turns)],
         last: None,
         closed: 0,
-        first: None,
-        follow_up: None,
+        current: None,
         graphical_follow_up,
         first_question,
+        room,
+        drains,
+        first_capture,
         started: Instant::now(),
     };
     let (text, acknowledged) = std::thread::scope(|scope| {
         let mut reader = reader;
         let artifact_path = artifacts.path();
+        // Reserve one successor slot before writing. Only the drain reader
+        // releases credit, and only after checking the preceding position.
+        let (staged, incoming) = mpsc::sync_channel(1);
+        let mut writer = external.as_ref().map(|s| s.try_clone().unwrap());
+        let sender = scope.spawn(move || -> Result<(), String> {
+            for work in pending {
+                if let Some(stream) = writer.as_mut() {
+                    use std::io::Write;
+                    let frame = room::segment(&work.face, work.position, &work.text)?;
+                    staged.send(work).map_err(|_| "drain reader closed")?;
+                    stream.write_all(&frame).map_err(|e| e.to_string())?;
+                } else {
+                    staged.send(work).map_err(|_| "speaker closed")?;
+                }
+            }
+            Ok(())
+        });
         let playback = scope.spawn(move || -> Result<Vec<(ChatReplyPosition, String)>, String> {
-            let provider = selected_speech_provider();
-            let mut mask = if speaker {
-                SpokenProof::selected_speaker(provider)
-            } else {
-                SpokenProof::new(provider, artifact_path)
-            };
-            let mut acknowledged = Vec::with_capacity(2 * conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS);
-            for reply in pending {
+            let mut mask = (!acoustic).then(|| {
+                let provider = selected_speech_provider();
+                if speaker {
+                    SpokenProof::selected_speaker(provider)
+                } else {
+                    SpokenProof::new(provider, artifact_path)
+                }
+            });
+            let mut acknowledged = Vec::with_capacity(segments);
+            for reply in incoming {
                 let SpeechWork { face, position, text, submitted, committed } = reply;
-                let bytes = mask.produce(&face, position, &text)?;
+                let bytes = if let Some(stream) = external.as_mut() {
+                    room::drain(stream, position)?
+                } else {
+                    mask.as_mut().unwrap().produce(&face, position, &text)?
+                };
                 println!(
                     "turn {} segment {} committed after {:.1} ms, acknowledged after {:.1} ms ({bytes} PCM bytes)",
                     position.turn,
@@ -140,6 +217,9 @@ fn run_repeated_face(
                     committed.duration_since(submitted).as_secs_f64() * 1000.0,
                     submitted.elapsed().as_secs_f64() * 1000.0
                 );
+                if acoustic {
+                    drained.try_send(position).map_err(|_| "drain channel unavailable")?;
+                }
                 acknowledged.push((position, text));
             }
             Ok(acknowledged)
@@ -165,9 +245,9 @@ fn run_repeated_face(
         let report = result.unwrap();
         assert_eq!(
             reader.closed,
-            2,
+            reader.text.len(),
             "observed {:?}; queue {:?}; last signs {:?}",
-            reader.text,
+            reader.text.iter().map(String::len).collect::<Vec<_>>(),
             ingress.status(),
             report
                 .observations
@@ -177,6 +257,7 @@ fn run_repeated_face(
                 .map(|event| &event.kind)
                 .collect::<Vec<_>>()
         );
+        sender.join().unwrap().unwrap();
         let acknowledged = playback.join().unwrap().unwrap();
         for (index, expected) in reader.text.iter().enumerate() {
             let actual: String = acknowledged
@@ -186,9 +267,14 @@ fn run_repeated_face(
                 .collect();
             assert_eq!(&actual, expected);
         }
-        assert!(acknowledged.len() >= 2);
+        let readings = reader.room.as_ref().map_or(0, |r| r.readings);
+        assert_eq!(reader.closed + readings, usize::from(turns));
+        assert!(acknowledged.len() >= reader.closed);
         (reader.text, acknowledged)
     });
+    if acoustic {
+        return acknowledged;
+    }
     assert!(text[0].contains("Pete Oakesworth"), "{:?}", text);
     let follow_up = text[1].to_lowercase();
     assert!(
@@ -211,17 +297,20 @@ struct SpeechWork {
 }
 
 struct Replies<'a> {
+    encounter: Option<room_encounter::Encounter>,
     context: conduit_body::BodyConversationContext,
     ingress: &'a BodyLiveForeQueue,
     control: &'a RunControl,
     speech: Option<SyncSender<SpeechWork>>,
-    text: [String; 2],
+    text: Vec<String>,
     last: Option<ChatReplyPosition>,
     closed: usize,
-    first: Option<String>,
-    follow_up: Option<String>,
+    current: Option<String>,
     graphical_follow_up: bool,
     first_question: &'a str,
+    room: Option<room::Room>,
+    drains: mpsc::Receiver<ChatReplyPosition>,
+    first_capture: Option<room::Capture>,
     started: Instant,
 }
 
@@ -243,25 +332,47 @@ impl ExternalForeOutputAdapter for Replies<'_> {
             serde_json::from_slice(committed.bytes()).map_err(|why| why.to_string())?;
         assert_eq!(face.basis.body_id.as_ref(), Some(&self.context.body_id));
         assert_eq!(face.basis.wake_id.as_ref(), Some(&self.context.wake_id));
-        if self.first.is_none() {
-            use conduit_std_host::spoken_face_mask::{ReaderCommand, SpokenFaceSession};
-            let show = face_fixture::available_mask_show(&face);
-            let mut reader = SpokenFaceSession::new(face.clone(), show.clone()).unwrap();
-            reader
-                .command(&face, &show, ReaderCommand::ReadBodyName, 0)
-                .unwrap();
-            assert_eq!(
-                reader.next_segment().unwrap().unwrap().segment.text,
-                "My name is Pete Oakesworth."
-            );
-            self.started = Instant::now();
-            self.first = Some(recognized_input::submit_question(
-                &committed,
-                &face,
-                self.ingress,
-                self.first_question,
-                0,
-            )?);
+        if self.current.is_none() {
+            if self.room.is_none() {
+                use conduit_std_host::spoken_face_mask::{ReaderCommand, SpokenFaceSession};
+                let show = face_fixture::available_mask_show(&face);
+                let mut reader = SpokenFaceSession::new(face.clone(), show.clone()).unwrap();
+                reader
+                    .command(&face, &show, ReaderCommand::ReadBodyName, 0)
+                    .unwrap();
+                assert_eq!(
+                    reader.next_segment().unwrap().unwrap().segment.text,
+                    "My name is Pete Oakesworth."
+                );
+            }
+            let mut capture = self.first_capture.take();
+            loop {
+                self.started = Instant::now();
+                self.current = recognized_input::submit_question(
+                    &committed,
+                    &face,
+                    self.ingress,
+                    self.first_question,
+                    0,
+                    capture.as_ref().map(|c| {
+                        (
+                            c,
+                            self.encounter.as_mut().unwrap(),
+                            self.room.as_mut().unwrap(),
+                        )
+                    }),
+                )?;
+                if self.current.is_some() {
+                    break;
+                }
+                self.text
+                    .pop()
+                    .ok_or("reading exceeded selected turn budget")?;
+                capture = Some(self.room.as_mut().unwrap().next(room::Listen::FollowUp));
+            }
+            if self.text.len() == 1 {
+                self.ingress.close()?;
+            }
             return Ok(());
         }
         let replies = committed_chat_replies(&face).map_err(|why| format!("chat Face: {why:?}"))?;
@@ -291,13 +402,7 @@ impl ExternalForeOutputAdapter for Replies<'_> {
             self.text[self.closed].push_str(reply.text());
             self.last = Some(position);
         }
-        let Some(id) = [self.first.as_deref(), self.follow_up.as_deref()]
-            .get(self.closed)
-            .copied()
-            .flatten()
-        else {
-            return Ok(());
-        };
+        let id = self.current.as_deref().ok_or("missing active Chat turn")?;
         if face.properties.iter().any(|entry| {
             entry.subject == "chat/history"
                 && entry.name == conduit_chat::CHAT_CLOSED_BODY_REPLY_TURN_PROPERTY
@@ -305,16 +410,50 @@ impl ExternalForeOutputAdapter for Replies<'_> {
         }) {
             assert!(!self.text[self.closed].is_empty());
             self.closed += 1;
-            if self.closed == 1 {
+            if self.closed < self.text.len() {
+                // This bounded fixture holds the current commit callback while
+                // the external observer drains. Never retain or replay its authority.
+                let next_capture = if let Some(room) = self.room.as_mut() {
+                    let deadline = Instant::now() + Duration::from_secs(20);
+                    loop {
+                        let left = deadline.saturating_duration_since(Instant::now());
+                        let position = self
+                            .drains
+                            .recv_timeout(left)
+                            .map_err(|_| "missing drain")?;
+                        if Some(position) == self.last {
+                            break;
+                        }
+                    }
+                    Some(room.next(room::Listen::FollowUp))
+                } else {
+                    None
+                };
                 self.started = Instant::now();
                 const QUESTION: &str = "Are you awake? Answer in one short sentence.";
                 let next = if self.graphical_follow_up {
                     submit_graphical_follow_up(&committed, &face, self.ingress, QUESTION)?
                 } else {
-                    recognized_input::submit_question(&committed, &face, self.ingress, QUESTION, 1)?
+                    recognized_input::submit_question(
+                        &committed,
+                        &face,
+                        self.ingress,
+                        QUESTION,
+                        self.closed as u64,
+                        next_capture.as_ref().map(|capture| {
+                            (
+                                capture,
+                                self.encounter.as_mut().expect("physical encounter"),
+                                self.room.as_mut().unwrap(),
+                            )
+                        }),
+                    )?
+                    .ok_or("unexpected reading after Chat")?
                 };
-                self.follow_up = Some(next);
-                self.ingress.close()?;
+                self.current = Some(next);
+                if self.closed + 1 == self.text.len() {
+                    self.ingress.close()?;
+                }
             } else {
                 let _ = self
                     .control

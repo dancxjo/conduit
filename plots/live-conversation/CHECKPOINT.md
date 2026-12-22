@@ -66,3 +66,296 @@ establish a playable instrument. Verify audible gain and filter changes
 during the same Play, then save and reopen the actual patch and controls
 under a fresh Boot. Compare the restored Source, controls and selected
 audio route before declaring recovery.
+
+## Two-turn acoustic fixture on the lab pair
+
+The subsequent opt-in test
+`microphone_intervals_reach_two_committed_spoken_replies` exercises one
+`chat-turn-stream` Play. The internal operator fixture is
+`proof/audio/playback-reference/native/room_chat.py`. It requires an
+explicit audio authorization, the compiled `committed_chat_face_stream`
+test executable and a Tongues bundle containing the release
+`probe/target/release/tongues-ryan-worker` and its ORT library in `ort/`.
+Use the Rust worker source in the same proof directory and the pinned
+Tongues revision in the README. The foreground fixture runs on Forebrain,
+with the installed Ryan Medium and Whisper Tiny English assets, local
+Gemma 3, passwordless SSH to Motherbrain, exclusive USB capture and
+playback, and the specified Forebrain mixer setting. It temporarily raises
+the cue speaker and restores it after each question. Keep a supervising
+timeout and verify both mixers and capture closure on exit.
+
+The observer sends only mono 16 kHz signed PCM intervals with frame offsets
+to the recognition adapter. It reads the committed reply selected by the
+spoken Mask and reports the external player's drained byte count. It never
+issues a Conduit audio receipt. An initial lab run returned “My full name
+is Pete Oakesworth.” followed by “Blue.” after an unrelated sky question.
+The short second answer was not independently intelligible to the room
+recognizer. The current fixture instead asks why ice floats. The room
+microphone recovered Pete and worth after the first answer, then ice and
+water after the second. The returned markers alone cannot establish the
+scientific correctness of the answer.
+
+One USB capture handle spans both prompts and both answers. The second
+prompt starts only after the first reply drains. Each listen now streams
+100 ms microphone blocks to the existing Tongues endpoint detector. The
+fixture applies fixed 4× capture gain, a 17,000 millionths RMS threshold,
+a 12-frame onset window and 650 ms trailing silence on address (400 ms on follow-up). It retains up to
+600 ms extra lead-in within that listen so the quiet vocative survives.
+The earlier higher gain admitted room noise through the clip ceiling.
+Without the lead-in, the truncated question took the Face reading route.
+
+The detector selected 37,920 and 43,840 samples in one successful run.
+Whisper took 1.23 s per clip. Chat committed replies 284 and 315 ms after
+submission. The microphone returned Pete and worth, then ice, water and
+float. The test checks the first address and the absence of another
+address in the second recognized message.
+
+The fixture still opens each listen and holds the closed-turn callback
+during a bounded handoff. It cannot certify autophony discrimination,
+continuous scheduling, the standing Body, or speech through a Plan-selected
+Ryan Back. Do not deploy this observer as a service.
+
+### Forebrain cue onset
+
+Three direct digital renders contained the opening “Why”. With silent
+padding, the first 100–200 ms measured near the room noise floor on
+Motherbrain. Even a second of digital silence failed to preserve the word.
+The Forebrain fixture now sends a ramped 460 Hz signal at about −40 dBFS
+for 500 ms through the same ALSA stream before each cue. This only affects
+the test speaker. The detector allows a 650 ms pause after the vocative.
+
+In the integrated rerun the physical intervals were 56,480 and 50,240
+frames. Whisper recovered all six words of “Why does ice float in water?”
+in order. The test refuses a missing opening word before submitting the
+recognized message. Three reply segments drained. Independent microphone
+checks found ice, water, dense and float in the first, no tracked keywords
+in the second and water in the third. These observations do not establish
+verbatim acoustic reproduction of the full reply.
+
+### Playback timing and remaining waits
+
+The room fixture now writes each bounded Ryan packet as it arrives over a
+private SSH connection shared with capture. It checks partial writes and
+requires the speaker process to drain successfully before reporting bytes.
+The diagnostic microphone reader takes its post-roll and runs Whisper on a
+separate thread. At most two observations are outstanding. An unavailable
+or overwritten range cannot be reported as observed.
+
+In the 22 December streaming run the first Ryan packet arrived 148 ms
+after the fixture began processing the name reply and 180 ms into the
+first follow-up segment. These are packet times, not time to audible sound.
+Whisper took 1.22 and 1.24 s before Chat submission. The follow-up's three
+segments committed 336, 444 and 461 ms after submission. The last speaker
+drain was at 8.18 s for 292,352 PCM bytes (6.63 s of audio). The microphone
+recovered all six question words, both name markers and selected words
+from the first and third response segments. The middle segment drained
+without matching a tracked keyword. The fixture still opens one player per
+segment and waits for its drain before requesting the next synthesis.
+
+### Recognition after capture overlap
+
+The next room run checked the installed Whisper executable and model during
+capture, at most 64 reads of 64 KiB per 100 ms block. Each listen owns a
+fresh scanner. The final read, digest comparison and both path checks stay
+on the launch path. Dropping a listen abandons the scan. The installed
+non-overlapping callers retain their previous verification path.
+
+With this change the post-endpoint recognition calls took 353 and 326 ms
+on Forebrain. Chat committed its first segments 288 and 338 ms after
+submission. The first Ryan packets arrived 153 and 201 ms into processing
+those segments. These separate measurements exclude the 650 ms silence
+window and cannot establish time to first audible sound. All six words of
+the second question were recognized and all three answer segments drained.
+The microphone returned the surname marker and selected answer words.
+No personal enrollment or autonomous listening was involved.
+
+On shortening the follow-up silence window to 400 ms, one run at the
+earlier −52 dBFS cue lead-in missed “Why”. Two trials at −40 dBFS
+recovered the six words both from the endpoint and independently from
+the full microphone interval. The latter check also passed with 250 ms
+of extra trailing zeros. This does not isolate the cause of the miss.
+Keep the exact-word assertion when repeating the acoustic regression.
+
+### Unscripted room participant
+
+The internal observer also accepts `--authorize-participant-audio` in
+place of `--authorize-room-audio` with the same executable and bundle.
+Use only with a consenting speaker. This selects a separate ignored test,
+skips Forebrain cue generation, mixer access and reply transcription, and
+prints each listening window. Start with “Pete” or “Hey Pete” and a
+question. Wait for “Listening for follow-up” after the reply drains and
+ask a related question without the name. The address window allows eight
+seconds. The follow-up capture can wait up to 30 seconds including
+endpoint silence. The checked follow-up policy still counts time from
+the previous admission, including playback and recognition. The 45-second
+Play watchdog remains in effect. No enrollment occurs. Before the first Chat input,
+silence or an unrelated utterance opens a fresh interval on the same
+microphone, up to three address windows total. No samples from the missed
+interval are resubmitted. Each follow-up still has one window. The scripted mode still requires the exact ice cue.
+
+In a physical trial a separate Forebrain speaker process asked “Hey Pete,
+tell me the capital of Japan.” and “And what about France?” over the air.
+A temporary observer checked the committed text for Tokyo and Paris
+respectively before Ryan synthesis. Both checks passed and the player
+drained both replies. The follow-up took 306 ms for recognition, 263 ms
+to first commit after submission and 48 ms to first Ryan packet after
+handoff. This excludes endpoint silence and speaker startup. Two previous
+attempts failed the first-address gate. These were synthetic stimuli,
+not a human trial or independent confirmation of audible words. The two
+turns share a fixture context and Play, with no standing listener after exit.
+
+
+A subsequent participant-mode run left the first window silent and played
+“The window is open” from a separate process in the second. Neither
+produced a Chat input. The third window accepted the Japan question.
+The France follow-up required no new address. The temporary text check
+again found Tokyo and Paris in the respective replies. Both players
+drained in the same run. Recognition took 328 and 313 ms for the two
+admitted turns. Recovery did not require a microphone or process restart.
+This demonstrates recovery after a missed address, not a lower miss rate.
+
+### Four turns in one Play
+
+Participant mode accepts an optional final turn count of 2, 3 or 4 after
+the bundle path. The default remains two. Each new listen starts after
+the preceding reply drains. The observer checks the turn number and the
+test compares every acknowledged segment with its committed Face text.
+The Play closes its input when the last selected question is admitted.
+Four is the existing generated-turn bound. There is no automatic rollover.
+
+To repeat the separate acoustic regression, select
+`--authorize-context-audio` with the same executable and bundle and no
+turn count. Forebrain asks for Japan's capital and follows with “And what
+about France?”, “What about Italy?” and “And Germany?” on the same USB
+capture. Only the first cue addresses Pete. Expected city names are
+checked in committed output only. The cue text is never submitted to Chat.
+
+In the first integrated run all four expected names appeared in order and
+Ryan playback drained for each. The independent microphone check identified
+Tokyo only. An empty marker list is inconclusive. Recognition took 297–331
+ms, first commit 222–274 ms after submission and first Ryan packet 25–45
+ms after handoff. These measurements exclude endpoint silence and do not
+establish audible latency, human intelligibility or a standing owner Wake.
+
+A stricter rerun checked all words of each follow-up before Chat admission.
+The first words “And”, “What” and “And” survived. A missing word, wrong
+turn, extra speech or failed cue player now fails the context trial.
+These assertions apply only to the synthetic cues. Participant speech
+has no expected transcript.
+
+All four expected capitals reached committed output in one Play and all
+four Ryan segments drained. Recognition took 293–359 ms and submission
+to commit took 254–286 ms. The separate room transcription recovered
+Tokyo and Paris only. Forward versus reversed scores were 0.665/0.278,
+0.676/0.348, 0.756/0.675 and 0.642/0.283. The narrow third margin leaves
+the pronunciation of Rome unresolved. Both mixers returned to their
+initial settings and the USB capture handle closed.
+
+### Acoustic return and segment spacing
+
+Both synthetic room modes use NumPy and SciPy on Forebrain. The observer
+compares the exact bounded Ryan packets against the continuous microphone
+ring after playback. It resamples 22,050 Hz to 16 kHz and searches full
+overlaps for the strongest absolute cross-product. It reports a normalized
+score at that offset and a separately aligned reversed-reference control.
+Participant mode skips both this comparison and the diagnostic transcription.
+No score is a playback receipt, word recognition or an admission decision.
+
+For Tokyo, Paris, Rome and Berlin the forward scores were 0.724, 0.571,
+0.687 and 0.663, versus 0.240, 0.123, 0.495 and 0.406 reversed. The
+microphone recognizer identified Tokyo and Paris only. The listener
+reported a pronunciation issue with Rome. Check Tongues pronunciation
+separately before treating this as intelligible speech.
+
+The three ice-answer segments measured 0.528, 0.441 and 0.644 forward
+versus 0.121, 0.060 and 0.261 reversed. The estimated spacing between
+aligned PCM buffers was 518 and 328 ms. This excludes pauses within the
+rendered audio. In this baseline each segment waited for the preceding
+external player to drain before requesting synthesis.
+
+The observer now accepts one successor while the current player drains.
+The sender checks the selected committed Mask text before staging it.
+One ordered reader checks the exact turn, index and bounded whole-sample
+byte count before releasing credit. The observer starts the initial player
+in parallel with synthesis and can hold one successor packet at the drain
+gate. Its active player queue holds two packets. It never acknowledges
+synthesis as playback or starts a second player before the first drains.
+
+Two physical reruns prepared both successor packets during preceding
+playback. Estimated gaps were 65 and 191 ms, then 140 and 178 ms with
+concurrent initial player setup. All segments drained in order and each
+forward return exceeded its reversed control. These are individual runs,
+not a latency guarantee. The external player still reopens per segment.
+
+### Physical input through the checked encounter
+
+The physical fixture now prepares the encounter and follow-up expressions
+from this directory. It binds the deadline to the committed Fore's Play ID.
+The spoken Mask applies the selected encounter policy to the qualified
+recognition event. Only successful Chat admission renews the clock.
+The fixture still selects the given name and alias explicitly and uses
+a fixture Show. Its initial participant prefilter can request another
+capture but cannot admit a turn. The scripted cue checks additionally
+require omission of the name on follow-ups to prove that path.
+
+In the four-turn room regression the committed replies contained all
+four expected capitals. Only Tokyo was recognizable in the independent
+microphone transcript. A controlled Mask test retained the punctuation
+in “Hey, Pete, tell me about Mars.”, refused a follow-up before admission,
+accepted it at 29 seconds and refused it at 30 seconds. Ordinary text
+matching remains exact. Spoken matching also permits a comma immediately
+before the configured space in a multiword address.
+
+The physical fixture still uses a local Chat input queue. A resident
+owner must supply lifecycle, current contribution and Show evidence for
+its own dispatch. This run did not establish those prerequisites.
+
+The two-cue regression requires the first question to select the Mask's
+deterministic name reading on the current Face. The observer reserves
+turn zero for this text readout, checks the external player drain and
+opens the next listen. It does not fabricate a Show completion. The
+follow-up about ice enters Chat as its first user message. In a physical
+run the reading contained Pete Oakesworth and drained 64,512 PCM bytes.
+Whisper recovered the complete unaddressed question. Both generated
+segments drained with a 171 ms estimated buffer gap. The microphone
+correlated with the reading but returned no name keywords. Only the
+opening interval supports a deterministic reading in this fixture.
+
+### Paired recognition check
+
+Eight independent physical cue intervals (four name questions and four
+ice questions) were decoded in memory with the same Whisper CLI, English
+and four threads on Forebrain. Each pair used identical complete microphone
+samples with 4× gain. Model order alternated between pairs of questions.
+Both Tiny English and Base English recovered all eight normalized word
+sequences. Median CLI times were 318 and 636 ms respectively, rounded to
+milliseconds. This compares complete clips outside Host admission. Base
+has no selected coverage declaration in this run. Keep Tiny selected.
+
+Two more two-turn runs compared the Tongues interval with the same audio
+extended to the start, end or both edges of the supplied 100 ms blocks.
+All four recognized sequences agreed across all four cuts. This does not
+resolve earlier occasional misses. Optional lead-in is capped by both the
+start of this listen and remaining capacity in the 96,000-frame clip.
+The input ring retains the latest six seconds, advancing by 160 samples
+before each detector decision. It discards expired samples without resetting
+the detector when a listen crosses eight seconds. The maximum utterance
+length stays unchanged.
+
+### Delayed follow-up regression
+
+The context trial now waits nine seconds after the first drain before
+playing the France cue. This is a stricter trial than the earlier four-turn
+run. It also decodes each synthetic cue directly before opening capture.
+The diagnostic resamples to 16 kHz and pads 600 ms before and 400 ms after.
+It never supplies Chat input, retries a cue or selects a preferred render.
+
+The first delayed trial recovered every word of the France and Italy
+questions. Their answers drained and the microphone transcription found
+Paris and Rome. The last question failed the opening-word check. A separate
+control played one render of “And Germany?” three times. Tiny English heard
+“In Germany” in the digital source and in all three room captures.
+The next integrated run decoded the France cue correctly before playback
+but failed its final word check in the room. These trials establish a
+successful delayed follow-up and a remaining recognition failure. They
+do not establish reliable four-turn conversation after a pause.

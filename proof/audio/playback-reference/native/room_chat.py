@@ -1,0 +1,361 @@
+"""Internal Forebrain/Motherbrain acoustic fixture. No enrollment or saved audio.
+Use only with the selected lab devices, an operator and a bounded test run.
+The external observer cannot certify a Conduit playback Show.
+"""
+import argparse
+import array
+import atexit
+import collections
+from concurrent.futures import ThreadPoolExecutor
+import io
+import math
+import os
+import re
+import queue
+import socket
+import struct
+import subprocess as sp
+import tempfile
+import threading
+import time
+import wave
+from pathlib import Path
+
+parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+mode = parser.add_mutually_exclusive_group(required=True)
+mode.add_argument('--authorize-room-audio', action='store_true')
+mode.add_argument('--authorize-context-audio', action='store_true')
+mode.add_argument('--authorize-participant-audio', action='store_true')
+parser.add_argument('test_executable')
+parser.add_argument('bundle')
+parser.add_argument('turns', nargs='?', type=int, choices=(2, 3, 4))
+args = parser.parse_args()
+participant = args.authorize_participant_audio
+context_trial = args.authorize_context_audio
+if not __debug__ or (args.turns is not None and not participant):
+    parser.error('checks required and only participant mode accepts a turn count')
+turns = 4 if context_trial else (args.turns or 2)
+test_name = 'microphone_intervals_reach_two'
+if participant:
+    test_name = 'participant_microphone_reaches_committed'
+elif context_trial:
+    test_name = 'context_microphone_reaches_four'
+if not participant:
+    import sys
+    sys.dont_write_bytecode = True
+    from room_return import compare_return
+H = Path.home()
+root = Path(args.bundle).resolve(strict=True)
+voice = H / '.local/share/conduit/pete-forebrain-ryan/en_US-ryan-medium.onnx'
+ssh = ['ssh', '-T', '-oBatchMode=yes', '-oConnectTimeout=5', 'motherbrain.local']
+
+def read(f, n):
+    b = f.read(n)
+    if len(b) != n:
+        raise ValueError('early close')
+    return b
+engine = sp.Popen(['timeout', '95', root / 'probe/target/release/tongues-ryan-worker', voice, str(voice) + '.json'], env=dict(os.environ, LD_LIBRARY_PATH=str(root / 'ort')), stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.DEVNULL)
+atexit.register(engine.terminate)
+assert read(engine.stdout, 4) == bytes(4)
+
+def packets(text):
+    # Only the fixture's pronunciation changes. The Face keeps the spelling.
+    b = re.sub('\\bOakesworth\\b', 'Oaks worth', text).encode()
+    assert 0 < len(b) <= 1024
+    engine.stdin.write(struct.pack('<I', len(b)) + b)
+    engine.stdin.flush()
+    total = 0
+    while True:
+        n = int.from_bytes(read(engine.stdout, 4), 'little')
+        if n == 0:
+            break
+        total += n
+        assert n <= 8192 and n % 2 == 0 and total <= 1323000
+        yield read(engine.stdout, n)
+    assert total
+
+# Only the independent stimulus clips need to be prepared before capture.
+def play_reply(audio):
+    reference = None if participant else bytearray()
+    args = ssh + ['timeout 32 aplay -q --fatal-errors -D plughw:Device,0 -t raw -f S16_LE -r 22050 -c1']
+    total = 0
+    with sp.Popen(args, stdin=sp.PIPE, bufsize=0) as speaker:
+        try:
+            while True:
+                packet = audio.get(timeout=25)
+                if packet is None:
+                    break
+                if reference is not None:
+                    reference.extend(packet)
+                view = memoryview(packet)
+                while view:
+                    written = speaker.stdin.write(view)
+                    if not written:
+                        raise BrokenPipeError('speaker stopped consuming PCM')
+                    total += written
+                    view = view[written:]
+            speaker.stdin.close()
+            if speaker.wait(timeout=35) != 0:
+                raise RuntimeError('speaker failed before drain')
+        finally:
+            if speaker.poll() is None:
+                speaker.kill()
+    return total, reference
+
+prompts = ['Hey Pete, what is your full name?', 'Why does ice float in water?']
+# Expected words are checked only on output. No cue text enters Chat.
+capitals = ('tokyo', 'paris', 'rome', 'berlin')
+if context_trial:
+    prompts = ['Hey Pete, tell me the capital of Japan.', 'And what about France?',
+               'What about Italy?', 'And Germany?']
+# Give quiet consonants enough level at the distant microphone. Limit
+# peaks on the independent cue speaker only. Do not alter Pete's output.
+def cue_pcm(question):
+    source = array.array('h', b''.join(packets(question)))
+    return array.array('h', (round(25000 * math.tanh(v / 10000)) for v in source)).tobytes()
+
+cues = [] if participant else [cue_pcm(q) for q in prompts]
+print('cue frames', [len(c) // 2 for c in cues], flush=True)
+recog = H / '.local/share/conduit/pete-forebrain-recognition'
+
+def audit(pcm):
+    f = io.BytesIO()
+    with wave.open(f, 'wb') as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes(pcm)
+    fd = os.memfd_create('room')
+    os.write(fd, f.getvalue())
+    os.lseek(fd, 0, 0)
+    try:
+        return sp.check_output([recog / 'whisper-cli', '-m', recog / 'ggml-tiny.en.bin', '-f', f'/proc/self/fd/{fd}', '-l', 'en', '-nt', '-np', '-t', '4'], pass_fds=(fd,), stderr=sp.DEVNULL, timeout=15).decode().lower()
+    finally:
+        os.close(fd)
+
+# Decode the exact synthetic stimulus once before opening the microphone.
+# This comparison never selects, retries or supplies words to Chat.
+if not participant:
+    import numpy as np
+    from scipy.signal import resample_poly
+    for ordinal, cue in enumerate(cues, 1):
+        direct = resample_poly(np.frombuffer(cue, '<i2').astype(float), 320, 441)
+        padded = np.pad(direct, (9600, 6400))
+        decoded = audit(np.clip(padded, -32768, 32767).astype('<i2').tobytes())
+        print('digital cue', ordinal, re.findall('[a-z]+', decoded), flush=True)
+
+mixer = ['amixer', '-q', '-c', 'sofhdadsp', 'sset', 'Speaker']
+if not participant:
+    before = sp.check_output(['amixer', '-c', 'sofhdadsp', 'sget', 'Speaker'], text=True)
+    assert before.count('[64%] [-23.25dB] [on]') == 2
+    assert all((len(c) < 2.9 * 44100 for c in cues))
+# Tie the private SSH control socket to the lifetime of this capture.
+control_dir = tempfile.TemporaryDirectory()
+ssh[1:1] = ['-S', control_dir.name + '/capture.sock']
+cap = sp.Popen(ssh[:1] + ['-M'] + ssh[1:] + ['timeout 90 arecord -q --fatal-errors -D plughw:Device,0 -t raw -f S16_LE -r16000 -c1 -d85'], stdout=sp.PIPE)
+
+def stop():
+    cap.terminate()
+    cap.wait(timeout=4)
+    control_dir.cleanup()
+atexit.register(stop)
+recent = collections.deque(maxlen=120)
+count = 0
+lock = threading.Condition()
+
+def receive():
+    global count
+    while True:
+        block = cap.stdout.read(3200)
+        if len(block) != 3200:
+            return
+        with lock:
+            count += 1
+            recent.append(block)
+            lock.notify_all()
+threading.Thread(target=receive, daemon=True).start()
+with lock:
+    assert lock.wait_for(lambda: count > 0, 5)
+
+# Written only by the single diagnostic worker. Use absolute capture frames,
+# never the time at which the asynchronous inspection happened to run.
+previous_return = None
+
+
+def check_return(turn, index, start, end, reference):
+    global previous_return
+    # Retain only the requested microphone range, including 400 ms of
+    # post-roll. Never attribute later samples to an overwritten range.
+    end += 4
+    with lock:
+        if not lock.wait_for(lambda: count >= end, 2) or start < count - len(recent):
+            print('acoustic observation unavailable', turn, index, flush=True)
+            return
+        offset = count - len(recent)
+        observed = b''.join(list(recent)[start - offset:end - offset])
+    if reference is not None:
+        comparison = compare_return(reference, observed)
+        if comparison is None:
+            print('incomplete comparison window', turn, index, flush=True)
+        else:
+            forward, reverse, lag = comparison
+            aligned = start * 1600 + lag
+            if previous_return and previous_return[:2] == (turn, index - 1):
+                print('estimated reference gap ms', round((aligned - previous_return[2]) / 16, 1), flush=True)
+            previous_return = (turn, index, aligned + (len(reference) // 2 * 320 + 440) // 441)
+            print('room return', turn, index, 'forward', round(forward, 3),
+                  'reverse', round(reverse, 3), 'offset ms', round(lag / 16, 1), flush=True)
+    values = array.array('h', observed)
+    scale = min(20, 28000 / max(1, max(map(abs, values))))
+    transcript = audit(array.array('h', (int(v * scale) for v in values)).tobytes())
+    markers = capitals if context_trial else ['pete', 'worth', 'ice', 'water', 'dense', 'density', 'float']
+    print('acoustic markers', turn, index, [w for w in markers if w in transcript], flush=True)
+
+
+def play_cue(i):
+    # Cross the former eight-second cutoff on the first context follow-up.
+    time.sleep(9.0 if context_trial and i == 1 else 0.35)
+    try:
+        sp.run(mixer + ['--', '-9dB'], check=True, timeout=3)
+        # Digital silence left the first ~200 ms at room-noise level on
+        # this speaker. Prime only the cue path at -40 dBFS with soft edges.
+        lead_in = array.array('h', (
+            round(320 * math.sin(2 * math.pi * 460 * k / 22050)
+                  * min(1, k / 400, (11024 - k) / 400))
+            for k in range(11025)
+        )).tobytes()
+        sp.run('aplay -q --fatal-errors -D plughw:CARD=sofhdadsp,DEV=0 -t raw -r22050 -c1 -f S16_LE'.split(), input=lead_in + cues[i], check=True, timeout=5)
+    finally:
+        sp.run(mixer + ['56'], check=True, timeout=3)
+
+def next_packet(cursor):
+    with lock:
+        assert lock.wait_for(lambda: count > cursor, 3)
+        assert count - cursor <= len(recent)
+        raw = recent[cursor - count]
+    samples = array.array('h', raw)
+    # Fixed input gain avoids using future samples to normalize a window.
+    clip = array.array('h', (min(32767, max(-32768, x * 4)) for x in samples))
+    return struct.pack('<Q', cursor * 1600) + clip.tobytes()
+
+def play_and_report(c, header, audio, diagnostics, checks):
+    turn, index, _ = struct.unpack('<III', header)
+    with lock:
+        start = count
+    try:
+        size, reference = play_reply(audio)
+    except BaseException:
+        c.shutdown(socket.SHUT_RDWR)
+        raise
+    with lock:
+        end = count
+    c.sendall(header[:8] + struct.pack('<I', size))
+    if participant:
+        return
+    while checks and checks[0].done():
+        checks.popleft().result()
+    if len(checks) < 2:
+        checks.append(diagnostics.submit(check_return, turn, index, start, end, reference))
+    else:
+        print('acoustic observation busy', turn, index, flush=True)
+
+
+# Independent diagnostic reads must not hold the next committed segment.
+# One active and one queued observation, each with one bounded reference.
+# Microphone PCM stays in the ring until inspection.
+with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_workers=1) as diagnostics, ThreadPoolExecutor(max_workers=1) as speaker, tempfile.TemporaryDirectory() as td, socket.socket(socket.AF_UNIX) as server:
+    checks = collections.deque()
+    path = td + '/room.sock'
+    server.bind(path)
+    server.listen()
+    server.settimeout(55)
+    env = dict(os.environ, CONDUIT_PROOF_ROOM_TURNS=str(turns), CONDUIT_PROOF_ROOM_SOCKET=path, CONDUIT_PROOF_WHISPER_DIR=str(recog), CONDUIT_PROOF_OLLAMA='http://127.0.0.1:11434', CONDUIT_PROOF_OLLAMA_MODEL='gemma3:latest', CONDUIT_PROOF_OLLAMA_MEMORY_MIB='6000')
+    with sp.Popen([args.test_executable, '--ignored', test_name, '--nocapture', '--test-threads=1'], env=env) as test:
+        try:
+            server.settimeout(0.4)
+            deadline = time.monotonic() + 45
+            while test.poll() is None and time.monotonic() < deadline:
+                try:
+                    c, _ = server.accept()
+                    break
+                except socket.timeout:
+                    pass
+            else:
+                raise RuntimeError('no connection')
+            with c, c.makefile('rb') as f:
+                c.settimeout(55)
+                matched = set()
+                active = None
+                opened = 0
+                readings = 0
+                reopens = 0
+                replied = False
+                while True:
+                    h = f.read(12)
+                    if not h:
+                        break
+                    reopen = h == bytes([254]) * 12
+                    if reopen or h == bytes(12):
+                        if active is not None:
+                            active.result(timeout=35)
+                            active = None
+                        if reopen:
+                            assert participant and opened == 1 and not replied and reopens < 2
+                            reopens += 1
+                        else:
+                            assert opened < turns and (opened == 0 or replied)
+                            replied = False
+                            opened += 1
+                        with lock:
+                            cursor = count
+                        if participant:
+                            print('Listening for', 'follow-up' if opened > 1 else 'address', flush=True)
+                        else:
+                            cue = stimulus.submit(play_cue, opened - 1)
+                    if reopen or h in (bytes(12), bytes([255]) * 12):
+                        assert opened
+                        c.sendall(next_packet(cursor))
+                        cursor += 1
+                        continue
+                    if not participant:
+                        cue.result(timeout=5)
+                    turn, index, size = struct.unpack('<III', h)
+                    if turn == 0:
+                        assert opened == 1 and not replied and not readings and index == 0 and not context_trial
+                        readings = 1
+                    else:
+                        assert turn + readings == opened
+                    assert 0 < size <= 1024
+                    text = read(f, size).decode()
+                    if context_trial and capitals[turn - 1] in re.findall('[a-z]+', text.lower()):
+                        matched.add(turn)
+                    print('committed' if turn else 'Face reading', turn, index, 'bytes', size, flush=True)
+                    started = time.monotonic()
+                    audio = queue.Queue(maxsize=2)
+                    # Open the first player concurrently with synthesis. A
+                    # successor can prepare one packet before its drain gate.
+                    previous = active
+                    if previous is None:
+                        active = speaker.submit(play_and_report, c, h, audio, diagnostics, checks)
+                    for number, packet in enumerate(packets(text)):
+                        if number == 0:
+                            print('first Ryan packet ms', round(1000 * (time.monotonic() - started)),
+                                  'during previous playback', previous is not None and not previous.done(), flush=True)
+                            if previous is not None:
+                                previous.result(timeout=35)
+                                active = speaker.submit(play_and_report, c, h, audio, diagnostics, checks)
+                        audio.put(packet, timeout=25)
+                    audio.put(None, timeout=25)
+                    replied = True
+                if active is not None:
+                    active.result(timeout=35)
+            assert opened == turns and replied
+            assert test.wait(timeout=5) == 0
+            if context_trial:
+                assert matched == set(range(1, turns + 1)), f'expected capital found on turns {sorted(matched)}'
+                print('All four committed replies contained their expected capital.', flush=True)
+            for check in checks:
+                check.result(timeout=20)
+        finally:
+            if test.poll() is None:
+                test.kill()
