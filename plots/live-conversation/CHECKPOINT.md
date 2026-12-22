@@ -801,3 +801,23 @@ prompts and all nine direct decodes. The two clock replies began about
 measured another 28.12 seconds of open listening after the sixth drain.
 The owner retained a clean deadline and returned to Lull. No participant
 session or permanent installation was exercised.
+
+### Independent perceptions during a scheduled pause
+
+Two later runs stopped when the owner declined a microphone interval
+before the third cue launched. The synthetic observer now accounts for
+up to eight additional refused intervals ending before launch or after
+the last drain. It keeps the original stimulus pending and sends the next
+consecutive capture block. A reply before launch still fails. A refusal
+after launch cannot move an expected answer to another cue. The temporary
+audit records one digest per observation, including a zero digest for
+missing text, and compares scheduled positions without searching for a
+match. The participant path has no such audit.
+
+One run missed the renewed address after the first four replies. The
+following run matched all nine microphone prompts, including both
+addresses, even though the direct decoder heard “Hey P” on the second
+address. Ryan rendered six answers. The clock responses began an estimated
+0.96 and 0.86 seconds after the prompts, and listening continued for 29.02
+seconds after the final drain. No extra perception occurred in that passing
+run. It does not establish reliable recognition under interference.
