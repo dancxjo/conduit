@@ -12,7 +12,7 @@ pub(super) fn compare(
     let mut profile = conduit_plot::ProfileCatalog::new();
     conduit_ai::install_llm_semantic_catalog(&mut startup, &mut profile).unwrap();
     let gear = conduit_plot::parse_with_startup(
-        "plot answer {\n model: llm/generate(maximum-input-bytes = 4096, maximum-context-items = 1, maximum-output-bytes = 1024, maximum-work-units = 4096, maximum-history-items = 0)\n}\n",
+        "plot answer {\n model: llm/generate(maximum-input-bytes = 4096, maximum-context-items = 1, maximum-output-bytes = 4096, maximum-work-units = 4096, maximum-history-items = 0)\n}\n",
         &startup,&profile).unwrap().gears.remove(0);
     let kind = gear.inputs[0].value_kind.clone();
     let codec_id = ArtifactId::from("proof/paired-utf8@1");
@@ -112,17 +112,21 @@ pub(super) fn compare(
         HostedSharedPool::<2, 256, 32>::new(plan, 0, pool_id.clone(), NodeId(10), 1).unwrap();
     let mut occupied = Vec::new();
     let mut assignments = Vec::new();
-    // Controlled service curves cross at 10 bytes. These are policy probes,
+    // Controlled service curves cross at 32 bytes. These are policy probes,
     // never estimates of either physical provider's measured performance.
     for (turn, size, expected) in [
-        (1u8, 1, Some(0)),
-        (2, 1, Some(1)),
+        (1u8, exchange::REQUESTS[0].len(), Some(0)),
+        (2, exchange::REQUESTS[1].len(), Some(1)),
         (3, 1, None),
-        (4, 20, Some(1)),
+        (4, 64, Some(1)),
     ] {
         let value = ValuePayload {
             value_kind: kind.clone(),
-            encoded: vec![b'x'; size],
+            encoded: if turn <= 2 {
+                exchange::REQUESTS[usize::from(turn - 1)].to_vec()
+            } else {
+                vec![b'x'; size]
+            },
         };
         let inputs = [CostInput {
             port: &gear.inputs[0].port_id,
@@ -143,7 +147,7 @@ pub(super) fn compare(
                     &metric,
                     point(if i == 0 { 2 } else { 1 }),
                     CostNonServiceStages {
-                        setup: Some(point(if i == 0 { 0 } else { 10 })),
+                        setup: Some(point(if i == 0 { 0 } else { 32 })),
                         queue: Some(point(0)),
                         transfer: Some(point(0)),
                     },
@@ -247,11 +251,19 @@ pub(super) fn compare(
                 PoolSelectionDisposition::CapacityRefused
             );
             assert_eq!(pool.population(), 2);
-            sessions::handshake(plan, hosts, &assignments, workers.take());
+            sessions::handshake(plan, hosts, &assignments, workers.take(), || {
+                for member in &occupied {
+                    pool.trigger(*member).unwrap();
+                }
+            });
         }
         if turn >= 3 {
             for member in occupied.drain(..) {
-                pool.fail_preparation(member).unwrap();
+                if turn == 3 {
+                    pool.release(member).unwrap();
+                } else {
+                    pool.fail_preparation(member).unwrap();
+                }
             }
             assert_eq!(pool.population(), 0);
         }

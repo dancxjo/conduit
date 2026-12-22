@@ -1,13 +1,14 @@
 //! Opt-in capture and selection proof. The operator relays bounded test records
-//! over stdin between two workers and a coordinator. No prompt, executable,
-//! grant or remote inference request crosses this fixture boundary.
+//! over stdin between two workers and a coordinator. Only two fixed proof
+//! requests are permitted. No user content or installed credentials are used.
 //!
 //! The relay supplies one a and one b advertisement to the coordinator,
 //! returns the two realization envelopes in that order, then delivers one
 //! snapshot from each worker in the same order. Only POOL records are data.
 //! The relay owns the process deadline. These captures are evaluated at each
 //! producer's recorded instant. Replaying them cannot establish present health.
-//! Cost curves and preparation occupancy are controlled, with no worker Play.
+//! Both workers negotiate the selected sessions and execute one operation each.
+//! Costs are controlled. The operator relay is outside production transport.
 use conduit_core::*;
 use conduit_kernel::{shared_pool::MemberKey, NodeId};
 use conduit_plan_lowering::shared_pool_runtime::*;
@@ -152,6 +153,8 @@ fn coordinate_workers() {
     assert_ne!(a.host_id, b.host_id);
     coordinate(a, b, None);
 }
+#[path = "paired_model_dispatch/exchange.rs"]
+mod exchange;
 #[path = "paired_model_dispatch/sessions.rs"]
 mod sessions;
 
@@ -201,8 +204,34 @@ impl HostedLocalModelAdapter for Controlled {
     fn current_pool_health(&self) -> PoolRealizationHealth {
         PoolRealizationHealth::Ready
     }
-    fn execute(&mut self, _: &PlannedGear, _: &[u8], _: &mut Vec<u8>) -> LocalModelAdapterTerminal {
-        panic!("admission proof cannot execute a model")
+    fn execute(
+        &mut self,
+        _: &PlannedGear,
+        input: &[u8],
+        output: &mut Vec<u8>,
+    ) -> LocalModelAdapterTerminal {
+        use conduit_ai::*;
+        let contract = llm_contract(LLM_GENERATE_KIND).unwrap();
+        let result = ModelDerivedResult {
+            provenance: ModelResultProvenance::ModelDerived,
+            payload_kind: contract.result_payload_kind.as_str().into(),
+            payload: b"fixture".to_vec(),
+            implementation_identity: "fixture/provider".into(),
+            request_identity: "fixture/request".into(),
+            run_identity: "fixture/run".into(),
+            confidence: None,
+            disposition: ModelResultDisposition::Produced,
+            determinism: self.0.determinism,
+            accounting: ModelWorkAccounting {
+                input_bytes: input.len() as u64,
+                context_items: 1,
+                output_bytes: 7,
+                work_units: 1,
+                history_items: 0,
+            },
+        };
+        serde_json::to_writer(output, &result).unwrap();
+        LocalModelAdapterTerminal::Produced
     }
 }
 struct Clock(u64);
@@ -227,9 +256,10 @@ impl TimerAdapter for Clock {
 
 #[test]
 fn independent_worker_clocks_and_occupation_reach_one_dispatcher() {
-    let model =
+    let mut model =
         providers::local_model_provider("paired", 1, (1, 1, 1), LocalModelKindProfile::Generate)
             .provider;
+    model.limits.work = conduit_ai::LlmWorkBounds::new(4096, 1, 4096, 4096, 0).unwrap();
     let mut workers = ["a", "b"].map(|id| {
         StdHost::new_with_local_model(
             StdHostConfig {
