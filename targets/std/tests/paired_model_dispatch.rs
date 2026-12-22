@@ -1,0 +1,251 @@
+//! Opt-in capture and selection proof. The operator relays bounded test records
+//! over stdin between two workers and a coordinator. No prompt, executable,
+//! grant or remote inference request crosses this fixture boundary.
+//!
+//! The relay supplies one a and one b advertisement to the coordinator,
+//! returns the two realization envelopes in that order, then delivers one
+//! snapshot from each worker in the same order. Only POOL records are data.
+//! The relay owns the process deadline. These captures are evaluated at each
+//! producer's recorded instant. Replaying them cannot establish present health.
+//! Cost curves and preparation occupancy are controlled, with no worker Play.
+use conduit_core::*;
+use conduit_kernel::{shared_pool::MemberKey, NodeId};
+use conduit_plan_lowering::shared_pool_runtime::*;
+use conduit_planner::resource_cost::*;
+use conduit_std_host::{
+    hosted_local_model::*, LocalModelPoolDemand, StdHost, StdHostComposition, StdHostConfig,
+    ThreadTimer, TimerAdapter,
+};
+use serde::{Deserialize, Serialize};
+use std::io::{BufRead, Read};
+
+#[allow(dead_code)]
+#[path = "../../../architecture/planner/tests/common/local_model_pool.rs"]
+mod fixture;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Snapshot {
+    hard: PoolRealizationObservation,
+    prior: ModelExecutionReport,
+    current: ModelExecutionReport,
+    now: MonotonicInstant,
+}
+
+fn emit(value: &impl Serialize) {
+    let line = serde_json::to_string(value).unwrap();
+    assert!(line.len() < 1_048_576);
+    println!("POOL {line}");
+}
+
+fn receive<T: serde::de::DeserializeOwned>() -> T {
+    let mut line = String::new();
+    std::io::stdin()
+        .lock()
+        .take(1_048_576)
+        .read_line(&mut line)
+        .unwrap();
+    assert!(
+        line.ends_with('\n'),
+        "missing or overlong pool fixture record"
+    );
+    serde_json::from_str(&line).unwrap()
+}
+
+fn sign(host: &HostAdvertisement, stage: &str) -> SignId {
+    format!("pair/{}/{stage}", host.boot_id.as_str()).into()
+}
+const METRIC: &str = "proof/paired-model-service@1";
+
+#[test]
+#[ignore = "requires explicit worker identity, loopback Ollama and the paired proof coordinator"]
+fn capture_worker() {
+    let id = std::env::var("CONDUIT_PROOF_WORKER").unwrap();
+    assert!(matches!(id.as_str(), "a" | "b"));
+    let model = std::env::var("CONDUIT_PROOF_OLLAMA_MODEL").unwrap();
+    let discovery =
+        OllamaDiscovery::discover_at(&std::env::var("CONDUIT_PROOF_OLLAMA").unwrap(), &model)
+            .unwrap();
+    let digest = discovery.model_content_identity.clone();
+    let adapter = discovery
+        .initialize(4096, vec![LocalModelKindProfile::Generate])
+        .unwrap();
+    let host = StdHost::new_with_local_model(
+        StdHostConfig {
+            host_id: format!("proof/worker-{id}").into(),
+            boot_id: format!("proof/worker-{id}/{}", std::process::id()).into(),
+            offer_generation: OfferGeneration(1),
+        },
+        StdHostComposition::minimal(),
+        Box::new(adapter),
+    )
+    .unwrap();
+    let ad = host.advertisement();
+    emit(&(digest, ad));
+    let member: PoolRealizationEnvelope = receive();
+    emit(&capture(&host, &member, &mut ThreadTimer, || {
+        std::thread::sleep(std::time::Duration::from_millis(1))
+    }));
+}
+
+fn capture(
+    host: &StdHost,
+    member: &PoolRealizationEnvelope,
+    timer: &mut impl TimerAdapter,
+    pace: impl FnOnce(),
+) -> Snapshot {
+    let ad = host.advertisement();
+    assert_eq!(ad.host_id, member.host_id);
+    let resources = (0..member.resources.len())
+        .map(|i| sign(ad, &format!("resource/{i}")))
+        .collect::<Vec<_>>();
+    let hard = host
+        .observe_local_model_pool_realization(member, sign(ad, "health"), &resources)
+        .unwrap();
+    let mut sampler = ModelCostSampler::admit(
+        ad,
+        &member.capability_id,
+        ModelCostSamplingPolicy {
+            validity_microseconds: 1_000_000,
+            maximum_sampling_microseconds: 500_000,
+            minimum_interval_microseconds: 1000,
+            maximum_attempts: 2,
+        },
+    )
+    .unwrap();
+    let artifact = ArtifactId::from(METRIC);
+    let revision = CostCalibrationRevision::new(&artifact, 1).unwrap();
+
+    let mut sample = |stage| {
+        host.observe_local_model_execution(&mut sampler, &sign(ad, stage), revision, timer)
+            .unwrap()
+            .report()
+            .unwrap()
+    };
+    let prior = sample("prior");
+    pace();
+    let current = sample("current");
+    let now = timer
+        .monotonic_observation(&ad.host_id, &ad.boot_id)
+        .unwrap();
+    Snapshot {
+        hard,
+        prior,
+        current,
+        now,
+    }
+}
+
+#[test]
+#[ignore = "requires two independently captured worker records on stdin"]
+fn coordinate_workers() {
+    assert_eq!(
+        std::env::var("CONDUIT_PROOF_WORKER").as_deref(),
+        Ok("coordinator"),
+        "requires a bounded paired proof relay"
+    );
+    let (digest, a): (String, HostAdvertisement) = receive();
+    let (second, b): (String, HostAdvertisement) = receive();
+    assert!(!digest.is_empty());
+    assert_eq!(digest, second);
+    assert_ne!(a.host_id, b.host_id);
+    coordinate(a, b, |members| {
+        for member in members {
+            emit(member);
+        }
+        [receive(), receive()]
+    });
+}
+
+fn coordinate(
+    a: HostAdvertisement,
+    b: HostAdvertisement,
+    capture: impl FnOnce([&PoolRealizationEnvelope; 2]) -> [Snapshot; 2],
+) {
+    let plot = fixture::expanded();
+    let hosts = [fixture::consumer_host(&plot.gears[0].checked_front()), a, b];
+    let plan = fixture::plan_pool(
+        &plot,
+        &hosts,
+        SharedPoolSelectionPolicy::MinimumPredictedCompletionThenCapacity,
+    );
+    assert!(verify_plan(&plan));
+    let members = &plan.fragments[0].shared_pools[0].realization_envelope;
+    assert_eq!(members.len(), 2);
+    let records = capture([1, 2].map(|i| {
+        members
+            .iter()
+            .find(|r| r.host_id == hosts[i].host_id)
+            .unwrap()
+    }));
+    selection::compare(&plan, &hosts, &records);
+}
+
+#[path = "paired_model_dispatch/selection.rs"]
+mod selection;
+
+#[path = "../../../architecture/planner/tests/common/local_model.rs"]
+mod providers;
+
+struct Controlled(conduit_ai::LocalModelOffer);
+impl HostedLocalModelAdapter for Controlled {
+    fn offer(&self) -> &conduit_ai::LocalModelOffer {
+        &self.0
+    }
+    fn current_pool_health(&self) -> PoolRealizationHealth {
+        PoolRealizationHealth::Ready
+    }
+    fn execute(&mut self, _: &PlannedGear, _: &[u8], _: &mut Vec<u8>) -> LocalModelAdapterTerminal {
+        panic!("admission proof cannot execute a model")
+    }
+}
+struct Clock(u64);
+impl TimerAdapter for Clock {
+    fn wait(&mut self, _: std::time::Duration) {
+        panic!("unexpected wait")
+    }
+    fn monotonic_observation(&mut self, host: &HostId, boot: &BootId) -> Option<MonotonicInstant> {
+        self.0 += 1000;
+        let clock = MonotonicClockIdentity::new(
+            host.clone(),
+            boot.clone(),
+            "fixture/time".into(),
+            TemporalScale::Microseconds,
+            1,
+            1,
+        )
+        .unwrap();
+        Some(MonotonicInstant::new(self.0, clock).unwrap())
+    }
+}
+
+#[test]
+fn independent_worker_clocks_and_occupation_reach_one_dispatcher() {
+    let model =
+        providers::local_model_provider("paired", 1, (1, 1, 1), LocalModelKindProfile::Generate)
+            .provider;
+    let workers = ["a", "b"].map(|id| {
+        StdHost::new_with_local_model(
+            StdHostConfig {
+                host_id: format!("proof/{id}").into(),
+                boot_id: format!("proof/{id}/boot").into(),
+                offer_generation: OfferGeneration(1),
+            },
+            StdHostComposition::minimal(),
+            Box::new(Controlled(model.clone())),
+        )
+        .unwrap()
+    });
+    let [a, b] = workers.each_ref().map(|w| w.advertisement().clone());
+    coordinate(a, b, |members| {
+        [0, 1].map(|i| {
+            let record = capture(
+                &workers[i],
+                members[i],
+                &mut Clock(i as u64 * 10_000_000),
+                || {},
+            );
+            serde_json::from_slice(&serde_json::to_vec(&record).unwrap()).unwrap()
+        })
+    });
+}
