@@ -58,6 +58,16 @@ profile checks precede opening both pages under fresh read grants. With
 query authority, an installed exact-search Play ranks the repeated tone
 first. A separate source read must return all 256 components unchanged.
 
+Within the synthetic capture session, the controlled recognition event
+supplies the committed turn identity and text. Two independently searched
+windows of identical tones must yield identical ranked hits. Only the
+window sharing the committed turn's opaque interval can produce the fixture
+name above that text in the native graphical Mask. The other window, an
+old result after a generation change and the remaining singleton after
+deletion all leave that same row unnamed. The exact-repeat test maps cosine
+to unsigned millionths and requires the top bin. This tests correlation
+and projection, not a calibrated threshold for people.
+
 The owner reconciles the staged page under fresh write authority and
 publishes the new manifest through the same KEEP. Another Boot must recover
 only the remaining tone and reject the prior hit and generation. The
@@ -66,7 +76,10 @@ synchronizing and validating each segment before using the compacted Body.
 This is logical removal from the current index. Historical pages remain.
 No participant data enters this fixture.
 
-The harness supplies the retained Body, selects grants and connects Plays.
+The harness supplies the retained Body, synthetic consent and quality facts,
+selects grants and connects separate Plays. Ranking and display run through
+the checked expression evaluators after the installed search. No microphone
+or participant enrollment is involved.
 This exercises hosted Body-lived KEEP for a manifest reference after a
 completed publication. It does not establish power-loss safety, an atomic
 multi-file transaction, a recoverable consent ledger or identification
