@@ -318,3 +318,45 @@ fn vector_vocabulary_round_trips_through_native_conduitese_owners() {
         assert!(!source.contains(removed));
     }
 }
+
+#[path = "../../../architecture/plot/tests/common/allocation_probe.rs"]
+#[allow(dead_code)]
+mod allocation_probe;
+#[global_allocator]
+static ALLOCATOR: allocation_probe::Allocator = allocation_probe::Allocator;
+
+#[test]
+fn scoring_borrows_every_embedding_page_without_heap_work() {
+    let dimensions = conduit_ai::MAXIMUM_EMBEDDING_DIMENSIONS;
+    let mut profile = profile(EmbeddingNormalization::UnitLength);
+    profile.dimensions = dimensions as u32;
+    let mut values = vec![0.0; dimensions];
+    for last in values.chunks_mut(1024) {
+        *last.last_mut().unwrap() = 0.5;
+    }
+    let mut request = query(SimilarityMetric::CosineSimilarity);
+    request.embedding = Embedding::from_values(profile.clone(), values.clone()).unwrap();
+    values[dimensions - 1] = -0.5;
+    let candidate = Embedding::from_values(profile, values).unwrap();
+    for (metric, expected) in [
+        (
+            SimilarityMetric::CosineSimilarity,
+            SimilarityScore::from_similarity(0.5).unwrap(),
+        ),
+        (
+            SimilarityMetric::DotProductSimilarity,
+            SimilarityScore::from_similarity(0.5).unwrap(),
+        ),
+        (
+            SimilarityMetric::SquaredEuclideanDistance,
+            SimilarityScore::from_squared_distance(1.0).unwrap(),
+        ),
+    ] {
+        request.metric = metric;
+        let (score, memory) = allocation_probe::observe(|| request.score(&candidate));
+        assert_eq!(score, Ok(expected));
+        assert_eq!(memory.allocation_attempts, 0);
+        assert_eq!(memory.reallocations, 0);
+        assert_eq!(memory.deallocations, 0);
+    }
+}
