@@ -175,6 +175,12 @@ impl InstalledDurableStateHost {
             return Err(DurableStateRefusal::ValueTooLarge);
         }
         let hash = digest(value);
+        #[cfg(target_os = "linux")]
+        let _publication = Publication::acquire(
+            self.directory
+                .open(false)?
+                .ok_or(DurableStateRefusal::Lost)?,
+        )?;
         let existing = match self.open_current()? {
             Some(mut file) => {
                 let length = read_bounded(&mut file, &mut self.encoded)?;
