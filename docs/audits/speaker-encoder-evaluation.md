@@ -84,9 +84,13 @@ shared Face, the private Face and a shared successor. Replaying the original
 shared revision after the private Show would violate the compositor’s
 monotonic revision requirement. The owner therefore prepares the successor
 from the canonical shared Face at a fresh revision. The private pixels must
-differ and every restored pixel must equal the first frame. This exercises
-successful replacement only. It does not prove physical scanout, output
-loss recovery or delivery of a live withdrawal event.
+differ and every restored pixel must equal the first frame. A second run fails the
+display commit during withdrawal. Pending writes do not change the visible
+buffer. The private pixels remain visible despite the loss of the Show and
+render receipt. Restoring output alone produces no Show. The fixture owner
+then requests a fresh revision and Play, verifying that the committed pixels
+again match the original shared frame. Physical scanout and delivery of a
+live withdrawal event remain unverified.
 
 The owner reconciles the staged page under fresh write authority and
 publishes the new manifest through the same KEEP. Another Boot must recover
