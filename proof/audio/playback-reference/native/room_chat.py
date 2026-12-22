@@ -112,7 +112,7 @@ def next_packet(cursor):
         raw = recent[cursor - count]
     samples = array.array('h', raw)
     # Fixed input gain avoids using future samples to normalize a window.
-    clip = array.array('h', (min(32767, max(-32768, x * 16)) for x in samples))
+    clip = array.array('h', (min(32767, max(-32768, x * 4)) for x in samples))
     return struct.pack('<Q', cursor * 1600) + clip.tobytes()
 
 with tempfile.TemporaryDirectory() as td, socket.socket(socket.AF_UNIX) as server:
