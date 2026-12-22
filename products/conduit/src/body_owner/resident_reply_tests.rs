@@ -57,7 +57,7 @@ impl Readout {
                 panic!("one committed row expected")
             };
             if let Some(lab) = output {
-                lab.send(3, position.index, clause);
+                lab.send(lab.turn, position.index, clause);
             }
             self.segments.push(clause.clone());
         }

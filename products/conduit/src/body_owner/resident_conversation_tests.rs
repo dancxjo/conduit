@@ -166,6 +166,7 @@ fn run_residents(
     let mut expected_turn: Option<reply::Readout> = None;
     let mut answered = false;
     let mut submitted = 0;
+    let mut awaiting_drain = false;
     let speech_first = questions.recorded.is_some();
     while !worker.progress(&mut owner, &root).unwrap() {
         assert!(Instant::now() < until);
@@ -228,28 +229,38 @@ fn run_residents(
                 expected_turn = None;
                 if let Some(lab) = &output {
                     lab.finish();
-                }
-                if submitted == 2 {
-                    answered = true;
-                    worker.request_lull().unwrap();
+                    awaiting_drain = true;
                 }
             }
         }
-        if started && submitted < 2 && expected_turn.is_none() {
-            if submitted == 1 {
-                if let Some(lab) = &output {
-                    if !lab.drained() {
-                        std::thread::sleep(Duration::from_millis(5));
-                        continue;
-                    }
-                    output = None;
-                }
+        if awaiting_drain {
+            let lab = output.as_mut().unwrap();
+            if !lab.drained() {
+                std::thread::sleep(Duration::from_millis(5));
+                continue;
             }
+            awaiting_drain = false;
+            if lab.turn == lab.last {
+                output = None;
+            } else {
+                lab.turn += 1;
+            }
+        }
+        if submitted == 2 && expected_turn.is_none() && !answered {
+            answered = true;
+            worker.request_lull().unwrap();
+        }
+        if started && submitted < 2 && expected_turn.is_none() {
             // Recorded speech must reach Chat without a typed greeting priming it.
             // Keep the opposite Mask order in the controlled run.
             let queue = submitted;
-            let identity = if (submitted == 0) == speech_first {
-                let Some(input) = questions.poll(3, "What are you doing right now?") else {
+            let identity = if output.is_some() || (submitted == 0) == speech_first {
+                let cue = output
+                    .as_ref()
+                    .map_or((3, "What are you doing right now?"), |lab| {
+                        (lab.turn, lab.expected())
+                    });
+                let Some(input) = questions.poll(cue.0, cue.1) else {
                     std::thread::sleep(Duration::from_millis(5));
                     continue;
                 };
@@ -261,7 +272,7 @@ fn run_residents(
                         .unwrap()
                         .current_follow_up
                 );
-                send_recognition(&mut owner, &face, &input, current, queue)
+                send_recognition(&mut owner, &face, &input, current, queue, cue)
             } else {
                 let face = owner.local_face_snapshot().unwrap();
                 send(&mut owner, &face, "How do tides work?", 1, queue)
@@ -331,6 +342,7 @@ fn send_recognition(
         host::body_execution::spoken_follow_up::ActiveSpokenFollowUp,
     >,
     queue: u64,
+    (sequence, expected): (u64, &str),
 ) -> String {
     let (mask, _execution) = present(face);
     let show = mask.show().unwrap();
@@ -341,7 +353,7 @@ fn send_recognition(
         face,
         show,
         turn: &turn,
-        sequence: 3,
+        sequence,
         now: Instant::now(),
     };
     let reader =
@@ -352,12 +364,15 @@ fn send_recognition(
     else {
         panic!("expected a current conversational follow-up")
     };
-    let action = input.action(face, show, 3).unwrap();
+    let action = input.action(face, show, sequence).unwrap();
     assert_eq!(pending.action(), &action);
-    assert_eq!(
-        action.message().text.trim(),
-        "What are you doing right now?"
-    );
+    let words = |s: &str| {
+        s.split(|c: char| !c.is_alphabetic())
+            .filter(|w| !w.is_empty())
+            .map(str::to_lowercase)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(words(&action.message().text), words(expected));
     let receipt = owner.apply_runtime_chat_action(show, pending).unwrap();
     assert_eq!(receipt["queue_sequence"], queue);
     assert_eq!(

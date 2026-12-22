@@ -15,9 +15,20 @@ use capture::{drain, Listen, RoomInput};
 pub(super) struct Output {
     packets: SyncSender<Option<(ChatReplyPosition, String)>>,
     complete: Receiver<()>,
+    pub(super) turn: u64,
+    pub(super) last: u64,
 }
 
 impl Output {
+    pub(super) fn expected(&self) -> &str {
+        match (self.last, self.turn) {
+            (4, 3) => "Explain rain in three sentences?",
+            (4, 4) => "What about snow?",
+            (3, 3) => "What are you doing right now?",
+            _ => panic!("unexpected spoken question"),
+        }
+    }
+
     pub(super) fn send(&self, turn: u64, index: u16, text: &str) {
         assert!((1..=1024).contains(&text.len()));
         self.packets
@@ -41,6 +52,16 @@ impl Output {
 #[test]
 #[ignore = "requires explicitly selected acoustic observer, Motherbrain USB, Whisper, Ryan and Ollama"]
 fn microphone_questions_share_one_resumed_owner_wake() {
+    run_room(3);
+}
+
+#[test]
+#[ignore = "requires the resident streaming acoustic observer and selected equipment"]
+fn resident_stream_accepts_another_spoken_turn_after_drain() {
+    run_room(4);
+}
+
+fn run_room(last: u64) {
     let mut input = RoomInput::new();
     let mut stream =
         UnixStream::connect(std::env::var_os("CONDUIT_PROOF_ROOM_SOCKET").unwrap()).unwrap();
@@ -51,13 +72,18 @@ fn microphone_questions_share_one_resumed_owner_wake() {
     let (ready, turns) = sync_channel(1);
     let (packets, output) = sync_channel(conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS + 1);
     let (done, complete) = sync_channel(1);
-    let lab = Output { packets, complete };
+    let lab = Output {
+        packets,
+        complete,
+        turn: 3,
+        last,
+    };
     std::thread::scope(|scope| {
         scope.spawn(move || {
-            for turn in 1..=3 {
+            for turn in 1..=last {
                 let Ok(sequence) = start.recv() else { return };
                 assert_eq!(sequence, turn);
-                let listen = if turn == 3 {
+                let listen = if turn >= 3 {
                     Listen::FollowUp
                 } else {
                     Listen::Address
@@ -66,33 +92,60 @@ fn microphone_questions_share_one_resumed_owner_wake() {
                     .interval(&mut stream, listen, false)
                     .expect("missing room question");
                 ready.send(capture).unwrap();
-                let mut index = 0;
-                loop {
-                    let Ok(packet) = output.recv() else { return };
-                    let Some((position, text)) = packet else {
-                        assert_eq!(turn, 3);
-                        assert!(index > 0);
-                        done.send(()).unwrap();
-                        return;
-                    };
-                    assert_eq!(position, ChatReplyPosition { turn, index });
-                    stream
-                        .write_all(&u32::try_from(turn).unwrap().to_le_bytes())
-                        .unwrap();
-                    stream.write_all(&u32::from(index).to_le_bytes()).unwrap();
-                    stream
-                        .write_all(&u32::try_from(text.len()).unwrap().to_le_bytes())
-                        .unwrap();
-                    stream.write_all(text.as_bytes()).unwrap();
-                    let bytes = drain(&mut stream, position).unwrap();
-                    eprintln!("External room drain {turn}/{index}: {bytes} PCM bytes");
-                    if turn != 3 {
-                        break;
-                    }
-                    index += 1;
+                if !play_turn(&mut stream, &output, turn) {
+                    return;
+                }
+                if turn >= 3 {
+                    done.send(()).unwrap();
                 }
             }
         });
         run_residents(Some((request, turns)), Some(lab));
     });
+}
+
+// At most one successor crosses the socket before an ordered drain.
+// The active player can run while the next committed clause is synthesized.
+fn play_turn(
+    stream: &mut UnixStream,
+    output: &Receiver<Option<(ChatReplyPosition, String)>>,
+    turn: u64,
+) -> bool {
+    let mut pending = None;
+    let mut index = 0;
+    loop {
+        let Ok(packet) = output.recv() else {
+            return false;
+        };
+        let Some((position, text)) = packet else {
+            assert!(turn >= 3 && index > 0);
+            break;
+        };
+        assert_eq!(position, ChatReplyPosition { turn, index });
+        stream
+            .write_all(&u32::try_from(turn).unwrap().to_le_bytes())
+            .unwrap();
+        stream.write_all(&u32::from(index).to_le_bytes()).unwrap();
+        stream
+            .write_all(&u32::try_from(text.len()).unwrap().to_le_bytes())
+            .unwrap();
+        stream.write_all(text.as_bytes()).unwrap();
+        if let Some(previous) = pending.replace(position) {
+            report(stream, previous);
+        }
+        if turn < 3 {
+            break;
+        }
+        index += 1;
+    }
+    report(stream, pending.unwrap());
+    true
+}
+
+fn report(stream: &mut UnixStream, position: ChatReplyPosition) {
+    let bytes = drain(stream, position).unwrap();
+    eprintln!(
+        "External room drain {}/{}: {bytes} PCM bytes",
+        position.turn, position.index
+    );
 }

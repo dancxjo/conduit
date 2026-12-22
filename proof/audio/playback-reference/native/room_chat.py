@@ -23,6 +23,7 @@ from pathlib import Path
 
 parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
 mode = parser.add_mutually_exclusive_group(required=True)
+mode.add_argument('--authorize-resident-stream-audio', action='store_true')
 mode.add_argument('--authorize-resident-audio', action='store_true')
 mode.add_argument('--authorize-room-audio', action='store_true')
 mode.add_argument('--authorize-readdress-audio', action='store_true')
@@ -32,15 +33,18 @@ parser.add_argument('test_executable')
 parser.add_argument('bundle')
 parser.add_argument('turns', nargs='?', type=int, choices=(2, 3, 4))
 args = parser.parse_args()
-resident = args.authorize_resident_audio
+resident_stream = args.authorize_resident_stream_audio
+resident = args.authorize_resident_audio or resident_stream
 participant = args.authorize_participant_audio
 readdress = args.authorize_readdress_audio
 context_trial = args.authorize_context_audio
 if not __debug__ or (args.turns is not None and not participant):
     parser.error('checks required and only participant mode accepts a turn count')
-turns = 4 if context_trial else 3 if readdress or resident else (args.turns or 2)
+turns = 4 if context_trial or resident_stream else 3 if readdress or resident else (args.turns or 2)
 test_name = 'microphone_intervals_reach_two'
-if resident:
+if resident_stream:
+    test_name = 'resident_stream_accepts_another_spoken_turn_after_drain'
+elif resident:
     test_name = 'microphone_questions_share_one_resumed_owner_wake'
 elif readdress:
     test_name = 'expired_microphone_encounter_accepts_a_fresh_address'
@@ -122,6 +126,8 @@ if readdress:
 if resident:
     prompts = ['Hey Pete. What time is it?', 'Hey Pete. What is your full name?',
                'What are you doing right now?']
+if resident_stream:
+    prompts[2:] = ['Explain rain in three sentences.', 'What about snow?']
 # Give quiet consonants enough level at the distant microphone. Limit
 # peaks on the independent cue speaker only. Do not alter Pete's output.
 def cue_pcm(question):
@@ -308,6 +314,7 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                 renewal_checked = False
                 cue = None
                 replied = False
+                overlapping = set()
                 while True:
                     h = f.read(12)
                     if not h:
@@ -381,6 +388,8 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                         active = speaker.submit(play_and_report, c, h, audio, diagnostics, checks)
                     for number, packet in enumerate(packets(text)):
                         if number == 0:
+                            if previous is not None and not previous.done():
+                                overlapping.add((turn, index))
                             print('first Ryan packet ms', round(1000 * (time.monotonic() - started)),
                                   'during previous playback', previous is not None and not previous.done(), flush=True)
                             if previous is not None:
@@ -393,6 +402,8 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                     active.result(timeout=35)
             assert opened == turns and replied
             assert test.wait(timeout=45 if resident else 5) == 0
+            if resident_stream:
+                assert (3, 1) in overlapping and (3, 2) in overlapping, overlapping
             if readdress:
                 assert renewal_checked
             if context_trial or readdress:
