@@ -39,8 +39,15 @@ impl Projection {
         .unwrap();
         chat.receive_committed_human(&message.turn_identity, message.text.as_bytes())
             .unwrap();
+        let context = scanout::context();
+        let face = chat.face_for_body(&context).unwrap();
+        let basis = conduit_face::FaceBasis {
+            body_id: Some(context.body_id),
+            wake_id: Some(context.wake_id),
+            ..face.basis.clone()
+        };
         Self {
-            shared: chat.face_for_body(&scanout::context()).unwrap(),
+            shared: face.with_basis(basis).unwrap(),
             interval: active.qualify(turn.interval()).unwrap(),
             turn: message.turn_identity,
             text: message.text,
