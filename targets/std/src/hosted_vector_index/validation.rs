@@ -1,5 +1,6 @@
 use conduit_ai::{
     SimilarityMetric, VectorIndexMember, VectorIndexResourceRefusal, VectorIndexState,
+    VectorRefusal,
 };
 use std::collections::BTreeSet;
 
@@ -87,18 +88,49 @@ pub(super) fn validate_membership<T>(
     state: &VectorIndexState,
     records: &[HostedHnswRecord<T>],
 ) -> Result<(), HostedHnswRefusal> {
-    let state_sources: BTreeSet<_> = state
-        .members()
-        .iter()
-        .map(|member| member.source_identity.as_str())
-        .collect();
-    let record_sources: BTreeSet<_> = records
-        .iter()
-        .map(|entry| entry.record.source_identity.as_str())
-        .collect();
-    if state_sources == record_sources && state_sources.len() == records.len() {
+    // Rebuild admits unique sources and the owner keeps members in source order.
+    // The map's record order remains independent of that canonical order.
+    let members = state.members();
+    if members.len() != records.len()
+        || records.iter().any(|entry| {
+            members
+                .binary_search_by(|member| {
+                    member.source_identity.cmp(&entry.record.source_identity)
+                })
+                .map_or(true, |i| members[i].stored_bytes != entry.stored_bytes)
+        })
+    {
+        return Err(HostedHnswRefusal::IndexMembershipMismatch);
+    }
+    Ok(())
+}
+
+impl<T> super::HostedHnswVectorIndex<T> {
+    pub(super) fn validate_generation(
+        &self,
+        state: &VectorIndexState,
+    ) -> Result<(), HostedHnswRefusal> {
+        if self.provider_lost {
+            return Err(HostedHnswRefusal::ProviderLost);
+        }
+        if state.contract.index_identity != self.index_identity
+            || state.contract.generation != self.generation
+        {
+            return Err(HostedHnswRefusal::StaleBackendGeneration);
+        }
+        if state.contract.embedding_profile != self.embedding_profile {
+            return Err(HostedHnswRefusal::Vector(
+                VectorRefusal::ProfileIdentityMismatch,
+            ));
+        }
         Ok(())
-    } else {
-        Err(HostedHnswRefusal::IndexMembershipMismatch)
+    }
+
+    pub(crate) fn validate_snapshot(
+        &self,
+        state: &VectorIndexState,
+    ) -> Result<(), HostedHnswRefusal> {
+        self.validate_generation(state)?;
+        validate_membership(state, &self.records)
     }
 }

@@ -316,6 +316,7 @@ impl<T: Clone> HostedHnswVectorIndex<T> {
         state: &mut VectorIndexState,
         handle: &VectorIndexHandle,
     ) -> Result<u64, HostedHnswRefusal> {
+        self.validate_snapshot(state)?;
         let generation = state
             .mark_unavailable(handle)
             .map_err(HostedHnswRefusal::Resource)?;
@@ -331,19 +332,7 @@ impl<T: Clone> HostedHnswVectorIndex<T> {
         admission: VectorIndexQueryAdmission,
         binding: &ResourceBinding,
     ) -> Result<HostedHnswSearchResult<T>, HostedHnswRefusal> {
-        if self.provider_lost {
-            return Err(HostedHnswRefusal::ProviderLost);
-        }
-        if state.contract.index_identity != self.index_identity
-            || state.contract.generation != self.generation
-        {
-            return Err(HostedHnswRefusal::StaleBackendGeneration);
-        }
-        if state.contract.embedding_profile != self.embedding_profile {
-            return Err(HostedHnswRefusal::Vector(
-                VectorRefusal::ProfileIdentityMismatch,
-            ));
-        }
+        self.validate_generation(state)?;
         if query.metric != self.profile.metric {
             return Err(HostedHnswRefusal::WrongMetric);
         }
@@ -364,6 +353,12 @@ impl<T: Clone> HostedHnswVectorIndex<T> {
                 VectorIndexResourceRefusal::ResultLimitExceeded,
             ));
         }
+
+        let required_work =
+            hosted_query_work(self.records.len(), self.embedding_profile.dimensions)?;
+        if required_work > admission.work_units {
+            return Err(HostedHnswRefusal::QueryWorkLimitExceeded);
+        }
         validate_membership(state, &self.records)?;
         let eligible = eligible_sources(
             &self.records,
@@ -371,12 +366,6 @@ impl<T: Clone> HostedHnswVectorIndex<T> {
             query.temporal_intent.as_ref(),
             self.earliest_history_complete,
         )?;
-        let required_work =
-            hosted_query_work(self.records.len(), self.embedding_profile.dimensions)?;
-        if required_work > admission.work_units {
-            return Err(HostedHnswRefusal::QueryWorkLimitExceeded);
-        }
-
         let point = HostedPoint {
             metric: self.profile.metric,
             values: query.embedding.values_f32(),
