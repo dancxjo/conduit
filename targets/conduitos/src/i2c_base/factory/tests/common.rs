@@ -212,7 +212,7 @@ pub(super) fn prepare_bus<P: I2cProvider + 'static>(
         maximum_result_bytes: I2C_MAXIMUM_BYTES,
         maximum_work_units: 1,
         maximum_in_flight: 1,
-        maximum_operations: maximum_operations,
+        maximum_operations,
     });
     crate::protocol_play::PreparedProtocolPlay::prepare_with_operations(
         definition, ready, table, handle, claim, operations,
