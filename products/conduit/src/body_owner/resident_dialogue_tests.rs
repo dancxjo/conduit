@@ -7,9 +7,16 @@ use host::body_execution::{
 };
 use host::spoken_face_mask::SpokenFaceSession;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Route {
+    Reading,
+    Chat,
+}
+
 #[derive(Default)]
 pub(super) struct Dialogue {
     observation: u64,
+    routes: [Option<Route>; 4],
     reply: Option<reply::Readout>,
     draining: bool,
 }
@@ -28,6 +35,13 @@ impl Dialogue {
             }
             self.draining = false;
             if lab.turn == lab.last {
+                // The independent stimulus audit is retrospective. No cue
+                // or expected route participates in dispatch or playback.
+                if std::env::var_os("CONDUIT_PROOF_ROOM_AUDIT").is_some() {
+                    use Route::{Chat, Reading};
+                    assert_eq!(self.observation, 5);
+                    assert_eq!(self.routes, [Reading, Chat, Reading, Chat].map(Some));
+                }
                 return true;
             }
             lab.turn += 1;
@@ -70,6 +84,7 @@ impl Dialogue {
                 eprintln!("Observation {} remained perception only", self.observation);
             }
             OwnerSpokenRoute::Reading(_) => {
+                self.routes[lab.turn as usize - 1] = Some(Route::Reading);
                 let reading = reader.take_text_readout().unwrap().unwrap();
                 assert_eq!(reading.show_id, show.show_id.as_str());
                 assert_eq!(reading.face_revision, face.revision);
@@ -84,6 +99,7 @@ impl Dialogue {
                 eprintln!("Resident reading {}", lab.turn);
             }
             OwnerSpokenRoute::Chat(pending) => {
+                self.routes[lab.turn as usize - 1] = Some(Route::Chat);
                 let identity = pending.action().message().turn_identity.clone();
                 let receipt = owner.apply_runtime_chat_action(show, pending).unwrap();
                 assert_eq!(receipt["turn_identity"], identity);

@@ -269,6 +269,7 @@ def next_packet(cursor):
 
 def resident_reply(c, f, turn, size, overlapping, diagnostics, checks):
     sizes = []
+    clauses = []
 
     def audio():
         nonlocal size
@@ -279,6 +280,7 @@ def resident_reply(c, f, turn, size, overlapping, diagnostics, checks):
             assert index < 32 and 0 < size <= 1024
             text = read(f, size).decode()
             if dialogue and not participant:
+                clauses.append(text)
                 print('observed clause', turn, index, repr(text), flush=True)
             before = total
             for packet in packets(text):
@@ -315,6 +317,7 @@ def resident_reply(c, f, turn, size, overlapping, diagnostics, checks):
         checks.append(diagnostics.submit(check_segments, turn, start, end, reference, sizes))
     else:
         print('acoustic observation busy', turn, flush=True)
+    return ''.join(clauses)
 
 
 def check_segments(turn, start, end, reference, sizes):
@@ -378,6 +381,9 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
     server.listen()
     server.settimeout(55)
     env = dict(os.environ, CONDUIT_PROOF_ROOM_TURNS=str(turns), CONDUIT_PROOF_ROOM_SOCKET=path, CONDUIT_PROOF_WHISPER_DIR=str(recog), CONDUIT_PROOF_OLLAMA='http://127.0.0.1:11434', CONDUIT_PROOF_OLLAMA_MODEL='gemma3:latest', CONDUIT_PROOF_OLLAMA_MEMORY_MIB='6000')
+    env.pop('CONDUIT_PROOF_ROOM_AUDIT', None)
+    if args.authorize_dialogue_audio:
+        env['CONDUIT_PROOF_ROOM_AUDIT'] = '1'
     with sp.Popen([args.test_executable, '--ignored', test_name, '--nocapture', '--test-threads=1'], env=env) as test:
         try:
             server.settimeout(0.4)
@@ -393,6 +399,7 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
             with c, c.makefile('rb') as f:
                 c.settimeout(260 if resident else 55)
                 matched = set()
+                replies = {}
                 active = None
                 opened = 0
                 readings = 0
@@ -470,7 +477,9 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                     assert 0 < size <= 1024
                     if dialogue or (resident and turn >= 3):
                         assert index == 0 and not replied and active is None
-                        resident_reply(c, f, turn, size, overlapping, diagnostics, checks)
+                        rendered = resident_reply(c, f, turn, size, overlapping, diagnostics, checks)
+                        if args.authorize_dialogue_audio:
+                            replies[turn] = rendered
                         replied = True
                         continue
                     text = read(f, size).decode()
@@ -501,6 +510,10 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                     active.result(timeout=35)
             assert opened == turns and replied
             assert test.wait(timeout=45 if resident else 5) == 0
+            if args.authorize_dialogue_audio:
+                assert replies[1] == 'My name is Pete Oakesworth.', replies[1]
+                assert re.fullmatch(r'It is (?:[1-9]|1[0-2]):[0-5][0-9] [AP]M[.]', replies[3]), replies[3]
+                assert 'sky' in replies[2].lower() and 'cloud' in replies[4].lower(), replies
             if resident_stream:
                 assert (3, 1) in overlapping and (3, 2) in overlapping, overlapping
             if readdress:
