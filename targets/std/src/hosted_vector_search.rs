@@ -167,11 +167,13 @@ impl HostedVectorSearchAdapter for ExactVectorSearchAdapter {
         input: &[u8],
         output: &mut Vec<u8>,
     ) -> HostedVectorSearchTerminal {
+        output.clear();
         let Ok(request) = self.session.begin() else {
             return HostedVectorSearchTerminal::QueueFull;
         };
         let result = self.execute_request(placement, input, output);
         if self.session.complete(request).is_err() {
+            output.clear();
             return HostedVectorSearchTerminal::Cancelled;
         }
         result
@@ -203,10 +205,11 @@ impl HnswVectorSearchAdapter {
             .contract
             .planning_offer()
             .map_err(|error| format!("HNSW vector-search resource: {error:?}"))?;
-        if state.contract.generation != backend.generation()
-            || handle.generation != backend.generation()
-        {
-            return Err("HNSW vector-search adapter generation is stale".into());
+        backend
+            .validate_snapshot(&state)
+            .map_err(|error| format!("HNSW vector-search snapshot: {error:?}"))?;
+        if state.handle(&handle.authority_identity).as_ref() != Ok(&handle) {
+            return Err("HNSW vector-search adapter handle is stale or unknown".into());
         }
         Ok(Self {
             capability,
@@ -239,6 +242,7 @@ impl HostedVectorSearchAdapter for HnswVectorSearchAdapter {
         input: &[u8],
         output: &mut Vec<u8>,
     ) -> HostedVectorSearchTerminal {
+        output.clear();
         let Ok(request) = self.session.begin() else {
             return HostedVectorSearchTerminal::QueueFull;
         };
@@ -252,6 +256,7 @@ impl HostedVectorSearchAdapter for HnswVectorSearchAdapter {
             output,
         );
         if self.session.complete(request).is_err() {
+            output.clear();
             return HostedVectorSearchTerminal::Cancelled;
         }
         result
