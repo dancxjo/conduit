@@ -58,8 +58,8 @@ impl RoomInput {
         let mut endpoint = QueuedEnergyEndpoint::configured(settings);
         // The lab sends raw 100 ms microphone blocks. Only the Tongues
         // detector decides where speech starts and ends inside this listen.
-        // A transport bound only. The checked encounter still evaluates
-        // elapsed time since admission, including any intervening playback.
+        // A transport bound only. The owner applies the checked encounter
+        // clock independently of this capture deadline.
         let deadline = Instant::now() + Duration::from_millis(maximum_blocks * 100 + 2000);
         // Preserve the quiet vocative before the first sustained vowel.
         // Never borrow samples from a previous listen or from playback.

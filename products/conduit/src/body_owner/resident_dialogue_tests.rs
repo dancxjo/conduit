@@ -79,8 +79,16 @@ impl Dialogue {
             if !lab.drained() {
                 return false;
             }
+            let resumed = Instant::now();
+            if self.audit_file.is_some() {
+                // A late completion cannot release the current reply.
+                assert_eq!(
+                    encounter.resume_listening(&owner.session, self.observation - 1, resumed),
+                    Err(host::body_execution::spoken_encounter::EncounterRefusal::StaleObservation)
+                );
+            }
             encounter
-                .resume_listening(&owner.session, self.observation, Instant::now())
+                .resume_listening(&owner.session, self.observation, resumed)
                 .unwrap();
             self.draining = false;
             if lab.final_reply() {

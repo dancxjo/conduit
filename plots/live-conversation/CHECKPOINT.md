@@ -620,7 +620,8 @@ All four modes use the same owner encounter. The selected Mask decides whether
 an observation stays perception only, reads the Face or submits to the
 resident Chat Fore. Participant listening reopens after each perception-only
 result within the service budget. The synthetic sequence sends each
-prompt once and fails on an unexpected reopening.
+prompt once. Independent refusals are bounded separately. An unexpected
+reply or a refusal of a required address fails the trial.
 The service budget includes listening and playback. It defaults to 65 seconds.
 While waiting for a resident turn, the listener keeps the detector and
 bounded clip history across quiet periods. It checks owner shutdown
