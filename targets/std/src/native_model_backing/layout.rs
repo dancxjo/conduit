@@ -37,24 +37,26 @@ impl Layout {
             return Err(NativeBackingRefusal::IdentityMismatch);
         }
         let digest: [u8; 32] = Sha256::digest(graph).into();
+        Self::for_digest(digest)
+            .filter(|layout| layout.model_bytes() == graph.len())
+            .ok_or(NativeBackingRefusal::IdentityMismatch)
+    }
+    pub(super) fn for_digest(digest: [u8; 32]) -> Option<Self> {
         Self::ALL
             .into_iter()
-            .find(|layout| {
-                layout.model_bytes() == graph.len()
-                    && digest
-                        == match layout {
-                            Self::Scalar => super::profile::MODEL_SHA256,
-                            Self::Expand => [
-                                235, 54, 139, 79, 35, 96, 125, 166, 76, 181, 194, 170, 83, 193, 0,
-                                115, 168, 134, 67, 135, 127, 220, 193, 165, 110, 122, 194, 105, 99,
-                                41, 71, 193,
-                            ],
-                            Self::Pair => PAIR_DIGEST,
-                            Self::Mixed => MIXED_DIGEST,
-                            Self::Sequence => SEQUENCE_DIGEST,
-                        }
-            })
-            .ok_or(NativeBackingRefusal::IdentityMismatch)
+            .find(|layout| layout.graph_digest() == digest)
+    }
+    pub(super) fn graph_digest(self) -> [u8; 32] {
+        match self {
+            Self::Scalar => super::profile::MODEL_SHA256,
+            Self::Expand => [
+                235, 54, 139, 79, 35, 96, 125, 166, 76, 181, 194, 170, 83, 193, 0, 115, 168, 134,
+                67, 135, 127, 220, 193, 165, 110, 122, 194, 105, 99, 41, 71, 193,
+            ],
+            Self::Pair => PAIR_DIGEST,
+            Self::Mixed => MIXED_DIGEST,
+            Self::Sequence => SEQUENCE_DIGEST,
+        }
     }
     pub(crate) fn model_bytes(self) -> usize {
         match self {
@@ -166,15 +168,32 @@ impl Layout {
     }
     // Fixed-size envelopes keep allocation and read bounds independent of the peer.
     // Only a prepared width may select a shorter prefix. Padding must be zero.
+    #[cfg(test)]
     pub(super) fn pack(self, payload: &[u8], frame: &mut [u8]) -> Result<(), NativeBackingRefusal> {
+        self.pack_parts(&[payload], frame)
+    }
+
+    /// The adapter has checked every named port. Copy its borrowed bytes
+    /// directly into the prepared envelope without a payload-sized temporary.
+    pub(super) fn pack_parts(
+        self,
+        parts: &[&[u8]],
+        frame: &mut [u8],
+    ) -> Result<(), NativeBackingRefusal> {
         if frame.len() != self.wire_bytes() {
             return Err(NativeBackingRefusal::Protocol);
         }
-        if payload.len() > frame.len() {
-            return Err(NativeBackingRefusal::InvalidInput);
+        let bytes = parts
+            .iter()
+            .try_fold(0usize, |n, p| n.checked_add(p.len()))
+            .filter(|&n| n <= frame.len())
+            .ok_or(NativeBackingRefusal::InvalidInput)?;
+        self.write_trailer(bytes, &mut frame[bytes..])?;
+        let mut cursor = 0;
+        for part in parts {
+            frame[cursor..cursor + part.len()].copy_from_slice(part);
+            cursor += part.len();
         }
-        self.write_trailer(payload.len(), &mut frame[payload.len()..])?;
-        frame[..payload.len()].copy_from_slice(payload);
         Ok(())
     }
     pub(super) fn write_trailer(

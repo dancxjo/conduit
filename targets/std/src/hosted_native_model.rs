@@ -10,7 +10,7 @@ use crate::{
     hosted_model_infer::{ImportedModelPrepareRefusal, PreparedModelInfer},
     native_model_backing::{
         Layout, NativeBackingGrant, NativeBackingRefusal, NativeCpuProfile, NativeRequestId,
-        PreparedNativeModel, MAX_PAYLOAD,
+        PreparedNativeModel, MAX_PORTS,
     },
 };
 use conduit_ai::{imported_onnx::ImportedOnnxResource, *};
@@ -116,7 +116,7 @@ pub fn prepare_native_model_for_provider(
     let private_required = ledger
         .private_bytes
         .checked_add(retained)
-        .and_then(|n| n.checked_add(native.reply_capacity()))
+        .and_then(|n| n.checked_add(native.frame_capacity()))
         .ok_or(NativeModelPrepareRefusal::Native(
             NativeBackingRefusal::Capacity,
         ))?;
@@ -132,7 +132,7 @@ pub fn prepare_native_model_for_provider(
         .private_bytes
         .checked_add(ledger.image_mapping_bytes)
         .and_then(|v| v.checked_add(ledger.other_mapping_bytes))
-        .and_then(|v| v.checked_add(native.reply_capacity()))
+        .and_then(|v| v.checked_add(native.frame_capacity()))
         .and_then(|v| v.checked_add(retained))
         .ok_or(NativeModelPrepareRefusal::Compute(
             ModelComputeRefusal::ResourceBoundExceeded,
@@ -256,7 +256,7 @@ impl ModelComputeAdapter for NativeCpuModelAdapter {
         };
         let width = self.shapes[active].width;
         let mut inputs = invocation.inputs.values();
-        let mut values = [0; MAX_PAYLOAD];
+        let mut values: [&[u8]; MAX_PORTS] = [&[]; MAX_PORTS];
         for (index, expected) in self.layout.names().iter().enumerate() {
             let Some(input) = inputs.next() else {
                 return ModelComputeAdapterTerminal::Refused(ModelComputeRefusal::UnsupportedShape);
@@ -278,7 +278,7 @@ impl ModelComputeAdapter for NativeCpuModelAdapter {
             {
                 return ModelComputeAdapterTerminal::Refused(ModelComputeRefusal::UnsupportedShape);
             }
-            values[self.layout.active_range(index, width)].copy_from_slice(payload);
+            values[index] = payload;
         }
         if inputs.next().is_some() {
             return ModelComputeAdapterTerminal::Refused(ModelComputeRefusal::UnsupportedShape);
@@ -292,7 +292,7 @@ impl ModelComputeAdapter for NativeCpuModelAdapter {
             self.session.provider_lost();
             return ModelComputeAdapterTerminal::ProviderLost;
         };
-        let result = native.begin_values(&values[..self.layout.payload_bytes(width)]);
+        let result = native.begin_values(&values[..self.layout.count()]);
         match result {
             Ok(token) => {
                 self.pending = Some(PendingNative {

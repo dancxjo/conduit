@@ -136,7 +136,10 @@ fn node_attributes_admit_inline_values_and_reject_hidden_resources() {
     assert!(inspect(&attribute(7, [number(8, 1), number(8, 2)].concat())).is_ok());
     assert_eq!(
         inspect(&attribute(2, [number(3, 1), bytes(6, &[])].concat())),
-        Err(OnnxMetadataRefusal::Unsupported)
+        Err(OnnxMetadataRefusal::NestedGraph {
+            node: 1,
+            attribute: 0
+        })
     );
     assert_eq!(
         inspect(&attribute(4, bytes(5, &bytes(13, &bytes(1, b"location"))))),
@@ -149,10 +152,45 @@ fn node_attributes_admit_inline_values_and_reject_hidden_resources() {
     );
     assert_eq!(
         inspect(&attribute(5, bytes(6, &[]))),
-        Err(OnnxMetadataRefusal::Unsupported)
+        Err(OnnxMetadataRefusal::NestedGraph {
+            node: 1,
+            attribute: 0
+        })
     );
     assert_eq!(
         inspect(&attribute(2, bytes(5, &number(2, 1)))),
         Err(OnnxMetadataRefusal::Unsupported)
     );
+}
+
+#[test]
+fn nested_graphs_refuse_at_exact_wire_positions_before_operator_inventory() {
+    use conduit_ai::onnx_metadata::inspect_onnx_operators;
+    // The shared model already starts with Add at node zero.
+    let first = bytes(1, &bytes(4, b"Identity"));
+    let scalar = bytes(
+        5,
+        &[bytes(1, b"axis"), number(20, 2), number(3, 0)].concat(),
+    );
+    for (field, kind) in [(6, 5), (11, 10)] {
+        let nested = bytes(
+            5,
+            &[bytes(field, &first), bytes(1, b"branch"), number(20, kind)].concat(),
+        );
+        let branch = bytes(1, &[bytes(4, b"If"), scalar.clone(), nested].concat());
+        let graph = model(&[first.clone(), branch].concat());
+        let expected = OnnxMetadataRefusal::NestedGraph {
+            node: 2,
+            attribute: 1,
+        };
+        assert_eq!(inspect(&graph), Err(expected.clone()));
+        assert_eq!(
+            inspect_onnx_operators(&graph, Sha256::digest(&graph).into()),
+            Err(expected)
+        );
+        assert_eq!(
+            inspect_onnx_operators(&graph, [0; 32]),
+            Err(OnnxMetadataRefusal::DigestMismatch)
+        );
+    }
 }
