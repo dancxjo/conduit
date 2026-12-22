@@ -204,16 +204,21 @@ impl Owner {
     }
     /// The proposal must already have been selected for the retained explicit
     /// residence Source. Std independently checks its initialized Source pin.
+    #[cfg(test)]
     pub(crate) fn run_selected_residence(
         &mut self,
         root: &Path,
         payload: Option<Vec<u8>>,
         maximum_millis: u64,
-        condition: Option<conduit_std_host::body_execution::StatePrecondition<'_>>,
     ) -> Result<ResidenceOutcome, String> {
-        self.run_selected_residence_with_receipt(root, payload, maximum_millis, condition, None, |_, _| {
-            Ok(None)
-        })
+        self.run_selected_residence_with_receipt(
+            root,
+            payload,
+            maximum_millis,
+            None,
+            None,
+            |_, _| Ok(None),
+        )
     }
 
     pub(super) fn run_selected_residence_with_receipt(

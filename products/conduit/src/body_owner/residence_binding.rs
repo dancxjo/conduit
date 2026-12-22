@@ -42,7 +42,14 @@ impl Owner {
             })
             .transpose()?;
         let condition = expected.checked(payload.is_some())?;
-        let outcome = self.run_selected_residence(root, payload, maximum_millis, condition)?;
+        let outcome = self.run_selected_residence_with_receipt(
+            root,
+            payload,
+            maximum_millis,
+            condition,
+            None,
+            |_, _| Ok(None),
+        )?;
         let (completion, reference) = match &outcome.completion {
             ResidenceCompletion::Published(reference) => {
                 ("published", Some(reference.encode().map_err(super::debug)?))
