@@ -1,0 +1,181 @@
+//! Small, non-sensitive exact corpora above the single snapshot bound.
+//! An immutable manifest contains only version and length per page. Root
+//! selects every file independently and retains the current manifest reference.
+use super::*;
+
+pub const MAXIMUM_EXACT_PAGES: usize = 24;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Manifest {
+    index: String,
+    generation: u64,
+    profile: conduit_ai::EmbeddingProfile,
+    pages: Vec<(ResourceVersionIdentity, u64)>,
+}
+
+pub struct ExactVectorManifest {
+    root: ExactVectorSnapshot,
+    pages: Vec<BoundedResourceRef>,
+}
+
+impl ExactVectorManifest {
+    /// Preparation only. Pages must be published before selecting this root.
+    /// Page order is canonical by source identity, independent of input order.
+    pub fn prepare(
+        contract: &VectorIndexContract,
+        records: &[Candidate],
+    ) -> Result<Self, SnapshotRefusal> {
+        contract.validate().map_err(SnapshotRefusal::Resource)?;
+        if records.len() > MAXIMUM_EXACT_PAGES
+            || records.len() > contract.bounds.maximum_items as usize
+        {
+            return Err(SnapshotRefusal::Capacity);
+        }
+        let mut sorted: Vec<_> = records.iter().collect();
+        sorted.sort_unstable_by_key(|item| &item.record.source_identity);
+        if sorted
+            .windows(2)
+            .any(|pair| pair[0].record.source_identity == pair[1].record.source_identity)
+        {
+            return Err(SnapshotRefusal::Resource(
+                VectorIndexResourceRefusal::SourceAlreadyPresent,
+            ));
+        }
+        let mut pages = Vec::with_capacity(records.len());
+        for record in sorted {
+            let page = ExactVectorSnapshot::prepare(contract, std::slice::from_ref(record))?;
+            pages.push((page.reference.lifetime.version, page.reference.extent.bytes));
+        }
+        Self::assemble(contract, pages)
+    }
+
+    fn assemble(
+        contract: &VectorIndexContract,
+        pages: Vec<(ResourceVersionIdentity, u64)>,
+    ) -> Result<Self, SnapshotRefusal> {
+        contract.validate().map_err(SnapshotRefusal::Resource)?;
+        if pages.len() > MAXIMUM_EXACT_PAGES || pages.len() > contract.bounds.maximum_items as usize
+        {
+            return Err(SnapshotRefusal::Capacity);
+        }
+        let manifest = Manifest {
+            index: contract.index_identity.clone(),
+            generation: contract.generation,
+            profile: contract.embedding_profile.clone(),
+            pages,
+        };
+        let mut bytes = [0; LIMIT];
+        let length = encode(&manifest, &mut bytes)?;
+        let root = ExactVectorSnapshot::from_encoded(contract, bytes, length)?;
+        let mut total = length as u64;
+        let mut pages = Vec::with_capacity(manifest.pages.len());
+        for (version, extent) in manifest.pages {
+            if !(1..=LIMIT as u64).contains(&extent) {
+                return Err(SnapshotRefusal::Capacity);
+            }
+            total += extent;
+            if total > contract.bounds.maximum_storage_bytes {
+                return Err(SnapshotRefusal::Capacity);
+            }
+            let mut reference = root.reference.clone();
+            reference.lifetime.version = version;
+            reference.extent.bytes = extent;
+            reference
+                .validate()
+                .map_err(|_| SnapshotRefusal::WrongContent)?;
+            pages.push(reference);
+        }
+        Ok(Self { root, pages })
+    }
+
+    pub fn root(&self) -> &ExactVectorSnapshot {
+        &self.root
+    }
+    pub fn pages(&self) -> &[BoundedResourceRef] {
+        &self.pages
+    }
+
+    /// Reading the manifest confers no right to read its pages.
+    pub fn read(
+        contract: &VectorIndexContract,
+        selected: &SelectedJsonSnapshotResidence,
+        placement: &PlannedGear,
+    ) -> Result<Self, SnapshotRefusal> {
+        let reference = selected.reference();
+        let mut reader = selected.prepare_operation(placement)?;
+        let [authority] = placement.authority.as_slice() else {
+            return Err(SnapshotRefusal::WrongContent);
+        };
+        let encoded = reference
+            .encode()
+            .map_err(|_| SnapshotRefusal::WrongContent)?;
+        let bytes = reader.read(authority, &encoded)?;
+        if version(bytes) != reference.lifetime.version {
+            return Err(SnapshotRefusal::WrongContent);
+        }
+        let manifest: Manifest =
+            serde_json::from_slice(bytes).map_err(|_| SnapshotRefusal::InvalidEncoding)?;
+        if manifest.index != contract.index_identity || manifest.generation != contract.generation {
+            return Err(SnapshotRefusal::WrongGeneration);
+        }
+        if manifest.profile != contract.embedding_profile {
+            return Err(SnapshotRefusal::Resource(
+                VectorIndexResourceRefusal::InvalidEmbeddingProfile,
+            ));
+        }
+        let checked = Self::assemble(contract, manifest.pages)?;
+        if checked.root.reference() != reference || &checked.root.bytes[..bytes.len()] != bytes {
+            return Err(SnapshotRefusal::WrongContent);
+        }
+        Ok(checked)
+    }
+
+    /// No partial adapter escapes on a missing, reordered or substituted page.
+    pub fn reopen(
+        &self,
+        process: &str,
+        contract: VectorIndexContract,
+        authorization: VectorIndexAuthorization,
+        selections: &[(SelectedJsonSnapshotResidence, PlannedGear)],
+    ) -> Result<ExactVectorSearchAdapter, SnapshotRefusal> {
+        if !authorization.authority.query {
+            return Err(SnapshotRefusal::Resource(
+                VectorIndexResourceRefusal::QueryNotAuthorized,
+            ));
+        }
+        if selections.len() != self.pages.len() {
+            return Err(SnapshotRefusal::WrongContent);
+        }
+        let mut records = Vec::with_capacity(self.pages.len());
+        let mut membership = Vec::with_capacity(self.pages.len());
+        for (expected, (selected, placement)) in self.pages.iter().zip(selections) {
+            if expected != selected.reference() {
+                return Err(SnapshotRefusal::WrongContent);
+            }
+            let (mut page, mut members) =
+                ExactVectorSnapshot::read_checked(&contract, selected, placement)?;
+            if page.len() != 1 || members.len() != 1 {
+                return Err(SnapshotRefusal::SourceMismatch);
+            }
+            records.append(&mut page);
+            membership.append(&mut members);
+        }
+        // Revalidate the complete ordered set under the current capacity,
+        // including an empty generation where no page can fence the profile.
+        if Self::prepare(&contract, &records)?.root.reference != self.root.reference
+            || records
+                .windows(2)
+                .any(|p| p[0].record.source_identity >= p[1].record.source_identity)
+        {
+            return Err(SnapshotRefusal::WrongContent);
+        }
+        let name = authorization.authority_identity.clone();
+        let state =
+            VectorIndexState::from_retained_members(contract, vec![authorization], membership)
+                .map_err(SnapshotRefusal::Resource)?;
+        let handle = state.handle(&name).map_err(SnapshotRefusal::Resource)?;
+        ExactVectorSearchAdapter::new(process, state, handle, records, false)
+            .map_err(SnapshotRefusal::Adapter)
+    }
+}
