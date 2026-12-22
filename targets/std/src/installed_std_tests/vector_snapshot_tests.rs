@@ -104,15 +104,43 @@ fn search(
 
 #[test]
 fn new_boot_recovers_selected_hits_and_old_generation_cannot_restore_removed_record() {
-    let root = tempfile::tempdir().unwrap();
+    // The child receives only the public reference. No records, prepared
+    // adapter, state, handles or grants survive the process boundary.
+    const CHILD: &str = "CONDUIT_TEST_VECTOR_SNAPSHOT_REFERENCE";
     let mut contract = state().contract;
-    let original = publish(root.path(), &contract, &candidates());
-    for boot in ["first", "reopened"] {
-        let result = search(root.path(), contract.clone(), &original, boot);
+    if let Ok(encoded) = std::env::var(CHILD) {
+        let bytes: Vec<u8> = serde_json::from_str(&encoded).unwrap();
+        let reference = BoundedResourceRef::decode(&bytes).unwrap();
+        let result = search(Path::new("."), contract.clone(), &reference, "reopened");
         assert_eq!(result.index_generation, contract.generation);
         assert_eq!(result.hits[0].value, "value/alpha");
         assert_eq!(result.hits[0].source_identity, "source/alpha");
+        return;
     }
+    let root = tempfile::tempdir().unwrap();
+    let original = publish(root.path(), &contract, &candidates());
+    let result = search(root.path(), contract.clone(), &original, "first");
+    assert_eq!(result.hits[0].source_identity, "source/alpha");
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            std::thread::current().name().unwrap(),
+            "--test-threads=1",
+        ])
+        .current_dir(root.path())
+        .env(
+            CHILD,
+            serde_json::to_string(&original.encode().unwrap()).unwrap(),
+        )
+        .output()
+        .unwrap();
+    assert!(
+        child.status.success()
+            && String::from_utf8_lossy(&child.stdout).contains("1 passed; 0 failed"),
+        "child output: {} {}",
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr)
+    );
     contract.generation += 1;
     let replacement = publish(root.path(), &contract, &candidates()[1..]);
     let result = search(root.path(), contract.clone(), &replacement, "replacement");
