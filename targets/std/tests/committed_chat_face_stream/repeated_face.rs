@@ -148,18 +148,21 @@ fn run_face(
         let artifact_path = artifacts.path();
         let playback = scope.spawn(move || -> Result<Vec<(ChatReplyPosition, String)>, String> {
             let mut mask = (!acoustic).then(|| {
-            let provider = selected_speech_provider();
-            if speaker {
-                SpokenProof::selected_speaker(provider)
-            } else {
-                SpokenProof::new(provider, artifact_path)
-            }});
+                let provider = selected_speech_provider();
+                if speaker {
+                    SpokenProof::selected_speaker(provider)
+                } else {
+                    SpokenProof::new(provider, artifact_path)
+                }
+            });
             let mut acknowledged = Vec::with_capacity(2 * conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS);
             for reply in pending {
                 let SpeechWork { face, position, text, submitted, committed } = reply;
                 let bytes = if let Some(stream) = external.as_mut() {
-                    room::observe(stream,&face,position,&text)?
-                } else { mask.as_mut().unwrap().produce(&face, position, &text)? };
+                    room::observe(stream, &face, position, &text)?
+                } else {
+                    mask.as_mut().unwrap().produce(&face, position, &text)?
+                };
                 println!(
                     "turn {} segment {} committed after {:.1} ms, acknowledged after {:.1} ms ({bytes} PCM bytes)",
                     position.turn,
@@ -167,7 +170,9 @@ fn run_face(
                     committed.duration_since(submitted).as_secs_f64() * 1000.0,
                     submitted.elapsed().as_secs_f64() * 1000.0
                 );
-                if acoustic { drained.try_send(position).map_err(|_|"drain channel unavailable")?; }
+                if acoustic {
+                    drained.try_send(position).map_err(|_| "drain channel unavailable")?;
+                }
                 acknowledged.push((position, text));
             }
             Ok(acknowledged)
@@ -195,7 +200,7 @@ fn run_face(
             reader.closed,
             2,
             "observed {:?}; queue {:?}; last signs {:?}",
-            reader.text,
+            reader.text.each_ref().map(String::len),
             ingress.status(),
             report
                 .observations

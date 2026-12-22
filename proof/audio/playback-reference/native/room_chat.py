@@ -2,10 +2,24 @@
 Use only with the selected lab devices, an operator and a bounded test run.
 The external observer cannot certify a Conduit playback Show.
 """
-import subprocess as sp, sys, socket, struct, os, time, tempfile, threading, array, io, wave, re
+import array
+import atexit
+import collections
+import io
+import os
+import re
+import socket
+import struct
+import subprocess as sp
+import sys
+import tempfile
+import threading
+import time
+import wave
+from pathlib import Path
+
 if not __debug__ or len(sys.argv) != 4 or sys.argv[1] != '--authorize-room-audio':
     raise SystemExit('expected --authorize-room-audio TEST_EXECUTABLE TONGUES_BUNDLE')
-from pathlib import Path
 H = Path.home()
 root = Path(sys.argv[3]).resolve(strict=True)
 voice = H / '.local/share/conduit/pete-forebrain-ryan/en_US-ryan-medium.onnx'
@@ -16,10 +30,12 @@ def read(f, n):
     if len(b) != n:
         raise ValueError('early close')
     return b
-engine = sp.Popen([root / 'probe/target/release/tongues-ryan-worker', voice, str(voice) + '.json'], env=dict(os.environ, LD_LIBRARY_PATH=str(root / 'ort')), stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.DEVNULL)
+engine = sp.Popen(['timeout', '95', root / 'probe/target/release/tongues-ryan-worker', voice, str(voice) + '.json'], env=dict(os.environ, LD_LIBRARY_PATH=str(root / 'ort')), stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.DEVNULL)
+atexit.register(engine.terminate)
 assert read(engine.stdout, 4) == bytes(4)
 
 def synth(text):
+    # Only the fixture's pronunciation changes. The Face keeps the spelling.
     b = re.sub('\\bOakesworth\\b', 'Oaks worth', text).encode()
     assert 0 < len(b) <= 1024
     engine.stdin.write(struct.pack('<I', len(b)) + b)
@@ -56,7 +72,6 @@ mixer = ['amixer', '-q', '-c', 'sofhdadsp', 'sset', 'Speaker']
 before = sp.check_output(['amixer', '-c', 'sofhdadsp', 'sget', 'Speaker'], text=True)
 assert before.count('[64%] [-23.25dB] [on]') == 2
 assert all((len(c) < 2.9 * 44100 for c in cues))
-import collections, atexit
 cap = sp.Popen(ssh + ['timeout 90 arecord -q --fatal-errors -D plughw:Device,0 -t raw -f S16_LE -r16000 -c1 -d85'], stdout=sp.PIPE)
 
 def stop():

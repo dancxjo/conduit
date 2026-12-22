@@ -66,3 +66,39 @@ establish a playable instrument. Verify audible gain and filter changes
 during the same Play, then save and reopen the actual patch and controls
 under a fresh Boot. Compare the restored Source, controls and selected
 audio route before declaring recovery.
+
+## Two-turn acoustic fixture on the lab pair
+
+The subsequent opt-in test
+`microphone_intervals_reach_two_committed_spoken_replies` exercises one
+`chat-turn-stream` Play. The internal operator fixture is
+`proof/audio/playback-reference/native/room_chat.py`. It requires an
+explicit audio authorization, the compiled `committed_chat_face_stream`
+test executable and a Tongues bundle containing the release
+`probe/target/release/tongues-ryan-worker` and its ORT library in `ort/`.
+Use the Rust worker source in the same proof directory and the pinned
+Tongues revision in the README. The foreground fixture runs on Forebrain,
+with the installed Ryan Medium and Whisper Tiny English assets, local
+Gemma 3, passwordless SSH to Motherbrain, exclusive USB capture and
+playback, and the specified Forebrain mixer setting. It temporarily raises
+the cue speaker and restores it after each question. Keep a supervising
+timeout and verify both mixers and capture closure on exit.
+
+The observer sends only mono 16 kHz signed PCM intervals with frame offsets
+to the recognition adapter. It reads the committed reply selected by the
+spoken Mask and reports the external player's drained byte count. It never
+issues a Conduit audio receipt. An initial lab run returned “My full name
+is Pete Oakesworth.” followed by “Blue.” after an unrelated sky question.
+The short second answer was not independently intelligible to the room
+recognizer. The current fixture instead asks why ice floats. The room
+microphone recovered Pete and worth after the first answer, then ice and
+water after the second. The returned markers alone cannot establish the
+scientific correctness of the answer.
+
+One USB capture handle spans both prompts and both answers. The second
+prompt starts only after the first reply drains. The fixture selects
+windows externally and holds the closed-turn callback for a bounded wait
+to retain its borrowed Face authority. It cannot certify autonomous
+endpointing, autophony discrimination, continuous scheduling, the standing
+Body, or speech through a Plan-selected Ryan Back. Do not deploy this
+observer as a service. Keep those distinctions when reproducing the run.
