@@ -36,26 +36,52 @@ engine = sp.Popen(['timeout', '95', root / 'probe/target/release/tongues-ryan-wo
 atexit.register(engine.terminate)
 assert read(engine.stdout, 4) == bytes(4)
 
-def synth(text):
+def packets(text):
     # Only the fixture's pronunciation changes. The Face keeps the spelling.
     b = re.sub('\\bOakesworth\\b', 'Oaks worth', text).encode()
     assert 0 < len(b) <= 1024
     engine.stdin.write(struct.pack('<I', len(b)) + b)
     engine.stdin.flush()
-    data = bytearray()
+    total = 0
     while True:
         n = int.from_bytes(read(engine.stdout, 4), 'little')
         if n == 0:
             break
-        assert n <= 8192 and n % 2 == 0 and (len(data) + n <= 1323000)
-        data.extend(read(engine.stdout, n))
-    assert data
-    return bytes(data)
+        total += n
+        assert n <= 8192 and n % 2 == 0 and total <= 1323000
+        yield read(engine.stdout, n)
+    assert total
+
+# Only the two independent stimulus clips need to be prepared before capture.
+def play_reply(text):
+    args = ssh + ['timeout 32 aplay -q --fatal-errors -D plughw:Device,0 -t raw -f S16_LE -r 22050 -c1']
+    total = 0
+    started = time.monotonic()
+    with sp.Popen(args, stdin=sp.PIPE, bufsize=0) as speaker:
+        try:
+            for packet in packets(text):
+                if not total:
+                    print('first Ryan packet ms', round(1000 * (time.monotonic() - started)), flush=True)
+                view = memoryview(packet)
+                while view:
+                    written = speaker.stdin.write(view)
+                    if not written:
+                        raise BrokenPipeError('speaker stopped consuming PCM')
+                    total += written
+                    view = view[written:]
+            speaker.stdin.close()
+            if speaker.wait(timeout=35) != 0:
+                raise RuntimeError('speaker failed before drain')
+        finally:
+            if speaker.poll() is None:
+                speaker.kill()
+    return total
+
 prompts = ['Hey Pete, what is your full name?', 'Why does ice float in water?']
 # Give quiet consonants enough level at the distant microphone. Limit
 # peaks on the independent cue speaker only. Do not alter Pete's output.
 def cue_pcm(question):
-    source = array.array('h', synth(question))
+    source = array.array('h', b''.join(packets(question)))
     return array.array('h', (round(25000 * math.tanh(v / 10000)) for v in source)).tobytes()
 
 cues = [cue_pcm(q) for q in prompts]
@@ -80,11 +106,15 @@ mixer = ['amixer', '-q', '-c', 'sofhdadsp', 'sset', 'Speaker']
 before = sp.check_output(['amixer', '-c', 'sofhdadsp', 'sget', 'Speaker'], text=True)
 assert before.count('[64%] [-23.25dB] [on]') == 2
 assert all((len(c) < 2.9 * 44100 for c in cues))
-cap = sp.Popen(ssh + ['timeout 90 arecord -q --fatal-errors -D plughw:Device,0 -t raw -f S16_LE -r16000 -c1 -d85'], stdout=sp.PIPE)
+# Tie the private SSH control socket to the lifetime of this capture.
+control_dir = tempfile.TemporaryDirectory()
+ssh[1:1] = ['-S', control_dir.name + '/capture.sock']
+cap = sp.Popen(ssh[:1] + ['-M'] + ssh[1:] + ['timeout 90 arecord -q --fatal-errors -D plughw:Device,0 -t raw -f S16_LE -r16000 -c1 -d85'], stdout=sp.PIPE)
 
 def stop():
     cap.terminate()
     cap.wait(timeout=4)
+    control_dir.cleanup()
 atexit.register(stop)
 recent = collections.deque(maxlen=120)
 count = 0
@@ -192,13 +222,12 @@ with ThreadPoolExecutor(max_workers=1) as diagnostics, tempfile.TemporaryDirecto
                     assert 0 < size <= 1024
                     text = read(f, size).decode()
                     print('committed', turn, index, 'bytes', size, flush=True)
-                    pcm = synth(text)
                     with lock:
                         output_start = count
-                    sp.run(ssh + ['timeout 32 aplay -q --fatal-errors -D plughw:Device,0 -t raw -f S16_LE -r 22050 -c1'], input=pcm, timeout=35, check=True)
+                    pcm_bytes = play_reply(text)
                     with lock:
                         output_end = count
-                    c.sendall(h[:8] + struct.pack('<I', len(pcm)))
+                    c.sendall(h[:8] + struct.pack('<I', pcm_bytes))
                     while checks and checks[0].done():
                         checks.popleft().result()
                     if len(checks) < 2:
