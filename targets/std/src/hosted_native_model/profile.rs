@@ -10,6 +10,7 @@ fn artifact(layout: Layout, retain: bool) -> &'static str {
         Layout::Expand => "adapter/std-ort-1.23.2-cpu-expand-f32@1",
         Layout::Scalar => "adapter/std-ort-1.23.2-cpu-inline-scalar-f32@1",
         Layout::Pair => "adapter/std-ort-1.23.2-cpu-inline-pair-f32@1",
+        Layout::Duplicate => "adapter/std-ort-1.23.2-cpu-inline-duplicate-f32@1",
         Layout::Mixed => "adapter/std-ort-1.23.2-cpu-inline-mixed@1",
         Layout::Sequence if retain => "adapter/std-ort-1.23.2-cpu-retained-i64@1",
         Layout::Sequence => "adapter/std-ort-1.23.2-cpu-bounded-i64@1",
@@ -20,6 +21,7 @@ fn identity(layout: Layout, retain: bool) -> &'static str {
         Layout::Expand => "std/ort-cpu-expand-f32@1",
         Layout::Scalar => "std/ort-cpu-inline-scalar-f32@1",
         Layout::Pair => "std/ort-cpu-inline-pair-f32@1",
+        Layout::Duplicate => "std/ort-cpu-inline-duplicate-f32@1",
         Layout::Mixed => "std/ort-cpu-inline-mixed@1",
         Layout::Sequence if retain => "std/ort-cpu-retained-i64@1",
         Layout::Sequence => "std/ort-cpu-bounded-i64@1",
@@ -30,6 +32,7 @@ fn determinism(layout: Layout) -> &'static str {
         Layout::Expand => "deterministic/f32-expand@1",
         Layout::Scalar => "deterministic/ieee754-f32-identity@1",
         Layout::Pair => "deterministic/ieee754-f32-swap@1",
+        Layout::Duplicate => "deterministic/ieee754-f32-duplicate@1",
         Layout::Mixed => "deterministic/i64-f32-identity@1",
         Layout::Sequence => "deterministic/i64-sequence-identity@1",
     }
@@ -68,11 +71,16 @@ pub(super) fn validate_model(
             layout.outputs(),
         ),
     ] {
-        if ports.len() != layout.count() || bindings.len() != layout.count() {
+        let (names, elements) = if output {
+            (layout.output_names(), layout.output_elements())
+        } else {
+            (layout.names(), layout.elements())
+        };
+        if ports.len() != expected.len() || bindings.len() != expected.len() {
             return Err(ModelComputeRefusal::UnsupportedShape);
         }
         for (index, port) in ports.iter().enumerate() {
-            if bindings[index].semantic_port != layout.names()[index]
+            if bindings[index].semantic_port != names[index]
                 || bindings[index].graph_name.as_bytes() != expected[index].to_bytes()
             {
                 return Err(ModelComputeRefusal::UnsupportedShape);
@@ -86,15 +94,17 @@ pub(super) fn validate_model(
             } else {
                 layout.rank()
             };
-            let extent = if output && layout == Layout::Expand {
-                layout.output_bytes()
+            let extent = if output {
+                layout
+                    .output_range(index, layout.output_width(*layout.widths().last().unwrap()))
+                    .len()
             } else {
                 layout.range(index).len()
             };
-            if port.identity.get() != layout.names()[index]
+            if port.identity.get() != names[index]
                 || port.semantic_kind.get() != "data/tensor@1"
                 || port.presence != ModelPortPresence::Required
-                || tensor.elements.get().as_slice() != [layout.elements()[index]]
+                || tensor.elements.get().as_slice() != [elements[index]]
                 || tensor.axes.get().len() != rank
                 || tensor.axes.get().iter().any(|axis| {
                     axis.role != TensorAxisRole::Feature
@@ -194,12 +204,12 @@ pub(super) fn output_template(layout: Layout, width: usize) -> NamedTensorBundle
     let zeros = [0; crate::native_model_backing::MAX_PAYLOAD];
     NamedTensorBundle::from_values(
         layout
-            .names()
+            .output_names()
             .iter()
             .enumerate()
             .map(|(index, name)| {
-                let element = layout.elements()[index];
-                let payload = &zeros[..layout.active_range(index, width).len()];
+                let element = layout.output_elements()[index];
+                let payload = &zeros[..layout.output_range(index, width).len()];
                 NamedTensor {
                     name: (*name).into(),
                     value: TensorValue {

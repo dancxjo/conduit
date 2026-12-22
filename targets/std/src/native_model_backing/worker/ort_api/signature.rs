@@ -9,8 +9,13 @@ use std::{ffi::CStr, ptr};
 const ELEMENT: ONNXTensorElementDataType =
     ONNXTensorElementDataType::ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT;
 
-pub(super) fn element(layout: Layout, index: usize) -> ONNXTensorElementDataType {
-    match layout.elements()[index] {
+pub(super) fn element(layout: Layout, output: bool, index: usize) -> ONNXTensorElementDataType {
+    match (if output {
+        layout.output_elements()
+    } else {
+        layout.elements()
+    })[index]
+    {
         conduit_data::TensorElement::F32 => ELEMENT,
         conduit_data::TensorElement::I64 => {
             ONNXTensorElementDataType::ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64
@@ -25,7 +30,7 @@ fn check_counts(
     outputs: usize,
     initializers: usize,
 ) -> Result<(), NativeBackingRefusal> {
-    if (inputs, outputs, initializers) == (layout.count(), layout.count(), 0) {
+    if (inputs, outputs, initializers) == (layout.inputs().len(), layout.outputs().len(), 0) {
         Ok(())
     } else {
         Err(NativeBackingRefusal::IdentityMismatch)
@@ -107,7 +112,8 @@ pub(super) unsafe fn verify(
                 if info.is_null() {
                     return Err(NativeBackingRefusal::BackingPreparation);
                 }
-                let result = verify_tensor(api, info, element(layout, index), layout, output);
+                let result =
+                    verify_tensor(api, info, element(layout, output, index), layout, output);
                 (api.ReleaseTypeInfo)(info);
                 result?;
             }
@@ -137,7 +143,7 @@ unsafe fn verify_tensor(
     let axes: &[Axis] = match (layout, output) {
         (Layout::Expand, true) => &[Axis::Fixed(Layout::EXPANDED as i64)],
         (Layout::Sequence, _) => &[Axis::Named(c"sequence")],
-        (Layout::Scalar | Layout::Pair | Layout::Mixed | Layout::Expand, _) => {
+        (Layout::Duplicate | Layout::Scalar | Layout::Pair | Layout::Mixed | Layout::Expand, _) => {
             return check_scalar(expected, element, rank)
         }
     };

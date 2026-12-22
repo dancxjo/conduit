@@ -122,9 +122,9 @@ impl Exchange {
                 Err(NativeBackingRefusal::InvalidOutput)
             };
         }
-        for i in 0..self.layout.count() {
+        for i in 0..self.layout.outputs().len() {
             let src = self.layout.range(self.layout.source_index(i));
-            let dst = self.layout.active_range(
+            let dst = self.layout.output_range(
                 i,
                 self.layout
                     .output_width(*self.layout.widths().last().unwrap()),

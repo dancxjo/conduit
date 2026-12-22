@@ -383,12 +383,16 @@ impl ModelComputeAdapter for NativeCpuModelAdapter {
             unreachable!()
         };
         let written = match native.take_values(pending.token, |value| {
-            value.len() == layout.payload_bytes(shape.width)
-                && layout.names().iter().enumerate().all(|(index, name)| {
-                    output
-                        .write(name, &value[layout.active_range(index, shape.width)])
-                        .is_ok()
-                })
+            value.len() == layout.output_payload_bytes(shape.width)
+                && layout
+                    .output_names()
+                    .iter()
+                    .enumerate()
+                    .all(|(index, name)| {
+                        output
+                            .write(name, &value[layout.output_range(index, shape.width)])
+                            .is_ok()
+                    })
         }) {
             Ok(Some(written)) => written,
             Ok(None) => return ModelComputeAdapterTerminal::Pending,

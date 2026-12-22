@@ -134,10 +134,10 @@ fn prepare_and_run(context: &WorkerContext) -> Result<(), NativeBackingRefusal> 
     ];
     for &width in layout.widths() {
         let observed = native.infer(&warm[..layout.payload_bytes(width)])?;
-        if observed.len() != layout.payload_bytes(layout.output_width(width))
-            || (0..layout.count()).any(|i| {
+        if observed.len() != layout.output_payload_bytes(layout.output_width(width))
+            || (0..layout.outputs().len()).any(|i| {
                 let expected = &warm[layout.active_range(layout.source_index(i), width)];
-                observed[layout.active_range(i, layout.output_width(width))]
+                observed[layout.output_range(i, layout.output_width(width))]
                     .chunks_exact(expected.len())
                     .any(|v| v != expected)
             })
@@ -213,7 +213,7 @@ fn prepare_and_run(context: &WorkerContext) -> Result<(), NativeBackingRefusal> 
         let payload = layout.unpack(&request[5..])?;
         let result = native.infer(payload)?;
         if result.len()
-            != layout.payload_bytes(layout.output_width(layout.width_for(payload.len())?))
+            != layout.output_payload_bytes(layout.output_width(layout.width_for(payload.len())?))
         {
             return Err(NativeBackingRefusal::InvalidOutput);
         }

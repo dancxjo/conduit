@@ -139,7 +139,12 @@ impl NativeSession {
                 let mut input = [ptr::null_mut(); MAX_PORTS];
                 let mut output = [ptr::null_mut(); MAX_PORTS];
                 for (index, slot) in input.iter_mut().chain(output.iter_mut()).enumerate() {
-                    if index % MAX_PORTS >= layout.count() {
+                    let elements = if index >= MAX_PORTS {
+                        layout.output_elements()
+                    } else {
+                        layout.elements()
+                    };
+                    if index % MAX_PORTS >= elements.len() {
                         continue;
                     }
                     let port = index % MAX_PORTS;
@@ -158,12 +163,16 @@ impl NativeSession {
                     let shape = dimensions
                         .get(..rank)
                         .ok_or(NativeBackingRefusal::UnsupportedProfile)?;
-                    let element = signature::element(layout, port);
-                    let range = layout.active_range(port, extent);
+                    let element = signature::element(layout, is_output, port);
+                    let range = if is_output {
+                        layout.output_range(port, extent)
+                    } else {
+                        layout.active_range(port, extent)
+                    };
                     let offset = regions.offset(
                         index >= MAX_PORTS,
                         range.clone(),
-                        layout.elements()[port].byte_width() as usize,
+                        elements[port].byte_width() as usize,
                     )?;
                     let region = io.add(offset).cast();
                     check(
@@ -195,17 +204,19 @@ impl NativeSession {
         })
     }
     pub fn infer(&mut self, values: &[u8]) -> Result<&[u8], NativeBackingRefusal> {
-        let count = self.layout.count();
+        let count = self.layout.outputs().len();
         let mut input_names = [ptr::null(); MAX_PORTS];
         let mut output_names = [ptr::null(); MAX_PORTS];
-        for i in 0..count {
-            input_names[i] = self.layout.inputs()[i].as_ptr();
-            output_names[i] = self.layout.outputs()[i].as_ptr();
+        for (slot, name) in input_names.iter_mut().zip(self.layout.inputs()) {
+            *slot = name.as_ptr();
+        }
+        for (slot, name) in output_names.iter_mut().zip(self.layout.outputs()) {
+            *slot = name.as_ptr();
         }
         let bytes = values.len();
         let width = self.layout.width_for(bytes)?;
         let output_width = self.layout.output_width(width);
-        let output_bytes = self.layout.payload_bytes(output_width);
+        let output_bytes = self.layout.output_payload_bytes(output_width);
         let binding = &self.bindings[self
             .layout
             .widths()
@@ -221,7 +232,7 @@ impl NativeSession {
             let output = std::slice::from_raw_parts_mut(self.output_base, output_bytes);
             for i in 0..count {
                 let source = &values[self.layout.active_range(self.layout.source_index(i), width)];
-                for (dst, src) in output[self.layout.active_range(i, output_width)]
+                for (dst, src) in output[self.layout.output_range(i, output_width)]
                     .iter_mut()
                     .zip(source.iter().cycle())
                 {
@@ -239,7 +250,7 @@ impl NativeSession {
                     ptr::null(),
                     input_names.as_ptr(),
                     inputs.as_ptr(),
-                    count,
+                    self.layout.inputs().len(),
                     output_names.as_ptr(),
                     count,
                     outputs.as_mut_ptr(),

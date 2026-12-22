@@ -402,6 +402,46 @@ fn native_mixed_integer_and_float_keep_exact_bits_through_one_play() {
     verify_pair(&mut host, &plan, runtime, bundle.clone(), bundle);
 }
 
+#[test]
+#[ignore = "explicit installed runtime required; cargo xtask check model-native-inference"]
+fn native_single_input_reaches_both_distinct_outputs() {
+    let mut runtime = None;
+    let (mut host, plan) = common::host_plan(
+        include_str!("fixtures/model-duplicate.conduit"),
+        |signature| {
+            let model = fixture::imported(
+                signature,
+                include_bytes!("fixtures/model-duplicate.onnx"),
+                "model/duplicate@1",
+                "bounded-duplicate",
+                "tensor/f32@1",
+                &[("scalar", "a", ""), ("left", "", "c"), ("right", "", "d")],
+            );
+            let prepared = prepare_native_model(
+                model,
+                fixture::worker(),
+                fixture::profile(),
+                fixture::grant(),
+            )
+            .unwrap();
+            runtime = Some(prepared.runtime_identity().clone());
+            Box::new(prepared)
+        },
+    );
+    let input = fixture::scalar(0x80000000);
+    let mut left = input.get()[0].clone();
+    let mut right = left.clone();
+    left.name = "left".into();
+    right.name = "right".into();
+    verify_pair(
+        &mut host,
+        &plan,
+        runtime.unwrap(),
+        input,
+        NamedTensorBundle::from_values(vec![left, right]).unwrap(),
+    );
+}
+
 fn verify_pair(
     host: &mut conduit_std_host::StdHost,
     plan: &conduit_core::Plan,

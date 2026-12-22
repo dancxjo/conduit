@@ -86,6 +86,7 @@ pub fn imported(
         signature_identity: artifact.signature_identity,
         inputs: ports
             .iter()
+            .filter(|(_, input, _)| !input.is_empty())
             .map(|&(semantic, input, _)| ImportedPortBinding {
                 semantic_port: semantic.into(),
                 graph_name: input.into(),
@@ -93,6 +94,7 @@ pub fn imported(
             .collect(),
         outputs: ports
             .iter()
+            .filter(|(_, _, output)| !output.is_empty())
             .map(|&(semantic, _, output)| ImportedPortBinding {
                 semantic_port: semantic.into(),
                 graph_name: output.into(),
