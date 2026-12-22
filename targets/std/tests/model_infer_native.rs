@@ -148,6 +148,18 @@ fn native_admission_failures_propagate_before_host_capability_publication() {
     use conduit_std_host::native_model_backing::NativeBackingRefusal;
     let runtime = fixture::profile();
     let _ = common::host_plan(fixture::SOURCE, |signature| {
+        // A requested resource output must not silently fall back to inline.
+        assert!(matches!(
+            conduit_std_host::hosted_native_model::prepare_retained_native_model(
+                fixture::model(signature.clone()),
+                fixture::worker(),
+                runtime.clone(),
+                fixture::grant()
+            ),
+            Err(NativeModelPrepareRefusal::Native(
+                NativeBackingRefusal::UnsupportedProfile
+            ))
+        ));
         let mut wrong = runtime.clone();
         wrong.runtime_sha256[0] ^= 1;
         assert!(matches!(
