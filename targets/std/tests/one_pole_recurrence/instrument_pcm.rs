@@ -382,7 +382,8 @@ fn packaged_instrument_renders_pcm_in_one_sealed_play() {
         );
 
         let tail = AudioRenderDemand::new(1, 32, 2, 2).unwrap().encode();
-        let mut back = conduit_std_host::flow_activation::PreparedDspDemandBack::new(transaction);
+        let mut back =
+            conduit_std_host::flow_activation::PreparedDspDemandBack::new(transaction, 2).unwrap();
         let frame = |capacity| {
             let reference = ValueRef {
                 slot: 0,

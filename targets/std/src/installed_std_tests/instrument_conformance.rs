@@ -64,11 +64,19 @@ fn plan_fragment(
     host: &StdHost,
     observe_render_clock: bool,
 ) -> Result<conduit_core::PlanFragment, conduit_planner::PlannerError> {
-    let plot = conduit_plot::parse(
+    plan_instrument_source(
+        host,
+        observe_render_clock,
         "plot instrument {\n input: music/input(a4-reference-millihertz = 442000, transpose-semitones = 12)\n render: audio/render-demand\n synth: music/synth(maximum-voices = 8, oscillator = \"saw\")\n output: audio/play\n input.notes >> synth.notes\n input.controls >> synth.controls\n render.demand >> synth.render\n synth.audio >> output.audio\n}\n",
-        &crate::installed_std::test_catalog(),
     )
-    .unwrap();
+}
+
+fn plan_instrument_source(
+    host: &StdHost,
+    observe_render_clock: bool,
+    source: &str,
+) -> Result<conduit_core::PlanFragment, conduit_planner::PlannerError> {
+    let plot = conduit_plot::parse(source, &crate::installed_std::test_catalog()).unwrap();
     let input = host.raw_midi_input_selection().unwrap();
     let playback = host.playback.as_ref().unwrap();
     let advertisements = [
@@ -224,4 +232,60 @@ fn render_clock_requires_fresh_current_resource_truth() {
         plan_fragment(&host, false),
         Err(conduit_planner::PlannerError::CurrentResourceObservationUnavailable(_))
     ));
+}
+
+#[test]
+fn ordinary_plot_runs_authored_dsp_blocks_into_admitted_playback() {
+    let mut host = host();
+    let fragment = plan_instrument_source(
+        &host,
+        true,
+        "plot instrument {
+ render: audio/render-demand
+ instrument: audio/dsp/render-periodic
+ output: audio/play
+ render.demand >> instrument.render
+ instrument.audio >> output.audio
+}
+",
+    )
+    .unwrap();
+    assert_eq!(fragment.placements.len(), 3);
+    assert_eq!(fragment.connections.len(), 2);
+    let instrument = fragment
+        .placements
+        .iter()
+        .find(|placement| placement.kind_id.as_str() == conduit_semantic_catalog::DSP_DEMAND_KIND)
+        .unwrap();
+    assert_eq!(
+        instrument.implementation_id.as_str(),
+        conduit_std_offers::DSP_DEMAND_IMPLEMENTATION
+    );
+    assert!(instrument.host_calls.is_empty());
+    assert!(instrument.authority.is_empty());
+
+    let control = RunControl::default();
+    let mut timer = StopAfterFourBlocks {
+        control: control.clone(),
+        now_millis: 0,
+        request_id: Some(RunControlRequestId::new("stop-authored-dsp-proof").unwrap()),
+    };
+    let report = host
+        .run_fragment_controlled_to(
+            fragment,
+            &mut Vec::with_capacity(2048),
+            &mut timer,
+            &control,
+        )
+        .unwrap();
+    let kernel = report.kernel.unwrap();
+    assert_eq!(kernel.post_play_start_allocations, 0);
+    assert_eq!(kernel.playback.len(), 1);
+    assert_eq!(
+        kernel.playback[0].lifecycle,
+        PlaybackLifecycle::StoppedClosed
+    );
+    assert_eq!(kernel.playback[0].metrics.blocks_committed, 4);
+    assert_eq!(kernel.playback[0].metrics.frames_committed, 960);
+    assert_eq!(kernel.playback[0].metrics.underruns, 0);
 }

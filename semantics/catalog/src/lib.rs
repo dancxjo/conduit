@@ -359,6 +359,8 @@ pub use audio_dsp_frame_program::{
 mod audio_dsp_package;
 #[cfg(feature = "plot-catalog")]
 pub use audio_dsp_package::*;
+mod dsp_demand_contract;
+pub use dsp_demand_contract::*;
 mod audio_render_demand;
 pub use audio_render_demand::*;
 mod alife;

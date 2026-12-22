@@ -11,18 +11,24 @@ const PORT: PortId = PortId(0);
 pub struct PreparedDspDemandBack {
     block: PreparedDspPcmBlock,
     pending: Option<AudioRenderDemand>,
+    frames: u16,
     offered: bool,
     cancelled: bool,
 }
 
 impl PreparedDspDemandBack {
-    pub fn new(block: PreparedDspPcmBlock) -> Self {
-        Self {
+    pub fn new(block: PreparedDspPcmBlock, frames: u16) -> Result<Self, &'static str> {
+        if !(1..=conduit_semantic_catalog::MAXIMUM_DSP_BLOCK_FRAMES).contains(&usize::from(frames))
+        {
+            return Err("invalid fixed DSP demand block size");
+        }
+        Ok(Self {
             block,
             pending: None,
+            frames,
             offered: false,
             cancelled: false,
-        }
+        })
     }
 }
 
@@ -54,6 +60,7 @@ impl<const N: usize> StepBack<N> for PreparedDspDemandBack {
             .input(PORT)
             .filter(|bytes| bytes.len() == reference.byte_len as usize)
             .and_then(|bytes| AudioRenderDemand::decode(bytes).ok())
+            .filter(|demand| demand.frame_count == self.frames)
         else {
             return failed(FailureCode::InvalidInput, 1712);
         };

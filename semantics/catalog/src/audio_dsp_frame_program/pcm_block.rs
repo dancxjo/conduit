@@ -34,6 +34,25 @@ pub struct PreparedDspPcmBlock {
 }
 
 impl PreparedDspPcmBlock {
+    pub fn prepare_installed(
+        package: &super::DspSourcePackage,
+    ) -> Result<Self, alloc::string::String> {
+        let seed = super::single_program(package, "periodic-instrument-playback-seed")?;
+        let initial = seed
+            .evaluate(&[])
+            .map_err(|error| alloc::format!("prepare DSP playback state: {error:?}"))?;
+        let renderer = PreparedDspFrameProgram::prepare(package)?;
+        Self::prepare(
+            renderer,
+            &initial,
+            crate::AUDIO_RENDER_CLOCK_ID,
+            0,
+            crate::DSP_DEMAND_MAXIMUM_FRAMES,
+            PcmChannelLayout::StereoLeftRight,
+        )
+        .map_err(|error| alloc::format!("prepare DSP playback profile: {error:?}"))
+    }
+
     pub fn prepare(
         renderer: PreparedDspFrameProgram,
         initial_state: &[u8],
