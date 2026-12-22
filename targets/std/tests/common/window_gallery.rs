@@ -132,6 +132,7 @@ pub(super) fn verify(
         let initial = Current {
             manifest: m.root().reference().encode().unwrap(),
             consent_revision: 5,
+            indexed_consent_revision: 5,
             consent_current: true,
             binding_revision: 3,
             binding: Some((0, "Alex".into())),
@@ -160,6 +161,7 @@ pub(super) fn verify(
     let (prior, json, body) = super::gallery_current::recover(root, 10);
     let owner = Current::open(&prior, &json).unwrap();
     let reference = BoundedResourceRef::decode(&owner.manifest).unwrap();
+    assert!(owner.permits_search(&reference));
     let (reader, gear) = storage(&reference, "manifest", false);
     let m = ExactVectorManifest::read(&c, &reader, &gear).unwrap();
     let pages: Vec<_> = m
@@ -227,6 +229,7 @@ pub(super) fn verify(
     let withdrawn = Current {
         manifest: owner.manifest.clone(),
         consent_revision: 6,
+        indexed_consent_revision: owner.indexed_consent_revision,
         consent_current: false,
         binding_revision: 4,
         binding: None,
@@ -243,6 +246,7 @@ pub(super) fn verify(
     assert!(Current::open(&withdrawal, &json).is_none());
     let revoked = Current::open(&withdrawal, &persisted).unwrap();
     assert_eq!(revoked.manifest, owner.manifest);
+    assert!(!revoked.permits_search(&reference));
     assert!(!revoked.consent_current && revoked.binding.is_none());
     // Keep the pre-withdrawal result in flight. No new query is authorized
     // by the continued existence of the old pages.
@@ -258,6 +262,7 @@ pub(super) fn verify(
     successor.publish(&writer, &gear).unwrap();
     let revised = Current {
         manifest: successor.reference().encode().unwrap(),
+        indexed_consent_revision: revoked.consent_revision,
         ..revoked
     };
     let revised_bytes = serde_json::to_vec(&revised).unwrap();
@@ -278,6 +283,8 @@ pub(super) fn verify(
     );
     let current = BoundedResourceRef::decode(&recovered.manifest).unwrap();
     assert_eq!(&current, candidate.manifest().root().reference());
+    assert!(!recovered.permits_search(&reference));
+    assert!(recovered.permits_search(&current));
     let mut next = c.clone();
     next.generation = candidate.proposed_mutation().generation;
     assert!(matches!(
