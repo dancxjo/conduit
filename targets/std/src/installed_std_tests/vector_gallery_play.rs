@@ -103,4 +103,12 @@ pub(super) fn verify_margin(
     assert!(!eligible(&samples, generation, 1, 3, 7, 6).2);
     assert!(!eligible(&samples, generation, 1, 3, 6, 4).2);
     assert!(!eligible(&incomplete, generation, 1, 3, 7, 4).2);
+    gallery_face::verify(
+        eligible(&samples, generation, 1, 3, 7, 4).2,
+        eligible(&samples, generation, 0, 3, 7, 5).2,
+        eligible(&samples, generation, 1, 3, 6, 4).2,
+    );
 }
+
+#[path = "vector_gallery_face.rs"]
+mod gallery_face;
