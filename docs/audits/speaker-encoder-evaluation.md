@@ -76,8 +76,17 @@ search and committed row. Switching to a shared view, withdrawing consent,
 renewing consent at a later revision or correcting the binding each returns
 the original shared Face unchanged. The native graphical commands must show
 “Human” above the text and omit the fixture name everywhere. The fixture
-supplies those revisions directly. It does not persist participant consent
-or exercise an already visible screen during withdrawal.
+supplies those revisions directly. It does not persist participant consent.
+
+The scanout trial uses a synthetic Chat Body and Wake and a single native
+read-only Mask on a cooperative 1280 × 800 memory display. It commits the
+shared Face, the private Face and a shared successor. Replaying the original
+shared revision after the private Show would violate the compositor’s
+monotonic revision requirement. The owner therefore prepares the successor
+from the canonical shared Face at a fresh revision. The private pixels must
+differ and every restored pixel must equal the first frame. This exercises
+successful replacement only. It does not prove physical scanout, output
+loss recovery or delivery of a live withdrawal event.
 
 The owner reconciles the staged page under fresh write authority and
 publishes the new manifest through the same KEEP. Another Boot must recover
