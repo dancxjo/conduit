@@ -649,3 +649,35 @@ scattering, the clock and cloud color. All eight acoustic comparisons
 exceeded their reversed controls. Median recognition was 260 ms.
 The trial ended in Lull after four replies. Continuous installed
 listening and recovery after unattended service shutdown remain open.
+
+### Response timing on the microphone clock
+
+After playback, the synthetic observer aligns the cue and first reply
+segment against Motherbrain's 16 kHz capture. The last five seconds of
+the current listen are the maximum cue search window. The observer
+excludes leading and trailing reference blocks below −30 dB relative to
+peak block energy. The 10 ms blocks approximate speech activity.
+An abrupt edge shifted the estimate by a block in a synthetic check.
+This is an acoustic estimate, with no claim of human audibility.
+Missing windows or a forward correlation no better than its reversed
+control leave the estimate unavailable. A known-lag preflight checks
+the calculation before the synthetic dialogue opens the microphone.
+
+Each row below compares two separate room trials in milliseconds. The
+split is the end of the last microphone packet supplied to the detector.
+The second interval includes recognition, routing, any generation,
+synthesis and speaker startup. It cannot isolate Ollama latency.
+
+| Question | Default total | Before split | After split | 120 ms buffer total | Before split | After split |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Name | 1929 | 1124 | 806 | 1506 | 728 | 778 |
+| Blue sky | 2679 | 376 | 2303 | 2395 | 343 | 2053 |
+| Clock | 1093 | 422 | 671 | 975 | 296 | 679 |
+| White clouds | 2068 | 343 | 1725 | 2122 | 358 | 1764 |
+
+Both trials matched all five committed inputs, including the delayed
+address. Both independent digital checks heard “Hey P” for “Hey Pete”.
+All eight segments per trial drained. The experimental 120 ms buffer
+with 30 ms periods gave weaker acoustic comparisons on several segments
+and inconsistent post-capture gains. The default player remains selected.
+These are single observations with fresh renders and varying clock text.

@@ -61,7 +61,9 @@ elif context_trial:
 if not participant:
     import sys
     sys.dont_write_bytecode = True
-    from room_return import compare_return, response_frames
+    from room_return import compare_return, response_frames, verify_response_clock
+    if args.authorize_dialogue_audio:
+        verify_response_clock()
 H = Path.home()
 root = Path(args.bundle).resolve(strict=True)
 voice = H / '.local/share/conduit/pete-forebrain-ryan/en_US-ryan-medium.onnx'

@@ -60,3 +60,30 @@ def response_frames(cue, captured, reply, reply_match, reply_start):
     if tail < 0 or onset < 0:
         return None
     return tail, onset
+
+
+def verify_response_clock():
+    """Check lag, padding and invalid evidence before opening the microphone."""
+    rng = np.random.default_rng(123)
+
+    def signal():
+        data = rng.integers(-14000, 14000, 4410, dtype='<i2')
+        # Keep the resampler transient inside the active bins.
+        data[:80] = data[-80:] = 0
+        return np.pad(data, (441, 882)).tobytes()
+
+    def recorded(source, before, after):
+        samples = resample_poly(np.frombuffer(source, '<i2').astype(float), 320, 441)
+        return np.pad(np.rint(samples).astype('<i2'), (before, after)).tobytes()
+
+    cue, reply = signal(), signal()
+    captured = recorded(cue, 113, 1600)
+    match = compare_return(reply, recorded(reply, 241, 500))
+    # The prompt ends with 40 ms padding and 100 ms post-roll. The
+    # answer starts 200 ms later plus transport lag and 20 ms padding.
+    assert response_frames(cue, captured, reply, match, 3200) == (2240, 3761)
+    for invalid in (None, (0.1, 0.2, 241), (0., 0., 0)):
+        assert response_frames(cue, captured, reply, invalid, 3200) is None
+    assert response_frames(cue, captured, reply, match, -1) is None
+    assert response_frames(cue, captured[:500], reply, match, 0) is None
+    assert active_span(bytes(882)) is None
