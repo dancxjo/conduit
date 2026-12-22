@@ -1,0 +1,174 @@
+//! The child inherits only a manifest reference and a temporary working directory.
+use super::*;
+use crate::hosted_vector_search::snapshot::{ExactVectorManifest, MAXIMUM_EXACT_PAGES as N};
+
+fn contract() -> VectorIndexContract {
+    let mut c = state().contract;
+    c.embedding_profile.dimensions = 256;
+    c.bounds.maximum_items = N as u32;
+    c.bounds.maximum_storage_bytes = 128 * 1024;
+    c
+}
+fn corpus() -> Vec<ExactVectorSearchCandidate<String>> {
+    let c = contract();
+    (0..N)
+        .map(|i| {
+            let mut item = candidates().remove(0);
+            let mut values = vec![0.0625; 256];
+            values[..i].fill(-0.0625);
+            item.record.embedding =
+                Embedding::from_values(c.embedding_profile.clone(), values).unwrap();
+            item.record.source_identity = format!("source/{i:02}");
+            item.record.resource_identity = format!("record/{i:02}");
+            item.record.value = format!("slot/{}", i / 3);
+            item
+        })
+        .collect()
+}
+
+fn recover(root: &Path, reference: &BoundedResourceRef) {
+    let c = contract();
+    let (selected, read) = storage(root, "new-boot", false, reference);
+    let manifest = ExactVectorManifest::read(&c, &selected, &read).unwrap();
+    assert_eq!(manifest.pages().len(), N);
+    let mut pages: Vec<_> = manifest
+        .pages()
+        .iter()
+        .map(|r| storage(root, "new-boot", false, r))
+        .collect();
+    let open = |pages: &[_]| manifest.reopen("process/paged", c.clone(), grant(), pages);
+    assert!(matches!(
+        open(&pages[..N - 1]),
+        Err(SnapshotRefusal::WrongContent)
+    ));
+    pages.swap(0, 1);
+    assert!(matches!(open(&pages), Err(SnapshotRefusal::WrongContent)));
+    pages.swap(0, 1);
+    let authority = std::mem::take(&mut pages[N - 1].1.authority);
+    assert!(open(&pages).is_err());
+    pages[N - 1].1.authority = authority;
+    let mut denied = grant();
+    denied.authority.query = false;
+    assert!(matches!(
+        manifest.reopen("process/paged", c.clone(), denied, &pages),
+        Err(SnapshotRefusal::Resource(
+            conduit_ai::VectorIndexResourceRefusal::QueryNotAuthorized
+        ))
+    ));
+    let installed = host(Box::new(open(&pages).unwrap()), "new-boot");
+    let planned = plan(&installed);
+    let placement = planned.fragments[0]
+        .placements
+        .iter()
+        .find(|p| p.kind_id.as_str() == conduit_ai::VECTOR_SEARCH_KIND)
+        .unwrap();
+    let mut values = vec![0.0625; 256];
+    values[..N - 1].fill(-0.0625);
+    let query = serde_json::to_vec(&conduit_ai::SimilarityQuery {
+        embedding: Embedding::from_values(c.embedding_profile.clone(), values).unwrap(),
+        metric: SimilarityMetric::CosineSimilarity,
+        top_k: 2,
+        threshold: None,
+        filters: conduit_ai::MetadataFilters::from_values(vec![]).unwrap(),
+        temporal_intent: None,
+    })
+    .unwrap();
+    let mut output = Vec::new();
+    assert_eq!(
+        open(&pages)
+            .unwrap()
+            .execute(placement, &query, &mut output),
+        HostedVectorSearchTerminal::Produced
+    );
+    let result: VectorSearchValue<String> = serde_json::from_slice(&output).unwrap();
+    assert_eq!(result.hits.len(), 2);
+    assert_eq!(result.hits[0].score.value(), 1.0);
+    for (offset, hit) in result.hits.iter().enumerate() {
+        let i = N - 1 - offset;
+        assert_eq!(hit.source_identity, format!("source/{i:02}"));
+        let (selected, read) = &pages[i];
+        let record =
+            ExactVectorSnapshot::fetch_source(&c, &manifest.pages()[i], hit, selected, read)
+                .unwrap();
+        assert_eq!(record.value, format!("slot/{}", i / 3));
+    }
+}
+
+#[test]
+fn fresh_process_opens_complete_paged_corpus_and_searches_the_last_page() {
+    const CHILD: &str = "CONDUIT_TEST_EXACT_PAGE_ROOT";
+    if let Ok(encoded) = std::env::var(CHILD) {
+        let bytes: Vec<u8> = serde_json::from_str(&encoded).unwrap();
+        recover(Path::new("."), &BoundedResourceRef::decode(&bytes).unwrap());
+        return;
+    }
+    let c = contract();
+    let root = tempfile::tempdir().unwrap();
+    let records = corpus();
+    let manifest = ExactVectorManifest::prepare(&c, &records).unwrap();
+    for (record, expected) in records.iter().zip(manifest.pages()) {
+        assert_eq!(
+            &publish(root.path(), &c, std::slice::from_ref(record)),
+            expected
+        );
+    }
+    let reference = manifest.root().reference();
+    let (writer, write) = storage(root.path(), "original", true, reference);
+    manifest.root().publish(&writer, &write).unwrap();
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            std::thread::current().name().unwrap(),
+            "--test-threads=1",
+        ])
+        .current_dir(root.path())
+        .env(
+            CHILD,
+            serde_json::to_string(&reference.encode().unwrap()).unwrap(),
+        )
+        .output()
+        .unwrap();
+    assert!(
+        child.status.success()
+            && String::from_utf8_lossy(&child.stdout).contains("1 passed; 0 failed"),
+        "{} {}",
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr)
+    );
+}
+
+#[test]
+fn canonical_pages_charge_the_manifest_and_all_pages_before_reopen() {
+    let mut records = corpus();
+    let mut c = contract();
+    let manifest = ExactVectorManifest::prepare(&c, &records).unwrap();
+    let root = manifest.root().reference();
+    let bytes = root.extent.bytes + manifest.pages().iter().map(|r| r.extent.bytes).sum::<u64>();
+    assert!(bytes > 4096);
+    eprintln!(
+        "paged records={N} dimensions=256 payload_bytes={bytes} manifest_bytes={}",
+        root.extent.bytes
+    );
+    c.bounds.maximum_storage_bytes = bytes;
+    records.reverse();
+    assert_eq!(
+        ExactVectorManifest::prepare(&c, &records)
+            .unwrap()
+            .root()
+            .reference(),
+        root
+    );
+    c.bounds.maximum_storage_bytes -= 1;
+    assert!(matches!(
+        ExactVectorManifest::prepare(&c, &records),
+        Err(SnapshotRefusal::Capacity)
+    ));
+    c.bounds.maximum_storage_bytes = bytes;
+    records[1] = records[0].clone();
+    assert!(matches!(
+        ExactVectorManifest::prepare(&c, &records),
+        Err(SnapshotRefusal::Resource(
+            conduit_ai::VectorIndexResourceRefusal::SourceAlreadyPresent
+        ))
+    ));
+}

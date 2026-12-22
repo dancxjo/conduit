@@ -358,3 +358,6 @@ fn owner_recovery_finishes_an_exact_private_generation_without_reissuing_a_write
 
 #[path = "vector_revision_tests.rs"]
 mod revision;
+
+#[path = "vector_page_tests.rs"]
+mod pages;
