@@ -131,7 +131,7 @@ impl NativeSession {
     ) -> Result<Self, NativeBackingRefusal> {
         let regions = layout.tensor_regions()?;
         regions.span(io.addr())?;
-        if layout.bytes() > MAX_PAYLOAD {
+        if layout != Layout::Window && layout.bytes() > MAX_PAYLOAD {
             return Err(NativeBackingRefusal::UnsupportedProfile);
         }
         // SAFETY: the worker mapped the exact checked span for this layout.
@@ -152,6 +152,16 @@ impl NativeSession {
             // Shape specializations share one I/O mapping. The worker has exactly
             // one in-flight call, and selects only one set of bindings per Run.
             for &width in layout.widths() {
+                let sequence = [(c"sequence", width as i64)];
+                let binding = signature::Binding {
+                    symbols: match layout {
+                        Layout::Window => {
+                            &[(c"samples", 16_000), (c"channels", 1), (c"Ifse_dim_0", 1)]
+                        }
+                        Layout::Sequence => &sequence,
+                        _ => &[],
+                    },
+                };
                 let mut input = [ptr::null_mut(); MAX_PORTS];
                 let mut output = [ptr::null_mut(); MAX_PORTS];
                 for (index, slot) in input.iter_mut().chain(output.iter_mut()).enumerate() {
@@ -181,10 +191,7 @@ impl NativeSession {
                         elements[port].byte_width() as usize,
                     )?;
                     let region = io.add(offset).cast();
-                    *slot = signature::Binding {
-                        symbols: &[(c"sequence", width as i64)],
-                    }
-                    .create(
+                    *slot = binding.create(
                         api,
                         memory,
                         layout.port(is_output, port),
@@ -225,13 +232,18 @@ impl NativeSession {
             // Pre-fill each output with the complement of its expected
             // bytes so an unwritten port cannot pass even for an all-ones input.
             let output = std::slice::from_raw_parts_mut(self.output_base, output_bytes);
-            for i in 0..count {
-                let source = &values[self.layout.active_range(self.layout.source_index(i), width)];
-                for (dst, src) in output[self.layout.output_range(i, output_width)]
-                    .iter_mut()
-                    .zip(source.iter().cycle())
-                {
-                    *dst = !*src;
+            if self.layout == Layout::Window {
+                output.fill(0xff);
+            } else {
+                for i in 0..count {
+                    let source =
+                        &values[self.layout.active_range(self.layout.source_index(i), width)];
+                    for (dst, src) in output[self.layout.output_range(i, output_width)]
+                        .iter_mut()
+                        .zip(source.iter().cycle())
+                    {
+                        *dst = !*src;
+                    }
                 }
             }
         }
@@ -266,7 +278,11 @@ impl NativeSession {
         // SAFETY: every active output still covers its exact CPU region.
         // The worker owns the mapping for the session lifetime. Borrowing
         // the session prevents another Run while the reply is being packed.
-        Ok(unsafe { std::slice::from_raw_parts(self.output_base, output_bytes) })
+        let output = unsafe { std::slice::from_raw_parts(self.output_base, output_bytes) };
+        if self.layout == Layout::Window && !self.layout.valid_output(output) {
+            return Err(NativeBackingRefusal::InvalidOutput);
+        }
+        Ok(output)
     }
 }
 unsafe fn check(api: &OrtApi, status: OrtStatusPtr) -> Result<(), NativeBackingRefusal> {

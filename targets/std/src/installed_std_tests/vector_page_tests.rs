@@ -3,6 +3,8 @@ use super::*;
 use crate::hosted_vector_search::snapshot::{ExactVectorManifest, MAXIMUM_EXACT_PAGES as N};
 
 use crate as host;
+#[path = "vector_gallery_play.rs"]
+mod gallery_margin;
 #[path = "../../tests/common/gallery_search.rs"]
 mod gallery_play;
 
@@ -139,6 +141,7 @@ fn recover(root: &Path, reference: &BoundedResourceRef) {
     );
     assert_eq!(partial.candidate_count, N as u32);
     assert_eq!(partial.hits, result.hits[..4]);
+    gallery_margin::verify_margin(&result, &partial, c.generation, manifest.pages().len());
 
     assert_eq!(result.hits[0].score.value(), 1.0);
     let mut stale = result.hits[0].clone();

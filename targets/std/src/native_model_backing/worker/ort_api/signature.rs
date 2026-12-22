@@ -42,6 +42,8 @@ impl Signature for Layout {
     }
     fn port(self, output: bool, index: usize) -> (ONNXTensorElementDataType, &'static [Axis]) {
         let axes: &'static [Axis] = match (self, output) {
+            (Layout::Window, false) => &[Axis::Named(c"samples"), Axis::Named(c"channels")],
+            (Layout::Window, true) => &[Axis::Named(c"Ifse_dim_0"), Axis::Fixed(256)],
             (Layout::Expand, true) => &[Axis::Fixed(Layout::EXPANDED as i64)],
             (Layout::Sequence, _) => &[Axis::Named(c"sequence")],
             (

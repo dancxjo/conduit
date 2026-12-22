@@ -22,6 +22,7 @@ const PAIR_DIGEST: [u8; 32] = [
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Layout {
+    Window,
     Scalar,
     Expand,
     Pair,
@@ -49,6 +50,10 @@ impl Layout {
     }
     pub(super) fn graph_digest(self) -> [u8; 32] {
         match self {
+            Self::Window => [
+                64, 38, 194, 95, 50, 137, 70, 87, 129, 18, 54, 89, 232, 1, 60, 83, 225, 222, 29,
+                106, 151, 186, 65, 199, 18, 230, 136, 72, 118, 140, 113, 14,
+            ],
             Self::Scalar => super::profile::MODEL_SHA256,
             Self::Expand => [
                 235, 54, 139, 79, 35, 96, 125, 166, 76, 181, 194, 170, 83, 193, 0, 115, 168, 134,
@@ -65,6 +70,7 @@ impl Layout {
     }
     pub(crate) fn model_bytes(self) -> usize {
         match self {
+            Self::Window => 3_273_561,
             Self::Scalar => 77,
             Self::Expand => 101,
             Self::Duplicate => 102,
@@ -75,6 +81,7 @@ impl Layout {
     }
     pub(super) fn backing_profile(self) -> &'static str {
         match self {
+            Self::Window => "std/linux-x86_64-glibc/ort-1.23.2-cpu-window-f32@1",
             Self::Scalar => super::profile::PROFILE,
             Self::Expand => "std/linux-x86_64-glibc/ort-1.23.2-cpu-expand-f32@1",
             Self::Sequence => "std/linux-x86_64-glibc/ort-1.23.2-cpu-bounded-i64@1",
@@ -85,6 +92,7 @@ impl Layout {
     }
     pub(crate) fn names(self) -> &'static [&'static str] {
         match self {
+            Self::Window => &["window"],
             Self::Duplicate | Self::Scalar | Self::Expand => &["scalar"],
             Self::Sequence => &["input"],
             Self::Pair | Self::Mixed => &["left", "right"],
@@ -92,6 +100,7 @@ impl Layout {
     }
     pub(crate) fn inputs(self) -> &'static [&'static CStr] {
         match self {
+            Self::Window => &[c"audio"],
             Self::Scalar | Self::Expand | Self::Sequence => &[c"x"],
             Self::Duplicate => &[c"a"],
             Self::Pair | Self::Mixed => &[c"a", c"b"],
@@ -99,6 +108,7 @@ impl Layout {
     }
     pub(crate) fn outputs(self) -> &'static [&'static CStr] {
         match self {
+            Self::Window => &[c"se"],
             Self::Scalar | Self::Expand | Self::Sequence => &[c"y"],
             Self::Duplicate | Self::Pair | Self::Mixed => &[c"c", c"d"],
         }
@@ -106,7 +116,8 @@ impl Layout {
     pub(crate) fn count(self) -> usize {
         self.names().len()
     }
-    pub(super) const ALL: [Self; 6] = [
+    pub(super) const ALL: [Self; 7] = [
+        Self::Window,
         Self::Duplicate,
         Self::Expand,
         Self::Scalar,
@@ -117,6 +128,7 @@ impl Layout {
     pub(crate) fn elements(self) -> &'static [TensorElement] {
         use TensorElement::*;
         match self {
+            Self::Window => &[F32],
             Self::Duplicate | Self::Scalar | Self::Expand => &[F32],
             Self::Pair => &[F32, F32],
             Self::Mixed => &[I64, F32],
@@ -125,13 +137,16 @@ impl Layout {
     }
     pub(crate) fn widths(self) -> &'static [usize] {
         match self {
+            Self::Window => &[16_000],
             Self::Sequence => &[1, 2],
             _ => &[1],
         }
     }
     pub(crate) const EXPANDED: usize = 29_696;
     pub(crate) fn output_width(self, width: usize) -> usize {
-        if self == Self::Expand {
+        if self == Self::Window {
+            256
+        } else if self == Self::Expand {
             Self::EXPANDED
         } else {
             width
@@ -144,10 +159,18 @@ impl Layout {
         self.output_bytes() + if self == Self::Sequence { 4 } else { 0 }
     }
     pub(crate) fn output_rank(self) -> usize {
-        usize::from(matches!(self, Self::Expand | Self::Sequence))
+        if self == Self::Window {
+            2
+        } else {
+            usize::from(matches!(self, Self::Expand | Self::Sequence))
+        }
     }
     pub(crate) fn rank(self) -> usize {
-        usize::from(self == Self::Sequence)
+        if self == Self::Window {
+            2
+        } else {
+            usize::from(self == Self::Sequence)
+        }
     }
     pub(crate) fn range(self, index: usize) -> std::ops::Range<usize> {
         self.active_range(index, *self.widths().last().unwrap())
@@ -157,6 +180,7 @@ impl Layout {
     }
     pub(crate) fn output_names(self) -> &'static [&'static str] {
         match self {
+            Self::Window => &["features"],
             Self::Duplicate => &["left", "right"],
             _ => self.names(),
         }
@@ -250,7 +274,7 @@ impl Layout {
         let width = if self == Self::Sequence {
             usize::from(frame[self.bytes()])
         } else {
-            1
+            self.widths()[0]
         };
         if !self.widths().contains(&width) {
             return Err(NativeBackingRefusal::InvalidInput);
@@ -259,10 +283,17 @@ impl Layout {
         if frame[n..self.bytes()].iter().any(|&b| b != 0) {
             return Err(NativeBackingRefusal::Protocol);
         }
+        if self == Self::Window && !finite_f32(&frame[..n]) {
+            return Err(NativeBackingRefusal::InvalidInput);
+        }
         Ok(&frame[..n])
+    }
+    pub(super) fn valid_output(self, bytes: &[u8]) -> bool {
+        bytes.len() == self.output_bytes() && finite_f32(bytes)
     }
     pub(super) fn source_index(self, output: usize) -> usize {
         match self {
+            Self::Window => output,
             Self::Scalar | Self::Expand | Self::Mixed | Self::Sequence => output,
             Self::Duplicate => 0,
             Self::Pair => 1 - output,
@@ -270,9 +301,28 @@ impl Layout {
     }
 }
 
+fn finite_f32(bytes: &[u8]) -> bool {
+    let (values, tail) = bytes.as_chunks::<4>();
+    tail.is_empty() && values.iter().all(|v| f32::from_le_bytes(*v).is_finite())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn window_frame_uses_full_selected_width_and_refuses_nonfinite_tail() {
+        let layout = Layout::Window;
+        let mut frame = vec![0; layout.wire_bytes()];
+        assert_eq!(layout.unpack(&frame).unwrap().len(), 64000);
+        frame[63996..].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert_eq!(
+            layout.unpack(&frame),
+            Err(NativeBackingRefusal::InvalidInput)
+        );
+        assert!(!layout.valid_output(&frame[64000 - 1024..]));
+        assert!(!layout.valid_output(&frame[..1020]));
+        assert!(layout.valid_output(&frame[..1024]));
+    }
     #[test]
     fn exact_graph_selects_layout_without_trusting_the_extent() {
         let mut graph = *include_bytes!("../../tests/fixtures/model-pair-f32.onnx");

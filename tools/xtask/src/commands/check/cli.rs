@@ -85,6 +85,8 @@ pub enum CheckSuite {
     ModelNativeBacking,
     /// Prove actual native CPU named inference through Source/Plan/Play and finite parent storage.
     ModelNativeInference,
+    /// Exercise the explicitly supplied window encoder with synthetic waveforms.
+    ModelNativeWindow,
     /// Prove exact Angle-to-radian reference transport and certified numerical realization.
     AngleReference,
     /// Prove first-class physical values, derived quantities and installed Plan/Play.

@@ -36,11 +36,19 @@ impl Port<'_> {
             graph: graphs[index],
             element: elements[index],
             axes: match (layout, output) {
+                (Layout::Window, false) => &[
+                    (TensorAxisRole::Time, Extent::Fixed(16000)),
+                    (TensorAxisRole::Channel, Extent::Fixed(1)),
+                ],
+                (Layout::Window, true) => &[
+                    (TensorAxisRole::Batch, Extent::Fixed(1)),
+                    (Feature, Extent::Fixed(256)),
+                ],
                 (Layout::Expand, true) => &[(Feature, Extent::Fixed(Layout::EXPANDED as u64))],
                 (Layout::Sequence, _) => &[(Feature, Extent::Bounded(1, 2))],
                 _ => &[],
             },
-            finite: layout == Layout::Expand,
+            finite: matches!(layout, Layout::Expand | Layout::Window),
         }
     }
 

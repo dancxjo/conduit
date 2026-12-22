@@ -7,6 +7,7 @@ use conduit_plot::rust_binding::{BoundedBytes, BoundedSequence};
 
 fn artifact(layout: Layout, retain: bool) -> &'static str {
     match layout {
+        Layout::Window => "adapter/std-ort-1.23.2-cpu-window-f32@1",
         Layout::Expand => "adapter/std-ort-1.23.2-cpu-expand-f32@1",
         Layout::Scalar => "adapter/std-ort-1.23.2-cpu-inline-scalar-f32@1",
         Layout::Pair => "adapter/std-ort-1.23.2-cpu-inline-pair-f32@1",
@@ -18,6 +19,7 @@ fn artifact(layout: Layout, retain: bool) -> &'static str {
 }
 fn identity(layout: Layout, retain: bool) -> &'static str {
     match layout {
+        Layout::Window => "std/ort-cpu-window-f32@1",
         Layout::Expand => "std/ort-cpu-expand-f32@1",
         Layout::Scalar => "std/ort-cpu-inline-scalar-f32@1",
         Layout::Pair => "std/ort-cpu-inline-pair-f32@1",
@@ -29,6 +31,7 @@ fn identity(layout: Layout, retain: bool) -> &'static str {
 }
 fn determinism(layout: Layout) -> &'static str {
     match layout {
+        Layout::Window => "cpu/f32-window@1",
         Layout::Expand => "deterministic/f32-expand@1",
         Layout::Scalar => "deterministic/ieee754-f32-identity@1",
         Layout::Pair => "deterministic/ieee754-f32-swap@1",
@@ -163,7 +166,16 @@ pub(super) fn requirement(layout: Layout, bytes: u64) -> ModelComputeRequirement
     }
 }
 pub(super) fn output_template(layout: Layout, width: usize) -> NamedTensorBundle {
-    let zeros = [0; crate::native_model_backing::MAX_PAYLOAD];
+    let zeros = vec![0; layout.output_bytes()];
+    let width = layout.output_width(width);
+    let axes = match layout {
+        Layout::Window => vec![
+            (1, TensorAxisRole::Batch),
+            (width as u64, TensorAxisRole::Feature),
+        ],
+        Layout::Sequence => vec![(width as u64, TensorAxisRole::Feature)],
+        _ => Vec::new(),
+    };
     NamedTensorBundle::from_values(
         layout
             .output_names()
@@ -176,28 +188,26 @@ pub(super) fn output_template(layout: Layout, width: usize) -> NamedTensorBundle
                     name: (*name).into(),
                     value: TensorValue {
                         element,
-                        dimensions: BoundedSequence::try_from_iter(
-                            (layout.rank() == 1).then_some(width as u64),
-                        )
-                        .unwrap(),
-                        axes: BoundedSequence::try_from_iter((layout.rank() == 1).then_some(
+                        dimensions: BoundedSequence::try_from_iter(axes.iter().map(|(n, _)| *n))
+                            .unwrap(),
+                        axes: BoundedSequence::try_from_iter(axes.iter().map(|(_, role)| {
                             TensorAxis {
-                                role: TensorAxisRole::Feature,
+                                role: role.clone(),
                                 identity: None,
                                 unit: None,
-                            },
-                        ))
+                            }
+                        }))
                         .unwrap(),
                         content_digest: tensor_content_digest(payload),
                         backing: TensorBacking::Inline(
-                            BoundedBytes::new(payload).expect("fixed scalar"),
+                            BoundedBytes::new(payload).expect("fixed tensor"),
                         ),
                     },
                 }
             })
             .collect(),
     )
-    .expect("fixed scalar template")
+    .expect("fixed tensor template")
 }
 pub(super) fn exact(
     layout: Layout,
@@ -205,6 +215,42 @@ pub(super) fn exact(
     runtime: &ModelComputeRuntimeIdentity,
     offer: &ModelComputeOffer,
 ) -> ExactImportedBackProfile {
+    let opset = if layout == Layout::Window { 20 } else { 18 };
+    let operators: &[&str] = match layout {
+        Layout::Window => &[
+            "Add",
+            "Cast",
+            "Concat",
+            "Constant",
+            "ConstantOfShape",
+            "Conv",
+            "Div",
+            "Equal",
+            "GRU",
+            "Gather",
+            "Gemm",
+            "Identity",
+            "If",
+            "LayerNormalization",
+            "Mul",
+            "Pad",
+            "Pow",
+            "ReduceL2",
+            "ReduceMean",
+            "ReduceSum",
+            "Relu",
+            "Reshape",
+            "STFT",
+            "Shape",
+            "Slice",
+            "Sqrt",
+            "Squeeze",
+            "Transpose",
+            "Unsqueeze",
+        ],
+        Layout::Expand => &["Expand"],
+        _ => &["Identity"],
+    };
     ExactImportedBackProfile {
         profile_identity: offer.identity.clone(),
         implementation_identity: crate::hosted_model_infer::MODEL_INFER_IMPLEMENTATION.into(),
@@ -216,18 +262,16 @@ pub(super) fn exact(
         maximum_ir: 9,
         opsets: vec![ImportedOpsetRange {
             domain: "".into(),
-            minimum: 18,
-            maximum: 18,
+            minimum: opset,
+            maximum: opset,
         }],
-        operators: vec![OnnxOperator {
-            domain: "".into(),
-            name: if layout == Layout::Expand {
-                "Expand"
-            } else {
-                "Identity"
-            }
-            .into(),
-        }],
+        operators: operators
+            .iter()
+            .map(|name| OnnxOperator {
+                domain: String::new(),
+                name: (*name).into(),
+            })
+            .collect(),
     }
 }
 

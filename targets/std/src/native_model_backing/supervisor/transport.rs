@@ -114,6 +114,13 @@ impl Exchange {
         Ok(true)
     }
     fn check_inline_reply(&self) -> Result<(), NativeBackingRefusal> {
+        if self.layout == Layout::Window {
+            return self
+                .layout
+                .valid_output(&self.reply[4..self.received])
+                .then_some(())
+                .ok_or(NativeBackingRefusal::InvalidOutput);
+        }
         if self.layout == Layout::Sequence {
             let expected = self.layout.unpack(&self.request[5..])?;
             return if self.reply[reply::BOUNDED_HEADER..self.received] == *expected {

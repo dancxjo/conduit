@@ -1,7 +1,7 @@
 //! Correlate branches of one admitted finite microphone capture without
 //! retaining PCM. The owner supplies the producer's admitted Play and
 //! placement, never a recognition or inference worker's local identity.
-use super::RecognitionInterval;
+use super::{PreparedRecognitionWindow, RecognitionInterval, WindowRefusal};
 use conduit_core::{ActivePlayIdentity, PlacementId};
 use sha2::{Digest, Sha256};
 
@@ -14,6 +14,46 @@ pub struct FiniteCaptureSource([u8; 32]);
 pub struct QualifiedRecognitionInterval {
     source: FiniteCaptureSource,
     interval: RecognitionInterval,
+}
+
+/// A projection keeps the full producer key, not just its short clock.
+/// Offsets and lengths are in the target grid of RecognitionWindow::PROFILE.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QualifiedRecognitionWindow {
+    source: QualifiedRecognitionInterval,
+    offset: u32,
+    frames: u32,
+}
+
+impl QualifiedRecognitionWindow {
+    pub fn source(self) -> QualifiedRecognitionInterval {
+        self.source
+    }
+    pub fn offset(self) -> u32 {
+        self.offset
+    }
+    pub fn frames(self) -> u32 {
+        self.frames
+    }
+}
+
+impl QualifiedRecognitionInterval {
+    /// Project the exact clip belonging to this producer before either branch
+    /// returns. A different encoding or interval cannot inherit the binding.
+    pub fn project(
+        self,
+        converter: &PreparedRecognitionWindow,
+        encoded: &[u8],
+        offset: u32,
+        output: &mut [u8],
+    ) -> Result<QualifiedRecognitionWindow, WindowRefusal> {
+        let window = converter.project(self.interval, encoded, offset, output)?;
+        Ok(QualifiedRecognitionWindow {
+            source: self,
+            offset: window.offset(),
+            frames: window.frames(),
+        })
+    }
 }
 
 impl FiniteCaptureSource {

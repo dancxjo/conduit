@@ -65,6 +65,13 @@ pub struct RecognitionInterval {
     clip_sha256: [u8; 32],
 }
 
+impl RecognitionInterval {
+    pub(in crate::hosted_microphone) fn matches_clip(self, encoded: &[u8]) -> bool {
+        encoded.len() == self.clip_bytes as usize
+            && <[u8; 32]>::from(Sha256::digest(encoded)) == self.clip_sha256
+    }
+}
+
 impl std::fmt::Debug for RecognitionInterval {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("RecognitionInterval(..)")
@@ -236,6 +243,14 @@ impl PlaybackEchoEvidence {
 }
 
 impl RecognitionInterval {
+    pub(crate) fn ends_within(self, accepted_frames: u64) -> bool {
+        self.frames != 0
+            && self
+                .first
+                .checked_add(self.frames)
+                .is_some_and(|end| end <= accepted_frames)
+    }
+
     pub(in crate::hosted_microphone) fn capture_clock(self) -> u64 {
         self.clock
     }
