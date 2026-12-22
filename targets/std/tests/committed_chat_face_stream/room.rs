@@ -4,6 +4,7 @@ use super::{
     recognized_input::controlled::{self, PreparedTurn},
     *,
 };
+use conduit_std_host as host;
 use conduit_std_host::spoken_face_mask::SpokenFaceSession;
 use std::{io::Write, os::unix::net::UnixStream};
 

@@ -1,5 +1,4 @@
 //! One live microphone interval with overlapping equipment verification.
-use super::host;
 
 pub(crate) fn whisper_turn(
     adapter: super::host::hosted_speech_recognition::IncomingClip<'_>,
