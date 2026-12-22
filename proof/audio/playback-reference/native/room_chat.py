@@ -24,6 +24,7 @@ from pathlib import Path
 parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
 mode = parser.add_mutually_exclusive_group(required=True)
 mode.add_argument('--authorize-room-audio', action='store_true')
+mode.add_argument('--authorize-readdress-audio', action='store_true')
 mode.add_argument('--authorize-context-audio', action='store_true')
 mode.add_argument('--authorize-participant-audio', action='store_true')
 parser.add_argument('test_executable')
@@ -31,12 +32,13 @@ parser.add_argument('bundle')
 parser.add_argument('turns', nargs='?', type=int, choices=(2, 3, 4))
 args = parser.parse_args()
 participant = args.authorize_participant_audio
+readdress = args.authorize_readdress_audio
 context_trial = args.authorize_context_audio
 if not __debug__ or (args.turns is not None and not participant):
     parser.error('checks required and only participant mode accepts a turn count')
-turns = 4 if context_trial else (args.turns or 2)
+turns = 4 if context_trial else 3 if readdress else (args.turns or 2)
 test_name = 'microphone_intervals_reach_two'
-if participant:
+if participant or readdress:
     test_name = 'participant_microphone_reaches_committed'
 elif context_trial:
     test_name = 'context_microphone_reaches_four'
@@ -108,6 +110,9 @@ capitals = ('tokyo', 'paris', 'rome', 'berlin')
 if context_trial:
     prompts = ['Hey Pete, tell me the capital of Japan.', 'And what about France?',
                'What about Italy?', 'And Germany?']
+if readdress:
+    prompts = ['Hey Pete, tell me the capital of Japan.', 'What is the capital of Spain?',
+               'Hey Pete, tell me the capital of France.', 'What about Italy?']
 # Give quiet consonants enough level at the distant microphone. Limit
 # peaks on the independent cue speaker only. Do not alter Pete's output.
 def cue_pcm(question):
@@ -208,7 +213,7 @@ def check_return(turn, index, start, end, reference):
     values = array.array('h', observed)
     scale = min(20, 28000 / max(1, max(map(abs, values))))
     transcript = audit(array.array('h', (int(v * scale) for v in values)).tobytes())
-    markers = capitals if context_trial else ['pete', 'worth', 'ice', 'water', 'dense', 'density', 'float']
+    markers = capitals if context_trial or readdress else ['pete', 'worth', 'ice', 'water', 'dense', 'density', 'float']
     print('acoustic markers', turn, index, [w for w in markers if w in transcript], flush=True)
 
 
@@ -289,6 +294,8 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                 opened = 0
                 readings = 0
                 reopens = 0
+                renewal_checked = False
+                cue = None
                 replied = False
                 while True:
                     h = f.read(12)
@@ -300,16 +307,31 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                             active.result(timeout=35)
                             active = None
                         if reopen:
-                            assert participant and opened == 1 and not replied and reopens < 2
+                            assert (participant or readdress) and opened and not replied and reopens < 2
                             reopens += 1
                         else:
                             assert opened < turns and (opened == 0 or replied)
                             replied = False
                             opened += 1
+                            reopens = 0
                         with lock:
                             cursor = count
                         if participant:
-                            print('Listening for', 'follow-up' if opened > 1 else 'address', flush=True)
+                            print('Listening for', 'follow-up' if opened > 1 and not reopen else 'address', flush=True)
+                        elif readdress:
+                            # Leave the second listen quiet until the host requests
+                            # another address. A stray question must consume no turn.
+                            if cue is not None:
+                                cue.result(timeout=5)
+                            if opened == 2 and not reopen:
+                                quiet_start = cursor
+                                cue = None
+                            elif opened == 2:
+                                assert cursor - quiet_start >= 300
+                                cue = stimulus.submit(play_cue, reopens)
+                            else:
+                                assert not reopen
+                                cue = stimulus.submit(play_cue, 0 if opened == 1 else 3)
                         else:
                             cue = stimulus.submit(play_cue, opened - 1)
                     if reopen or h in (bytes(12), bytes([255]) * 12):
@@ -317,17 +339,21 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                         c.sendall(next_packet(cursor))
                         cursor += 1
                         continue
+                    if readdress and opened == 2:
+                        assert reopens == 2, 'response before fresh address'
+                        renewal_checked = True
                     if not participant:
+                        assert cue is not None
                         cue.result(timeout=5)
                     turn, index, size = struct.unpack('<III', h)
                     if turn == 0:
-                        assert opened == 1 and not replied and not readings and index == 0 and not context_trial
+                        assert opened == 1 and not replied and not readings and index == 0 and not context_trial and not readdress
                         readings = 1
                     else:
                         assert turn + readings == opened
                     assert 0 < size <= 1024
                     text = read(f, size).decode()
-                    if context_trial and capitals[turn - 1] in re.findall('[a-z]+', text.lower()):
+                    if (context_trial or readdress) and capitals[turn - 1] in re.findall('[a-z]+', text.lower()):
                         matched.add(turn)
                     print('committed' if turn else 'Face reading', turn, index, 'bytes', size, flush=True)
                     started = time.monotonic()
@@ -351,9 +377,11 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                     active.result(timeout=35)
             assert opened == turns and replied
             assert test.wait(timeout=5) == 0
-            if context_trial:
+            if readdress:
+                assert renewal_checked
+            if context_trial or readdress:
                 assert matched == set(range(1, turns + 1)), f'expected capital found on turns {sorted(matched)}'
-                print('All four committed replies contained their expected capital.', flush=True)
+                print('Committed replies with the expected capital:', len(matched), flush=True)
             for check in checks:
                 check.result(timeout=20)
         finally:
