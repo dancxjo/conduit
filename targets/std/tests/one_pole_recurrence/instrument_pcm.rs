@@ -5,6 +5,7 @@ use conduit_composite::{
 };
 use conduit_kernel::scheduler::RemoteIngressOutcome;
 use conduit_plot::*;
+use std::time::{Duration, Instant};
 
 fn prepare() -> (common_source_recurrence::Fixture, StructuredInfoType) {
     let package = conduit_semantic_catalog::prepare_dsp_source_package().unwrap();
@@ -162,11 +163,15 @@ fn packaged_instrument_renders_pcm_in_one_sealed_play() {
         encoded: Vec::with_capacity(541),
     };
     let mut blocks = [(); 3].map(|()| Vec::with_capacity(541));
-    let (_, allocation) = kernel::allocation_probe::observe(|| {
+    let start = Instant::now();
+    let ((steps, first_output), allocation) = kernel::allocation_probe::observe(|| {
         host.start().unwrap();
+        let mut first_output = Duration::ZERO;
+        let mut steps = 0;
         let (mut accepted, mut emitted) = (0, 0);
         let (mut closed, mut complete) = (false, false);
         for _ in 0..16000 {
+            steps += 1;
             if accepted < 34 {
                 if let RemoteIngressOutcome::Accepted { sequence } = host
                     .admit_input(
@@ -189,6 +194,9 @@ fn packaged_instrument_renders_pcm_in_one_sealed_play() {
             }
             let status = host.step().unwrap();
             if let Some(sequence) = host.output_into(&output.port_id, &mut captured).unwrap() {
+                if emitted == 0 {
+                    first_output = start.elapsed();
+                }
                 assert_eq!(sequence, emitted as u64);
                 blocks[emitted].extend_from_slice(&captured.encoded);
                 host.complete_output(&output.port_id, sequence).unwrap();
@@ -206,7 +214,14 @@ fn packaged_instrument_renders_pcm_in_one_sealed_play() {
                 .unwrap(),
             Some(KernelCompositeTerminal::Normal)
         );
+        (steps, first_output)
     });
+    let play_elapsed = start.elapsed();
+    eprintln!(
+        "offline instrument: 34 frames, 3 blocks, {steps} outer steps, first output in \
+         {first_output:?}, complete in {play_elapsed:?} ({:.0} frames/s)",
+        34.0 / play_elapsed.as_secs_f64()
+    );
     assert_eq!((allocation.allocations, allocation.reallocations), (0, 0));
     let mut cursor = 0;
     let mut samples = Vec::new();
