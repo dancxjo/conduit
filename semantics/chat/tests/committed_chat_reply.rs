@@ -413,3 +413,51 @@ fn structurally_valid_body_row_cannot_claim_a_human_turn() {
         Err(ChatStateRefusal::InvalidFace)
     );
 }
+
+#[test]
+fn private_label_requires_fresh_face_and_never_mutates_shared_history() {
+    use conduit_chat::{committed_human_subject as row, prepare_private_human_face as project};
+    let mut state = chat(3);
+    let previous = state.face().unwrap();
+    state.receive_committed_human("a", b"Question").unwrap();
+    let source = state.face().unwrap();
+    let next = source.revision + 1;
+    let prepare = |label| project(&source, &source.identity, "a", label, next);
+    assert_eq!(prepare(None).unwrap(), None);
+    assert_eq!(
+        project(&source, &source.identity, "absent", Some("Alex"), next).unwrap(),
+        None
+    );
+    for bad in [
+        "",
+        "  ",
+        "line\nbreak",
+        &"x".repeat(conduit_face::MAX_FACE_TEXT_BYTES + 1),
+    ] {
+        assert_eq!(prepare(Some(bad)), Err(ChatStateRefusal::InvalidFace));
+    }
+    assert_eq!(
+        project(&source, &previous.identity, "a", Some("Alex"), next),
+        Err(ChatStateRefusal::InvalidFace)
+    );
+    assert_eq!(
+        project(
+            &source,
+            &source.identity,
+            "a",
+            Some("Alex"),
+            source.revision
+        ),
+        Err(ChatStateRefusal::InvalidFace)
+    );
+    let view = prepare(Some("Renée")).unwrap().unwrap();
+    view.validate().unwrap();
+    assert_eq!(row(&view, "a").unwrap().unwrap().name, "Renée");
+    assert_eq!(row(&source, "a").unwrap().unwrap().name, "Human");
+    assert_eq!(source, state.face().unwrap());
+    assert_eq!(view.text, source.text);
+    assert_eq!(view.actions, source.actions);
+    assert_eq!(view.basis, source.basis);
+    assert_eq!(view.revision, next);
+    assert_ne!(view.identity, source.identity);
+}
