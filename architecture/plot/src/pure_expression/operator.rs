@@ -40,6 +40,7 @@ pub(super) fn is_delimiter(character: char) -> bool {
                 | '{'
                 | '}'
                 | ','
+                | ';'
                 | ':'
                 | '?'
                 | '.'

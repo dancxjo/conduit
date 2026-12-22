@@ -441,6 +441,30 @@ plot widen (
 Input 255 produces 65313. Narrowing, same-width conversion and signed-to-unsigned
 conversion are refused by this widening surface.
 
+### Definitions within one pure invocation
+
+Inside a parenthesized pure expression, use `name = expression;` for each
+immutable definition and put the result expression last.
+
+```conduit
+plot consecutive-product (
+    >> sample: U32 in 0..=100
+    result: U32 >>
+) = (
+    next = . + 1;
+    square = next * next;
+    square - next
+)
+```
+
+Each definition reads the original invocation input and earlier definitions
+in that group. It evaluates once when its enclosing expression is selected.
+Forward references, cycles and shadowing are refused. A definition belongs
+to that invocation and cannot connect independent timed ports or sample a
+Current. Ordinary startup definitions in a Plot body keep their existing
+meaning. The earlier `let … in` spelling remains accepted and lowers to the
+same checked operations. Formatting preserves either spelling.
+
 ## Text and source spelling
 
 ```conduit
