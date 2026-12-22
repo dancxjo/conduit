@@ -139,7 +139,15 @@ then requests a fresh revision and Play, verifying that the committed pixels
 again match the original shared frame. Physical scanout and delivery of a
 live withdrawal event remain unverified.
 
-The owner first commits withdrawal with the original manifest still current.
+The fixture supplies a confirmed correction from Alex to Aleks. The owner
+publishes a new binding revision and commits its reference through Body KEEP.
+A replacement Boot must reject the previous owner bytes and the old private
+label. It reads the same manifest under fresh selections and repeats the
+query. The ordered hits must remain identical while the private Chat heading
+changes to Aleks. This exercises persistence and projection. The correction
+itself is scripted and does not establish a participant-facing correction UI.
+
+The owner then commits withdrawal with the original manifest still current.
 The consent revision advances. The first slot loses consent and its name,
 while the second slot retains both. A new Boot
 recovers that state before deletion proceeds. The in-flight hit stays
@@ -156,6 +164,11 @@ the checked query Plot. The harness prepares two Plans for the same
 Plot with distinct installed expression Backs and reuses them across
 revisions. Both must complete with a single decision matching the reference
 evaluation. The installed decision controls whether the adapter is opened.
+The original gallery reuses one installed search Host and Plan for both
+enrolled tones, a held-out tone and a truncated query. Each Play checks the
+current owner against the manifest bound to that adapter. Substituting a
+different gallery refuses the query. After correction, withdrawal must also
+block the already prepared replacement search before any deletion runs.
 The refusal cases fail if the opening callback runs. Running both Plans
 is a conformance check. The harness still connects separate Plays and
 does not implement continuous admission on a live microphone route.
