@@ -151,3 +151,20 @@ recovered all six question words, both name markers and selected words
 from the first and third response segments. The middle segment drained
 without matching a tracked keyword. The fixture still opens one player per
 segment and waits for its drain before requesting the next synthesis.
+
+### Recognition after capture overlap
+
+The next room run checked the installed Whisper executable and model during
+capture, at most 64 reads of 64 KiB per 100 ms block. Each listen owns a
+fresh scanner. The final read, digest comparison and both path checks stay
+on the launch path. Dropping a listen abandons the scan. The installed
+non-overlapping callers retain their previous verification path.
+
+With this change the post-endpoint recognition calls took 353 and 326 ms
+on Forebrain. Chat committed its first segments 288 and 338 ms after
+submission. The first Ryan packets arrived 153 and 201 ms into processing
+those segments. These separate measurements exclude the 650 ms silence
+window and cannot establish time to first audible sound. All six words of
+the second question were recognized and all three answer segments drained.
+The microphone returned the surname marker and selected answer words.
+No personal enrollment or autonomous listening was involved.

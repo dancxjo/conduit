@@ -14,4 +14,3 @@ pub(crate) fn whisper_adapter() -> super::host::hosted_speech_recognition::Whisp
         ))
         .unwrap()
 }
-
