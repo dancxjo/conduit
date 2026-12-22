@@ -33,7 +33,7 @@ def synth(text):
         data.extend(read(engine.stdout, n))
     assert data
     return bytes(data)
-prompts = ['Hey Pete, what is your full name?', 'What color is the sky on a clear day?']
+prompts = ['Hey Pete, what is your full name?', 'Why does ice float in water?']
 cues = [synth(q) for q in prompts]
 print('cue frames', [len(c) // 2 for c in cues], flush=True)
 recog = H / '.local/share/conduit/pete-forebrain-recognition'
@@ -63,7 +63,7 @@ def stop():
     cap.terminate()
     cap.wait(timeout=4)
 atexit.register(stop)
-recent = collections.deque(maxlen=40)
+recent = collections.deque(maxlen=120)
 count = 0
 lock = threading.Condition()
 
@@ -100,8 +100,8 @@ def acquire(i):
     assert peak > 0
     clip = array.array('h', (int(x * min(20, 28000 / peak)) for x in samples)).tobytes()
     out = audit(clip)
-    print('interval', start * 1600, len(samples), 'matches', [w for w in ['pete', 'name', 'sky', 'day'] if w in out], flush=True)
-    if not all((w in out for w in [['pete', 'name'], ['sky']][i])):
+    print('interval', start * 1600, len(samples), 'matches', [w for w in ['pete', 'name', 'ice', 'water'] if w in out], flush=True)
+    if not all((w in out for w in [['pete', 'name'], ['water']][i])):
         raise RuntimeError('cue failed')
     return struct.pack('<QI', start * 1600, len(samples)) + clip
 with tempfile.TemporaryDirectory() as td, socket.socket(socket.AF_UNIX) as server:
@@ -144,12 +144,16 @@ with tempfile.TemporaryDirectory() as td, socket.socket(socket.AF_UNIX) as serve
                     sp.run(ssh + ['timeout 32 aplay -q --fatal-errors -D plughw:Device,0 -t raw -f S16_LE -r 22050 -c1'], input=pcm, timeout=35, check=True)
                     with lock:
                         assert lock.wait_for(lambda: count >= output_start + 3, 2)
+                        last_block = count
+                        assert lock.wait_for(lambda: count >= last_block + 4, 2)
                         captured = count - output_start
-                        observed = b''.join(list(recent)[-captured:]) if captured <= 40 else None
+                        observed = b''.join(list(recent)[-captured:]) if captured <= 120 else None
                     c.sendall(h[:8] + struct.pack('<I', len(pcm)))
                     if observed:
-                        transcript = audit(observed)
-                        print('acoustic markers', turn, index, [w for w in ['pete', 'worth', 'blue'] if w in transcript], flush=True)
+                        values = array.array('h', observed)
+                        scale = min(20, 28000 / max(1, max(map(abs, values))))
+                        transcript = audit(array.array('h', (int(v * scale) for v in values)).tobytes())
+                        print('acoustic markers', turn, index, [w for w in ['pete', 'worth', 'ice', 'water', 'dense', 'density', 'float'] if w in transcript], flush=True)
             assert opened == 2
             assert test.wait(timeout=5) == 0
         finally:
