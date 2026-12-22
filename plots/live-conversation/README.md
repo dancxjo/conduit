@@ -324,6 +324,32 @@ What would you like to know?” Separate recognition of each clause agreed.
 This is synthetic evidence. Live Mask selection, room playback and capture,
 and continuing conversation require separate proof.
 
+### Retained Ryan output through a PCM conversion Play
+
+The same installed test accepts an optional fresh WAV destination through
+the internal fixture setting `CONDUIT_TEST_RYAN_WAV`. The observer reads
+the four retained tensor generations after the worker has acknowledged
+all requests. It projects finite samples to 22,050 Hz mono signed PCM,
+with at most 117 frames per block and one continuous sample clock.
+It adds no silence. A separate checked Plot feeds the closing PCM Flow
+through `audio/convert-pcm-profile` and `audio/play` with a WAV grant.
+The Plan includes exactly those two Gears. The synthesis worker remains
+outside that Play. The test checks the successful terminal, admitted
+block count, cumulative frame conversion and file payload against the
+artifact receipt. This receipt cannot establish speaker delivery.
+
+On Forebrain, 112,128 input frames produced 244,089 stereo frames at
+48 kHz. The one-item queue admitted all 961 blocks. The 3,837 full
+attempts did not advance the input sequence. The two channels agreed
+and neither clipped. Whisper Tiny English independently decoded all
+four clauses from a 16 kHz mono copy. This was synthetic input with no
+microphone capture or personal enrollment.
+
+The converter now declares closing input and output Flows. Single-text
+synthesis retains one text Value and declares a closing PCM output Flow
+because one request may generate many blocks. Both Kind revisions advanced
+to 3. Recheck and replan older selections before using the new contracts.
+
 ### Installed owner checks
 
 The standing Victus owner reported Pete Oakesworth in Lulled state with no

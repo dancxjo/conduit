@@ -133,8 +133,11 @@ impl Reader {
             return Err(R::InvalidInput);
         }
         let ids = tokens
-            .chunks_exact(8)
-            .map(|b| i64::from_le_bytes(b.try_into().unwrap()));
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .copied()
+            .map(i64::from_le_bytes);
         if ids.clone().any(|id| !(0..256).contains(&id)) {
             return Err(R::InvalidInput);
         }

@@ -60,8 +60,13 @@ impl Waveforms {
         );
         for chunk in bytes.chunks(BLOCK * 4) {
             let mut pcm = [0_u8; BLOCK * 2];
-            for (src, dst) in chunk.chunks_exact(4).zip(pcm.chunks_exact_mut(2)) {
-                let sample = f32::from_le_bytes(src.try_into().unwrap());
+            for (src, dst) in chunk
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(pcm.as_chunks_mut::<2>().0)
+            {
+                let sample = f32::from_le_bytes(*src);
                 assert!(sample.is_finite());
                 let value = (sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)).round() as i16;
                 dst.copy_from_slice(&value.to_le_bytes());
@@ -214,7 +219,7 @@ fn partial_clause_blocks_share_one_clock_under_pressure() {
     }
     wave.play(&path);
     let file = std::fs::read(path).unwrap();
-    assert!(file[44..].chunks_exact(4).all(|pair| {
+    assert!(file[44..].as_chunks::<4>().0.iter().all(|pair| {
         pair[..2] == pair[2..] && i16::from_le_bytes([pair[0], pair[1]]).abs() == 8192
     }));
 }
