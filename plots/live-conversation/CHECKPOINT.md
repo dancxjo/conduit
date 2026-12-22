@@ -421,3 +421,17 @@ Allowing 900 ms in the offline comparison preserved the entire question
 on the same samples. This is a diagnostic grid, not a replay of the Host
 endpoint. The room fixture now allows 800 ms on address, adding 150 ms
 of margin over the observed gap. Follow-ups retain the 400 ms setting.
+
+The subsequent 800 ms address trial passed in 50.81 seconds with one
+open Motherbrain USB microphone and one Chat Play. Forebrain spoke the
+four questions. Tiny English recovered every required word. The first
+admission committed Tokyo. After 300 quiet capture blocks the checked
+encounter had expired. The complete Spain question was recognized and
+rejected without Chat submission. A fresh “Hey Pete” admitted France,
+then Italy needed no address. The answers committed Paris and Rome.
+All three Ryan players drained. Recognition took 304–348 ms. Submission
+to commit took 228–275 ms and the first Ryan packets took 32–49 ms from
+handoff. These timings exclude the endpoint wait. Independent room
+transcription found Tokyo only. The mixer settings were restored and
+the capture handle closed. This one pass does not establish a standing
+listener, bare-name reliability, or human intelligibility.
