@@ -11,6 +11,8 @@
 //! After both requests, relay each tagged worker record in arrival order.
 //! Return one coordinator record to that sender for Result and Terminal.
 //! Released requires no reply. Never wait on the other worker to forward one.
+//! All three live roles require CONDUIT_PROOF_OLLAMA_DIGEST with the same
+//! preselected lowercase SHA-256 hex identity, independent of discovery.
 //! Costs are controlled. The operator relay is outside production transport.
 use conduit_core::*;
 use conduit_kernel::{shared_pool::MemberKey, NodeId};
@@ -61,16 +63,34 @@ fn sign(host: &HostAdvertisement, stage: &str) -> SignId {
 }
 const METRIC: &str = "proof/paired-model-service@1";
 
+fn pinned_digest() -> String {
+    let digest = std::env::var("CONDUIT_PROOF_OLLAMA_DIGEST")
+        .expect("supply the independently selected model digest to each live proof role");
+    assert!(
+        digest.len() == 64
+            && digest
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
+        "expected 64 lowercase hexadecimal digits"
+    );
+    digest
+}
+
 #[test]
 #[ignore = "requires explicit worker identity, loopback Ollama and the paired proof coordinator"]
 fn capture_worker() {
     let id = std::env::var("CONDUIT_PROOF_WORKER").unwrap();
     assert!(matches!(id.as_str(), "a" | "b"));
+    let expected = pinned_digest();
     let model = std::env::var("CONDUIT_PROOF_OLLAMA_MODEL").unwrap();
     let discovery =
         OllamaDiscovery::discover_at(&std::env::var("CONDUIT_PROOF_OLLAMA").unwrap(), &model)
             .unwrap();
     let digest = discovery.model_content_identity.clone();
+    assert_eq!(
+        digest, expected,
+        "discovered model differs from the proof pin"
+    );
     let adapter = discovery
         .initialize(4096, vec![LocalModelKindProfile::Generate])
         .unwrap();
@@ -149,19 +169,25 @@ fn coordinate_workers() {
         Ok("coordinator"),
         "requires a bounded paired proof relay"
     );
+    let expected = pinned_digest();
     let (digest, a): (String, HostAdvertisement) = receive();
     let (second, b): (String, HostAdvertisement) = receive();
-    assert!(!digest.is_empty());
+    assert_eq!(digest, expected);
     assert_eq!(digest, second);
     assert_ne!(a.host_id, b.host_id);
-    coordinate(a, b, None);
+    coordinate(a, b, &expected, None);
 }
 #[path = "paired_model_dispatch/exchange.rs"]
 mod exchange;
 #[path = "paired_model_dispatch/sessions.rs"]
 mod sessions;
 
-fn coordinate(a: HostAdvertisement, b: HostAdvertisement, workers: Option<&mut [StdHost; 2]>) {
+fn coordinate(
+    a: HostAdvertisement,
+    b: HostAdvertisement,
+    digest: &str,
+    workers: Option<&mut [StdHost; 2]>,
+) {
     let plot = fixture::expanded();
     let hosts = [fixture::consumer_host(&plot.gears[0].checked_front()), a, b];
     let plan = sessions::plan(&plot, &hosts);
@@ -174,6 +200,16 @@ fn coordinate(a: HostAdvertisement, b: HostAdvertisement, workers: Option<&mut [
             .find(|r| r.host_id == hosts[i].host_id)
             .unwrap()
     });
+    for member in ordered {
+        assert_eq!(
+            member.artifact_id.as_str(),
+            format!("{}/{digest}", conduit_ai::LOCAL_MODEL_ARTIFACT)
+        );
+        assert_eq!(
+            member.implementation_id.as_str(),
+            conduit_ai::LOCAL_MODEL_IMPLEMENTATION
+        );
+    }
     let records = if let Some(pair) = workers.as_ref() {
         [0, 1].map(|i| {
             let record = capture(
@@ -219,7 +255,10 @@ impl HostedLocalModelAdapter for Controlled {
             provenance: ModelResultProvenance::ModelDerived,
             payload_kind: contract.result_payload_kind.as_str().into(),
             payload: b"fixture".to_vec(),
-            implementation_identity: "fixture/provider".into(),
+            implementation_identity: format!(
+                "{}/{}",
+                LOCAL_MODEL_IMPLEMENTATION, self.0.identity.model_content_identity
+            ),
             request_identity: "fixture/request".into(),
             run_identity: "fixture/run".into(),
             confidence: None,
@@ -276,5 +315,10 @@ fn independent_worker_clocks_and_occupation_reach_one_dispatcher() {
         .unwrap()
     });
     let [a, b] = workers.each_ref().map(|w| w.advertisement().clone());
-    coordinate(a, b, Some(&mut workers));
+    coordinate(
+        a,
+        b,
+        &model.identity.model_content_identity,
+        Some(&mut workers),
+    );
 }

@@ -78,6 +78,17 @@ fn execute(
     let work = member.prepare_completed_work().unwrap();
     assert_eq!(work.input_digest(), pool_operation_input_digest(payload));
     assert_eq!(work.output_bytes() as usize, output.len());
+    let planned = work.realization();
+    let digest = planned
+        .artifact_id
+        .as_str()
+        .strip_prefix(format!("{}/", conduit_ai::LOCAL_MODEL_ARTIFACT).as_str())
+        .unwrap();
+    let result: conduit_ai::ModelDerivedResult = serde_json::from_slice(&output).unwrap();
+    assert_eq!(
+        result.implementation_identity,
+        format!("{}/{digest}", planned.implementation_id.as_str())
+    );
     assert_eq!(work.elapsed().scale(), TemporalScale::Microseconds);
     (
         work.elapsed().ticks(),
