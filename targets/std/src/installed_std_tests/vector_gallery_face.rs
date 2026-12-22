@@ -4,22 +4,9 @@ use conduit_chat::{
     committed_chat_replies, prepare_private_human_face, BodyChatReplySegment,
     ChatFaceConfiguration, ChatFaceState,
 };
-use conduit_face::{Face, GraphicsCommandKind};
-use conduitos::native_face_scene::NativeFaceScene;
-
-fn headings(face: Face) -> Vec<String> {
-    let scene = NativeFaceScene::prepare(face, 1280, 800).unwrap();
-    let mut text = Vec::new();
-    for page in 0..scene.pages() {
-        let frame = scene.frame_at_page(page).unwrap();
-        for command in frame.scene.commands() {
-            if command.kind == GraphicsCommandKind::Text {
-                text.push(command.payload().to_owned());
-            }
-        }
-    }
-    text
-}
+#[path = "../../tests/common/gallery_graphics.rs"]
+mod graphics;
+use graphics::headings;
 
 pub(super) fn verify(eligible: bool, withdrawn: bool, other_binding: bool) {
     let mut chat = ChatFaceState::new(ChatFaceConfiguration {

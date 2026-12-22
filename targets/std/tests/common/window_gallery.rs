@@ -13,7 +13,15 @@ use host::{
 mod gallery_search;
 #[path = "snapshot_selection.rs"]
 mod selection;
-pub(super) fn verify([a, b, repeat]: [Vec<f32>; 3]) {
+#[path = "window_face.rs"]
+mod window_face;
+use host::hosted_microphone::{PlaybackEchoTurn, RecognitionWindow};
+pub(super) fn verify(
+    [a, b, repeat]: [Vec<f32>; 3],
+    window: RecognitionWindow,
+    foreign: RecognitionWindow,
+    turn: &PlaybackEchoTurn<'_>,
+) {
     let profile = EmbeddingProfile {
         identity: "proof/window-f32@1".into(),
         semantic_space_identity: "proof/tone-22050-16000@1".into(),
@@ -176,6 +184,9 @@ pub(super) fn verify([a, b, repeat]: [Vec<f32>; 3]) {
     let (reader, p) = storage(r, "fetch", false);
     let record = ExactVectorSnapshot::fetch_source(&c, r, best, &reader, &p).unwrap();
     assert_eq!(record.embedding.values_f32(), query.embedding.values_f32());
+    let projection = window_face::Projection::new(turn);
+    projection.check(&result, &m, c.generation, window, true);
+    projection.check(&result, &m, c.generation, foreign, false);
     let candidate = deletion(&m, "reconcile");
     assert_eq!(candidate.predecessor(), &reference);
     for page in candidate.pages() {
@@ -209,6 +220,9 @@ pub(super) fn verify([a, b, repeat]: [Vec<f32>; 3]) {
         serde_json::to_vec(&query).unwrap(),
         c.bounds.maximum_results,
     );
+    let generation = candidate.proposed_mutation().generation;
+    projection.check(&result, &m, generation, window, false);
+    projection.check(&hits, &updated, generation, window, false);
     assert_eq!(hits.hits.len(), 1);
     assert_eq!(hits.hits[0].source_identity, "tone/1");
 }

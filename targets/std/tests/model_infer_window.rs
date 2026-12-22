@@ -52,6 +52,8 @@ fn window_through_ordinary_play() {
     let converter = PreparedRecognitionWindow::prepare().unwrap();
     let mut prior = None;
     let mut vectors = Vec::new();
+    let mut windows = Vec::new();
+    let mut turns = Vec::new();
     let mut samples = vec![0; 64000];
     for (index, seed) in [1, 2, 1].into_iter().enumerate() {
         let raw = tone(seed);
@@ -125,6 +127,8 @@ fn window_through_ordinary_play() {
             .0
             .iter()
             .all(|v| f32::from_le_bytes(*v).is_finite()));
+        windows.push(window);
+        turns.push(turn);
         vectors.push(
             raw.as_slice()
                 .as_chunks::<4>()
@@ -140,7 +144,14 @@ fn window_through_ordinary_play() {
         }
     }
     drop(host);
-    window_gallery::verify(vectors.try_into().unwrap());
+    let committed = turns[2].qualified_turn();
+    assert_ne!(windows[0].source(), committed.interval());
+    window_gallery::verify(
+        vectors.try_into().unwrap(),
+        windows[2],
+        windows[0],
+        &committed,
+    );
 }
 
 fn tone(seed: i32) -> Vec<i16> {
