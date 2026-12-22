@@ -38,10 +38,15 @@ pub struct PlaybackEchoTurn<'a> {
     pub echo: PlaybackEchoSummary,
     pub disposition: PlaybackEchoTurnDisposition,
     /// Only this event enters the ordinary addressing/commit path.
+    interval: super::RecognitionInterval,
     user_event: Option<Vec<u8>>,
 }
 
 impl PlaybackEchoTurn<'_> {
+    pub fn interval(&self) -> super::RecognitionInterval {
+        self.interval
+    }
+
     pub fn user_event(&self) -> Option<&[u8]> {
         self.user_event.as_deref()
     }
@@ -92,6 +97,7 @@ impl PlaybackEchoTurnLimits {
             None
         };
         Ok(PlaybackEchoTurn {
+            interval: reference.interval(),
             recognition,
             echo,
             disposition,

@@ -13,7 +13,11 @@ use conduit_face::{Face, MaskShow};
 use sha2::{Digest, Sha256};
 
 pub(crate) fn controlled_turn(text: &str, sequence: u64) -> PreparedTurn {
-    prepare(&[1000; 160], sequence, |clip| {
+    controlled_samples(text, sequence, &[1000; 160])
+}
+
+pub(crate) fn controlled_samples(text: &str, sequence: u64, samples: &[i16]) -> PreparedTurn {
+    prepare(samples, sequence, |clip| {
         let result = conduit_tongues::recognized_result(
             Sha256::digest(clip).into(),
             clip.len() as u32,
