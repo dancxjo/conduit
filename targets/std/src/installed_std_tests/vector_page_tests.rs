@@ -100,11 +100,15 @@ fn recover(root: &Path, reference: &BoundedResourceRef) {
     let one = serde_json::to_vec(&first).unwrap();
     // Separate Plays share only the installed Host and verified Plan.
     let mut timings = [[std::time::Duration::ZERO; 9]; 2];
-    for sample in 0..9 {
-        for (workload, bytes) in [one.clone(), full.clone()].into_iter().enumerate() {
+    let [single_samples, full_samples] = &mut timings;
+    for (single_time, full_time) in single_samples.iter_mut().zip(full_samples) {
+        for (workload, (bytes, elapsed)) in [(one.clone(), single_time), (full.clone(), full_time)]
+            .into_iter()
+            .enumerate()
+        {
             let start = std::time::Instant::now();
             let next = prepared.run(bytes);
-            timings[workload][sample] = start.elapsed();
+            *elapsed = start.elapsed();
             assert_eq!(next.candidate_count, N as u32);
             if workload == 0 {
                 assert_eq!(next.hits.len(), 1);
