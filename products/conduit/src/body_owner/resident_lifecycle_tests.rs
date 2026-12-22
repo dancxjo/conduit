@@ -23,10 +23,6 @@ pub(super) fn install() -> (std::path::PathBuf, Owner, std::net::TcpListener) {
             include_str!("../../../../plots/patchbay/main.conduit"),
             "patchbay",
         ),
-        (
-            include_str!("../../../../plots/live-conversation/main.conduit"),
-            "resident-chat-turns",
-        ),
     ]
     .map(|(text, entry)| {
         let source = crate::plot_source::parse(text).unwrap();
@@ -37,6 +33,24 @@ pub(super) fn install() -> (std::path::PathBuf, Owner, std::net::TcpListener) {
     owner
         .commit_ready_workset_revision(&root, &retained, &sources)
         .unwrap();
+    let prior = state::load(&root).unwrap().unwrap();
+    let config = StdHostConfig {
+        host_id: owner.host.advertisement().host_id.clone(),
+        boot_id: "boot/after-chat-install".into(),
+        offer_generation: conduit_core::OfferGeneration(1),
+    };
+    drop(owner);
+    let install = || {
+        crate::durable_host::workset_review::WorksetCommand::InstallResidentChat {
+            state_dir: root.clone(),
+            expected_body: prior.body_id.as_str().into(),
+            expected_workload_revision: prior.body.workload_revision,
+        }
+        .run()
+    };
+    install().unwrap();
+    assert!(install().unwrap_err().contains("exact Body"));
+    let owner = crate::durable_host::owner::resume_service(reopen(config, &root), &root).unwrap();
     let current = state::load(&root).unwrap().unwrap();
     assert_eq!(current.body_id, retained.body_id);
     assert_eq!(current.body.workset.len(), 3);
