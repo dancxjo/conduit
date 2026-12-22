@@ -95,8 +95,9 @@ It binds semantic `window` to graph input `audio` and `features` to output
 `se`. The graph declares symbolic sample and channel dimensions and a
 symbolic leading output dimension. This Back accepts only finite F32
 [16,000 time samples, 1 channel] and returns [1 batch, 256 features].
-The PCM fixture checks 22,050 Hz before constructing the tensor. The
-tensor interface itself has no sample-rate field.
+The proof projects validated 16 kHz recognition PCM onto the 22,050 Hz
+grid before constructing the tensor. The tensor itself has no sample-rate
+field. The projection and tensor construction precede the model Play.
 The worker warms the full window and seeds 4 MiB of temporary heap space
 before backing measurement and syscall sealing. The same grant checks apply.
 

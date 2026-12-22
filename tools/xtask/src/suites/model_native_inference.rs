@@ -148,7 +148,7 @@ pub const WINDOW: &[Step] = &[Step::new(
         "--test",
         "model_infer_window",
         "--",
-        "--ignored",
+        "--include-ignored",
         "--test-threads=1",
     ],
 )];

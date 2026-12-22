@@ -24,11 +24,23 @@ operations. Verify exported behavior independently of Python loop semantics.
 The [installed proof](native-model-inference-profile.md#fixed-window-encoder-5220-7525)
 uses 16,000 mono F32 samples at 22,050 Hz (about 726 ms). A second requires
 88,200 bytes, beyond the 65,536-byte inline tensor bound. A raw tensor's
-shape alone cannot attest its cadence. The validated clip copy checks rate,
-format, clock, origin and extent before discarding block headers. The synthetic
-test supplies this profile explicitly. Live recognition still needs an admitted
-conversion from 16 kHz signed PCM with source interval, phase, filter delay,
-edge behavior and preprocessing revision preserved. Never relabel samples.
+shape alone cannot attest its cadence. The synthetic
+proof starts with signed mono 16 kHz PCM and uses the recognition projection
+and clip binding shared with spoken Chat. A controlled ASR result carries
+the same opaque interval. A SHA-256 and length check precedes conversion.
+The clip-relative target offset and count distinguish windows sharing
+that source. A live join must additionally qualify the capture session.
+
+`audio/s16-mono-16000-to-f32-22050-hann-sinc32@1` maps target index k
+to source position 320k/441. Each of the 441 precomputed fractional phases
+uses a DC-normalized Hann-windowed sinc over 32 source frames, from 15 before
+the floor of that position to 16 after. Index zero refers to the source
+origin. There is no output timestamp shift. Insufficient left or right
+context refuses the window instead of padding. The proof checks a 440 Hz
+reference across blocks and a second overlapping slice. It runs the converter
+in caller storage before Play. Live scheduling, quality gates, consent and
+a checked selection policy remain open. No live microphone is exercised.
+
 An admitted resource-backed tensor or separately calibrated window aggregation
 is needed for longer trials. Overlapping windows share evidence.
 
