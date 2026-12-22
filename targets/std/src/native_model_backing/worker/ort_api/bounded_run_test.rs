@@ -4,7 +4,10 @@
 use super::super::super::{open_cpu_session, storage};
 use super::*;
 use crate::native_model_backing::worker::linux;
+use std::os::fd::{AsFd, OwnedFd};
 use NativeBackingRefusal::InvalidOutput;
+#[path = "result_custody_test.rs"]
+mod result_custody_test;
 
 const LIMIT: usize = 661_500;
 // Synthetic padded IDs from the pinned configuration, no captured audio.
@@ -168,6 +171,9 @@ fn child() -> ! {
         libc::mallopt(libc::M_MMAP_MAX, 0);
         libc::mallopt(libc::M_TRIM_THRESHOLD, -1);
     }
+    // The parent supplies a private full-duplex test socket as stdin.
+    // File uses read/write, both already in the worker syscall set.
+    let mut pipe = std::fs::File::from(std::io::stdin().as_fd().try_clone_to_owned().unwrap());
     let (profile, graph) = checkpoint(6);
     let mut dst = vec![f32::NAN; LIMIT];
     // SAFETY: this process owns all native handles until immediate exit.
@@ -202,13 +208,29 @@ fn child() -> ! {
         drop(snapshot);
         linux::freeze().unwrap();
         let mut sizes = [0usize; 4];
-        for (slot, ids) in sizes.iter_mut().zip([LONG, SHORT, LONG, SHORT]) {
+        for (sequence, (slot, ids)) in sizes.iter_mut().zip([LONG, SHORT, LONG, SHORT]).enumerate()
+        {
             dst.fill(f32::NAN);
             *slot = run(api, session, memory, ids, &mut dst);
             if !dst[..*slot].iter().any(|x| x.abs() > 0.0001)
                 || !dst[*slot..].iter().all(|x| x.is_nan())
             {
                 libc::_exit(43);
+            }
+            // SAFETY: only initialized, checked F32 elements are borrowed.
+            // This worker profile is little-endian Linux x86-64.
+            let bytes = std::slice::from_raw_parts(dst.as_ptr().cast::<u8>(), *slot * 4);
+            crate::native_model_backing::protocol::reply::send(
+                &mut pipe,
+                sequence as u32 + 1,
+                bytes,
+                true,
+            )
+            .unwrap();
+            let mut ack = [0];
+            pipe.read_exact(&mut ack).unwrap();
+            if ack != *b"C" {
+                libc::_exit(45);
             }
         }
         if sizes.iter().all(|n| *n == sizes[0]) {
@@ -226,7 +248,11 @@ fn installed_variable_results_under_worker_freeze() {
     if std::env::var_os(CHILD).is_some() {
         child()
     }
-    let status = std::process::Command::new(std::env::current_exe().unwrap())
+    let (parent, peer) = std::os::unix::net::UnixStream::pair().unwrap();
+    let timeout = Some(std::time::Duration::from_secs(30));
+    parent.set_read_timeout(timeout).unwrap();
+    peer.set_read_timeout(timeout).unwrap();
+    let mut process = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
             std::thread::current().name().unwrap(),
@@ -240,7 +266,10 @@ fn installed_variable_results_under_worker_freeze() {
         .env("MALLOC_MMAP_MAX_", "0")
         .env("MALLOC_TRIM_THRESHOLD_", "-1")
         .env(CHILD, "1")
-        .status()
+        .stdin(OwnedFd::from(peer))
+        .spawn()
         .unwrap();
+    result_custody_test::receive(parent);
+    let status = process.wait().unwrap();
     assert_eq!(status.code(), Some(42), "{status}");
 }
