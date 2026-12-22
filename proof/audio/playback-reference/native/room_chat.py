@@ -203,21 +203,28 @@ with ThreadPoolExecutor(max_workers=1) as diagnostics, tempfile.TemporaryDirecto
             with c, c.makefile('rb') as f:
                 c.settimeout(55)
                 opened = 0
+                reopens = 0
+                replied = False
                 while True:
                     h = f.read(12)
                     if not h:
                         break
-                    if h == bytes(12):
-                        assert opened < 2
+                    reopen = h == bytes([254]) * 12
+                    if reopen or h == bytes(12):
+                        if reopen:
+                            assert participant and opened == 1 and not replied and reopens < 2
+                            reopens += 1
+                        else:
+                            assert opened == 0 or (opened == 1 and replied)
+                            opened += 1
                         with lock:
                             cursor = count
                         if participant:
-                            print('Listening for', 'follow-up' if opened else 'address', flush=True)
+                            print('Listening for', 'follow-up' if opened == 2 else 'address', flush=True)
                         else:
-                            cue = threading.Thread(target=play_cue, args=(opened,))
+                            cue = threading.Thread(target=play_cue, args=(opened - 1,))
                             cue.start()
-                        opened += 1
-                    if h in (bytes(12), bytes([255]) * 12):
+                    if reopen or h in (bytes(12), bytes([255]) * 12):
                         assert opened
                         c.sendall(next_packet(cursor))
                         cursor += 1
@@ -226,12 +233,13 @@ with ThreadPoolExecutor(max_workers=1) as diagnostics, tempfile.TemporaryDirecto
                         cue.join(timeout=5)
                         assert not cue.is_alive()
                     turn, index, size = struct.unpack('<III', h)
-                    assert 0 < size <= 1024
+                    assert turn == opened and 0 < size <= 1024
                     text = read(f, size).decode()
                     print('committed', turn, index, 'bytes', size, flush=True)
                     with lock:
                         output_start = count
                     pcm_bytes = play_reply(text)
+                    replied = True
                     with lock:
                         output_end = count
                     c.sendall(h[:8] + struct.pack('<I', pcm_bytes))

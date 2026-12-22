@@ -21,6 +21,7 @@ pub(super) struct Capture {
     pub source: Source,
 }
 
+#[derive(Clone, Copy)]
 pub(super) enum Listen {
     Address,
     FollowUp,
@@ -47,9 +48,28 @@ impl Room {
         }
     }
     pub(super) fn next(&mut self, listen: Listen) -> Capture {
+        let participant_address = matches!(
+            (self.source, listen),
+            (Source::Participant, Listen::Address)
+        );
+        let attempts = if participant_address { 3 } else { 1 };
+        for attempt in 0..attempts {
+            if let Some(capture) = self.interval(listen, attempt > 0) {
+                if !participant_address || super::recognized_input::has_address(&capture.turn) {
+                    return capture;
+                }
+                eprintln!("No qualified address. No Chat input submitted.");
+            }
+        }
+        panic!("listen budget exhausted without a complete eligible utterance")
+    }
+
+    fn interval(&mut self, listen: Listen, reopen: bool) -> Option<Capture> {
         let stream = &mut self.stream;
         // Open the next selected interval only after all prior audio drained.
-        stream.write_all(&[0; 12]).unwrap();
+        stream
+            .write_all(&[if reopen { 254 } else { 0 }; 12])
+            .unwrap();
         use conduit_audio::{PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation};
         use conduit_tongues::{EndpointAdmission, EnergyEndpointReason, QueuedEnergyEndpoint};
         let field = |key: &str, value| conduit_core::ConfigurationEntry {
@@ -132,14 +152,14 @@ impl Room {
                         .set_read_timeout(Some(Duration::from_secs(25)))
                         .unwrap();
                     eprintln!("Tongues endpoint start={first} frames={}", samples.len());
-                    return Capture {
+                    return Some(Capture {
                         turn: whisper::whisper_turn(incoming, samples, first),
                         source: self.source,
-                    };
+                    });
                 }
             }
         }
-        panic!("no complete utterance within eight seconds")
+        None
     }
 }
 

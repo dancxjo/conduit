@@ -75,6 +75,38 @@ fn spoken_action_keeps_exact_capture_interval_without_publishing_audio() {
     assert_eq!(action.message().text, "Hello");
 }
 
+// Reject unrelated intervals before creating a Chat action. The ordinary
+// submission path still validates the exact action against the current Show.
+pub(super) fn has_address(capture: &controlled::PreparedTurn) -> bool {
+    let turn = capture.qualified_turn();
+    let Some(bytes) = turn.user_event() else {
+        return false;
+    };
+    let event = conduit_tongues::decode_recognition_event(bytes).unwrap();
+    let message = conduit_tongues::committed_user_message(&event)
+        .unwrap()
+        .unwrap();
+    verify_room_address(&message.text, 0).is_ok()
+}
+
+#[test]
+fn unrelated_intervals_do_not_authorize_the_next_question() {
+    for (index, (text, accepted)) in [
+        ("Is anyone there?", false),
+        ("Hey, Pete!", false),
+        ("What time is it?", false),
+        ("Pete, are you there?", true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(
+            has_address(&controlled::controlled_turn(text, index as u64)),
+            accepted
+        );
+    }
+}
+
 // This checks what the two lab cues demonstrated. It is not the resident
 // encounter policy, which may also accept an addressed second turn.
 fn verify_room_address(text: &str, sequence: u64) -> Result<(), String> {
