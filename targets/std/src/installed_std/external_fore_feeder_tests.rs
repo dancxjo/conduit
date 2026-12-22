@@ -269,7 +269,10 @@ fn resident_live_inputs_share_wakeups_without_sharing_routes() {
     assert!(PreparedForeInputs::prepare_live(&ports, &[&first, &first]).is_err());
     assert!(PreparedForeInputs::prepare_live(&ports, &[&first]).is_err());
 
-    let inputs = PreparedForeInputs::prepare_live(&ports, &[&first, &follow_up]).unwrap();
+    let mut inputs = PreparedForeInputs::prepare_live(&ports, &[&first, &follow_up]).unwrap();
+    assert_eq!(inputs.input_items(), 68);
+    assert_eq!(inputs.input_items_for_port(ports[0], 68), 64);
+    assert_eq!(inputs.input_items_for_port(ports[1], 68), 4);
     let value = conduit_todo_plot::TodoCommand::Add {
         text: "Milk".into(),
     }
@@ -280,4 +283,62 @@ fn resident_live_inputs_share_wakeups_without_sharing_routes() {
     assert!(inputs.wait_for_activity(observed).unwrap());
     assert_eq!(first.status().queued, 0);
     assert_eq!(follow_up.status().queued, 1);
+
+    first.submit(&value).unwrap();
+    follow_up.close().unwrap();
+    let mut ingress = SelectivelyPressuredIngress {
+        blocked: Some(ports[0].endpoint),
+        attempts: Vec::new(),
+        closed: Vec::new(),
+    };
+    inputs.feed_next(&mut ingress).unwrap();
+    assert_eq!(first.status().kernel_admitted, 0);
+    assert_eq!(follow_up.status().kernel_admitted, 1);
+    assert!(!follow_up.status().kernel_closed);
+
+    ingress.blocked = None;
+    inputs.feed_next(&mut ingress).unwrap();
+    assert_eq!(first.status().kernel_admitted, 1);
+    assert!(follow_up.status().kernel_closed);
+    assert!(!first.status().kernel_closed);
+    assert_eq!(
+        ingress.attempts,
+        [
+            (ports[0].endpoint, 0),
+            (ports[1].endpoint, 0),
+            (ports[0].endpoint, 0)
+        ]
+    );
+    assert_eq!(ingress.closed, [(ports[1].endpoint, ports[1].cord)]);
+}
+
+struct SelectivelyPressuredIngress {
+    blocked: Option<RemoteEndpointId>,
+    attempts: Vec<(RemoteEndpointId, u64)>,
+    closed: Vec<(RemoteEndpointId, CordId)>,
+}
+
+impl ForeIngress for SelectivelyPressuredIngress {
+    fn has_ready_work(&self) -> bool {
+        false
+    }
+
+    fn admit(
+        &mut self,
+        targets: &[(RemoteEndpointId, CordId)],
+        sequence: u64,
+        _: &[u8],
+    ) -> Result<RemoteIngressOutcome, String> {
+        let endpoint = targets[0].0;
+        self.attempts.push((endpoint, sequence));
+        if self.blocked == Some(endpoint) {
+            return Ok(RemoteIngressOutcome::Full { sequence });
+        }
+        Ok(RemoteIngressOutcome::Accepted { sequence })
+    }
+
+    fn close(&mut self, endpoint: RemoteEndpointId, cord: CordId) -> Result<(), String> {
+        self.closed.push((endpoint, cord));
+        Ok(())
+    }
 }

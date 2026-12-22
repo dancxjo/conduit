@@ -244,14 +244,19 @@ impl StdHost {
     where
         F: FnMut(&BodyPlayIdentity, &Wake) -> Result<BodyStartedAcknowledgment, String>,
     {
+        if queues.is_empty() {
+            return Err("selected live input requires at least one queue".into());
+        }
         if !self.kernel_resources.has_image_bounds() {
+            let _live_guard = LiveForeTerminalGuard(queues);
             return Err("selected live input requires IMAGE-bound Host".into());
         }
         let context = if queues.iter().any(|queue| queue.is_resident_chat_input()) {
-            Some(
-                self.body_conversation_context_source()
-                    .ok_or("resident Chat requires a current context source")?,
-            )
+            let Some(context) = self.body_conversation_context_source() else {
+                let _live_guard = LiveForeTerminalGuard(queues);
+                return Err("resident Chat requires a current context source".into());
+            };
+            Some(context)
         } else {
             None
         };
