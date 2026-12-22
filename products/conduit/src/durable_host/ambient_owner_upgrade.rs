@@ -1,7 +1,7 @@
 //! Privately initialize the checked replacement before changing owner State.
 use super::*;
 use conduit_core::OfferGeneration;
-use conduit_std_host::StdHostConfig;
+use conduit_std_host::{hosted_local_model::LocalModelKindProfile, StdHostConfig};
 
 pub(super) fn migrate(
     directory: &Path,
@@ -62,11 +62,7 @@ pub(super) fn upgrade(
         || installation.joined_body_state.is_some()
         // A private Boot can check the independently retained model. The
         // legacy migration has no authority to migrate a model-equipped owner.
-        || match action {
-            Upgrade::Ambient { .. } => !prepare_only && installation.selected_model.is_some(),
-            Upgrade::Chat => installation.selected_model.as_ref().is_none_or(|selection|
-                selection.reviewed_offer().supported_profiles.as_slice() != [conduit_std_host::hosted_local_model::LocalModelKindProfile::StreamGenerateTurns]),
-        }
+        || matches!(action, Upgrade::Ambient { prepare_only: false, .. }) && installation.selected_model.is_some()
         || installation.selected_speech.is_some()
         || installation.selected_todo_checkpoint.is_some()
     {
@@ -74,6 +70,17 @@ pub(super) fn upgrade(
             "Ambient migration requires the exact retained owner and checked IMAGE equipment"
                 .into(),
         );
+    }
+    if matches!(action, Upgrade::Chat)
+        && installation
+            .selected_model
+            .as_ref()
+            .is_none_or(|selection| {
+                selection.reviewed_offer().supported_profiles.as_slice()
+                    != [LocalModelKindProfile::StreamGenerateTurns]
+            })
+    {
+        return Err("resident Chat requires the reviewed stream-generate-turns selection".into());
     }
     let selected = installation
         .selected_host_configuration
