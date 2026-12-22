@@ -1063,7 +1063,7 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
             }
         }
         if accepted_stop.is_none() {
-            fore_inputs.feed_next(&mut scheduler)?;
+            fore_inputs.feed_next(scheduler.as_mut())?;
         }
         while let Some(cancellation) = scheduler.next_host_cancellation() {
             let cancelled_operation = host_calls

@@ -230,11 +230,22 @@ impl<'a> PreparedForeInputs<'a> {
         match self {
             Self::Single(_) => 1,
             Self::Sequential(feeder) => feeder.input_items(),
+            // At most MAX_BODY_PLOTS queues, each admitting at most 256 items.
             Self::Live(feeders) => feeders
                 .iter()
                 .map(|feeder| feeder.queue.maximum_items())
-                .max()
-                .unwrap_or(1),
+                .sum::<u16>()
+                .max(1),
+        }
+    }
+
+    pub(super) fn input_items_for_port(&self, port: &LoweredForePort, fallback: u16) -> u16 {
+        match self {
+            Self::Live(feeders) if feeders.len() > 1 => feeders
+                .iter()
+                .find(|feeder| feeder.targets.contains(&(port.endpoint, port.cord)))
+                .map_or(fallback, |feeder| feeder.queue.maximum_items()),
+            _ => fallback,
         }
     }
 
@@ -268,12 +279,12 @@ impl<'a> PreparedForeInputs<'a> {
         Ok(())
     }
 
-    pub(super) fn feed_next(&mut self, scheduler: &mut InstalledScheduler) -> Result<(), String> {
+    pub(super) fn feed_next(&mut self, ingress: &mut impl ForeIngress) -> Result<(), String> {
         match self {
-            Self::Sequential(feeder) => feeder.feed_next(scheduler)?,
+            Self::Sequential(feeder) => feeder.feed_next(ingress)?,
             Self::Live(feeders) => feeders
                 .iter_mut()
-                .try_for_each(|feeder| feeder.feed_next(scheduler))?,
+                .try_for_each(|feeder| feeder.feed_next(ingress))?,
             Self::Single(_) => {}
         }
         Ok(())
@@ -450,6 +461,7 @@ pub(super) fn remote_sign_items(
     remote_sign_items_with_current_capacity(ports, input_items, None)
 }
 
+#[cfg(test)]
 /// Current output custody has a separately selected lifetime, not a queue size.
 pub(super) fn remote_sign_items_with_current_capacity(
     ports: &[LoweredForePort],
@@ -465,16 +477,32 @@ pub(super) fn remote_sign_items_with_output_capacity(
     current_output_capacity: Option<u16>,
     flow_output_capacity: Option<u16>,
 ) -> Result<u16, String> {
+    remote_sign_items_with_input_lifetimes(
+        ports,
+        input_items,
+        current_output_capacity,
+        flow_output_capacity,
+        |_| input_items,
+    )
+}
+
+pub(super) fn remote_sign_items_with_input_lifetimes(
+    ports: &[LoweredForePort],
+    output_items: u16,
+    current_output_capacity: Option<u16>,
+    flow_output_capacity: Option<u16>,
+    input_lifetime: impl Fn(&LoweredForePort) -> u16,
+) -> Result<u16, String> {
     ports.iter().try_fold(0_u16, |total, port| {
         let events = match port.direction {
-            PortDirection::Input => port.item_capacity.max(input_items).checked_add(1),
+            PortDirection::Input => port.item_capacity.max(input_lifetime(port)).checked_add(1),
             PortDirection::Output => {
                 let lifetime = match port.temporal {
                     conduit_core::PortTemporal::Current => current_output_capacity,
                     conduit_core::PortTemporal::Flow { .. } => flow_output_capacity,
                     conduit_core::PortTemporal::Value => None,
                 }
-                .unwrap_or(input_items);
+                .unwrap_or(output_items);
                 port.item_capacity
                     .max(lifetime)
                     .checked_mul(3)

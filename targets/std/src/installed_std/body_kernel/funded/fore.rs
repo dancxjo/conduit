@@ -13,8 +13,8 @@ pub(super) fn output_items(
             interaction
                 .iter()
                 .map(|queue| queue.maximum_items())
-                .max()
-                .unwrap_or(1),
+                .sum::<u16>()
+                .max(1),
         ),
     }
 }
