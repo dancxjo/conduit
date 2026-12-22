@@ -134,6 +134,37 @@ unsafe fn verify_tensor(
         check(api, (api.GetTensorElementType)(tensor, &mut element))?;
         check(api, (api.GetDimensionsCount)(tensor, &mut rank))?;
     }
+    if layout == Layout::Window {
+        if rank != 2 || element != expected {
+            return Err(NativeBackingRefusal::IdentityMismatch);
+        }
+        let mut dims = [0i64; 2];
+        let mut symbols = [ptr::null(); 2];
+        unsafe {
+            check(api, (api.GetDimensions)(tensor, dims.as_mut_ptr(), 2))?;
+            check(
+                api,
+                (api.GetSymbolicDimensions)(tensor, symbols.as_mut_ptr(), 2),
+            )?;
+        }
+        let expected_dims = if output { [-1, 256] } else { [-1, -1] };
+        if dims != expected_dims {
+            return Err(NativeBackingRefusal::IdentityMismatch);
+        }
+        let names: &[&CStr] = if output {
+            &[c"Ifse_dim_0"]
+        } else {
+            &[c"samples", c"channels"]
+        };
+        for (symbol, name) in symbols.iter().zip(names) {
+            if symbol.is_null() {
+                return Err(NativeBackingRefusal::IdentityMismatch);
+            }
+            // SAFETY: ORT owns each symbol until the type information is released.
+            check_name(unsafe { CStr::from_ptr(*symbol) }, name)?;
+        }
+        return Ok(());
+    }
     if output && layout == Layout::Expand {
         if rank != 1 || element != expected {
             return Err(NativeBackingRefusal::IdentityMismatch);

@@ -12,3 +12,6 @@ pub use ledger::{BackingLedger, BackingRole, BackingSpan, SharedPoolUse};
 pub use profile::{NativeBackingGrant, NativeBackingRefusal, NativeCpuProfile};
 pub use supervisor::{NativeRequestId, PreparedNativeModel};
 pub use worker::worker_main;
+
+#[cfg(test)]
+mod window_tests;

@@ -1,0 +1,86 @@
+# Speaker familiarity evidence (#7423, #7525)
+
+## Checkpoint and signal contract
+
+The local Daringsby file, [Voxudio release asset 266991516](https://github.com/mzdk100/voxudio/releases/tag/model)
+and the [checkpoint at the release-era revision](https://github.com/mzdk100/voxudio/blob/b19e5d7597453f38cbaff03bb7c3b037ce1d9cea/checkpoint/speaker_embedding_extractor.onnx)
+agree on SHA-256
+`4026c25f3289465781123659e8013c53e1de1d6a97ba41c712e68848768c710e`.
+The asset is 3,273,561 bytes. The proof uses an operator-supplied copy.
+The [repository license](https://github.com/mzdk100/voxudio/blob/b19e5d7597453f38cbaff03bb7c3b037ce1d9cea/LICENSE)
+is Apache-2.0. Training data, upstream weight lineage, redistribution rights
+for those weights and independent verification performance remain unverified.
+Keep the checkpoint out of the repository.
+
+The matching [export example](https://github.com/mzdk100/voxudio/blob/b19e5d7597453f38cbaff03bb7c3b037ce1d9cea/see.py)
+and [Rust consumer](https://github.com/mzdk100/voxudio/blob/b19e5d7597453f38cbaff03bb7c3b037ce1d9cea/voxudio-rs/src/model/see.rs)
+require 22,050 Hz. The [reference encoder](https://github.com/mzdk100/voxudio/blob/b19e5d7597453f38cbaff03bb7c3b037ce1d9cea/model/see.py)
+forms a spectrogram with a 1,024-sample window and 256-sample hop, then
+uses layer normalization, six convolutional layers, a 128-unit GRU and a
+256-dimensional projection. Its example uses 16 kHz for speech detection
+and maps active spans onto the encoder grid. The two rates serve different
+operations. Verify exported behavior independently of Python loop semantics.
+
+The [installed proof](native-model-inference-profile.md#fixed-window-encoder-5220-7525)
+uses 16,000 mono F32 samples at 22,050 Hz (about 726 ms). A second requires
+88,200 bytes, beyond the 65,536-byte inline tensor bound. A raw tensor's
+shape alone cannot attest its cadence. The synthetic
+proof starts with signed mono 16 kHz PCM and uses the recognition projection
+and clip binding shared with spoken Chat. A controlled ASR result carries
+the same opaque interval. A SHA-256 and length check precedes conversion.
+The clip-relative target offset and count distinguish windows sharing
+that source. A live join must additionally qualify the capture session.
+
+`audio/s16-mono-16000-to-f32-22050-hann-sinc32@1` maps target index k
+to source position 320k/441. Each of the 441 precomputed fractional phases
+uses a DC-normalized Hann-windowed sinc over 32 source frames, from 15 before
+the floor of that position to 16 after. Index zero refers to the source
+origin. There is no output timestamp shift. Insufficient left or right
+context refuses the window instead of padding. The proof checks a 440 Hz
+reference across blocks and a second overlapping slice. It runs the converter
+in caller storage before Play. Live scheduling, quality gates, consent and
+a checked selection policy remain open. No live microphone is exercised.
+
+An admitted resource-backed tensor or separately calibrated window aggregation
+is needed for longer trials. Overlapping windows share evidence.
+
+## Comparative protocol, pending participant consent
+
+Use the same authorized source intervals for Voxudio, SpeechBrain ECAPA-TDNN
+and a pinned WeSpeaker checkpoint. Record exact weights, frontend, precision,
+Back and device for each. Rebuild each gallery in its own embedding space.
+Keep device latency and model preparation separate from warm execution and
+time from end of speech to display. Record peak backing and gallery bytes.
+
+1. Partition by participant, recording session and source interval before
+   slicing. Keep enrollment, calibration and held-out sessions disjoint.
+   Enrolled speakers recur across sessions with new phrases. Reserve distinct
+   unseen speakers for calibration and evaluation. Derived copies stay with
+   their source. Repeat a recording only as a numerical control.
+2. With explicit local consent and a confirmed binding, try 20–60 seconds
+   of varied enrollment speech per person. Compare 1, 2, 3, 5 and 10 seconds
+   of usable speech when supported. Report insufficient or unsupported trials
+   separately. Vary day, microphone, position, noise and distance. Include
+   alternating speakers, overlap, playback of Pete, replay, silence, provider
+   loss and restart. Preserve the basic Chat turn on familiarity failure.
+3. Reject nonfinite and zero-norm observations. Compare a normalized sum of
+   unit vectors with bounded individual templates using exact cosine search.
+   Group by opaque profile before selecting a distinct runner-up. Track
+   dispersion and independent source counts. Calibrate score and margin
+   per profile configuration on calibration sessions only. Freeze both before
+   evaluation. Never turn a cosine into an identity probability.
+4. Tabulate counts and denominators by condition. Report unknown speakers
+   assigned a name over unknown trials, enrolled speakers left unnamed over
+   enrolled trials, wrong names over enrolled trials, and abstentions over all
+   trials. Keep ambiguous, insufficient, unavailable and unknown distinct.
+   Report correct names and coverage alongside errors. Empty denominators
+   are unavailable. Report participant and session counts with every result.
+5. Keep provisional results separate. Only explicit confirmation and current
+   consent can add evidence. Test correction, withdrawal, deletion and restart
+   against stale gallery generations. A match grants no authority. Never log
+   names, raw audio or feature vectors in benchmark reports.
+
+Use checked source for portable ranking and policy (#7514). Evaluate temporal
+accumulation (#7425) only after measuring independent trials and calibrating
+speaker changes. No recognition accuracy or enrollment claim follows from
+the current synthetic execution proof.

@@ -30,8 +30,8 @@ pub(crate) fn controlled_samples(text: &str, sequence: u64, samples: &[i16]) -> 
 }
 
 pub(crate) struct PreparedTurn {
-    evidence: PlaybackEchoEvidence,
-    clip: Vec<u8>,
+    pub(super) evidence: PlaybackEchoEvidence,
+    pub(super) clip: Vec<u8>,
     recognition: Vec<u8>,
 }
 
