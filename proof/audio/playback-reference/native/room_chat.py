@@ -35,6 +35,8 @@ mode.add_argument('--authorize-room-audio', action='store_true')
 mode.add_argument('--authorize-readdress-audio', action='store_true')
 mode.add_argument('--authorize-context-audio', action='store_true')
 mode.add_argument('--authorize-participant-audio', action='store_true')
+parser.add_argument('--recognition-bundle', type=Path,
+                    help='explicit whisper-cli, model.bin and matching coverage.bin directory')
 parser.add_argument('test_executable')
 parser.add_argument('bundle')
 parser.add_argument('turns', nargs='?', type=int, choices=(2, 3, 4))
@@ -167,6 +169,13 @@ print('cue frames', [len(c) // 2 for c in cues], flush=True)
 if synthetic_dialogue:
     print('synthetic cue SHA256', [hashlib.sha256(c).hexdigest() for c in cues], flush=True)
 recog = H / '.local/share/conduit/pete-forebrain-recognition'
+model_name = 'ggml-tiny.en.bin'
+if args.recognition_bundle is not None:
+    recog = args.recognition_bundle.resolve(strict=True)
+    model_name = 'model.bin'
+    for name in ('whisper-cli', model_name, 'coverage.bin'):
+        if not (recog / name).is_file():
+            parser.error(f'incomplete recognition bundle, missing {name}')
 
 def audit(pcm):
     f = io.BytesIO()
@@ -179,7 +188,7 @@ def audit(pcm):
     os.write(fd, f.getvalue())
     os.lseek(fd, 0, 0)
     try:
-        return sp.check_output([recog / 'whisper-cli', '-m', recog / 'ggml-tiny.en.bin', '-f', f'/proc/self/fd/{fd}', '-l', 'en', '-nt', '-np', '-t', '4'], pass_fds=(fd,), stderr=sp.DEVNULL, timeout=15).decode().lower()
+        return sp.check_output([recog / 'whisper-cli', '-m', recog / model_name, '-f', f'/proc/self/fd/{fd}', '-l', 'en', '-nt', '-np', '-t', '4'], pass_fds=(fd,), stderr=sp.DEVNULL, timeout=15).decode().lower()
     finally:
         os.close(fd)
 
@@ -457,7 +466,7 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
     server.bind(path)
     server.listen()
     server.settimeout(55)
-    env = dict(os.environ, CONDUIT_PROOF_ROOM_TURNS=str(turns), CONDUIT_PROOF_ROOM_SOCKET=path, CONDUIT_PROOF_WHISPER_DIR=str(recog), CONDUIT_PROOF_OLLAMA='http://127.0.0.1:11434', CONDUIT_PROOF_OLLAMA_MODEL='gemma3:latest', CONDUIT_PROOF_OLLAMA_MEMORY_MIB='6000')
+    env = dict(os.environ, CONDUIT_PROOF_ROOM_TURNS=str(turns), CONDUIT_PROOF_ROOM_SOCKET=path, CONDUIT_PROOF_WHISPER_DIR=str(recog), CONDUIT_PROOF_WHISPER_MODEL=model_name, CONDUIT_PROOF_OLLAMA='http://127.0.0.1:11434', CONDUIT_PROOF_OLLAMA_MODEL='gemma3:latest', CONDUIT_PROOF_OLLAMA_MEMORY_MIB='6000')
     env.pop('CONDUIT_PROOF_ROOM_AUDIT', None)
     if listening or renewal:
         env.pop('CONDUIT_PROOF_ROOM_TURNS', None)

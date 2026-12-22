@@ -10,7 +10,12 @@ pub(crate) fn whisper_adapter_with_threads(
         read_language_coverage, WhisperDiscovery, WhisperLimits,
     };
     let root = std::path::PathBuf::from(std::env::var_os("CONDUIT_PROOF_WHISPER_DIR").unwrap());
-    WhisperDiscovery::inspect(root.join("whisper-cli"), root.join("ggml-tiny.en.bin"))
+    let model = match std::env::var("CONDUIT_PROOF_WHISPER_MODEL").as_deref() {
+        Ok("model.bin") => "model.bin",
+        Ok("ggml-tiny.en.bin") | Err(std::env::VarError::NotPresent) => "ggml-tiny.en.bin",
+        _ => panic!("unknown proof model layout"),
+    };
+    WhisperDiscovery::inspect(root.join("whisper-cli"), root.join(model))
         .unwrap()
         .declare_language_coverage(read_language_coverage(&root.join("coverage.bin")).unwrap())
         .unwrap()
