@@ -9,6 +9,8 @@ use host::{
     },
     json_snapshot_file::SelectedJsonSnapshotResidence,
 };
+#[path = "window_cleanup.rs"]
+mod cleanup;
 #[path = "gallery_search.rs"]
 mod gallery_search;
 #[path = "snapshot_selection.rs"]
@@ -98,31 +100,7 @@ pub(super) fn verify(
     };
     let deletion = |m: &ExactVectorManifest, boot: &str| {
         let selections: Vec<_> = m.pages().iter().map(|r| storage(r, boot, false)).collect();
-        let auth = VectorIndexAuthorization {
-            authority_identity: "proof/remove".into(),
-            authority: VectorIndexAuthority {
-                query: false,
-                delete: true,
-                insert: false,
-                upsert: false,
-                maintain: false,
-            },
-        };
-        let handle = VectorIndexState::new(c.clone(), vec![auth.clone()])
-            .unwrap()
-            .handle(&auth.authority_identity)
-            .unwrap();
-        PreparedPagedRevision::prepare(
-            &c,
-            m.root().reference(),
-            m,
-            &selections,
-            auth,
-            &handle,
-            "remove/0".into(),
-            ExactVectorChange::Delete("tone/0"),
-        )
-        .unwrap()
+        cleanup::deletion(&c, m, &selections, "tone/0")
     };
     if producer.is_some() {
         std::fs::create_dir(&snapshots).unwrap();
@@ -429,7 +407,7 @@ pub(super) fn verify(
         &revised_bytes,
         Some((&withdrawal, body, 15)),
     );
-    let (latest, bytes, _) = super::gallery_current::recover(root, 16);
+    let (latest, bytes, biography) = super::gallery_current::recover(root, 16);
     assert!(Current::open(&latest, &json).is_none());
     assert!(Current::open(&prior, &bytes).is_none());
     let recovered = Current::open(&latest, &bytes).unwrap();
@@ -460,7 +438,7 @@ pub(super) fn verify(
     let (adapter, lookup) = policy
         .with_search(&recovered, &updated, || {
             updated
-                .reopen("process/revised", next, grant, &reads)
+                .reopen("process/revised", next.clone(), grant, &reads)
                 .unwrap()
         })
         .unwrap();
@@ -478,6 +456,7 @@ pub(super) fn verify(
     projection.check(&hits, &updated, generation, &recovered, window, false);
     assert_eq!(hits.hits.len(), 2);
     assert!(hits.hits.iter().all(|hit| hit.value == "slot/1"));
+    cleanup::withdraw_remaining(root, next, latest, recovered, biography, &mut policy);
 }
 
 fn hex(bytes: &[u8]) -> String {

@@ -167,6 +167,28 @@ impl ExactVectorManifest {
         Ok(checked)
     }
 
+    /// Preparation-time inventory for an owner maintaining a selected snapshot.
+    /// Validate every page before returning any source IDs. A missing page is
+    /// not proof of absence. This performs no similarity query and conveys
+    /// neither write nor deletion authority.
+    pub fn sources_for_value(
+        &self,
+        contract: &VectorIndexContract,
+        current: &BoundedResourceRef,
+        selections: &[(SelectedJsonSnapshotResidence, PlannedGear)],
+        value: &str,
+    ) -> Result<Vec<String>, SnapshotRefusal> {
+        if current != self.root.reference() {
+            return Err(SnapshotRefusal::WrongContent);
+        }
+        let (records, _) = self.read_members(contract, selections)?;
+        Ok(records
+            .into_iter()
+            .filter(|item| item.record.value == value)
+            .map(|item| item.record.source_identity)
+            .collect())
+    }
+
     /// No partial adapter escapes on a missing, reordered or substituted page.
     pub fn reopen(
         &self,
