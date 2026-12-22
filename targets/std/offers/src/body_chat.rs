@@ -4,7 +4,7 @@ use conduit_core::{
 };
 
 pub const BODY_CHAT_PROMPT_STD_IMPLEMENTATION: &str = "std/body-chat-prompt@3";
-pub const BODY_CHAT_TURN_PROMPT_STD_IMPLEMENTATION: &str = "std/body-chat-turn-prompt@3";
+pub const BODY_CHAT_TURN_PROMPT_STD_IMPLEMENTATION: &str = "std/body-chat-turn-prompt@4";
 pub const BODY_CHAT_PROMPT_STD_PROFILE: &str = "std/body-chat-prompt-kernel@1";
 pub const BODY_CHAT_PROMPT_STD_ARTIFACT: &str = "conduit-std-host/body-chat-prompt@3";
 pub const BODY_CHAT_MESSAGE_OPERATION: &str = "conduit.host/body-chat-message@1";
@@ -34,7 +34,7 @@ pub fn body_chat_turn_prompt_std_offer() -> CapabilityOffer {
         ),
         "body-chat-turn-prompt",
         BODY_CHAT_TURN_PROMPT_STD_IMPLEMENTATION,
-        "conduit-std-host/body-chat-turn-prompt@3",
+        "conduit-std-host/body-chat-turn-prompt@4",
         conduit_tongues::MAXIMUM_COMMITTED_USER_MESSAGE_BYTES as u32,
     )
 }
