@@ -6,8 +6,8 @@ use conduit_core::{ConnectionTrack, PortDirection};
 use conduit_planner::{ConnectionQueueLimits, ForeBoundaryKey};
 
 const SOURCE: &str = r#"plot query-gallery (
-    >> query: retrieval/similarity-query@1 <= 4096B
-    hits: retrieval/similarity-hits@1 <= 16384B >>
+    >> query: retrieval/similarity-query@1
+    hits: retrieval/similarity-hits@1 >>
 ) {
     search: retrieval/vector-search(4096, 16384, 6144, 24)
     query >> search.query
