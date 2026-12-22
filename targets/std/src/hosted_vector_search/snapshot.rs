@@ -24,6 +24,7 @@ pub enum SnapshotRefusal {
     InvalidEncoding,
     WrongGeneration,
     WrongContent,
+    SourceMismatch,
     Capacity,
     Adapter(String),
 }
@@ -168,19 +169,41 @@ impl ExactVectorSnapshot {
     }
 }
 
-impl ExactVectorSearchAdapter {
-    pub fn reopen_snapshot(
-        process: &str,
-        contract: VectorIndexContract,
-        authorization: VectorIndexAuthorization,
+impl ExactVectorSnapshot {
+    /// Preparation-time source fetch. The caller retains the exact reference used
+    /// for search and independently selects a read of that corpus. A hit only
+    /// identifies a record, and cannot grant access or attest to its ranking.
+    pub fn fetch_source(
+        contract: &VectorIndexContract,
+        searched: &BoundedResourceRef,
+        hit: &conduit_ai::SimilarityHit<String>,
         selected: &SelectedJsonSnapshotResidence,
         placement: &PlannedGear,
-    ) -> Result<Self, SnapshotRefusal> {
-        if !authorization.authority.query {
-            return Err(SnapshotRefusal::Resource(
-                VectorIndexResourceRefusal::QueryNotAuthorized,
-            ));
+    ) -> Result<conduit_ai::VectorRecord<String>, SnapshotRefusal> {
+        if searched != selected.reference() {
+            return Err(SnapshotRefusal::WrongContent);
         }
+        if hit.index_generation != contract.generation {
+            return Err(SnapshotRefusal::WrongGeneration);
+        }
+        let (records, _) = Self::read_checked(contract, selected, placement)?;
+        records
+            .into_iter()
+            .map(|item| item.record)
+            .find(|record| {
+                record.source_identity == hit.source_identity
+                    && record.resource_identity == hit.resource_identity
+                    && record.value == hit.value
+                    && record.temporal_provenance == hit.temporal_provenance
+            })
+            .ok_or(SnapshotRefusal::SourceMismatch)
+    }
+
+    fn read_checked(
+        contract: &VectorIndexContract,
+        selected: &SelectedJsonSnapshotResidence,
+        placement: &PlannedGear,
+    ) -> Result<(Vec<Candidate>, Vec<VectorIndexMember>), SnapshotRefusal> {
         let reference = selected.reference();
         let mut reader = selected.prepare_operation(placement)?;
         let [authority] = placement.authority.as_slice() else {
@@ -204,15 +227,34 @@ impl ExactVectorSearchAdapter {
             ));
         }
         let (canonical, membership) =
-            ExactVectorSnapshot::prepare_with_members(&contract, &corpus.records)?;
+            ExactVectorSnapshot::prepare_with_members(contract, &corpus.records)?;
         if canonical.reference() != reference || &canonical.bytes[..bytes.len()] != bytes {
             return Err(SnapshotRefusal::WrongContent);
         }
+        Ok((corpus.records, membership))
+    }
+}
+
+impl ExactVectorSearchAdapter {
+    pub fn reopen_snapshot(
+        process: &str,
+        contract: VectorIndexContract,
+        authorization: VectorIndexAuthorization,
+        selected: &SelectedJsonSnapshotResidence,
+        placement: &PlannedGear,
+    ) -> Result<Self, SnapshotRefusal> {
+        if !authorization.authority.query {
+            return Err(SnapshotRefusal::Resource(
+                VectorIndexResourceRefusal::QueryNotAuthorized,
+            ));
+        }
+        let (records, membership) =
+            ExactVectorSnapshot::read_checked(&contract, selected, placement)?;
         let name = authorization.authority_identity.clone();
         let state =
             VectorIndexState::from_retained_members(contract, vec![authorization], membership)
                 .map_err(SnapshotRefusal::Resource)?;
         let handle = state.handle(&name).map_err(SnapshotRefusal::Resource)?;
-        Self::new(process, state, handle, corpus.records, false).map_err(SnapshotRefusal::Adapter)
+        Self::new(process, state, handle, records, false).map_err(SnapshotRefusal::Adapter)
     }
 }

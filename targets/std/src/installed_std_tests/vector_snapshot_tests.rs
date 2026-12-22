@@ -99,7 +99,21 @@ fn search(
             disposition: TerminalDisposition::Completed
         })
     ));
-    serde_json::from_slice(&output).unwrap()
+    let result: VectorSearchValue<String> = serde_json::from_slice(&output).unwrap();
+    let (source, fetch) = storage(root, "boot/source", false, reference);
+    for hit in &result.hits {
+        let record =
+            ExactVectorSnapshot::fetch_source(&contract, reference, hit, &source, &fetch).unwrap();
+        assert_eq!(
+            record,
+            candidates()
+                .into_iter()
+                .find(|c| c.record.source_identity == hit.source_identity)
+                .unwrap()
+                .record
+        );
+    }
+    result
 }
 
 #[test]
@@ -250,5 +264,35 @@ fn an_empty_replacement_still_pins_the_encoder_profile() {
         Err(SnapshotRefusal::Resource(
             conduit_ai::VectorIndexResourceRefusal::InvalidEmbeddingProfile
         ))
+    ));
+}
+
+#[test]
+fn fetching_a_hit_requires_the_searched_version_and_a_current_read() {
+    let root = tempfile::tempdir().unwrap();
+    let contract = state().contract;
+    let reference = publish(root.path(), &contract, &candidates());
+    let result = search(root.path(), contract.clone(), &reference, "search");
+    let hit = &result.hits[0];
+    let (selected, read) = storage(root.path(), "fetch", false, &reference);
+    let (_, old) = storage(root.path(), "old", false, &reference);
+    let fetch = |h, p| ExactVectorSnapshot::fetch_source(&contract, &reference, h, &selected, p);
+    assert!(matches!(fetch(hit, &old), Err(SnapshotRefusal::Storage(_))));
+    let mut changed = hit.clone();
+    changed.resource_identity = result.hits[1].resource_identity.clone();
+    assert!(matches!(
+        fetch(&changed, &read),
+        Err(SnapshotRefusal::SourceMismatch)
+    ));
+    changed = hit.clone();
+    changed.index_generation += 1;
+    assert!(matches!(
+        fetch(&changed, &read),
+        Err(SnapshotRefusal::WrongGeneration)
+    ));
+    let different = ExactVectorSnapshot::prepare(&contract, &candidates()[..2]).unwrap();
+    assert!(matches!(
+        ExactVectorSnapshot::fetch_source(&contract, different.reference(), hit, &selected, &read),
+        Err(SnapshotRefusal::WrongContent)
     ));
 }
