@@ -119,7 +119,7 @@ fn installed_producer_publishes_and_retires_on_pinned_tls() {
 
 #[test]
 fn same_body_accepts_and_retires_two_independent_installed_recording_producers() {
-    run(true, Some(InstalledRoute::Pair));
+    paired::run_pair();
 }
 
 #[path = "publication/recovery.rs"]
