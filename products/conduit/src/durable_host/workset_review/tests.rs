@@ -169,7 +169,7 @@ fn workset_snapshot_checks_each_plot_and_refuses_repeated_hosts() {
         "review-snapshot",
         "test",
     ));
-    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir_all(&root).unwrap();
     let path = root.join("host.json");
     let paths = std::slice::from_ref(&path);
     let mut host = conduit_std_host::StdHost::new().advertisement().clone();
