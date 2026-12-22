@@ -132,6 +132,27 @@ pub const STEPS: &[Step] = &[
         ],
     ),
 ];
+
+// Keep external checkpoint custody separate from the bundled fixture suite.
+pub const WINDOW: &[Step] = &[Step::new(
+    "model.native-window",
+    "Run the selected CPU encoder through ordinary Play with synthetic windows",
+    "cargo",
+    &[
+        "test",
+        "--locked",
+        "-p",
+        "conduit-std-host",
+        "--features",
+        "native-model-backing",
+        "--test",
+        "model_infer_window",
+        "--",
+        "--ignored",
+        "--test-threads=1",
+    ],
+)];
+
 #[cfg(test)]
 mod tests {
     use super::*;

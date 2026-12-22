@@ -22,7 +22,7 @@ output counts and names, no overridable initializers and the exact element
 type, rank and dimension contract for every port. It releases the temporary names and type information during
 preparation. API 23 reports rank without a separate shape-presence flag, so
 the imported shape constraint and pinned graph digest remain essential.
-Four exact graph digests are admitted. Three require scalar shapes.
+Each layout admits one exact graph digest. Three require scalar shapes.
 
 Before warmup, the worker asks API 23 for the data pointer and logical
 byte length of each created input and output tensor. Both must match the
@@ -84,6 +84,33 @@ The resident worker test alternates widths 1, 2, 1 and rejects 3. This
 proves a finite dynamic dimension on CPU. It does not cover arbitrary
 sequence lengths or data-dependent waveform output.
 
+## Fixed window encoder (#5220, #7525)
+
+The optional `std/ort-cpu-window-f32@1` profile selects one external
+3,273,561-byte graph with SHA-256
+`4026c25f3289465781123659e8013c53e1de1d6a97ba41c712e68848768c710e`.
+It binds semantic `window` to graph input `audio` and `features` to output
+`se`. The graph declares symbolic sample and channel dimensions and a
+symbolic leading output dimension. This Back accepts only finite F32
+[16,000 time samples, 1 channel] and returns [1 batch, 256 features].
+The worker warms the full window and seeds 4 MiB of temporary heap space
+before backing measurement and syscall sealing. The same grant checks apply.
+
+Supply the reviewed library and a separately held graph to run the proof.
+The suite neither downloads weights nor opens a microphone.
+
+```sh
+CONDUIT_ORT_LIBRARY=/absolute/path/to/reviewed/libonnxruntime.so.1.23.2 \
+CONDUIT_TEST_WINDOW_GRAPH=/absolute/path/to/encoder.onnx \
+  cargo xtask check model-native-window
+```
+
+Three synthetic Plays check distinct and repeated inputs, finite typed
+outputs, completion and parent allocation counts during Play. These checks
+establish execution only. A vector can result even from silence. Neither
+speech presence, speaker similarity, consent nor permission to retain
+features follows from successful inference.
+
 ## Storage and lifecycle
 
 I/O is already materialized in bounded inline storage. The selected Back
@@ -113,7 +140,7 @@ Runtime/model/precision/provider/profile/admission identities remain fixed;
 this is not a cross-artifact cache. Normal owner retirement explicitly unloads
 native dependencies. Parent pending canonical input and two metadata readers
 are prepared before Play; native request/reply sizes are fixed per profile. They are 9/8 bytes for
-scalar, 13/12 for paired, 17/16 for mixed and 22/21 for bounded sequence.
+scalar, 13/12 for paired, 17/16 for mixed 22/21 for bounded sequence and 64,005/1,028 for the window encoder.
 All use a one-byte acknowledgment. Preparation has one 30-second Host deadline,
 including Bootstrap, Ready and final admission ACK. That bounds pipe waiting,
 not arbitrary filesystem/spawn/kernel stalls or native execution time.
