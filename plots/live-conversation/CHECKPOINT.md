@@ -588,7 +588,8 @@ observer. Choose exactly one mode.
   address must elicit Pete’s full name, and an immediate time question
   without another address must receive the local clock reading. Allow a
   125-second service budget and up to 145 seconds of external capture for
-  this mode. Preparation precedes capture.
+  this mode. Preparation precedes capture. The sixth drain must open
+  another listen. Only a clean service deadline may end this trial.
 - `--authorize-dialogue-participant` is for a consenting person present
   at the equipment. No synthetic prompts or expected route checks run.
   Wait for the listening notice and start with an address. Allow the
@@ -597,7 +598,13 @@ observer. Choose exactly one mode.
   reference audio, print reply clauses or enroll the speaker. Recognized
   conversational input can reach the selected local model.
 
-All three modes use the same owner encounter. The selected Mask decides whether
+- `--authorize-listening-participant` requires a consenting participant
+  present throughout. It uses the same participant privacy restrictions,
+  with no reply count. The 15-minute owner service budget includes speech.
+  The external recorder has a 920-second safety limit. If the deadline
+  interrupts a reply, the trial fails instead of counting an extra drain.
+
+All four modes use the same owner encounter. The selected Mask decides whether
 an observation stays perception only, reads the Face or submits to the
 resident Chat Fore. Participant listening reopens after each perception-only
 result within the service budget. The synthetic sequence sends each
@@ -760,3 +767,29 @@ That comparison cannot certify intelligibility or exclude all gaps.
 The temporary owner requested Lull after six replies. This exercises
 expiry and renewal within one Wake. Continuous installed listening,
 capture during speech for addressing, and speaker recognition remain open.
+
+### Listening after the last scheduled prompt
+
+The later deadline trial keeps the same encounter and reopens capture
+after every drain. The six expected answers are an observer assertion,
+not a service stop condition. A replayed or older admitted observation
+cannot extend the encounter through a new reader. Unaccepted Chat actions
+do not advance the admitted sequence.
+
+The first Tiny English trial reopened the microphone for 25.15 seconds
+but failed the final time question. A separate Base English trial produced
+a Chat request before the scheduled post-expiry address and stopped.
+The input cause is unknown. The observer now checks the launch boundary
+and cancels delayed stimuli when the test ends. To compare a different
+provider, select `--recognition-bundle` with a directory containing
+`whisper-cli`, `model.bin` and `coverage.bin` from
+`cargo xtask make host declare-whisper-language` for exactly those files.
+The independent decoder and owner use the same selected model. Fresh
+synthetic prompts vary between runs, so this is not a model benchmark.
+
+On 22 December the next Tiny English trial matched all nine microphone
+prompts and all nine direct decodes. The two clock replies began about
+1.02 and 0.85 seconds after the corresponding prompts. The observer
+measured another 28.12 seconds of open listening after the sixth drain.
+The owner retained a clean deadline and returned to Lull. No participant
+session or permanent installation was exercised.
