@@ -178,8 +178,9 @@ pub(super) fn verify(
             maintain: false,
         },
     };
-    let (adapter, lookup) = owner
-        .with_search(&m, || {
+    let mut policy = window_current::QueryPolicy::prepare();
+    let (adapter, lookup) = policy
+        .with_search(&owner, &m, || {
             m.reopen("process/consumer", c.clone(), grant.clone(), &pages)
                 .unwrap()
         })
@@ -213,8 +214,8 @@ pub(super) fn verify(
         ("process/restarted", restarted, replay),
     ] {
         assert_ne!(source, window);
-        let (other, _) = owner
-            .with_search(&m, || {
+        let (other, _) = policy
+            .with_search(&owner, &m, || {
                 m.reopen(process, c.clone(), grant.clone(), &pages).unwrap()
             })
             .unwrap();
@@ -252,8 +253,8 @@ pub(super) fn verify(
     assert!(Current::open(&withdrawal, &json).is_none());
     let revoked = Current::open(&withdrawal, &persisted).unwrap();
     assert_eq!(revoked.manifest, owner.manifest);
-    assert!(revoked
-        .with_search(&m, || panic!("withdrawn gallery opened"))
+    assert!(policy
+        .with_search(&revoked, &m, || panic!("withdrawn gallery opened"))
         .is_none());
     assert!(!revoked.consent_current && revoked.binding.is_none());
     // Keep the pre-withdrawal result in flight. No new query is authorized
@@ -291,8 +292,8 @@ pub(super) fn verify(
     );
     let current = BoundedResourceRef::decode(&recovered.manifest).unwrap();
     assert_eq!(&current, candidate.manifest().root().reference());
-    assert!(recovered
-        .with_search(&m, || panic!("old manifest opened"))
+    assert!(policy
+        .with_search(&recovered, &m, || panic!("old manifest opened"))
         .is_none());
     let mut next = c.clone();
     next.generation = candidate.proposed_mutation().generation;
@@ -307,8 +308,8 @@ pub(super) fn verify(
         .iter()
         .map(|r| storage(r, "revised", false))
         .collect();
-    let (adapter, lookup) = recovered
-        .with_search(&updated, || {
+    let (adapter, lookup) = policy
+        .with_search(&recovered, &updated, || {
             updated
                 .reopen("process/revised", next, grant, &reads)
                 .unwrap()

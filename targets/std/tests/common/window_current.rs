@@ -52,13 +52,13 @@ mod installed;
 #[path = "../../../../plots/live-conversation/proof/query.rs"]
 mod query;
 use conduit_std_host::{ExternalForeInput, StdHostConfig};
-impl Current {
-    pub fn with_search<T>(
-        &self,
-        manifest: &super::ExactVectorManifest,
-        open: impl FnOnce() -> T,
-    ) -> Option<T> {
-        let (mut case, program) = installed::case_for_source(
+pub struct QueryPolicy {
+    case: installed::Case,
+    program: conduit_plot::PortableExpressionProgram,
+}
+impl QueryPolicy {
+    pub fn prepare() -> Self {
+        let (case, program) = installed::case_for_source(
             StdHostConfig {
                 host_id: "host/gallery-policy".into(),
                 boot_id: "boot/gallery-policy".into(),
@@ -68,22 +68,40 @@ impl Current {
             "familiarity-query",
             true,
         );
-        let same = self.manifest == manifest.root().reference().encode().unwrap();
+        assert_eq!(
+            case.previous.checked_plot_id,
+            case.candidate.checked_plot_id
+        );
+        assert_ne!(
+            case.previous.fragments[0].placements[0].implementation_id,
+            case.candidate.fragments[0].placements[0].implementation_id
+        );
+        Self { case, program }
+    }
+    pub fn with_search<T>(
+        &mut self,
+        owner: &Current,
+        manifest: &super::ExactVectorManifest,
+        open: impl FnOnce() -> T,
+    ) -> Option<T> {
+        let case = &mut self.case;
+        let program = &self.program;
+        let same = owner.manifest == manifest.root().reference().encode().unwrap();
         let input = [ExternalForeInput {
             front_port_id: "evidence".into(),
             track: ConnectionTrack::Payload,
             bytes: query::input(
-                &program,
+                program,
                 same,
-                self.consent_revision,
-                self.indexed_consent_revision,
+                owner.consent_revision,
+                owner.indexed_consent_revision,
             ),
         }];
         let expected = query::evaluate(
-            &program,
+            program,
             same,
-            self.consent_revision,
-            self.indexed_consent_revision,
+            owner.consent_revision,
+            owner.indexed_consent_revision,
         );
         let mut decision = None;
         for plan in [&case.previous, &case.candidate] {
