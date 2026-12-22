@@ -1,0 +1,178 @@
+//! Synthetic records only. Exercise actual immutable publication and Boot replacement.
+use super::*;
+use crate::hosted_vector_search::{
+    snapshot::{ExactVectorSnapshot, SnapshotRefusal},
+    HostedVectorSearchTerminal,
+};
+use crate::json_snapshot_file::SelectedJsonSnapshotResidence;
+use conduit_core::{BoundedResourceRef, PlannedGear};
+use std::path::Path;
+#[path = "../../tests/common/snapshot_selection.rs"]
+mod selection;
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn storage(
+    root: &Path,
+    boot: &str,
+    write: bool,
+    reference: &BoundedResourceRef,
+) -> (SelectedJsonSnapshotResidence, PlannedGear) {
+    let max = conduit_std_offers::JSON_SNAPSHOT_MAXIMUM_BYTES;
+    (
+        selection::selection(root, boot, write, reference.clone(), max),
+        selection::binding(boot, write, reference.clone(), max).0,
+    )
+}
+
+fn grant() -> VectorIndexAuthorization {
+    VectorIndexAuthorization {
+        authority_identity: "authority/fresh-query".into(),
+        authority: VectorIndexAuthority {
+            query: true,
+            insert: false,
+            upsert: false,
+            delete: false,
+            maintain: false,
+        },
+    }
+}
+
+fn publish(
+    root: &Path,
+    contract: &VectorIndexContract,
+    records: &[ExactVectorSearchCandidate<String>],
+) -> BoundedResourceRef {
+    let snapshot = ExactVectorSnapshot::prepare(contract, records).unwrap();
+    let (selected, write) = storage(root, "boot/write", true, snapshot.reference());
+    snapshot.publish(&selected, &write).unwrap();
+    snapshot.reference().clone()
+}
+
+fn search(
+    root: &Path,
+    contract: VectorIndexContract,
+    reference: &BoundedResourceRef,
+    boot: &str,
+) -> VectorSearchValue<String> {
+    let (selected, read) = storage(root, boot, false, reference);
+    let reopen = || {
+        ExactVectorSearchAdapter::reopen_snapshot(
+            "process/recovered",
+            contract.clone(),
+            grant(),
+            &selected,
+            &read,
+        )
+        .unwrap()
+    };
+    let mut installed = host(Box::new(reopen()), boot);
+    let planned = plan(&installed);
+    let placement = planned.fragments[0]
+        .placements
+        .iter()
+        .find(|p| p.kind_id.as_str() == conduit_ai::VECTOR_SEARCH_KIND)
+        .unwrap();
+    let query = serde_json::to_vec(&conduit_ai::SimilarityQuery {
+        embedding: Embedding::from_values(profile(), vec![1.0, 0.0, 0.0]).unwrap(),
+        metric: SimilarityMetric::CosineSimilarity,
+        top_k: 2,
+        threshold: None,
+        filters: conduit_ai::MetadataFilters::from_values(Vec::new()).unwrap(),
+        temporal_intent: None,
+    })
+    .unwrap();
+    let mut output = Vec::new();
+    assert_eq!(
+        reopen().execute(placement, &query, &mut output),
+        HostedVectorSearchTerminal::Produced
+    );
+    let mut timer = RecordingTimer { waits: Vec::new() };
+    let report = installed
+        .run_fragment_to(planned.fragments[0].clone(), &mut Vec::new(), &mut timer)
+        .unwrap();
+    assert!(matches!(
+        report.observations.last().map(|item| &item.kind),
+        Some(conduit_core::ObservationKind::PlanTerminal {
+            disposition: TerminalDisposition::Completed
+        })
+    ));
+    serde_json::from_slice(&output).unwrap()
+}
+
+#[test]
+fn new_boot_recovers_selected_hits_and_old_generation_cannot_restore_removed_record() {
+    let root = tempfile::tempdir().unwrap();
+    let mut contract = state().contract;
+    let original = publish(root.path(), &contract, &candidates());
+    for boot in ["first", "reopened"] {
+        let result = search(root.path(), contract.clone(), &original, boot);
+        assert_eq!(result.index_generation, contract.generation);
+        assert_eq!(result.hits[0].value, "value/alpha");
+        assert_eq!(result.hits[0].source_identity, "source/alpha");
+    }
+    contract.generation += 1;
+    let replacement = publish(root.path(), &contract, &candidates()[1..]);
+    let result = search(root.path(), contract.clone(), &replacement, "replacement");
+    assert_eq!(result.hits[0].value, "value/beta");
+    assert_eq!(result.candidate_count, 2);
+    let (old, read) = storage(root.path(), "fresh", false, &original);
+    assert!(matches!(
+        ExactVectorSearchAdapter::reopen_snapshot(
+            "process/recovered",
+            contract,
+            grant(),
+            &old,
+            &read
+        ),
+        Err(SnapshotRefusal::WrongGeneration)
+    ));
+}
+
+#[test]
+fn index_and_storage_authority_are_independent_and_snapshots_are_bounded() {
+    let root = tempfile::tempdir().unwrap();
+    let contract = state().contract;
+    let reference = publish(root.path(), &contract, &candidates());
+    let (selected, read) = storage(root.path(), "reader", false, &reference);
+    let mut denied = grant();
+    denied.authority.query = false;
+    assert!(matches!(
+        ExactVectorSearchAdapter::reopen_snapshot(
+            "process/test",
+            contract.clone(),
+            denied,
+            &selected,
+            &read
+        ),
+        Err(SnapshotRefusal::Resource(
+            conduit_ai::VectorIndexResourceRefusal::QueryNotAuthorized
+        ))
+    ));
+    let (_, stale) = storage(root.path(), "older", false, &reference);
+    assert!(matches!(
+        ExactVectorSearchAdapter::reopen_snapshot(
+            "process/test",
+            contract.clone(),
+            grant(),
+            &selected,
+            &stale
+        ),
+        Err(SnapshotRefusal::Storage(_))
+    ));
+    let mut records = candidates();
+    records[0].record.value = "x".repeat(4097);
+    assert!(matches!(
+        ExactVectorSnapshot::prepare(&contract, &records),
+        Err(SnapshotRefusal::Capacity)
+    ));
+    records[0] = records[1].clone();
+    assert!(matches!(
+        ExactVectorSnapshot::prepare(&contract, &records),
+        Err(SnapshotRefusal::Resource(
+            conduit_ai::VectorIndexResourceRefusal::SourceAlreadyPresent
+        ))
+    ));
+}
