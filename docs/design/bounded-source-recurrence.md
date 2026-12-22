@@ -34,3 +34,10 @@ and emits a cancellation Sign. The filter test compares
 one producer block with a partitioned delivery against an independent Q14
 reference. The tests exercise a single Play lifetime and retain the checked
 and expanded identities in the Plan.
+
+In Patchbay, select the filter's `flow/scan` Gear to inspect the combine Plot
+and its checked identity, maximum accepted items, Play accumulator Type, and
+initial-state digest. The digest identifies the authored startup bytes. The
+input and output front cords show the closing Flow boundaries. Changing the
+initial history replaces the graph basis, so a retained selection from the
+previous graph must be resolved again.

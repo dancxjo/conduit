@@ -116,18 +116,38 @@ impl PatchbayGraph {
             });
         }
         if let Some(gear) = self.gears.iter().find(|gear| gear.identity == identity) {
+            let mut exact_facts = vec![
+                format!("Gear {}", gear.gear_id.as_str()),
+                format!("Kind {}", gear.kind_id.as_str()),
+                format!(
+                    "inputs={} outputs={}",
+                    gear.inputs.len(),
+                    gear.outputs.len()
+                ),
+            ];
+            if let Some(activation) = &gear.activation {
+                exact_facts.push(format!("child={}", activation.child_plot));
+                exact_facts.push(format!(
+                    "child-checked={}",
+                    activation.child_checked_plot_id.as_str()
+                ));
+                exact_facts.push(format!("maximum-items={}", activation.maximum_items));
+                if let Some(kind) = &activation.accumulator_kind {
+                    exact_facts.push(format!("play-accumulator={}", kind.as_str()));
+                }
+                if let Some(digest) = activation.initial_digest {
+                    use core::fmt::Write;
+                    let mut fact = String::from("initial-digest=");
+                    for byte in digest {
+                        write!(&mut fact, "{byte:02x}").expect("writing to String");
+                    }
+                    exact_facts.push(fact);
+                }
+            }
             return Ok(PatchbayInspection {
                 subject_identity: identity.into(),
                 subject_kind: PatchbaySubjectKind::Gear,
-                exact_facts: vec![
-                    format!("Gear {}", gear.gear_id.as_str()),
-                    format!("Kind {}", gear.kind_id.as_str()),
-                    format!(
-                        "inputs={} outputs={}",
-                        gear.inputs.len(),
-                        gear.outputs.len()
-                    ),
-                ],
+                exact_facts,
             });
         }
         if let Some(port) = self
