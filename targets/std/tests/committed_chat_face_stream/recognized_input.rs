@@ -12,16 +12,16 @@ pub(super) fn submit_question(
     ingress: &BodyLiveForeQueue,
     text: &str,
     sequence: u64,
-    captured: Option<&controlled::PreparedTurn>,
+    captured: Option<&room::Capture>,
 ) -> Result<String, String> {
     let show = face_fixture::available_mask_show(face);
     let action = match captured {
-        Some(turn) => turn.action(face, &show, sequence)?,
+        Some(capture) => capture.turn.action(face, &show, sequence)?,
         None => controlled::controlled_turn(text, sequence).action(face, &show, sequence)?,
     };
-    if captured.is_some() {
+    if let Some(capture) = captured {
         verify_room_address(&action.message().text, sequence)?;
-        if sequence == 1 {
+        if sequence == 1 && matches!(capture.source, room::Source::Regression) {
             verify_ice_cue(&action.message().text)?;
             eprintln!("Whisper recovered all six follow-up words in order");
         }

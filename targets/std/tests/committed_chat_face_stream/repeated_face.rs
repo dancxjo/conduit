@@ -10,7 +10,23 @@ mod room;
 #[test]
 #[ignore = "requires two selected microphone intervals, Whisper, Ollama and an external acoustic observer"]
 fn microphone_intervals_reach_two_committed_spoken_replies() {
-    run_face(false, false, "", Some(room::Room::connect()));
+    run_face(
+        false,
+        false,
+        "",
+        Some(room::Room::connect(room::Source::Regression)),
+    );
+}
+
+#[test]
+#[ignore = "requires an opted-in participant at Motherbrain and the acoustic observer"]
+fn participant_microphone_reaches_two_committed_spoken_replies() {
+    run_face(
+        false,
+        false,
+        "",
+        Some(room::Room::connect(room::Source::Participant)),
+    );
 }
 
 #[test]
@@ -260,7 +276,7 @@ struct Replies<'a> {
     first_question: &'a str,
     room: Option<room::Room>,
     drains: mpsc::Receiver<ChatReplyPosition>,
-    first_capture: Option<recognized_input::controlled::PreparedTurn>,
+    first_capture: Option<room::Capture>,
     started: Instant,
 }
 

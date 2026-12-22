@@ -20,8 +20,10 @@ import time
 import wave
 from pathlib import Path
 
-if not __debug__ or len(sys.argv) != 4 or sys.argv[1] != '--authorize-room-audio':
-    raise SystemExit('expected --authorize-room-audio TEST_EXECUTABLE TONGUES_BUNDLE')
+if not __debug__ or len(sys.argv) != 4 or sys.argv[1] not in ('--authorize-room-audio', '--authorize-participant-audio'):
+    raise SystemExit('expected (--authorize-room-audio | --authorize-participant-audio) TEST_EXECUTABLE TONGUES_BUNDLE')
+participant = sys.argv[1] == '--authorize-participant-audio'
+test_name = 'participant_microphone_reaches_two' if participant else 'microphone_intervals_reach_two'
 H = Path.home()
 root = Path(sys.argv[3]).resolve(strict=True)
 voice = H / '.local/share/conduit/pete-forebrain-ryan/en_US-ryan-medium.onnx'
@@ -84,7 +86,7 @@ def cue_pcm(question):
     source = array.array('h', b''.join(packets(question)))
     return array.array('h', (round(25000 * math.tanh(v / 10000)) for v in source)).tobytes()
 
-cues = [cue_pcm(q) for q in prompts]
+cues = [] if participant else [cue_pcm(q) for q in prompts]
 print('cue frames', [len(c) // 2 for c in cues], flush=True)
 recog = H / '.local/share/conduit/pete-forebrain-recognition'
 
@@ -103,9 +105,10 @@ def audit(pcm):
     finally:
         os.close(fd)
 mixer = ['amixer', '-q', '-c', 'sofhdadsp', 'sset', 'Speaker']
-before = sp.check_output(['amixer', '-c', 'sofhdadsp', 'sget', 'Speaker'], text=True)
-assert before.count('[64%] [-23.25dB] [on]') == 2
-assert all((len(c) < 2.9 * 44100 for c in cues))
+if not participant:
+    before = sp.check_output(['amixer', '-c', 'sofhdadsp', 'sget', 'Speaker'], text=True)
+    assert before.count('[64%] [-23.25dB] [on]') == 2
+    assert all((len(c) < 2.9 * 44100 for c in cues))
 # Tie the private SSH control socket to the lifetime of this capture.
 control_dir = tempfile.TemporaryDirectory()
 ssh[1:1] = ['-S', control_dir.name + '/capture.sock']
@@ -185,7 +188,7 @@ with ThreadPoolExecutor(max_workers=1) as diagnostics, tempfile.TemporaryDirecto
     server.listen()
     server.settimeout(55)
     env = dict(os.environ, CONDUIT_PROOF_ROOM_SOCKET=path, CONDUIT_PROOF_WHISPER_DIR=str(recog), CONDUIT_PROOF_OLLAMA='http://127.0.0.1:11434', CONDUIT_PROOF_OLLAMA_MODEL='gemma3:latest', CONDUIT_PROOF_OLLAMA_MEMORY_MIB='6000')
-    with sp.Popen([sys.argv[2], '--ignored', 'microphone_intervals_reach_two', '--nocapture', '--test-threads=1'], env=env) as test:
+    with sp.Popen([sys.argv[2], '--ignored', test_name, '--nocapture', '--test-threads=1'], env=env) as test:
         try:
             server.settimeout(0.4)
             deadline = time.monotonic() + 45
@@ -208,16 +211,20 @@ with ThreadPoolExecutor(max_workers=1) as diagnostics, tempfile.TemporaryDirecto
                         assert opened < 2
                         with lock:
                             cursor = count
-                        cue = threading.Thread(target=play_cue, args=(opened,))
-                        cue.start()
+                        if participant:
+                            print('Listening for', 'follow-up' if opened else 'address', flush=True)
+                        else:
+                            cue = threading.Thread(target=play_cue, args=(opened,))
+                            cue.start()
                         opened += 1
                     if h in (bytes(12), bytes([255]) * 12):
                         assert opened
                         c.sendall(next_packet(cursor))
                         cursor += 1
                         continue
-                    cue.join(timeout=5)
-                    assert not cue.is_alive()
+                    if not participant:
+                        cue.join(timeout=5)
+                        assert not cue.is_alive()
                     turn, index, size = struct.unpack('<III', h)
                     assert 0 < size <= 1024
                     text = read(f, size).decode()
@@ -228,6 +235,8 @@ with ThreadPoolExecutor(max_workers=1) as diagnostics, tempfile.TemporaryDirecto
                     with lock:
                         output_end = count
                     c.sendall(h[:8] + struct.pack('<I', pcm_bytes))
+                    if participant:
+                        continue
                     while checks and checks[0].done():
                         checks.popleft().result()
                     if len(checks) < 2:

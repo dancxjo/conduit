@@ -10,30 +10,43 @@ use std::{
     os::unix::net::UnixStream,
 };
 
+#[derive(Clone, Copy)]
+pub(super) enum Source {
+    Regression,
+    Participant,
+}
+
+pub(super) struct Capture {
+    pub turn: PreparedTurn,
+    pub source: Source,
+}
+
 pub(super) enum Listen {
     Address,
     FollowUp,
 }
 
 pub(super) struct Room {
+    source: Source,
     adapter: conduit_std_host::hosted_speech_recognition::WhisperSpeechAdapter,
     end: u64,
     pub stream: UnixStream,
 }
 impl Room {
-    pub fn connect() -> Self {
+    pub(super) fn connect(source: Source) -> Self {
         let stream =
             UnixStream::connect(std::env::var_os("CONDUIT_PROOF_ROOM_SOCKET").unwrap()).unwrap();
         let timeout = Some(Duration::from_secs(25));
         stream.set_read_timeout(timeout).unwrap();
         stream.set_write_timeout(timeout).unwrap();
         Self {
+            source,
             stream,
             adapter: whisper::whisper_adapter(),
             end: 0,
         }
     }
-    pub(super) fn next(&mut self, listen: Listen) -> PreparedTurn {
+    pub(super) fn next(&mut self, listen: Listen) -> Capture {
         let stream = &mut self.stream;
         // Open the next selected interval only after all prior audio drained.
         stream.write_all(&[0; 12]).unwrap();
@@ -119,7 +132,10 @@ impl Room {
                         .set_read_timeout(Some(Duration::from_secs(25)))
                         .unwrap();
                     eprintln!("Tongues endpoint start={first} frames={}", samples.len());
-                    return whisper::whisper_turn(incoming, samples, first);
+                    return Capture {
+                        turn: whisper::whisper_turn(incoming, samples, first),
+                        source: self.source,
+                    };
                 }
             }
         }
