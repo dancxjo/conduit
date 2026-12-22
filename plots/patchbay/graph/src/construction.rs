@@ -86,23 +86,31 @@ impl PatchbayGraph {
                         .activations
                         .iter()
                         .find(|activation| activation.owner_gear_id == gear.gear_id)
-                        .map(|activation| PatchbayActivation {
-                            child_plot: activation.selected_plot.clone(),
-                            child_checked_plot_id: activation.selected_checked_plot_id.clone(),
-                            maximum_items: activation.mode.maximum_items(),
-                            accumulator_kind: activation
-                                .accumulator_input
-                                .as_ref()
-                                .map(|port| port.value_kind.clone()),
-                            initial_digest: activation.initial_accumulator_bytes.as_deref().map(
-                                |initial| {
-                                    conduit_core::semantic_digest(
-                                        "patchbay/activation-initial",
-                                        initial,
-                                    )
-                                },
-                            ),
-                        }),
+                        .map(|activation| {
+                            let maximum_items = activation
+                                .mode
+                                .maximum_items()
+                                .ok_or(PatchbayGraphError::InvalidSourceProvenance)?;
+                            Ok(PatchbayActivation {
+                                child_plot: activation.selected_plot.clone(),
+                                child_checked_plot_id: activation.selected_checked_plot_id.clone(),
+                                maximum_items,
+                                accumulator_kind: activation
+                                    .accumulator_input
+                                    .as_ref()
+                                    .map(|port| port.value_kind.clone()),
+                                initial_digest: activation
+                                    .initial_accumulator_bytes
+                                    .as_deref()
+                                    .map(|initial| {
+                                        conduit_core::semantic_digest(
+                                            "patchbay/activation-initial",
+                                            initial,
+                                        )
+                                    }),
+                            })
+                        })
+                        .transpose()?,
                 })
             })
             .collect::<Result<Vec<_>, PatchbayGraphError>>()?;

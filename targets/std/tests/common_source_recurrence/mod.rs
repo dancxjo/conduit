@@ -62,7 +62,7 @@ pub fn prepare(
     let child = expand_canonical_plot_for_authoring(&checked, combine, &profiles).unwrap();
     let activation = &parent.expanded.activations[0];
     let initial = activation.initial_accumulator_bytes.as_deref().unwrap();
-    let maximum_items = activation.mode.maximum_items();
+    let maximum_items = activation.mode.maximum_items().unwrap();
 
     let pair = PreparedValuePairFactory::new(&contract, &ty, &contract, &ty).unwrap();
     let mut offers = vec![
