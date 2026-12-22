@@ -243,6 +243,14 @@ impl PlaybackEchoEvidence {
 }
 
 impl RecognitionInterval {
+    pub(crate) fn ends_within(self, accepted_frames: u64) -> bool {
+        self.frames != 0
+            && self
+                .first
+                .checked_add(self.frames)
+                .is_some_and(|end| end <= accepted_frames)
+    }
+
     pub(in crate::hosted_microphone) fn capture_clock(self) -> u64 {
         self.clock
     }

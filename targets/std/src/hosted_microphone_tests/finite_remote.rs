@@ -127,6 +127,27 @@ fn finite_remote_microphone_stream_reaches_planned_speech_window_before_exit() {
                     header.frame_count(),
                 ));
                 if blocks.len() == 1 {
+                    let interval = sample_interval(header, payload);
+                    let qualified = host
+                        .qualify_remote_microphone_interval(&remote, interval)
+                        .unwrap();
+                    assert_eq!(format!("{qualified:?}"), "QualifiedRecognitionInterval(..)");
+                    let future = sample_interval(
+                        PcmFrameHeader::new(
+                            conduit_audio::PcmSampleRepresentation::Signed16LittleEndian,
+                            16000,
+                            conduit_audio::PcmChannelLayout::Mono,
+                            640,
+                            header.clock_id(),
+                            1,
+                            false,
+                        )
+                        .unwrap(),
+                        payload,
+                    );
+                    assert!(host
+                        .qualify_remote_microphone_interval(&remote, future)
+                        .is_none());
                     assert!(!root.join("arecord.go").exists());
                     fs::write(root.join("arecord.go"), b"").unwrap();
                 }
@@ -158,4 +179,54 @@ fn finite_remote_microphone_stream_reaches_planned_speech_window_before_exit() {
     assert_eq!(*tail, (first.0, 640, 16));
     host.release_remote_fragment(remote).unwrap();
     fs::remove_dir_all(root).unwrap();
+}
+
+// Derive the recognition interval from the exact PCM delivered to the
+// planned window, before a recognizer or speaker encoder has completed.
+fn sample_interval(header: PcmFrameHeader, payload: &[u8]) -> RecognitionInterval {
+    let clock = header.clock_id();
+    let first = header.start_frame();
+    let mut evidence = PlaybackEchoEvidence::new(7, clock, first).unwrap();
+    let mut projection = PreparedPlaybackProjection::new(
+        7,
+        clock,
+        conduit_audio::PcmRenderAlignmentBounds {
+            acoustic_delay_ns: 0,
+            acoustic_uncertainty_ns: 0,
+            maximum_anchor_distance_frames: 1,
+            maximum_uncertainty_frames: 0,
+        },
+        [0; PLAYBACK_FILTER_TAPS],
+    )
+    .unwrap();
+    let raw = payload
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .copied()
+        .map(i16::from_le_bytes)
+        .collect::<Vec<_>>();
+    let mut derived = vec![0; raw.len()];
+    for (n, (input, output)) in raw
+        .chunks(MAXIMUM_RECOGNITION_PROJECTION_FRAMES)
+        .zip(derived.chunks_mut(MAXIMUM_RECOGNITION_PROJECTION_FRAMES))
+        .enumerate()
+    {
+        projection
+            .project_with_echo_evidence(
+                first + (n * MAXIMUM_RECOGNITION_PROJECTION_FRAMES) as u64,
+                input,
+                None,
+                output,
+                &mut evidence,
+            )
+            .unwrap();
+    }
+    assert_eq!(raw, derived);
+    let mut clip = vec![0; conduit_audio::MAXIMUM_PCM_CLIP_BYTES];
+    let len = conduit_audio::encode_contiguous_pcm_clip_into(header, payload, &mut clip).unwrap();
+    evidence
+        .bind_recognition_clip(&clip[..len])
+        .unwrap()
+        .interval()
 }
