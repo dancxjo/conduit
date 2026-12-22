@@ -22,7 +22,7 @@ const SOURCE: &str = r#"plot query-gallery (
     >> query: retrieval/similarity-query@1
     hits: retrieval/similarity-hits@1 >>
 ) {
-    search: retrieval/vector-search(4096, 16384, 65536, 24)
+    search: retrieval/vector-search(4096, 16384, 65536, {results})
     query >> search.query
     search.hits >> hits
 }
@@ -43,11 +43,16 @@ impl ExternalForeOutputAdapter for Output {
 pub(super) fn search(
     adapter: ExactVectorSearchAdapter,
     query: Vec<u8>,
+    maximum_results: u32,
 ) -> VectorSearchValue<String> {
     let mut startup = StartupCatalog::new();
     let mut profiles = ProfileCatalog::new();
     conduit_ai::install_vector_search_catalog(&mut startup, &mut profiles).unwrap();
-    let checked = check_syntax_document(&parse_syntax_document(SOURCE), &startup).unwrap();
+    let checked = check_syntax_document(
+        &parse_syntax_document(&SOURCE.replace("{results}", &maximum_results.to_string())),
+        &startup,
+    )
+    .unwrap();
     let authored =
         conduit_plot::expand_canonical_plot_for_authoring(&checked, "query-gallery", &profiles)
             .unwrap();

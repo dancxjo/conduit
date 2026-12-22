@@ -128,7 +128,11 @@ pub(super) fn verify([a, b, repeat]: [Vec<f32>; 3]) {
         filters: MetadataFilters::from_values(vec![]).unwrap(),
         temporal_intent: None,
     };
-    let result = gallery_search::search(adapter, serde_json::to_vec(&query).unwrap());
+    let result = gallery_search::search(
+        adapter,
+        serde_json::to_vec(&query).unwrap(),
+        c.bounds.maximum_results,
+    );
     assert_eq!(result.hits.len(), 2);
     let best = &result.hits[0];
     assert_eq!(best.source_identity, "tone/0");
