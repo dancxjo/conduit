@@ -21,11 +21,8 @@ pub(crate) struct RoomInput {
     end: u64,
 }
 impl RoomInput {
-    pub(crate) fn new() -> Self {
-        Self {
-            adapter: whisper::whisper_adapter(),
-            end: 0,
-        }
+    pub(crate) fn new(adapter: host::hosted_speech_recognition::WhisperSpeechAdapter) -> Self {
+        Self { adapter, end: 0 }
     }
     pub(crate) fn interval(
         &mut self,

@@ -62,7 +62,7 @@ fn resident_stream_accepts_another_spoken_turn_after_drain() {
 }
 
 fn run_room(last: u64) {
-    let mut input = RoomInput::new();
+    let mut input = RoomInput::new(super::whisper::whisper_adapter());
     let mut stream =
         UnixStream::connect(std::env::var_os("CONDUIT_PROOF_ROOM_SOCKET").unwrap()).unwrap();
     let timeout = Some(Duration::from_secs(35));

@@ -20,6 +20,8 @@ pub(super) struct Capture {
     pub source: Source,
 }
 
+#[path = "whisper_adapter.rs"]
+mod equipment;
 #[path = "room_capture.rs"]
 mod room_capture;
 pub(super) use room_capture::drain;
@@ -74,7 +76,7 @@ impl Room {
         Self {
             source,
             stream,
-            input: RoomInput::new(),
+            input: RoomInput::new(equipment::whisper_adapter()),
             readings: 0,
         }
     }
