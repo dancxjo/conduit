@@ -1,7 +1,7 @@
 //! Resolve one verified port against the specialization selected for this Run.
 //! All ports in a specialization share the same symbol assignments.
 use super::super::storage;
-use super::{check, Axis, NativeBackingRefusal as R, Signature};
+use super::{check, Axis, NativeBackingRefusal as R};
 use ort_sys::{ONNXTensorElementDataType as Element, OrtApi, OrtMemoryInfo, OrtValue};
 use std::{
     ffi::{c_void, CStr},
