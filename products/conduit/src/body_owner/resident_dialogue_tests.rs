@@ -17,6 +17,7 @@ enum Route {
 pub(super) struct Dialogue {
     observation: u64,
     routes: [Option<Route>; 4],
+    observed: [[u8; 32]; 5],
     reply: Option<reply::Readout>,
     draining: bool,
 }
@@ -37,10 +38,15 @@ impl Dialogue {
             if lab.turn == lab.last {
                 // The independent stimulus audit is retrospective. No cue
                 // or expected route participates in dispatch or playback.
-                if std::env::var_os("CONDUIT_PROOF_ROOM_AUDIT").is_some() {
+                if let Some(path) = std::env::var_os("CONDUIT_PROOF_ROOM_AUDIT") {
                     use Route::{Chat, Reading};
                     assert_eq!(self.observation, 5);
                     assert_eq!(self.routes, [Reading, Chat, Reading, Chat].map(Some));
+                    use std::io::Write;
+                    std::fs::File::create_new(path)
+                        .unwrap()
+                        .write_all(self.observed.as_flattened())
+                        .unwrap();
                 }
                 return true;
             }
@@ -77,6 +83,17 @@ impl Dialogue {
                 },
             )
             .unwrap();
+        if std::env::var_os("CONDUIT_PROOF_ROOM_AUDIT").is_some() {
+            if let Some(slot) = self.observed.get_mut((self.observation - 1) as usize) {
+                if let Some(bytes) = turn.user_event() {
+                    let event = conduit_tongues::decode_recognition_event(bytes).unwrap();
+                    if let Some(message) = conduit_tongues::committed_user_message(&event).unwrap()
+                    {
+                        *slot = phrase_digest(&message.text);
+                    }
+                }
+            }
+        }
         match route {
             OwnerSpokenRoute::PerceptionOnly => {
                 assert!(reader.take_text_readout().unwrap().is_none());
@@ -110,4 +127,27 @@ impl Dialogue {
         }
         false
     }
+}
+
+// Only synthetic English cues are compared. Preserve token boundaries so
+// "makes snow" cannot match "makes no" after punctuation is discarded.
+fn phrase_digest(text: &str) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    for word in text
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+    {
+        digest.update(word.to_ascii_lowercase());
+        digest.update([0]);
+    }
+    digest.finalize().into()
+}
+
+#[test]
+fn cue_comparison_ignores_case_and_punctuation_but_preserves_words() {
+    assert_eq!(phrase_digest("Hey, Pete!"), phrase_digest(" hey PETE "));
+    assert_ne!(phrase_digest("makes snow"), phrase_digest("makes no"));
+    assert_ne!(phrase_digest("a part"), phrase_digest("apart"));
+    assert_ne!(phrase_digest("why ice"), phrase_digest("ice"));
 }

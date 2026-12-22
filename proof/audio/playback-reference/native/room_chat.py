@@ -3,6 +3,7 @@ Use only with the selected lab devices, an operator and a bounded test run.
 The external observer cannot certify a Conduit playback Show.
 """
 import argparse
+import hashlib
 import array
 import atexit
 import collections
@@ -160,6 +161,11 @@ def audit(pcm):
     finally:
         os.close(fd)
 
+def phrase_digest(text):
+    words = re.findall(r'[A-Za-z0-9]+', text)
+    return hashlib.sha256(b''.join(w.lower().encode('ascii') + bytes(1) for w in words)).digest()
+
+digital = []
 # Decode the exact synthetic stimulus once before opening the microphone.
 # This comparison never selects, retries or supplies words to Chat.
 if not participant:
@@ -169,6 +175,7 @@ if not participant:
         direct = resample_poly(np.frombuffer(cue, '<i2').astype(float), 320, 441)
         padded = np.pad(direct, (9600, 6400))
         decoded = audit(np.clip(padded, -32768, 32767).astype('<i2').tobytes())
+        digital.append(phrase_digest(decoded))
         print('digital cue', ordinal, re.findall('[a-z]+', decoded), flush=True)
 
 mixer = ['amixer', '-q', '-c', 'sofhdadsp', 'sset', 'Speaker']
@@ -383,7 +390,8 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
     env = dict(os.environ, CONDUIT_PROOF_ROOM_TURNS=str(turns), CONDUIT_PROOF_ROOM_SOCKET=path, CONDUIT_PROOF_WHISPER_DIR=str(recog), CONDUIT_PROOF_OLLAMA='http://127.0.0.1:11434', CONDUIT_PROOF_OLLAMA_MODEL='gemma3:latest', CONDUIT_PROOF_OLLAMA_MEMORY_MIB='6000')
     env.pop('CONDUIT_PROOF_ROOM_AUDIT', None)
     if args.authorize_dialogue_audio:
-        env['CONDUIT_PROOF_ROOM_AUDIT'] = '1'
+        audit_path = Path(td) / 'observed.bin'
+        env['CONDUIT_PROOF_ROOM_AUDIT'] = str(audit_path)
     with sp.Popen([args.test_executable, '--ignored', test_name, '--nocapture', '--test-threads=1'], env=env) as test:
         try:
             server.settimeout(0.4)
@@ -511,9 +519,22 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
             assert opened == turns and replied
             assert test.wait(timeout=45 if resident else 5) == 0
             if args.authorize_dialogue_audio:
+                observed = audit_path.read_bytes()
+                audit_path.unlink()
+                assert len(observed) == 32 * len(prompts) and len(digital) == len(prompts)
+                mismatches = []
+                for i, prompt in enumerate(prompts):
+                    actual = observed[i * 32:(i + 1) * 32]
+                    expected = phrase_digest(prompt)
+                    print('cue audit', i + 1, 'digital matches prompt', digital[i] == expected,
+                          'room matches prompt', actual == expected,
+                          'room matches digital', actual == digital[i], flush=True)
+                    if actual != expected:
+                        mismatches.append(i + 1)
                 assert replies[1] == 'My name is Pete Oakesworth.', replies[1]
                 assert re.fullmatch(r'It is (?:[1-9]|1[0-2]):[0-5][0-9] [AP]M[.]', replies[3]), replies[3]
                 assert 'sky' in replies[2].lower() and 'cloud' in replies[4].lower(), replies
+                assert not mismatches, f'committed microphone cue mismatch at {mismatches}'
             if resident_stream:
                 assert (3, 1) in overlapping and (3, 2) in overlapping, overlapping
             if readdress:
