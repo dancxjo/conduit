@@ -1,0 +1,16 @@
+# One step within an episode. Its outcome is scored separately after selection.
+type EpisodeItemComparison = {
+    best: I32
+    matches: I32
+    human_report: Boolean
+    contains_question: Boolean
+}
+type EpisodeItemChoice =
+    keep
+    | replace
+    | replace_with_zero
+
+plot retrieval/choose-episode-item (
+    >> comparison: EpisodeItemComparison
+    choice: EpisodeItemChoice >>
+) = (.human_report && .contains_question ? (.best == 0 ? EpisodeItemChoice.replace_with_zero : EpisodeItemChoice.keep) : (.matches >= .best ? EpisodeItemChoice.replace : EpisodeItemChoice.keep))
