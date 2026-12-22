@@ -45,7 +45,7 @@ Run `conduit fmt <source.conduit>` to print formatted Source, or
 `conduit fmt <source.conduit> --check` to check the file in place. The
 formatter preserves the layout required by multiline variant Types and
 indents record payloads inside their cases. In the
-[one-pole filter](../semantics/audio/dsp/one-pole.conduit), formatting preserves
+[one-pole filter](https://github.com/dancxjo/conduit/blob/773f730c66554527879e864b845aeaf6d2ac483a/semantics/audio/dsp/one-pole.conduit), formatting preserves
 the expanded expression program and its result, including the `let` bindings
 and nested record. Changed bytes receive a new Source identity.
 
