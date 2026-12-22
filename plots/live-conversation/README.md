@@ -64,6 +64,25 @@ Review is read-only. It neither installs a model nor reserves resources.
 The endpoint stays in the separate model selection. Boot must still verify
 the selected provider against its IMAGE, and the Plan must admit the work.
 
+### Check a stopped Ambient owner before Wake
+
+After the owner retains the matching model selection, checked configuration
+and Make IMAGE, use the observed Body ID and workload revision.
+
+```sh
+conduit body migrate-ambient-workset --prepare-only --state-dir "$owner" \
+  --expected-body "$body" --expected-workload-revision "$revision"
+```
+
+Preparation takes both owner locks and can recover a pending owner journal.
+It rechecks the provider and initializes the selected equipment in a private
+Boot. The returned `advertisement` describes that Boot only. Treat the output
+as local equipment information. The Boot ends when the command exits.
+
+This check does not adopt a workset, start a Play or prove aggregate capacity.
+The legacy migration still refuses a model-equipped owner. Keep
+`--prepare-only` in place when checking equipment.
+
 ## Selected-speaker run for #7407
 
 The native `live_mask_plays_two_replies_on_selected_speaker_in_one_wake` proof

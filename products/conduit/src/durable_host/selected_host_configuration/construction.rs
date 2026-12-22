@@ -8,6 +8,12 @@ use conduit_std_host::hosted_local_model::{
 };
 use conduit_std_offers::installed_model as model;
 
+impl Selection {
+    pub(in crate::durable_host) fn is_ambient_owner(&self) -> Result<bool, String> {
+        Ok(ambient::selected(&self.checked()?))
+    }
+}
+
 pub(in crate::durable_host) fn review(
     path: &Path,
     options: InstalledModelOptions,
@@ -241,3 +247,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+#[path = "resident_preparation_tests.rs"]
+mod resident_preparation_tests;
