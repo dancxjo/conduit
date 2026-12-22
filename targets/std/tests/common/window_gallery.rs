@@ -177,11 +177,16 @@ pub(super) fn verify(
         filters: MetadataFilters::from_values(vec![]).unwrap(),
         temporal_intent: None,
     };
-    let result = gallery_search::search(
-        adapter,
-        serde_json::to_vec(&query).unwrap(),
-        c.bounds.maximum_results,
-    );
+    // Bind the prepared adapter to the manifest it actually opened. Recheck
+    // Current on every delivery, even when no pages need to be read again.
+    let mut prepared = gallery_search::PreparedSearch::prepare(adapter, c.bounds.maximum_results);
+    let mut search =
+        |policy: &mut window_current::QueryPolicy, current: &Current, request: &SimilarityQuery| {
+            policy.with_search(current, &m, || {
+                prepared.run(serde_json::to_vec(request).unwrap())
+            })
+        };
+    let result = search(&mut policy, &owner, &query).unwrap();
     assert_eq!(result.hits.len(), 3);
     let best = &result.hits[0];
     assert_eq!(best.source_identity, "tone/0");
@@ -230,6 +235,7 @@ pub(super) fn verify(
             serde_json::to_vec(&query).unwrap(),
             c.bounds.maximum_results,
         );
+        assert!(search(&mut policy, &tied_owner, &query).is_none());
         assert_eq!(tied_hits.hits.len(), 2);
         assert_ne!(tied_hits.hits[0].value, tied_hits.hits[1].value);
         for hit in &tied_hits.hits {
@@ -243,21 +249,11 @@ pub(super) fn verify(
     }
     // The held-out tone has its own valid committed interval and the same
     // words. A complete, ordered search alone cannot justify a label.
-    let (unseen_adapter, _) = policy
-        .with_search(&owner, &m, || {
-            m.reopen("process/unseen", c.clone(), grant.clone(), &pages)
-                .unwrap()
-        })
-        .unwrap();
     let unseen_query = SimilarityQuery {
         embedding: embed(unseen),
         ..query.clone()
     };
-    let unseen_result = gallery_search::search(
-        unseen_adapter,
-        serde_json::to_vec(&unseen_query).unwrap(),
-        c.bounds.maximum_results,
-    );
+    let unseen_result = search(&mut policy, &owner, &unseen_query).unwrap();
     assert_eq!(unseen_result.hits.len(), 3);
     let bins: Vec<_> = unseen_result
         .hits
@@ -281,41 +277,21 @@ pub(super) fn verify(
             false
         )
         .is_none());
-    let (other_adapter, _) = policy
-        .with_search(&owner, &m, || {
-            m.reopen("process/second", c.clone(), grant.clone(), &pages)
-                .unwrap()
-        })
-        .unwrap();
     let other_query = SimilarityQuery {
         embedding: embed(other_repeat),
         ..query.clone()
     };
-    let second_result = gallery_search::search(
-        other_adapter,
-        serde_json::to_vec(&other_query).unwrap(),
-        c.bounds.maximum_results,
-    );
+    let second_result = search(&mut policy, &owner, &other_query).unwrap();
     assert_eq!(second_result.hits[0].source_identity, "tone/1");
     assert_eq!(second_result.hits[1].source_identity, "tone/2");
     assert_eq!(second_result.hits[2].source_identity, "tone/0");
     assert_eq!(second_result.hits[0].value, second_result.hits[1].value);
     assert_ne!(second_result.hits[0].value, second_result.hits[2].value);
-    let (limited, _) = policy
-        .with_search(&owner, &m, || {
-            m.reopen("process/limited", c.clone(), grant.clone(), &pages)
-                .unwrap()
-        })
-        .unwrap();
     let limited_query = SimilarityQuery {
         top_k: 2,
         ..other_query.clone()
     };
-    let prefix = gallery_search::search(
-        limited,
-        serde_json::to_vec(&limited_query).unwrap(),
-        c.bounds.maximum_results,
-    );
+    let prefix = search(&mut policy, &owner, &limited_query).unwrap();
     assert_eq!(prefix.hits.as_slice(), &second_result.hits[..2]);
     assert!(later
         .check(&prefix, &m, c.generation, &owner, other_window, false)
@@ -366,6 +342,8 @@ pub(super) fn verify(
         binding_revision: 4,
         bindings: [None, owner.bindings[1].clone()],
     };
+    assert!(search(&mut policy, &withdrawn, &query).is_none());
+    drop(prepared);
     let encoded = serde_json::to_vec(&withdrawn).unwrap();
     super::gallery_current::commit(
         root,
