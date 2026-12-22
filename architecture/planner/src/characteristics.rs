@@ -5,11 +5,10 @@ use crate::decision_evidence::{
 use crate::observations::{observations_admit, validate_resource_observations};
 use crate::policy::validate_policy;
 use crate::prelude::*;
-use crate::realization::{consume_selected_capacity, reject_unknown_operation_inputs};
 use crate::requirements::{
     hard_requirement_failure, validate_requirement_identities, HardRealizationRequirements,
 };
-use crate::{PlacementChoice, PlacementChoices, PlannerError, RealizationPolicy};
+use crate::{PlacementChoice, PlannerError, RealizationPolicy};
 use alloc::collections::{BTreeMap, BTreeSet};
 use conduit_core::{
     BaseImplementationId, CapabilityOffer, CharacteristicId, CharacteristicQuantity,
@@ -17,6 +16,9 @@ use conduit_core::{
     ResourceObservation,
 };
 use conduit_plot::{CheckedGear, CheckedPlot};
+
+mod placement;
+pub(crate) use placement::select_characteristic_placements;
 
 pub const MAXIMUM_PLANNER_POLICY_CLAUSES: usize = 64;
 
@@ -313,37 +315,14 @@ pub fn plan_selected_realizations_with_characteristics_and_options(
     policies: &BTreeMap<GearId, RealizationPolicy>,
     planning_options: crate::PlanningOptions<'_>,
 ) -> Result<Plan, PlannerError> {
-    reject_unknown_operation_inputs(plot, requirements, policies)?;
-    validate_resource_observations(hosts, observations)?;
-    validate_advertisements(hosts, advertisements)?;
-    let mut remaining = observations.to_vec();
-    let mut by_gear = BTreeMap::new();
-    for gear in &plot.gears {
-        let choice = select_realization_with_characteristics(
-            gear,
-            hosts,
-            advertisements,
-            requirements
-                .get(&gear.gear_id)
-                .unwrap_or(&HardRealizationRequirements::default()),
-            &remaining,
-            policies
-                .get(&gear.gear_id)
-                .unwrap_or(&RealizationPolicy::default()),
-        )?;
-        consume_selected_capacity(hosts, &choice, &mut remaining)?;
-        by_gear.insert(gear.gear_id.clone(), choice);
-    }
-    let mut plain_requirements = requirements.clone();
-    for requirement in plain_requirements.values_mut() {
-        requirement.predicates.clear();
-        requirement.minimum_characteristic_counts.clear();
-        requirement.maximum_characteristic_counts.clear();
-        requirement.required_characteristic_flags.clear();
-        requirement.required_characteristic_labels.clear();
-    }
-    let placements = PlacementChoices { by_gear };
-    crate::requirements::validate_hard_requirements(plot, hosts, &placements, &plain_requirements)?;
+    let placements = select_characteristic_placements(
+        &plot.gears,
+        hosts,
+        requirements,
+        advertisements,
+        observations,
+        policies,
+    )?;
     let plan = crate::plan_with_options(plot, hosts, &placements, bases, planning_options)?;
     crate::characteristic_sealing::seal_characteristics(plan, advertisements)
 }

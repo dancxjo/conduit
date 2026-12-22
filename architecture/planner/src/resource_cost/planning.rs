@@ -172,7 +172,7 @@ pub fn plan_selected_realizations_with_costs<'a>(
     let placements = PlacementChoices { by_gear };
     let build = || {
         crate::requirements::validate_hard_requirements(
-            plot,
+            &plot.gears,
             inputs.hosts,
             &placements,
             &requirements,

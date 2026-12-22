@@ -49,7 +49,7 @@ pub fn replan_selected_realizations_with_characteristics(
             "previous Plan and replanning plot identities differ".to_string(),
         ));
     }
-    reject_unknown_operation_inputs(plot, requirements, policies)?;
+    reject_unknown_operation_inputs(&plot.gears, requirements, policies)?;
     validate_resource_observations(hosts, observations)?;
     let mut remaining = observations.to_vec();
     let mut by_gear = BTreeMap::new();
@@ -77,7 +77,7 @@ pub fn replan_selected_realizations_with_characteristics(
         requirement.required_characteristic_flags.clear();
         requirement.required_characteristic_labels.clear();
     }
-    validate_hard_requirements(plot, hosts, &placements, &plain_requirements)?;
+    validate_hard_requirements(&plot.gears, hosts, &placements, &plain_requirements)?;
     let replacement = seal_characteristics(
         plan_with_options(plot, hosts, &placements, bases, planning_options)?,
         advertisements,

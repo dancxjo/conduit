@@ -237,19 +237,31 @@ fn render_clock_requires_fresh_current_resource_truth() {
 #[test]
 fn ordinary_plot_runs_authored_dsp_blocks_into_admitted_playback() {
     let mut host = host();
-    let fragment = plan_instrument_source(
-        &host,
-        true,
-        "plot instrument {
- render: audio/render-demand
- instrument: audio/dsp/render-periodic
- output: audio/play
- render.demand >> instrument.render
- instrument.audio >> output.audio
-}
-",
+    let source =
+        "plot instrument {\n render: audio/render-demand\n instrument: audio/dsp/render-periodic\n output: audio/play\n render.demand >> instrument.render\n instrument.audio >> output.audio\n}\n";
+    let mut startup = conduit_plot::StartupCatalog::new();
+    let mut profiles = conduit_plot::ProfileCatalog::new();
+    conduit_semantic_catalog::install_sound_catalogs(&mut startup, &mut profiles).unwrap();
+    let checked = conduit_plot::check_syntax_document_with_literal_constructors(
+        &conduit_plot::parse_syntax_document(source),
+        &startup,
+        &profiles,
     )
     .unwrap();
+    let expanded = conduit_plot::expand_canonical_plot(&checked, "instrument", &profiles).unwrap();
+    let authorization =
+        crate::hosted_audio::ExplicitPlaybackAuthorization::new("grant/authored-instrument")
+            .unwrap();
+    let plan = host
+        .plan_expanded_with_selected_playback(
+            &expanded,
+            &authorization,
+            &conduit_core::SignId::from("sign/authored-instrument-request"),
+        )
+        .unwrap();
+    assert!(conduit_core::verify_plan(&plan));
+    assert_eq!(plan.expanded_plot_id, expanded.expanded_plot_id);
+    let fragment = plan.fragments.into_iter().next().unwrap();
     assert_eq!(fragment.placements.len(), 3);
     assert_eq!(fragment.connections.len(), 2);
     let instrument = fragment

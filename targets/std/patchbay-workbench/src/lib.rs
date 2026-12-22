@@ -7,6 +7,9 @@ use patchbay_workbench_host_contract::{
     PlayExecutionProjection,
 };
 
+mod selected_playback;
+pub use selected_playback::SelectedPlaybackPatchbayAdapter;
+
 #[derive(Debug, Default)]
 pub struct HostedPatchbayAdapter;
 
@@ -63,32 +66,39 @@ impl PatchbayHostAdapter for HostedPatchbayAdapter {
         fragment: PlanFragment,
     ) -> Result<PatchbayHostExecution, String> {
         let mut host = StdHost::from_advertisement(advertisement.clone())?;
-        let mut output = Vec::with_capacity(4096);
-        let report = host.run_fragment_to(fragment, &mut output, &mut ThreadTimer)?;
-        let kernel = report
-            .kernel
-            .as_ref()
-            .ok_or("std Host omitted its kernel execution report")?;
-        Ok(PatchbayHostExecution {
-            projection: PlayExecutionProjection {
-                active_play_id: kernel.active_play_id.clone(),
-                decisions: kernel.decisions,
-                kernel_events: kernel.kernel_events,
-                kernel_sign: kernel.kernel_sign.clone(),
-                observations: report.observations,
-                control_receipts: report
-                    .control_receipts
-                    .into_iter()
-                    .map(|receipt| ControlReceiptProjection {
-                        request_id: receipt.request_id.as_str().into(),
-                        disposition: format!("{:?}", receipt.disposition),
-                        active_play_id: receipt.active_play_id,
-                    })
-                    .collect(),
-            },
-            output,
-        })
+        run_host_fragment(&mut host, fragment)
     }
+}
+
+fn run_host_fragment(
+    host: &mut StdHost,
+    fragment: PlanFragment,
+) -> Result<PatchbayHostExecution, String> {
+    let mut output = Vec::with_capacity(4096);
+    let report = host.run_fragment_to(fragment, &mut output, &mut ThreadTimer)?;
+    let kernel = report
+        .kernel
+        .as_ref()
+        .ok_or("std Host omitted its kernel execution report")?;
+    Ok(PatchbayHostExecution {
+        projection: PlayExecutionProjection {
+            active_play_id: kernel.active_play_id.clone(),
+            decisions: kernel.decisions,
+            kernel_events: kernel.kernel_events,
+            kernel_sign: kernel.kernel_sign.clone(),
+            observations: report.observations,
+            control_receipts: report
+                .control_receipts
+                .into_iter()
+                .map(|receipt| ControlReceiptProjection {
+                    request_id: receipt.request_id.as_str().into(),
+                    disposition: format!("{:?}", receipt.disposition),
+                    active_play_id: receipt.active_play_id,
+                })
+                .collect(),
+        },
+        output,
+    })
 }
 
 #[cfg(test)]
