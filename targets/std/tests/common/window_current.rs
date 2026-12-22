@@ -1,7 +1,7 @@
 //! Synthetic owner record. One KEEP selects both the private binding and
 //! the exact separately published index. No grant is serialized here.
 use conduit_core::*;
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Current {
     pub manifest: Vec<u8>,

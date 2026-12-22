@@ -213,14 +213,9 @@ pub(super) fn verify(
         publish(tied.root());
         let tied_owner = Current {
             manifest: tied.root().reference().encode().unwrap(),
-            consent_revision: owner.consent_revision,
-            indexed_consent_revision: owner.indexed_consent_revision,
-            consent_current: owner.consent_current,
-            binding_revision: owner.binding_revision,
-            bindings: owner.bindings.clone(),
+            ..owner.clone()
         };
-        // A successful earlier search may finish after a different gallery
-        // with identical generation, binding and consent revisions takes over.
+        // Replace only the gallery after search, keeping all revisions equal.
         assert_eq!(c.generation, tied_contract.generation);
         assert_ne!(owner.manifest, tied_owner.manifest);
         projection.check(&result, &m, c.generation, &tied_owner, window, false);
