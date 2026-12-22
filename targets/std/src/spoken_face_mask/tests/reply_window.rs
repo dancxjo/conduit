@@ -156,3 +156,59 @@ fn bounded_tongues_flow_preserves_every_utf8_byte_of_the_preview() {
         .unwrap();
     assert_eq!(window.dispatch(&face, &show).unwrap(), Some(next));
 }
+
+#[test]
+fn split_row_survives_new_publication_and_previews_its_own_tail_first() {
+    let mut chat = chat();
+    let wording = "Café. ".repeat(34);
+    append(&mut chat, 0, &wording);
+    let old = chat.face().unwrap();
+    let prior = common::available_mask_show(&old);
+    let mut window = SpokenReplyWindow::new(old.clone(), prior.clone(), "turn/current", 4).unwrap();
+    let first = window.dispatch(&old, &prior).unwrap().unwrap();
+    assert_eq!(
+        first.segments.len(),
+        conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS
+    );
+    append(&mut chat, 1, "Next.");
+    let face = chat.face().unwrap();
+    let show = common::available_mask_show(&face);
+    let mut packet = first;
+    let mut heard = String::new();
+    let mut count = 0;
+    loop {
+        for item in &packet.segments {
+            assert_eq!(item.chat_reply.unwrap().index, 0);
+            item.encode_tongues().unwrap();
+            heard.push_str(&item.segment.text);
+            count += 1;
+        }
+        let preview = window.preview(&face, &show).unwrap().unwrap();
+        assert_eq!(window.preview(&face, &show).unwrap(), None);
+        let done = window
+            .acknowledge(SpokenBatchDelivery::Completed(receipt(&packet)))
+            .unwrap();
+        assert_eq!(
+            window.dispatch(&old, &prior),
+            Err(SpokenFaceRefusal::StaleFace)
+        );
+        packet = window.dispatch(&face, &show).unwrap().unwrap();
+        assert_eq!(packet, preview);
+        packet.validate(&face, &show).unwrap();
+        if let Some(done) = done {
+            assert_eq!(done.completed_segments, count);
+            assert_eq!(done.outcome, SpokenTurnOutcome::Completed);
+            break;
+        }
+    }
+    assert_eq!(heard, wording);
+    assert_eq!(packet.segments[0].chat_reply.unwrap().index, 1);
+    assert_eq!(
+        packet
+            .segments
+            .iter()
+            .map(|s| s.segment.text.as_str())
+            .collect::<String>(),
+        "Next."
+    );
+}
