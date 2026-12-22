@@ -1,4 +1,6 @@
 use super::*;
+#[path = "tests/reply_window.rs"]
+mod reply_window;
 
 #[path = "../../../../semantics/face/tests/common/mod.rs"]
 pub(super) mod common;

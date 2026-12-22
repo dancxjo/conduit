@@ -1,0 +1,147 @@
+//! Bounded lookahead for one admitted Chat interaction. Only the current
+//! packet can receive a delivery receipt. A preview permits synthesis only.
+use super::*;
+
+pub struct SpokenReplyWindow {
+    reader: SpokenFaceSession,
+    identity: String,
+    maximum: usize,
+    preview: Option<SpokenSegment>,
+    stopped: bool,
+}
+
+impl SpokenReplyWindow {
+    pub fn new(
+        face: Face,
+        show: MaskShow,
+        identity: &str,
+        maximum: usize,
+    ) -> Result<Self, SpokenFaceRefusal> {
+        if !(4..=MAXIMUM_SPEAKABLE_SEGMENT_BYTES).contains(&maximum)
+            || identity.is_empty()
+            || identity.len() > conduit_face::MAX_FACE_ID_BYTES
+        {
+            return Err(SpokenFaceRefusal::InvalidValue);
+        }
+        Ok(Self {
+            reader: SpokenFaceSession::new(face, show)?,
+            identity: identity.into(),
+            maximum,
+            preview: None,
+            stopped: false,
+        })
+    }
+
+    fn check_source(&self, face: &Face, show: &MaskShow) -> Result<(), SpokenFaceRefusal> {
+        let old = self.reader.face();
+        let prior = self.reader.show();
+        if face.revision < old.revision
+            || face.basis.body_id != old.basis.body_id
+            || face.basis.wake_id != old.basis.wake_id
+            || face.basis.plan_id != old.basis.plan_id
+            || face.basis.active_play_id != old.basis.active_play_id
+        {
+            return Err(SpokenFaceRefusal::StaleFace);
+        }
+        if face.revision == old.revision {
+            return self.reader.check_current(face, show);
+        }
+        if show.mask_plot != prior.mask_plot
+            || show.planned_mask.plan.plan_id != prior.planned_mask.plan.plan_id
+            || show.show.active_play_id != prior.show.active_play_id
+        {
+            return Err(SpokenFaceRefusal::StaleShow);
+        }
+        check_show(face, show)
+    }
+
+    /// Return one speculative synthesis input only once. Reuse its output
+    /// only when the full packet equals a subsequent dispatch() result.
+    pub fn preview(
+        &mut self,
+        face: &Face,
+        show: &MaskShow,
+    ) -> Result<Option<SpokenSegment>, SpokenFaceRefusal> {
+        self.check_source(face, show)?;
+        if self.stopped || self.preview.is_some() || self.reader.reading.is_some() {
+            return Ok(None);
+        }
+        let Some(position) = self.reader.pending.as_ref().and_then(|p| p.chat_reply) else {
+            return Ok(None);
+        };
+        // Use the ordinary reader's selection and segmentation rules without
+        // changing its cursor or issuing any acoustic acknowledgement.
+        let mut next = SpokenFaceSession::new(face.clone(), show.clone())?;
+        next.turn = self.reader.turn;
+        next.reply_cursor = Some(committed_chat::ReplyCursor::Consumed(position));
+        let Some(successor) = next.begin_next_body_reply_for_turn(face, show, &self.identity)?
+        else {
+            return Ok(None);
+        };
+        if successor.turn != position.turn || position.index.checked_add(1) != Some(successor.index)
+        {
+            return Err(SpokenFaceRefusal::ChatReplyOutOfOrder);
+        }
+        self.preview = next.next_segment_up_to(self.maximum)?;
+        Ok(self.preview.clone())
+    }
+
+    /// Always select against the current Show. A stale preview cannot direct
+    /// playback, and an outstanding delivery applies pressure without advancing.
+    pub fn dispatch(
+        &mut self,
+        face: &Face,
+        show: &MaskShow,
+    ) -> Result<Option<SpokenSegment>, SpokenFaceRefusal> {
+        if self.stopped {
+            return Ok(None);
+        }
+        if self.reader.pending.is_some() {
+            return Err(SpokenFaceRefusal::SpeechPressure);
+        }
+        self.check_source(face, show)?;
+        if self.reader.reading.is_none() {
+            if face.revision != self.reader.face().revision {
+                self.reader.refresh_silently(face.clone(), show.clone())?;
+            }
+            self.preview = None;
+            if self
+                .reader
+                .begin_next_body_reply_for_turn(face, show, &self.identity)?
+                .is_none()
+            {
+                return Ok(None);
+            }
+        } else {
+            self.reader.check_current(face, show)?;
+        }
+        self.reader.next_segment_up_to(self.maximum)
+    }
+
+    pub fn acknowledge(
+        &mut self,
+        delivery: SpokenDelivery,
+    ) -> Result<Option<SpokenTurnReceipt>, SpokenFaceRefusal> {
+        let receipt = self.reader.acknowledge(delivery)?;
+        if receipt
+            .as_ref()
+            .is_some_and(|r| r.outcome != SpokenTurnOutcome::Completed)
+        {
+            self.stopped = true;
+            self.preview = None;
+        }
+        Ok(receipt)
+    }
+
+    pub fn stop(
+        &mut self,
+        face: &Face,
+        show: &MaskShow,
+        sequence: u64,
+    ) -> Result<ReaderResult, SpokenFaceRefusal> {
+        self.stopped = true;
+        self.preview = None;
+        self.reader
+            .command(face, show, ReaderCommand::Stop, sequence)
+    }
+}
