@@ -4,6 +4,7 @@ use conduit_core::{
 };
 pub struct Evidence<'a> {
     pub action: &'a str,
+    pub owner_current: bool,
     pub session_current: bool,
     pub private_view: bool,
     pub participant_bound: bool,
@@ -34,6 +35,7 @@ impl Evidence<'_> {
                         "entry_revision" => encode_count(self.entry_revision).to_vec(),
                         "interaction_revision" => encode_count(self.interaction_revision).to_vec(),
                         name => vec![u8::from(match name {
+                            "owner_current" => self.owner_current,
                             "session_current" => self.session_current,
                             "private_view" => self.private_view,
                             "participant_bound" => self.participant_bound,

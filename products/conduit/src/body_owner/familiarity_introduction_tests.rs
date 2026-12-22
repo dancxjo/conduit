@@ -25,6 +25,7 @@ fn name_entry_is_never_consent_and_only_the_reviewed_proposal_can_be_confirmed()
     let reviewed = Evidence {
         action: "confirm",
         session_current: true,
+        owner_current: true,
         private_view: true,
         participant_bound: true,
         name_valid: true,
@@ -45,6 +46,7 @@ fn name_entry_is_never_consent_and_only_the_reviewed_proposal_can_be_confirmed()
         Evidence {
             action: "decline",
             participant_bound: false,
+            owner_current: false,
             name_valid: false,
             same_proposal: false,
             ..reviewed
@@ -52,6 +54,16 @@ fn name_entry_is_never_consent_and_only_the_reviewed_proposal_can_be_confirmed()
         "declined",
     );
     for denied in [
+        Evidence {
+            owner_current: false,
+            ..reviewed
+        },
+        Evidence {
+            action: "review",
+            interaction_revision: 7,
+            owner_current: false,
+            ..reviewed
+        },
         Evidence {
             session_current: false,
             ..reviewed
