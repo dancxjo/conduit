@@ -191,6 +191,8 @@ fn cancelling_scan_play_invalidates_held_output() {
         value_kind: output.value_kind.clone(),
         encoded: Vec::with_capacity(32768),
     };
+    let fragment = &fixture.plan.fragments[0];
+    let expected = bind_active_play(&fragment.plan_id, &fragment.host_id, &fragment.boot_id, 0);
     let mut play = boundary::prepare(
         fixture.plan,
         &fixture.front,
@@ -202,7 +204,23 @@ fn cancelling_scan_play_invalidates_held_output() {
     );
 
     let (_, allocation) = kernel::allocation_probe::observe(|| {
-        play.start().unwrap();
+        let active = play.start().unwrap();
+        assert_eq!(
+            active.get(&expected.host_id),
+            Some(&expected.active_play_id)
+        );
+        for _ in 0..4 {
+            assert_eq!(play.step().unwrap(), KernelCompositeStatus::Active);
+            assert_eq!(
+                play.output_into(&output.port_id, &mut captured).unwrap(),
+                None
+            );
+            assert_eq!(
+                play.output_terminal_into(&output.port_id, &mut captured)
+                    .unwrap(),
+                None
+            );
+        }
         assert_eq!(
             play.admit_input(&input.port_id, 0, &item).unwrap(),
             RemoteIngressOutcome::Accepted { sequence: 0 }

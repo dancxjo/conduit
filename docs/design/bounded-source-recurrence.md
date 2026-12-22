@@ -28,9 +28,10 @@ in I32.
 The hosted fixture tests prepare the scan and its exact source-derived child
 Plan, then execute the same factories with different authored initial beliefs
 or filter histories. They exercise delayed inputs, observed queue pressure,
-held outputs, normal close, and allocation-free Play. Cancelling the filter
-Play while an output is held invalidates that output and subsequent input,
-and emits a cancellation Sign. The filter test compares
+held outputs, normal close, and allocation-free Play. Before the first input,
+the filter retains its exact Plan-bound Play identity and remains active without
+emitting a value or a terminal. Cancelling the Play while an output is held
+invalidates that output and subsequent input, and emits a cancellation Sign. The filter test compares
 one producer block with a partitioned delivery against an independent Q14
 reference. Partitioning preserves the Source and Plan identities. Starting
 from a different initial history changes both identities on the same Host
