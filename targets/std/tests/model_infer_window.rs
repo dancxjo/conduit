@@ -84,12 +84,23 @@ fn window_through_ordinary_play() {
         .as_ref()
         .map(|_| window_enrollment::Enrollment::prepare());
     for (seed, sequence, producer, offer) in [
-        (3, 0, active, Some((0, false, "consent_missing"))),
-        (1, 1, active, Some((0, true, "eligible"))),
-        (1, 1, active, Some((1, true, "repeated_evidence"))),
-        (2, 2, replacement, Some((1, true, "uncertain_source"))),
-        (2, 2, active, Some((1, true, "eligible"))),
-        (1, 3, active, Some((0, true, "capacity_exhausted"))),
+        (3, 0, active, Some((0, "intro/declined", "consent_missing"))),
+        (
+            1,
+            1,
+            active,
+            Some((0, "intro/second", "confirmation_missing")),
+        ),
+        (1, 1, active, Some((0, "intro/first", "eligible"))),
+        (1, 1, active, Some((1, "intro/second", "repeated_evidence"))),
+        (
+            2,
+            2,
+            replacement,
+            Some((1, "intro/second", "uncertain_source")),
+        ),
+        (2, 2, active, Some((1, "intro/second", "eligible"))),
+        (1, 3, active, Some((0, "intro/first", "capacity_exhausted"))),
         (1, 3, active, None),
         (1, 3, replacement, None),
         (2, 4, active, None),
@@ -106,11 +117,11 @@ fn window_through_ordinary_play() {
             .unwrap()
             .interval();
         let qualified = producer.qualify(interval).unwrap();
-        if let Some((slot, consent, expected)) = offer {
+        if let Some((slot, session, expected)) = offer {
             if let Some(enrollment) = enrollment.as_mut() {
                 let decision = enrollment.offer(
                     slot,
-                    consent,
+                    introductions.as_ref().unwrap().evidence(session, slot),
                     active.qualify(interval) == Some(qualified),
                     qualified,
                     turn.evidence.summary(),
@@ -224,7 +235,7 @@ fn window_through_ordinary_play() {
     drop(host);
     let query_turn = query_turn.unwrap();
     window_gallery::verify(
-        introductions,
+        introductions.map(introduction::Decisions::bindings),
         vectors.try_into().unwrap(),
         active,
         &query_turn.qualified_turn(),

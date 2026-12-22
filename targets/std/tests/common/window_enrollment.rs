@@ -41,7 +41,7 @@ impl Enrollment {
     pub fn offer(
         &mut self,
         slot: usize,
-        consent: bool,
+        (consent, participant_bound): (bool, bool),
         source_bound: bool,
         interval: QualifiedRecognitionInterval,
         summary: PlaybackEchoSummary,
@@ -77,8 +77,8 @@ impl Enrollment {
                         "unseen_lineage" => !self.accepted.contains(&Some(interval)),
                         "playback_clear" => summary.playback_reference_frames == 0,
                         "source_bound" => source_bound,
+                        "participant_bound" => participant_bound,
                         "sample_confirmed"
-                        | "participant_bound"
                         | "session_current"
                         | "compatible_profile"
                         | "live_external_speaker"

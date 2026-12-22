@@ -102,14 +102,36 @@ fn select(
         .unwrap()
 }
 
-pub(super) fn exercise() -> [String; 2] {
+pub(super) struct Decisions {
+    sessions: [(&'static str, Option<usize>, Option<String>); 3],
+}
+impl Decisions {
+    pub fn evidence(&self, session: &str, slot: usize) -> (bool, bool) {
+        let (_, participant, name) = self
+            .sessions
+            .iter()
+            .find(|(id, _, _)| *id == session)
+            .unwrap();
+        (name.is_some(), *participant == Some(slot))
+    }
+    pub fn bindings(self) -> [String; 2] {
+        let mut slots = [None, None];
+        for (_, slot, name) in self.sessions {
+            if let Some(name) = name {
+                assert!(slots[slot.unwrap()].replace(name).is_none());
+            }
+        }
+        slots.map(Option::unwrap)
+    }
+}
+pub(super) fn exercise() -> Decisions {
     let (mut mask, mut output) = scanout::surface();
-    let mut confirmed = Vec::new();
+    let mut sessions = Vec::with_capacity(3);
     let mut stale = None;
-    for (session, revision, name, accept) in [
-        ("intro/declined", 1, "Unused", false),
-        ("intro/first", 3, "Alex", true),
-        ("intro/second", 5, "Sam", true),
+    for (session, revision, name, accept, participant) in [
+        ("intro/declined", 1, "Unused", false, None),
+        ("intro/second", 3, "Sam", true, Some(1)),
+        ("intro/first", 5, "Alex", true, Some(0)),
     ] {
         let entry = form(session, revision, None);
         mask.present(entry, revision, revision, &mut output)
@@ -131,10 +153,13 @@ pub(super) fn exercise() -> [String; 2] {
         let accepted = mask.submit(choice).unwrap().interaction;
         assert_eq!(accepted.target, session);
         if accepted.action_id == "confirm" {
-            confirmed.push(proposed.to_owned());
+            sessions.push((session, participant, Some(proposed.to_owned())));
         } else {
             assert_eq!(accepted.action_id, "decline");
+            sessions.push((session, participant, None));
         }
     }
-    confirmed.try_into().unwrap()
+    Decisions {
+        sessions: sessions.try_into().unwrap(),
+    }
 }
