@@ -486,17 +486,24 @@ The test checks the recognized word sequences before submitting them.
 No expected reply text is supplied. The same recovered owner must remain
 active through the final external drain before Lull.
 
-The owner hands off committed clauses through a bounded queue. The lab
-worker can send one successor while the previous player drains. Before
-sending a third it checks the first report against the exact turn, index
-and bounded whole-sample length. The observer requires the first Ryan
-packet for both successor segments to arrive during preceding playback.
-The ordering test withholds the first report until it receives two clauses
-and checks that a wrong index prevents the third from crossing the socket.
-This checks external playback overlap. It does not measure when generation
-closed relative to the first acoustic sample.
+The owner hands off committed clauses through a bounded queue. For a
+generated reply, the lab worker sends numbered clauses followed by an
+empty frame at the next index. The observer streams Ryan packets to one
+player while further clauses arrive. It limits a turn to 32 segments and
+30 seconds of mono PCM. Only after a successful player exit does it send
+the ordered segment lengths. The worker checks the turn, index, whole
+samples and total size before allowing another question. These reports
+share one external drain. They cannot establish individual Show outcomes.
 
-The first four-turn owner trial passed in 172.86 seconds including
+For segments one and two after the initial segment of the rain answer,
+the observer checks that the first packet was ready before the preceding
+PCM could have finished at nominal speed. This measures synthesis lead.
+An independent diagnostic compares each reference with the microphone
+near its expected position in a bounded 36-second rolling window. The
+alignment difference estimates the gap between segments. It includes
+device clock error and is meaningful only for strong matches.
+
+The original per-segment player trial passed in 172.86 seconds including
 installation, fresh Boot recovery and Lull. The owner read “It is 8:32 AM.”
 and “My name is Pete Oakesworth.” It generated three sentences about rain
 in six segments, then answered the unaddressed snow question in four
@@ -509,6 +516,28 @@ model's internal end of generation.
 Whisper took 317–346 ms per question. Microphone alignment estimated
 200, 107, 188, 120 and 135 ms between rain segments, then 191, 124 and
 182 ms between snow segments. All twelve forward scores exceeded their
-reversed controls. The observer still starts a separate external player
-per segment. Neither complete acoustic intelligibility nor uninterrupted
+reversed controls. Neither complete acoustic intelligibility nor uninterrupted
 sample delivery follows from these measurements.
+
+Three subsequent attempts stopped at address admission before reaching
+the new single-player path. The first lost “Hey Pete” to “Hey, peace”
+and the next read the clock but decoded the second address as “Hi Pete”.
+Both substitutions also appeared in independent digital stimulus
+transcription. With the given name alone the microphone transcript was
+“What time is it?” and the digital transcript began with “B”. The
+fixture retained the original address set. A missed address ends the
+trial and does not count as a successful playback check.
+
+With “Hey Pete, what time is it?” and “Hey Pete, what is your full
+name?” as single phrases, a four-turn run passed in 159.90 seconds
+including recovery and Lull. The digital check heard “Hey P” on the
+second cue, but both microphone addresses passed. The Face readings
+were “It is 8:52 AM.” and “My name is Pete Oakesworth.” Whisper took
+302–360 ms. Ryan produced six segments about rain and three about snow.
+The USB player exited successfully once per generated reply. All eleven
+forward scores exceeded their reversed controls. Estimated gaps in ms
+were −0.4, 0.5, 1.2, 0.5 and 0.5 for rain, then 0.4 and −0.3 for snow.
+Small negative estimates reflect alignment uncertainty. The microphone
+was released and both mixers restored. This run establishes a continuous
+acoustic example within measurement precision. It does not establish
+reliable address recognition or prove every spoken word intelligible.
