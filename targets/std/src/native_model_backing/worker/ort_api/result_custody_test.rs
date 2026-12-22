@@ -6,6 +6,9 @@ use conduit_ai::*;
 use conduit_data::*;
 use std::{io::Write, os::unix::net::UnixStream};
 
+#[path = "waveform_play_test.rs"]
+mod waveform;
+
 const BYTES: usize = LIMIT * 4;
 
 fn port(
@@ -151,14 +154,25 @@ pub(super) fn receive(
             socket
         });
     // Earlier results must still resolve after the receive buffer is reused.
+    let mut artifact = project
+        .then(|| std::env::var_os("CONDUIT_TEST_RYAN_WAV"))
+        .flatten()
+        .map(|path| (path, waveform::Waveforms::default()));
     for (reference, digest) in references {
         let bytes = store.load_encoded(&reference).unwrap();
         assert_eq!(tensor_content_digest(bytes), digest);
+        if let Some((_, frames)) = &mut artifact {
+            frames.append(bytes);
+        }
         if let Some(socket) = &mut observer {
             socket
                 .write_all(&u32::try_from(bytes.len()).unwrap().to_le_bytes())
                 .unwrap();
             socket.write_all(bytes).unwrap();
         }
+    }
+    drop(observer);
+    if let Some((path, frames)) = artifact {
+        frames.play(std::path::Path::new(&path));
     }
 }
