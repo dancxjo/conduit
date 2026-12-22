@@ -23,7 +23,7 @@ pub(super) struct Capture {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum Listen {
+enum Listen {
     Address,
     FollowUp,
 }
@@ -82,21 +82,47 @@ impl Room {
             readings: 0,
         }
     }
-    pub(super) fn next(&mut self, listen: Listen) -> Capture {
-        let participant_address = matches!(
-            (self.source, listen),
-            (Source::Participant, Listen::Address)
-        );
-        let attempts = if participant_address { 3 } else { 1 };
-        for attempt in 0..attempts {
-            if let Some(capture) = self.interval(listen, attempt > 0) {
-                if !participant_address || super::recognized_input::has_address(&capture.turn) {
+    pub(super) fn address(&mut self) -> Capture {
+        if !matches!(self.source, Source::Participant) {
+            return self
+                .interval(Listen::Address, false)
+                .expect("missing initial address");
+        }
+        self.await_address(false)
+    }
+
+    fn await_address(&mut self, reopen: bool) -> Capture {
+        for attempt in 0..if reopen { 2 } else { 3 } {
+            if let Some(capture) = self.interval(Listen::Address, reopen || attempt > 0) {
+                if super::recognized_input::has_address(&capture.turn) {
                     return capture;
                 }
                 eprintln!("No qualified address. No Chat input submitted.");
             }
         }
-        panic!("listen budget exhausted without a complete eligible utterance")
+        panic!("address budget exhausted")
+    }
+
+    pub(super) fn follow_up(
+        &mut self,
+        encounter: &mut super::room_encounter::Encounter,
+        play: &conduit_core::ActivePlayId,
+    ) -> Capture {
+        let capture = self.interval(Listen::FollowUp, false);
+        if !matches!(self.source, Source::Participant) {
+            return capture.expect("missing scripted follow-up");
+        }
+        // Recheck after recognition. A listen can straddle expiry. Never
+        // refresh the encounter on silence or an unrelated utterance.
+        if let Some(capture) = capture {
+            if encounter.turn(play, Instant::now()).current_follow_up
+                || super::recognized_input::has_address(&capture.turn)
+            {
+                return capture;
+            }
+        }
+        eprintln!("No eligible follow-up. Waiting for a fresh address.");
+        self.await_address(true)
     }
 
     fn interval(&mut self, listen: Listen, reopen: bool) -> Option<Capture> {

@@ -102,7 +102,7 @@ fn run_face(
     let mut room = room;
     let mut external = room.as_ref().map(|r| r.stream.try_clone().unwrap());
     let (drained, drains) = mpsc::sync_channel(segments);
-    let first_capture = room.as_mut().map(|room| room.next(room::Listen::Address));
+    let first_capture = room.as_mut().map(room::Room::address);
     let endpoint = std::env::var("CONDUIT_PROOF_OLLAMA").unwrap();
     let model = std::env::var("CONDUIT_PROOF_OLLAMA_MODEL").unwrap();
     let memory_mib = std::env::var("CONDUIT_PROOF_OLLAMA_MEMORY_MIB")
@@ -227,7 +227,10 @@ fn run_face(
         let (finished, wait) = mpsc::channel();
         let stop = &control;
         scope.spawn(move || {
-            if wait.recv_timeout(Duration::from_secs(45)).is_err() {
+            if wait
+                .recv_timeout(Duration::from_secs(if acoustic { 70 } else { 45 }))
+                .is_err()
+            {
                 let _ = stop
                     .request_stop(RunControlRequestId::new("proof/repeated-face-timeout").unwrap());
             }
@@ -368,7 +371,10 @@ impl ExternalForeOutputAdapter for Replies<'_> {
                 self.text
                     .pop()
                     .ok_or("reading exceeded selected turn budget")?;
-                capture = Some(self.room.as_mut().unwrap().next(room::Listen::FollowUp));
+                capture = Some(self.room.as_mut().unwrap().follow_up(
+                    self.encounter.as_mut().unwrap(),
+                    &committed.scope().play.active_play_id,
+                ));
             }
             if self.text.len() == 1 {
                 self.ingress.close()?;
@@ -425,7 +431,10 @@ impl ExternalForeOutputAdapter for Replies<'_> {
                             break;
                         }
                     }
-                    Some(room.next(room::Listen::FollowUp))
+                    Some(room.follow_up(
+                        self.encounter.as_mut().unwrap(),
+                        &committed.scope().play.active_play_id,
+                    ))
                 } else {
                     None
                 };

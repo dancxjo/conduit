@@ -127,6 +127,19 @@ fn physical_encounter_opens_only_on_admission_and_expires_at_the_plot_boundary()
         let result = question.route(&face, &show, 1, Some(encounter.turn(&play, at)));
         assert_eq!(result.is_ok(), eligible);
     }
+    let later = now + std::time::Duration::from_secs(32);
+    let fresh = controlled::controlled_turn("Pete, what about Jupiter?", 2);
+    assert!(fresh
+        .route(&face, &show, 1, Some(encounter.turn(&play, later)))
+        .is_ok());
+    assert!(question
+        .route(&face, &show, 1, Some(encounter.turn(&play, later)))
+        .is_err());
+    encounter.accepted(&play, later);
+    let next = controlled::controlled_turn("And Saturn?", 3);
+    assert!(next
+        .route(&face, &show, 2, Some(encounter.turn(&play, later)))
+        .is_ok());
 }
 
 #[test]
