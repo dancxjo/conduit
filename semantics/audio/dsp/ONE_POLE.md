@@ -59,3 +59,7 @@ history and admits up to 64 frames. Its output carries low and high samples
 or a typed refusal. The existing hosted recurrence proof exercises the same
 underlying Scan and combine Plot with a selectable initial state. The stream
 Fore and its fixed initializer are checked through authoring expansion.
+`cargo xtask check acoustic-flow` exercises the stream's own sealed hosted
+Play with changing coefficients, reset, acknowledged output under pressure,
+and a sticky cancellation outcome. Two producer partitions produce the same
+reference samples without allocations during Play.

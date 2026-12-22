@@ -13,6 +13,7 @@ pub const STEPS: &[Step] = &[Step::new(
         "--test", "value_pair_child",
         "--test", "acoustic_value_child",
         "--test", "acoustic_scan_source",
+        "--test", "one_pole_recurrence",
         "--test", "pcm_packing_back",
         "--test", "acoustic_pcm_parent",
         "--test", "acoustic_timed_source",

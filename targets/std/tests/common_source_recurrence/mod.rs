@@ -23,6 +23,17 @@ pub fn prepare(
     combine: &str,
     initial: &str,
 ) -> Fixture {
+    let source = format!("{source}\nplot recurrence-fixture (\n >> commands: {state_type}...| <= 32768B\n frames: {state_type}...| <= 32768B >>\n) {{\n    scan: {entry}(initial = {initial})\n    commands >> scan.commands\n    scan.frames >> frames\n}}\n");
+    prepare_plot(host, &source, state_type, "recurrence-fixture", combine)
+}
+
+pub fn prepare_plot(
+    host: &HostAdvertisement,
+    source: &str,
+    state_type: &str,
+    entry: &str,
+    combine: &str,
+) -> Fixture {
     let declarations = source
         .lines()
         .filter(|line| !line.starts_with("with "))
@@ -55,10 +66,8 @@ pub fn prepare(
         &mut profiles,
     )
     .unwrap();
-    let source = format!("{source}\nplot recurrence-fixture (\n >> commands: {state_type}...| <= 32768B\n frames: {state_type}...| <= 32768B >>\n) {{\n    scan: {entry}(initial = {initial})\n    commands >> scan.commands\n    scan.frames >> frames\n}}\n");
-    let checked = check_syntax_document(&parse_syntax_document(&source), &startup).unwrap();
-    let parent =
-        expand_canonical_plot_for_authoring(&checked, "recurrence-fixture", &profiles).unwrap();
+    let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
+    let parent = expand_canonical_plot_for_authoring(&checked, entry, &profiles).unwrap();
     let child = expand_canonical_plot_for_authoring(&checked, combine, &profiles).unwrap();
     let activation = &parent.expanded.activations[0];
     let initial = activation.initial_accumulator_bytes.as_deref().unwrap();
@@ -69,15 +78,22 @@ pub fn prepare(
         value_scan_offer(&contract, &contract, initial, maximum_items).unwrap(),
         pair.offer().clone(),
     ];
-    for gear in &child.expanded.gears {
-        if gear.kind_id.as_str() == conduit_semantic_catalog::VALUE_PAIR_KIND {
+    for gear in child.expanded.gears.iter().chain(&parent.expanded.gears) {
+        if gear.kind_contract_revision.as_str() != "conduitese/pure-expression-operation@1" {
             continue;
         }
         let ConfigurationValue::Text(program) = &gear.configuration[0].value else {
             panic!("recurrence expression");
         };
         let program = PortableExpressionProgram::from_canonical_hex(program).unwrap();
-        let offer = conduit_std_offers::pure_expression_local_offer(&program).unwrap();
+        let offer = match gear.inputs[0].temporal {
+            PortTemporal::Value => conduit_std_offers::pure_expression_local_offer(&program),
+            PortTemporal::Flow { closes: true } => {
+                conduit_std_offers::pure_expression_local_flow_offer(&program)
+            }
+            temporal => panic!("unexpected recurrence expression temporal: {temporal:?}"),
+        }
+        .unwrap();
         if !offers
             .iter()
             .any(|known| known.capability_id == offer.capability_id)
@@ -152,6 +168,9 @@ pub fn prepare(
             .unwrap();
     let mut registry = KernelOperationRegistry::new();
     registry.install(factory).unwrap();
+    registry
+        .install(conduit_std_host::flow_activation::LocalExpressionFactory)
+        .unwrap();
 
     Fixture {
         plan,

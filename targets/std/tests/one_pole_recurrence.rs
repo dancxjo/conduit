@@ -16,6 +16,20 @@ fn command(ty: &StructuredInfoType, sample: i32, reset: bool, cancelled: bool) -
         .find(|case| case.tag() == "frame")
         .unwrap()
         .payload_type();
+    let frame = command_record(frame, sample, 8192, reset, cancelled);
+    StructuredInfoValue::variant(ty.clone(), "frame", frame)
+        .unwrap()
+        .canonical_bytes()
+        .unwrap()
+}
+
+fn command_record(
+    frame: &StructuredInfoType,
+    sample: i32,
+    retention_q14: i32,
+    reset: bool,
+    cancelled: bool,
+) -> StructuredInfoValue {
     let StructuredInfoTypeShape::Record { fields, .. } = frame.shape() else {
         panic!("filter command");
     };
@@ -24,7 +38,7 @@ fn command(ty: &StructuredInfoType, sample: i32, reset: bool, cancelled: bool) -
         .map(|field| {
             let bytes = match field.name() {
                 "sample" => sample.to_le_bytes().to_vec(),
-                "retention_q14" => 8192_i32.to_le_bytes().to_vec(),
+                "retention_q14" => retention_q14.to_le_bytes().to_vec(),
                 "reset" => vec![u8::from(reset)],
                 "cancelled" => vec![u8::from(cancelled)],
                 _ => panic!("filter field"),
@@ -36,11 +50,7 @@ fn command(ty: &StructuredInfoType, sample: i32, reset: bool, cancelled: bool) -
             .unwrap()
         })
         .collect();
-    let frame = StructuredInfoValue::record(frame.clone(), fields).unwrap();
-    StructuredInfoValue::variant(ty.clone(), "frame", frame)
-        .unwrap()
-        .canonical_bytes()
-        .unwrap()
+    StructuredInfoValue::record(frame.clone(), fields).unwrap()
 }
 
 fn decode(bytes: &[u8]) -> (String, Vec<i32>) {
@@ -251,4 +261,91 @@ fn cancelling_scan_play_invalidates_held_output() {
             .count(),
         1
     );
+}
+
+#[test]
+fn instrument_filter_stream_preserves_signal_and_frame_controls_through_play() {
+    let host = conduit_std_host::StdHost::new();
+    let controls = [
+        (12000_i32, 8192_i32, false, false),
+        (-12000, 4096, false, false),
+        (12000, 8192, true, false),
+        (9000, 8192, false, true),
+        (9000, 8192, false, false),
+    ];
+    for (partitions, gap, hold) in [(&[5][..], 0, 1), (&[1, 2, 2][..], 3, 4)] {
+        let fixture = common_source_recurrence::prepare_plot(
+            host.advertisement(),
+            &filter_source(),
+            "PoleMessage",
+            "dsp/one-pole-stream",
+            "pole/combine",
+        );
+        let StructuredInfoTypeShape::Variant { cases, .. } = fixture.ty.shape() else {
+            panic!("filter message");
+        };
+        let frame = cases
+            .iter()
+            .find(|case| case.tag() == "frame")
+            .unwrap()
+            .payload_type();
+        let items = controls.map(|(sample, retention, reset, stop)| {
+            command_record(frame, sample, retention, reset, stop)
+                .canonical_bytes()
+                .unwrap()
+        });
+        let actual = kernel::run(
+            fixture.plan,
+            &fixture.front,
+            &fixture.registry,
+            &items,
+            partitions,
+            kernel::Delivery {
+                gap,
+                hold,
+                signs: conduit_composite::KernelCompositeSignStorage {
+                    additional_local_items: 512,
+                    additional_remote_items: 128,
+                },
+            },
+        );
+        let mut history = 0;
+        for (bytes, (sample, retention, reset, _)) in actual.iter().zip(controls).take(3) {
+            let value = StructuredInfoValue::from_canonical_bytes(bytes).unwrap();
+            let StructuredInfoValueShape::Variant {
+                tag: "samples",
+                payload,
+            } = value.shape()
+            else {
+                panic!("filter signal");
+            };
+            let StructuredInfoValueShape::Record(fields) = payload.shape() else {
+                panic!("low and high signal");
+            };
+            let previous = if reset { 0 } else { history };
+            let low = ((i64::from(sample) * i64::from(16384 - retention)
+                + i64::from(previous) * i64::from(retention))
+                / 16384) as i32;
+            let high = (sample - low).clamp(-32767, 32767);
+            assert_eq!(fields.len(), 2);
+            for (name, expected) in [("low", low), ("high", high)] {
+                let field = fields.iter().find(|field| field.name() == name).unwrap();
+                assert_eq!(
+                    field.value().shape(),
+                    StructuredInfoValueShape::Leaf(&expected.to_le_bytes())
+                );
+            }
+            history = low;
+        }
+        for bytes in &actual[3..] {
+            let value = StructuredInfoValue::from_canonical_bytes(bytes).unwrap();
+            assert!(matches!(
+                value.shape(),
+                StructuredInfoValueShape::Variant {
+                    tag: "cancelled",
+                    ..
+                }
+            ));
+        }
+    }
 }
