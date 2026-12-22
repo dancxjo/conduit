@@ -12,6 +12,7 @@ mod playback_projection;
 mod provider_discovery;
 mod provider_io;
 mod recognition_projection;
+mod recognition_window;
 pub use pcm_stream::{FiniteMicrophonePcm, MicrophonePcmPoll, PreparedMicrophonePcm};
 pub use playback_projection::{
     BoundPlaybackEcho, ObservedPlaybackWindow, PlaybackEchoEvidence, PlaybackEchoEvidenceRefusal,
@@ -24,6 +25,7 @@ pub use recognition_projection::{
     AlignedPlayback, PreparedRecognitionProjection, RecognitionProjectionOutcome,
     RecognitionProjectionRefusal, MAXIMUM_RECOGNITION_PROJECTION_FRAMES, PLAYBACK_FILTER_TAPS,
 };
+pub use recognition_window::{PreparedRecognitionWindow, RecognitionWindow, WindowRefusal};
 #[path = "hosted_microphone/provider_identity.rs"]
 mod provider_identity;
 use provider_identity::{digest_file, exact_file};
