@@ -49,6 +49,7 @@ pub(super) fn outcome(
                     crate::state_value::DurableStateRefusal::Lost => 7,
                     crate::state_value::DurableStateRefusal::StaleRecovery => 8,
                     crate::state_value::DurableStateRefusal::InvalidReceipt => 9,
+                    crate::state_value::DurableStateRefusal::PublicationBusy => 10,
                 },
             }),
         },

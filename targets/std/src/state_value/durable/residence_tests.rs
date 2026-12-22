@@ -204,3 +204,43 @@ fn application_residence_admits_its_prepared_bound_without_widening_the_default_
         Err(DurableStateRefusal::InvalidBinding)
     ));
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn publication_excludes_other_writers_and_rechecks_the_winning_generation() {
+    let root = tempfile::tempdir().unwrap();
+    let store = FileDurableStateResidence::open(root.path(), binding()).unwrap();
+    store.commit(1, b"first").unwrap();
+    let mut pending = InstalledDurableStateHost::open_selected(root.path(), binding()).unwrap();
+    let metadata = pending.recover_metadata().unwrap().to_vec();
+    assert_eq!(pending.recover_exact(&metadata).unwrap(), b"first");
+    let guard = store.publication().unwrap();
+    store
+        .synchronize_candidate_without_publication(2, b"winner")
+        .unwrap();
+    let candidate = fs::read(store.candidate_path()).unwrap();
+    let busy = DurableStateRefusal::PublicationBusy;
+    assert_eq!(store.commit(2, b"other"), Err(busy));
+    assert_eq!(store.import_generation(2, b"other"), Err(busy));
+    assert_eq!(pending.commit(b"other"), Err(busy));
+    let mut ordinary = InstalledDurableStateHost::open(root.path(), binding()).unwrap();
+    assert_eq!(ordinary.commit(b"other"), Err(busy));
+    assert_eq!(fs::read(store.candidate_path()).unwrap(), candidate);
+    assert_eq!(store.recover_value().unwrap().1.unwrap(), b"first");
+    let mut separate = binding();
+    separate.state = StateId::from("note/independent");
+    FileDurableStateResidence::open(root.path(), separate)
+        .unwrap()
+        .commit(1, b"independent")
+        .unwrap();
+    drop(guard);
+    store.commit(2, b"winner").unwrap();
+    assert_eq!(
+        pending.commit(b"other"),
+        Err(DurableStateRefusal::ConflictingDigest)
+    );
+    assert_eq!(store.recover_value().unwrap().1.unwrap(), b"winner");
+    pending.commit(b"winner").unwrap();
+    pending.commit(b"next").unwrap();
+    assert_eq!(store.recover_value().unwrap().1.unwrap(), b"next");
+}
