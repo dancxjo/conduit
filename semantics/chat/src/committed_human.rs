@@ -70,3 +70,67 @@ pub fn committed_human_subject<'a>(
     }
     Ok(found)
 }
+
+/// Prepare a separate private view from the original committed Chat Face.
+/// The admitting owner supplies a freshly authorized label for this exact
+/// Face and turn, after checking source lineage and current disclosure policy.
+/// Never feed a previous private view back as the shared source. On absence,
+/// refusal or withdrawal discard the private view. On an existing surface,
+/// use [prepare_shared_chat_successor] to advance past the private revision.
+/// Its actions and Shows remain bound to their own distinct Face identities.
+pub fn prepare_private_human_face(
+    shared: &Face,
+    expected: &conduit_face::FaceContentId,
+    turn: &str,
+    approved_label: Option<&str>,
+    revision: u64,
+) -> Result<Option<Face>, ChatStateRefusal> {
+    use ChatStateRefusal::InvalidFace;
+    let Some(label) = approved_label else {
+        return Ok(None);
+    };
+    if &shared.identity != expected
+        || revision <= shared.revision
+        || label.len() > conduit_face::MAX_FACE_TEXT_BYTES
+        || label.trim().is_empty()
+        || label.chars().any(char::is_control)
+    {
+        return Err(InvalidFace);
+    }
+    let Some(target) = committed_human_subject(shared, turn)? else {
+        return Ok(None);
+    };
+    let mut private = shared.clone();
+    let row = private
+        .subjects
+        .iter_mut()
+        .find(|s| s.identity == target.identity)
+        .ok_or(InvalidFace)?;
+    row.name = label.into();
+    private.revision = revision;
+    private.reseal_prepared().map_err(|_| InvalidFace)?;
+    Ok(Some(private))
+}
+
+/// Return to the owner's current shared Chat content on a surface that has
+/// already shown a newer private revision. Only the owner can identify the
+/// canonical shared source and the surface's last revision. Never derive the
+/// replacement from a previously named view. A refused or failed replacement
+/// is not evidence that private pixels have been cleared.
+pub fn prepare_shared_chat_successor(
+    shared: &Face,
+    expected: &conduit_face::FaceContentId,
+    last_surface_revision: u64,
+) -> Result<Face, ChatStateRefusal> {
+    use ChatStateRefusal::InvalidFace;
+    if &shared.identity != expected {
+        return Err(InvalidFace);
+    }
+    shared.validate().map_err(|_| InvalidFace)?;
+    let mut next = shared.clone();
+    if next.revision <= last_surface_revision {
+        next.revision = last_surface_revision.checked_add(1).ok_or(InvalidFace)?;
+        next.reseal_prepared().map_err(|_| InvalidFace)?;
+    }
+    Ok(next)
+}

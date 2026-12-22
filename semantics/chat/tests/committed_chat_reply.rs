@@ -413,3 +413,77 @@ fn structurally_valid_body_row_cannot_claim_a_human_turn() {
         Err(ChatStateRefusal::InvalidFace)
     );
 }
+
+#[test]
+fn private_label_requires_fresh_face_and_never_mutates_shared_history() {
+    use conduit_chat::{committed_human_subject as row, prepare_private_human_face as project};
+    let mut state = chat(3);
+    let previous = state.face().unwrap();
+    state.receive_committed_human("a", b"Question").unwrap();
+    let source = state.face().unwrap();
+    let next = source.revision + 1;
+    let prepare = |label: Option<&str>| project(&source, &source.identity, "a", label, next);
+    assert_eq!(prepare(None).unwrap(), None);
+    assert_eq!(
+        project(&source, &source.identity, "absent", Some("Alex"), next).unwrap(),
+        None
+    );
+    for bad in [
+        "",
+        "  ",
+        "line\nbreak",
+        &"x".repeat(conduit_face::MAX_FACE_TEXT_BYTES + 1),
+    ] {
+        assert_eq!(prepare(Some(bad)), Err(ChatStateRefusal::InvalidFace));
+    }
+    assert_eq!(
+        project(&source, &previous.identity, "a", Some("Alex"), next),
+        Err(ChatStateRefusal::InvalidFace)
+    );
+    assert_eq!(
+        project(
+            &source,
+            &source.identity,
+            "a",
+            Some("Alex"),
+            source.revision
+        ),
+        Err(ChatStateRefusal::InvalidFace)
+    );
+    let view = prepare(Some("Renée")).unwrap().unwrap();
+    view.validate().unwrap();
+    assert_eq!(row(&view, "a").unwrap().unwrap().name, "Renée");
+    assert_eq!(row(&source, "a").unwrap().unwrap().name, "Human");
+    assert_eq!(source, state.face().unwrap());
+    assert_eq!(view.text, source.text);
+    assert_eq!(view.actions, source.actions);
+    assert_eq!(view.basis, source.basis);
+    assert_eq!(view.revision, next);
+    assert_ne!(view.identity, source.identity);
+}
+
+#[test]
+fn shared_successor_advances_only_when_needed_and_cannot_wrap() {
+    use conduit_chat::prepare_shared_chat_successor as restore;
+    let mut state = chat(3);
+    let old = state.face().unwrap();
+    state.receive_committed_human("a", b"Question").unwrap();
+    let source = state.face().unwrap();
+    let current = |last| restore(&source, &source.identity, last);
+    assert_eq!(current(old.revision).unwrap(), source);
+    for last in [source.revision, source.revision + 1] {
+        let restored = current(last).unwrap();
+        restored.validate().unwrap();
+        assert_eq!(restored.revision, last + 1);
+        assert_ne!(restored.identity, source.identity);
+        let mut expected = source.clone();
+        expected.revision = last + 1;
+        expected.reseal_prepared().unwrap();
+        assert_eq!(restored, expected);
+    }
+    assert_eq!(current(u64::MAX), Err(ChatStateRefusal::InvalidFace));
+    assert_eq!(
+        restore(&source, &old.identity, source.revision),
+        Err(ChatStateRefusal::InvalidFace)
+    );
+}
