@@ -29,7 +29,10 @@ proof starts with signed mono 16 kHz PCM and uses the recognition projection
 and clip binding shared with spoken Chat. A controlled ASR result carries
 the same opaque interval. A SHA-256 and length check precedes conversion.
 The clip-relative target offset and count distinguish windows sharing
-that source. A live join must additionally qualify the capture session.
+that source. Before inference, the fixture qualifies the interval with the
+finite microphone producer’s Play and placement. The simulated producer uses
+the installed clock derivation. Live routing still needs to carry that
+qualification from the admitted capture branch.
 
 `audio/s16-mono-16000-to-f32-22050-hann-sinc32@1` maps target index k
 to source position 320k/441. Each of the 441 precomputed fractional phases
@@ -58,13 +61,13 @@ profile checks precede opening both pages under fresh read grants. With
 query authority, an installed exact-search Play ranks the repeated tone
 first. A separate source read must return all 256 components unchanged.
 
-Within the synthetic capture session, the controlled recognition event
-supplies the committed turn identity and text. Two independently searched
-windows of identical tones must yield identical ranked hits. Only the
-window sharing the committed turn's opaque interval can produce the fixture
-name above that text in the native graphical Mask. The other window, an
-old result after a generation change and the remaining singleton after
-deletion all leave that same row unnamed. The exact-repeat test maps cosine
+The controlled recognition event supplies the committed turn identity and
+text. Three searches of identical tones must yield identical ranked hits.
+Only the matching interval and producer can put the fixture name above the
+text in the native graphical Mask. An earlier interval from the same Play
+and the same frame offset on a replacement microphone Boot both leave the
+row unnamed. So do an old result after a gallery generation change and the
+remaining singleton after deletion. The exact-repeat test maps cosine
 to unsigned millionths and requires the top bin. This tests correlation
 and projection, not a calibrated threshold for people.
 
