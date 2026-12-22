@@ -4,6 +4,8 @@
 //! nested graphs, sparse tensors, local functions and training graphs.
 
 mod defaults;
+#[cfg(target_has_atomic = "ptr")]
+pub mod external;
 pub use defaults::OnnxInputDefault;
 
 use crate::{

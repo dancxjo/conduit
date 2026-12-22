@@ -31,6 +31,12 @@ impl<'a> Fields<'a> {
         }
     }
 
+    /// Unconsumed suffix for preserving exact field encodings during preparation.
+    #[cfg(target_has_atomic = "ptr")]
+    pub(crate) fn suffix(&self) -> &'a [u8] {
+        self.bytes
+    }
+
     pub(crate) fn consume_packed_integers(mut self) -> Result<usize, WireRefusal> {
         while self.next_packed_integer()?.is_some() {}
         Ok(self.remaining)

@@ -1,6 +1,9 @@
 //! Dynamic optional tensor inputs; initializer defaults and optional outputs stay distinct.
 #[path = "optional_onnx_inputs/defaults.rs"]
 mod defaults;
+#[cfg(target_has_atomic = "ptr")]
+#[path = "optional_onnx_inputs/external.rs"]
+mod external_weights;
 use conduit_ai::{
     imported_onnx::*, onnx_metadata::*, onnx_tensor_io::ImportedOnnxTensorRefusal,
     ModelAxisConstraint, ModelDimensionConstraint, ModelPortPresence, ModelSignature,
