@@ -250,7 +250,10 @@ def check_return(turn, index, start, end, reference):
 
 def play_cue(i):
     # Cross the former eight-second cutoff on the first context follow-up.
-    time.sleep(9.0 if context_trial and i == 1 else 0.35)
+    # The synthetic dialogue also waits beyond the old eight-second
+    # address cutoff after its first, unaddressed observation.
+    delayed = i == 1 and (context_trial or args.authorize_dialogue_audio)
+    time.sleep(9.0 if delayed else 0.35)
     try:
         sp.run(mixer + ['--', '-9dB'], check=True, timeout=3)
         # Digital silence left the first ~200 ms at room-noise level on

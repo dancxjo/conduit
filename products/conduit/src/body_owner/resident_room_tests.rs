@@ -12,6 +12,8 @@ use std::{
 mod capture;
 use capture::{drain, Listen, RoomInput};
 
+pub(super) const SERVICE_MILLIS: u64 = 65_000;
+
 pub(super) struct Output {
     packets: SyncSender<Option<(ChatReplyPosition, String)>>,
     complete: Receiver<()>,
@@ -97,6 +99,9 @@ fn run_room(last: u64, dialogue: bool) {
         last,
     };
     std::thread::scope(|scope| {
+        // The owner releases this guard on return or unwind. An idle
+        // listener then stops on the next packet without waiting for speech.
+        let (_listening, stopped) = sync_channel::<()>(0);
         scope.spawn(move || {
             for turn in 1..=last {
                 let mut reopen = false;
@@ -108,10 +113,18 @@ fn run_room(last: u64, dialogue: bool) {
                     } else {
                         Listen::FollowUp
                     };
-                    let capture = input
-                        .interval(&mut stream, listen, reopen)
-                        .expect("missing room question");
-                    ready.send(capture).unwrap();
+                    // Silence is not a turn. Keep the same detector, onset
+                    // history and clock for the entire remaining service.
+                    let Some(capture) =
+                        input.interval(&mut stream, listen, reopen, SERVICE_MILLIS / 100, || {
+                            matches!(stopped.try_recv(), Err(TryRecvError::Disconnected))
+                        })
+                    else {
+                        return;
+                    };
+                    if ready.send(capture).is_err() {
+                        return;
+                    }
                     if turn != 1 && !dialogue {
                         break;
                     }

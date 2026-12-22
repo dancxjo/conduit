@@ -133,7 +133,13 @@ impl Room {
     }
 
     fn interval(&mut self, listen: Listen, reopen: bool) -> Option<Capture> {
-        let turn = self.input.interval(&mut self.stream, listen, reopen)?;
+        let blocks = match listen {
+            Listen::Address => 80,
+            Listen::FollowUp => 300,
+        };
+        let turn = self
+            .input
+            .interval(&mut self.stream, listen, reopen, blocks, || false)?;
         Some(Capture {
             turn,
             source: self.source,

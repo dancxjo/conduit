@@ -164,7 +164,11 @@ fn run_residents(
     }
     let mailbox = owner.host.body_conversation_context_source().unwrap();
     let mut prepared = Some(encounter::prepare(&owner, "Pete", &["Buddy", "Hey Pete"]));
-    let budget = if output.is_some() { 65_000 } else { 30_000 };
+    let budget = if output.is_some() {
+        room::SERVICE_MILLIS
+    } else {
+        30_000
+    };
     let mut worker = owner.start_service_run(&root, budget, false, 0).unwrap();
     let until = Instant::now() + Duration::from_millis(budget + 10_000);
     let mut encounter = None;
