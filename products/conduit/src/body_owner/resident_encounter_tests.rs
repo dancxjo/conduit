@@ -151,7 +151,7 @@ pub(super) fn read_property(
     face: &conduit_face::Face,
     show: &conduit_face::MaskShow,
     input: &super::PreparedTurn,
-    property: &str,
+    (property, output): (&str, Option<&super::room::Output>),
     sequence: u64,
     current: &mut OwnerEncounter<host::body_execution::spoken_follow_up::ActiveSpokenFollowUp>,
     owner: &Owner,
@@ -233,6 +233,23 @@ pub(super) fn read_property(
             .unwrap()
             .current_follow_up
     );
+    if let Some(lab) = output {
+        let readout = reader.take_text_readout().unwrap().unwrap();
+        assert_eq!(readout.show_id, show.show_id.as_str());
+        assert_eq!(readout.face_revision, face.revision);
+        let [text] = readout.clauses.as_slice() else {
+            panic!("one property expected")
+        };
+        if property == conduit_face::BODY_CANONICAL_NAME_PROPERTY {
+            assert_eq!(text, "My name is Pete Oakesworth.");
+        } else {
+            assert_eq!(property, "local-time");
+            assert!(text.starts_with("It is "));
+        }
+        eprintln!("Resident {property} reading: {text:?}");
+        lab.send(sequence, 0, text);
+        return;
+    }
     let packet = reader.next_segment().unwrap().unwrap();
     assert_eq!(packet.show_id, show.show_id.as_str());
     assert_eq!(packet.face_revision, face.revision);

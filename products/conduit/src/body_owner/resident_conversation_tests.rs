@@ -21,124 +21,16 @@ use conduit_host_make::{
 use conduit_std_host::{StdHost, StdHostConfig};
 use std::time::{Duration, Instant};
 
-fn prepare(
-    config: StdHostConfig,
-    root: &std::path::Path,
-    weather: &std::net::TcpListener,
-) -> StdHost {
-    use crate::{
-        cli::{Cli, Command, HostCommand, HostServiceCommand},
-        durable_host::{
-            read_installation, selected_host_configuration, selected_model, write_json_atomic,
-        },
-    };
-    use clap::Parser;
-    let cli = Cli::try_parse_from([
-        "conduit",
-        "host",
-        "service",
-        "install",
-        "release.json",
-        "--state-dir",
-        "fixture",
-        "--selected-model",
-        &std::env::var("CONDUIT_PROOF_OLLAMA_MODEL").unwrap(),
-        "--model-endpoint",
-        &std::env::var("CONDUIT_PROOF_OLLAMA").unwrap(),
-        "--model-memory-mib",
-        "4096",
-        "--model-profile",
-        "stream-generate-turns",
-    ])
-    .unwrap();
-    let Some(Command::Host {
-        command:
-            Some(HostCommand::Service {
-                command: HostServiceCommand::Install { model, .. },
-            }),
-    }) = cli.command
-    else {
-        panic!("installed model options")
-    };
-    let selected_model::Change::Replace(selection) = selected_model::change(model).unwrap() else {
-        panic!("explicit model selection")
-    };
-    let source = include_str!("../../../../targets/std/profiles/linux-ambient.host.conduit")
-        .replace(
-            "127.0.0.1:18309",
-            &weather.local_addr().unwrap().to_string(),
-        );
-    let catalog = conduit_workspace_make::catalog();
-    let packages = conduit_workspace_make::package_set();
-    let template = check_host_configuration(
-        parse_host_configuration_conduit(&source).unwrap(),
-        &catalog,
-        &packages,
-    )
-    .unwrap();
-    let source = crate::durable_host::selected_host_configuration::construction::source_for_offer(
-        &template,
-        selection.reviewed_offer(),
-        true,
-    )
-    .unwrap();
-    let checked = check_host_configuration(
-        parse_host_configuration_conduit(&source).unwrap(),
-        &catalog,
-        &packages,
-    )
-    .unwrap();
-    let (image, _) = build_default_host_image(
-        checked.profile().clone(),
-        &catalog,
-        &packages,
-        &BuildInputs {
-            source_identity: "fixture/resident-conversation".into(),
-            toolchain_available: true,
-        },
-    )
-    .unwrap();
-
-    let path = root.join("installation.json");
-    let mut installation = read_installation(&path).unwrap();
-    installation.selected_model = Some(*selection);
-    write_json_atomic(&path, &installation).unwrap();
-    let host_source = root.join("resident.host.conduit");
-    let host_image = root.join("resident.image.json");
-    fs::write(&host_source, source).unwrap();
-    fs::write(&host_image, serde_json::to_vec(&image).unwrap()).unwrap();
-    selected_host_configuration::configure_with_image(
-        root,
-        Some(&host_source),
-        false,
-        Some(&host_image),
-    )
-    .unwrap();
-    reopen(config, root)
-}
-
-fn reopen(config: StdHostConfig, root: &std::path::Path) -> StdHost {
-    let installed =
-        crate::durable_host::read_installation(&root.join("installation.json")).unwrap();
-    installed
-        .selected_host_configuration
-        .as_ref()
-        .unwrap()
-        .initialize_image(
-            config,
-            Some((root, &installed)),
-            #[cfg(feature = "native-display")]
-            None,
-            #[cfg(feature = "native-display")]
-            None,
-        )
-        .unwrap()
-}
+#[path = "resident_equipment_tests.rs"]
+mod equipment;
+use equipment::{prepare, reopen};
+#[path = "resident_room_tests.rs"]
+mod room;
 
 #[test]
 #[ignore = "requires explicitly selected Ollama equipment"]
 fn three_residents_share_one_owner_wake() {
-    run_residents(None);
+    run_residents(None, None);
 }
 
 #[test]
@@ -164,7 +56,7 @@ fn recorded_questions_share_one_owner_wake() {
                 }
             }
         });
-        run_residents(Some((request, turns)));
+        run_residents(Some((request, turns)), None);
     });
 }
 
@@ -193,7 +85,10 @@ impl Questions {
     }
 }
 
-fn run_residents(recorded: Option<(std::sync::mpsc::SyncSender<u64>, Receiver<PreparedTurn>)>) {
+fn run_residents(
+    recorded: Option<(std::sync::mpsc::SyncSender<u64>, Receiver<PreparedTurn>)>,
+    mut output: Option<room::Output>,
+) {
     let mut questions = Questions {
         recorded,
         requested: false,
@@ -261,9 +156,10 @@ fn run_residents(recorded: Option<(std::sync::mpsc::SyncSender<u64>, Receiver<Pr
         assert!(owner.session.realization().is_none());
     }
     let mailbox = owner.host.body_conversation_context_source().unwrap();
-    let mut prepared = Some(encounter::prepare(&owner, "Pete", &["Buddy"]));
-    let mut worker = owner.start_service_run(&root, 30_000, false, 0).unwrap();
-    let until = Instant::now() + Duration::from_secs(40);
+    let mut prepared = Some(encounter::prepare(&owner, "Pete", &["Buddy", "Hey Pete"]));
+    let budget = if output.is_some() { 65_000 } else { 30_000 };
+    let mut worker = owner.start_service_run(&root, budget, false, 0).unwrap();
+    let until = Instant::now() + Duration::from_millis(budget + 10_000);
     let mut encounter = None;
     let mut readings = 0;
     let mut started = false;
@@ -313,7 +209,7 @@ fn run_residents(recorded: Option<(std::sync::mpsc::SyncSender<u64>, Receiver<Pr
                         &face,
                         mask.show().unwrap(),
                         &input,
-                        property,
+                        (property, output.as_ref()),
                         readings + 1,
                         current,
                         &owner,
@@ -326,10 +222,13 @@ fn run_residents(recorded: Option<(std::sync::mpsc::SyncSender<u64>, Receiver<Pr
             started = true;
         }
         if let Some(turn) = expected_turn.as_mut() {
-            if let Some(reply) = turn.progress(&owner) {
+            if let Some(reply) = turn.progress(&owner, output.as_ref()) {
                 assert!(!reply.trim().is_empty());
                 eprintln!("Closed Chat reply in resident Play: {reply:?}");
                 expected_turn = None;
+                if let Some(lab) = &output {
+                    lab.finish();
+                }
                 if submitted == 2 {
                     answered = true;
                     worker.request_lull().unwrap();
@@ -337,6 +236,15 @@ fn run_residents(recorded: Option<(std::sync::mpsc::SyncSender<u64>, Receiver<Pr
             }
         }
         if started && submitted < 2 && expected_turn.is_none() {
+            if submitted == 1 {
+                if let Some(lab) = &output {
+                    if !lab.drained() {
+                        std::thread::sleep(Duration::from_millis(5));
+                        continue;
+                    }
+                    output = None;
+                }
+            }
             // Recorded speech must reach Chat without a typed greeting priming it.
             // Keep the opposite Mask order in the controlled run.
             let queue = submitted;
