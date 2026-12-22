@@ -114,6 +114,22 @@ impl CanonicalSource {
         self.expand_entry_with_backs(false)
     }
 
+    #[allow(dead_code)] // The installed CLI uses this projection.
+    pub(crate) fn expand_entry_for_inspection(&self) -> Result<ExpandedCanonicalPlot, String> {
+        let checked = self.check()?;
+        let entry = self.authored_entry_name()?;
+        let empty_backs = CanonicalBackCatalog::new();
+        let backs = dsp_source_backs_for(&checked)?.unwrap_or(&empty_backs);
+        conduit_plot::expand_canonical_plot_for_authoring_with_backs(
+            &checked,
+            entry,
+            self.profiles,
+            backs,
+        )
+        .map(|authoring| authoring.expanded)
+        .map_err(|diagnostic| diagnostic.to_string())
+    }
+
     // Used by the library entrance; the binary compiles this module independently.
     #[allow(dead_code)]
     pub(crate) fn expand_entry_recursive(&self) -> Result<ExpandedCanonicalPlot, String> {
