@@ -14,6 +14,7 @@ use std::{
 pub(super) enum Source {
     Regression,
     ContextTrial,
+    Readdress,
     Participant,
 }
 
@@ -23,7 +24,7 @@ pub(super) struct Capture {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum Listen {
+enum Listen {
     Address,
     FollowUp,
 }
@@ -57,6 +58,7 @@ impl Room {
         match self.source {
             Source::Regression => 2,
             Source::ContextTrial => 4,
+            Source::Readdress => 3,
             Source::Participant => {
                 let turns = std::env::var("CONDUIT_PROOF_ROOM_TURNS")
                     .unwrap()
@@ -82,21 +84,55 @@ impl Room {
             readings: 0,
         }
     }
-    pub(super) fn next(&mut self, listen: Listen) -> Capture {
-        let participant_address = matches!(
-            (self.source, listen),
-            (Source::Participant, Listen::Address)
-        );
-        let attempts = if participant_address { 3 } else { 1 };
-        for attempt in 0..attempts {
-            if let Some(capture) = self.interval(listen, attempt > 0) {
-                if !participant_address || super::recognized_input::has_address(&capture.turn) {
+    pub(super) fn address(&mut self, names: &conduit_text::AddressSet) -> Capture {
+        if !matches!(self.source, Source::Participant | Source::Readdress) {
+            return self
+                .interval(Listen::Address, false)
+                .expect("missing initial address");
+        }
+        self.await_address(false, names)
+    }
+
+    fn await_address(&mut self, reopen: bool, names: &conduit_text::AddressSet) -> Capture {
+        for attempt in 0..if reopen { 2 } else { 3 } {
+            let interval = self.interval(Listen::Address, reopen || attempt > 0);
+            if matches!(self.source, Source::Readdress) && reopen && attempt == 0 {
+                let ambient = interval.as_ref().expect("missing ambient cue");
+                super::recognized_input::verify_unaddressed_cue(&ambient.turn);
+            }
+            if let Some(capture) = interval {
+                if super::recognized_input::has_address(&capture.turn, names) {
                     return capture;
                 }
                 eprintln!("No qualified address. No Chat input submitted.");
             }
         }
-        panic!("listen budget exhausted without a complete eligible utterance")
+        panic!("address budget exhausted")
+    }
+
+    pub(super) fn follow_up(
+        &mut self,
+        encounter: &mut super::room_encounter::Encounter,
+        play: &conduit_core::ActivePlayId,
+    ) -> Capture {
+        let capture = self.interval(Listen::FollowUp, false);
+        if !matches!(self.source, Source::Participant | Source::Readdress) {
+            return capture.expect("missing scripted follow-up");
+        }
+        // Recheck after recognition. A listen can straddle expiry. Never
+        // refresh the encounter on silence or an unrelated utterance.
+        if let Some(capture) = capture {
+            if encounter.turn(play, Instant::now()).current_follow_up
+                || super::recognized_input::has_address(&capture.turn, &encounter.names)
+            {
+                return capture;
+            }
+        }
+        if matches!(self.source, Source::Readdress) {
+            assert!(!encounter.turn(play, Instant::now()).current_follow_up);
+        }
+        eprintln!("No eligible follow-up. Waiting for a fresh address.");
+        self.await_address(true, &encounter.names)
     }
 
     fn interval(&mut self, listen: Listen, reopen: bool) -> Option<Capture> {
@@ -117,7 +153,8 @@ impl Room {
             field(
                 "trailing-silence-frames",
                 match listen {
-                    Listen::Address => 65,
+                    // A pause after the vocative reached 650 ms on the room mic.
+                    Listen::Address => 80,
                     Listen::FollowUp => 40,
                 },
             ),
@@ -335,4 +372,28 @@ fn drain_requires_exact_order_and_whole_bounded_pcm_samples() {
     write.write_all(&[0; 11]).unwrap();
     drop(write);
     assert!(drain(&mut read, position).is_err());
+}
+
+#[test]
+#[ignore = "requires two selected microphone intervals, Whisper, Ollama and an external acoustic observer"]
+fn microphone_intervals_reach_two_committed_spoken_replies() {
+    run_face(false, false, "", Some(Room::connect(Source::Regression)));
+}
+
+#[test]
+#[ignore = "requires four acoustic cues, Motherbrain capture, Whisper, Ollama and Ryan"]
+fn context_microphone_reaches_four_committed_spoken_replies() {
+    run_face(false, false, "", Some(Room::connect(Source::ContextTrial)));
+}
+
+#[test]
+#[ignore = "requires an opted-in participant at Motherbrain and the acoustic observer"]
+fn participant_microphone_reaches_committed_spoken_replies() {
+    run_face(false, false, "", Some(Room::connect(Source::Participant)));
+}
+
+#[test]
+#[ignore = "requires the acoustic observer and a quiet follow-up interval"]
+fn expired_microphone_encounter_accepts_a_fresh_address() {
+    run_face(false, false, "", Some(Room::connect(Source::Readdress)));
 }

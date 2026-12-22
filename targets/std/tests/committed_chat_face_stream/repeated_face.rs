@@ -10,39 +10,6 @@ mod room;
 mod room_encounter;
 
 #[test]
-#[ignore = "requires two selected microphone intervals, Whisper, Ollama and an external acoustic observer"]
-fn microphone_intervals_reach_two_committed_spoken_replies() {
-    run_face(
-        false,
-        false,
-        "",
-        Some(room::Room::connect(room::Source::Regression)),
-    );
-}
-
-#[test]
-#[ignore = "requires four acoustic cues, Motherbrain capture, Whisper, Ollama and Ryan"]
-fn context_microphone_reaches_four_committed_spoken_replies() {
-    run_face(
-        false,
-        false,
-        "",
-        Some(room::Room::connect(room::Source::ContextTrial)),
-    );
-}
-
-#[test]
-#[ignore = "requires an opted-in participant at Motherbrain and the acoustic observer"]
-fn participant_microphone_reaches_committed_spoken_replies() {
-    run_face(
-        false,
-        false,
-        "",
-        Some(room::Room::connect(room::Source::Participant)),
-    );
-}
-
-#[test]
 #[ignore = "requires an installed Ollama model and selected eSpeak installation"]
 fn live_mask_acknowledges_two_replies_in_one_wake() {
     run_repeated_face(false, false, NAME_QUESTION);
@@ -102,7 +69,13 @@ fn run_face(
     let mut room = room;
     let mut external = room.as_ref().map(|r| r.stream.try_clone().unwrap());
     let (drained, drains) = mpsc::sync_channel(segments);
-    let first_capture = room.as_mut().map(|room| room.next(room::Listen::Address));
+    let mut context = common_episode_loop::context();
+    context.display_name = "Pete Oakesworth".into();
+    let encounter = acoustic.then(|| room_encounter::Encounter::prepare(&context.display_name));
+    let first_capture = room
+        .as_mut()
+        .zip(encounter.as_ref())
+        .map(|(room, encounter)| room.address(&encounter.names));
     let endpoint = std::env::var("CONDUIT_PROOF_OLLAMA").unwrap();
     let model = std::env::var("CONDUIT_PROOF_OLLAMA_MODEL").unwrap();
     let memory_mib = std::env::var("CONDUIT_PROOF_OLLAMA_MEMORY_MIB")
@@ -123,8 +96,6 @@ fn run_face(
         Box::new(adapter),
     )
     .unwrap();
-    let mut context = common_episode_loop::context();
-    context.display_name = "Pete Oakesworth".into();
     host.install_body_conversation_context(&context).unwrap();
 
     let (mut startup, mut profile) = publication_catalogs();
@@ -157,7 +128,7 @@ fn run_face(
     // Admit storage for every segment in the selected turn budget.
     let (speech, pending) = mpsc::sync_channel::<SpeechWork>(segments);
     let reader = Replies {
-        encounter: acoustic.then(|| room_encounter::Encounter::prepare(&context.display_name)),
+        encounter,
         context,
         ingress: &ingress,
         control: &control,
@@ -227,7 +198,10 @@ fn run_face(
         let (finished, wait) = mpsc::channel();
         let stop = &control;
         scope.spawn(move || {
-            if wait.recv_timeout(Duration::from_secs(45)).is_err() {
+            if wait
+                .recv_timeout(Duration::from_secs(if acoustic { 70 } else { 45 }))
+                .is_err()
+            {
                 let _ = stop
                     .request_stop(RunControlRequestId::new("proof/repeated-face-timeout").unwrap());
             }
@@ -368,7 +342,10 @@ impl ExternalForeOutputAdapter for Replies<'_> {
                 self.text
                     .pop()
                     .ok_or("reading exceeded selected turn budget")?;
-                capture = Some(self.room.as_mut().unwrap().next(room::Listen::FollowUp));
+                capture = Some(self.room.as_mut().unwrap().follow_up(
+                    self.encounter.as_mut().unwrap(),
+                    &committed.scope().play.active_play_id,
+                ));
             }
             if self.text.len() == 1 {
                 self.ingress.close()?;
@@ -425,7 +402,10 @@ impl ExternalForeOutputAdapter for Replies<'_> {
                             break;
                         }
                     }
-                    Some(room.next(room::Listen::FollowUp))
+                    Some(room.follow_up(
+                        self.encounter.as_mut().unwrap(),
+                        &committed.scope().play.active_play_id,
+                    ))
                 } else {
                     None
                 };
