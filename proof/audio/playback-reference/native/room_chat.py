@@ -5,6 +5,7 @@ The external observer cannot certify a Conduit playback Show.
 import array
 import atexit
 import collections
+from concurrent.futures import ThreadPoolExecutor
 import io
 import math
 import os
@@ -103,6 +104,23 @@ threading.Thread(target=receive, daemon=True).start()
 with lock:
     assert lock.wait_for(lambda: count > 0, 5)
 
+def check_return(turn, index, start, end):
+    # Retain only the requested microphone range, including 400 ms of
+    # post-roll. Never attribute later samples to an overwritten range.
+    end += 4
+    with lock:
+        if not lock.wait_for(lambda: count >= end, 2) or start < count - len(recent):
+            print('acoustic observation unavailable', turn, index, flush=True)
+            return
+        offset = count - len(recent)
+        observed = b''.join(list(recent)[start - offset:end - offset])
+    values = array.array('h', observed)
+    scale = min(20, 28000 / max(1, max(map(abs, values))))
+    transcript = audit(array.array('h', (int(v * scale) for v in values)).tobytes())
+    markers = ['pete', 'worth', 'ice', 'water', 'dense', 'density', 'float']
+    print('acoustic markers', turn, index, [w for w in markers if w in transcript], flush=True)
+
+
 def play_cue(i):
     time.sleep(0.35)
     try:
@@ -128,7 +146,10 @@ def next_packet(cursor):
     clip = array.array('h', (min(32767, max(-32768, x * 4)) for x in samples))
     return struct.pack('<Q', cursor * 1600) + clip.tobytes()
 
-with tempfile.TemporaryDirectory() as td, socket.socket(socket.AF_UNIX) as server:
+# Independent diagnostic reads must not hold the next committed segment.
+# Keep at most one active and one queued observation, with no PCM in the queue.
+with ThreadPoolExecutor(max_workers=1) as diagnostics, tempfile.TemporaryDirectory() as td, socket.socket(socket.AF_UNIX) as server:
+    checks = collections.deque()
     path = td + '/room.sock'
     server.bind(path)
     server.listen()
@@ -176,19 +197,18 @@ with tempfile.TemporaryDirectory() as td, socket.socket(socket.AF_UNIX) as serve
                         output_start = count
                     sp.run(ssh + ['timeout 32 aplay -q --fatal-errors -D plughw:Device,0 -t raw -f S16_LE -r 22050 -c1'], input=pcm, timeout=35, check=True)
                     with lock:
-                        assert lock.wait_for(lambda: count >= output_start + 3, 2)
-                        last_block = count
-                        assert lock.wait_for(lambda: count >= last_block + 4, 2)
-                        captured = count - output_start
-                        observed = b''.join(list(recent)[-captured:]) if captured <= 120 else None
+                        output_end = count
                     c.sendall(h[:8] + struct.pack('<I', len(pcm)))
-                    if observed:
-                        values = array.array('h', observed)
-                        scale = min(20, 28000 / max(1, max(map(abs, values))))
-                        transcript = audit(array.array('h', (int(v * scale) for v in values)).tobytes())
-                        print('acoustic markers', turn, index, [w for w in ['pete', 'worth', 'ice', 'water', 'dense', 'density', 'float'] if w in transcript], flush=True)
+                    while checks and checks[0].done():
+                        checks.popleft().result()
+                    if len(checks) < 2:
+                        checks.append(diagnostics.submit(check_return, turn, index, output_start, output_end))
+                    else:
+                        print('acoustic observation busy', turn, index, flush=True)
             assert opened == 2
             assert test.wait(timeout=5) == 0
+            for check in checks:
+                check.result(timeout=20)
         finally:
             if test.poll() is None:
                 test.kill()
