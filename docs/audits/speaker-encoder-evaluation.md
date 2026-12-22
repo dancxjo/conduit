@@ -54,7 +54,7 @@ of the pinned encoder on synthetic tones. A separate producer publishes two
 immutable pages and their manifest. The selected IMAGE residence Plot
 publishes a bounded synthetic owner record and commits its reference through
 `keep ResourceRef? <= 1KiB for life`. One version covers the exact manifest
-reference, consent flag and revision, binding revision and optional slot
+reference, consent flag and revision, indexed consent revision, binding revision and optional slot
 and chosen name. No authority accompanies the record.
 The producer then prepares an authorized deletion, writes the remaining
 page at the successor generation and exits before publishing its manifest.
@@ -98,13 +98,21 @@ then requests a fresh revision and Play, verifying that the committed pixels
 again match the original shared frame. Physical scanout and delivery of a
 live withdrawal event remain unverified.
 
-The owner reconciles the staged page under fresh write authority and
-publishes a new manifest. It commits a successor owner record with consent
-withdrawn, both revisions advanced and the name binding removed. Another
-Boot must recover those facts and only the remaining tone. Neither record
-may open under the other’s reference. The recovered state feeds the checked
-display decision for the old result and the new singleton. The
-fixture retains completed Wakes through the bounded biography archive,
+The owner first commits withdrawal with the original manifest still current.
+The consent revision advances and the binding is removed. A new Boot
+recovers that state before deletion proceeds. The in-flight hit stays
+unnamed even at the unchanged gallery generation. The checked
+`familiarity-query` Plot holds complete searches because the indexed
+consent revision still lags. It requires the exact current manifest and
+equal revisions. This conservative rule pauses the entire gallery when
+the search would include an ineligible profile.
+
+The owner then reconciles the staged page under fresh write authority,
+publishes the new manifest and records the applied consent revision.
+Another Boot recovers only the remaining tone. The old manifest still
+fails the query check. The new one passes under separate query authority.
+The recovered state feeds the display decision for the old result and
+the new singleton. The fixture retains completed Wakes through the bounded biography archive,
 synchronizing and validating each segment before using the compacted Body.
 This is logical removal from the current index. Historical pages and owner records remain.
 No participant data enters this fixture.
