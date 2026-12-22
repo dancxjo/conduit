@@ -65,6 +65,7 @@ pub fn imported(signature: ModelSignature) -> ImportedOnnxResource {
     ImportedOnnxResource::bind_with_branches(resource, &sidecar).unwrap()
 }
 
+#[allow(dead_code)] // Used by the direct sealed-worker control only.
 pub fn synthetic_window(seed: i32) -> Vec<u8> {
     (0..16000)
         .flat_map(|i| (((i * seed) as f32 * 0.043).sin() * 0.03).to_le_bytes())

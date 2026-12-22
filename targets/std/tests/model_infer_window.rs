@@ -6,7 +6,6 @@
     target_env = "gnu"
 ))]
 #[path = "native_model_infer/allocation.rs"]
-#[allow(dead_code)]
 mod allocation;
 #[path = "common_model_infer/mod.rs"]
 mod common;
@@ -14,17 +13,18 @@ mod common;
 #[allow(dead_code)]
 mod fixture;
 
-use conduit_audio::{
-    encode_contiguous_pcm_clip_into, PcmChannelLayout, PcmClipProfile, PcmClipView, PcmFrameHeader,
-    PcmSampleRepresentation,
-};
+use conduit_std_host as host;
+use host::hosted_microphone::{PreparedRecognitionWindow, WindowRefusal};
+#[allow(dead_code)]
+#[path = "committed_chat_face_stream/controlled_action.rs"]
+mod controlled_action;
 use conduit_core::*;
 use conduit_data::*;
 use conduit_plot::rust_binding::{BoundedBytes, BoundedSequence, NativeRustBinding};
 use conduit_std_host::{hosted_native_model::prepare_native_model, ExternalForeInput};
 #[path = "common/window_resource.rs"]
 mod window_resource;
-use window_resource::{imported, synthetic_window};
+use window_resource::imported;
 
 #[test]
 #[ignore = "requires explicit pinned graph and installed ORT"]
@@ -44,38 +44,23 @@ fn window_through_ordinary_play() {
             )
         },
     );
-    // Voxudio SEE requires 22,050 Hz. The selected 16,000-sample
-    // window is shorter than one second. No implicit rate conversion.
-    let profile = PcmClipProfile::new(
-        7,
-        PcmChannelLayout::Mono,
-        PcmSampleRepresentation::Float32LittleEndian,
-        22_050,
-    )
-    .unwrap();
+    let converter = PreparedRecognitionWindow::prepare().unwrap();
     let mut prior = None;
-    let mut encoded = vec![0; 65536];
     let mut samples = vec![0; 64000];
     for (index, seed) in [1, 2, 1].into_iter().enumerate() {
-        let start = 91 + index as u64 * 16000;
-        let header = PcmFrameHeader::new(
-            PcmSampleRepresentation::Float32LittleEndian,
-            22_050,
-            PcmChannelLayout::Mono,
-            1,
-            7,
-            start,
-            false,
-        )
-        .unwrap();
-        let source = synthetic_window(seed);
-        let used = encode_contiguous_pcm_clip_into(header, &source, &mut encoded).unwrap();
-        let clip = PcmClipView::decode(&encoded[..used]).unwrap();
-        assert_eq!(clip.block_count(), 8);
-        assert_eq!(*clip.profile().clock_id(), 7);
-        clip.copy_payload_into(profile, start, &mut samples)
-            .unwrap();
-        assert_eq!(samples, source);
+        let raw = tone(seed);
+        let turn = controlled_action::controlled_samples("controlled", index as u64 + 1, &raw);
+        let interval = turn
+            .evidence
+            .bind_recognition_clip(&turn.clip)
+            .unwrap()
+            .interval();
+        let (window, calls, bytes) =
+            allocation::measure(|| converter.project(interval, &turn.clip, 441, &mut samples));
+        assert_eq!((calls, bytes), (0, 0));
+        let window = window.unwrap();
+        assert_eq!((window.offset(), window.frames()), (441, 16000));
+        assert_eq!(window.source(), turn.qualified_turn().interval());
         let input = NamedTensorBundle::from_values(vec![NamedTensor {
             name: "window".into(),
             value: TensorValue {
@@ -142,4 +127,56 @@ fn window_through_ordinary_play() {
             prior = Some(output);
         }
     }
+}
+
+fn tone(seed: i32) -> Vec<i16> {
+    (0..16000)
+        .map(|i| {
+            (8192.0 * (std::f64::consts::TAU * 440.0 * f64::from(seed * i) / 16000.0).sin()).round()
+                as i16
+        })
+        .collect()
+}
+
+#[test]
+fn rational_grid_preserves_phase_across_clip_blocks_and_rejects_foreign_input() {
+    let converter = PreparedRecognitionWindow::prepare().unwrap();
+    let turn = controlled_action::controlled_samples("controlled", 1, &tone(1));
+    let interval = turn
+        .evidence
+        .bind_recognition_clip(&turn.clip)
+        .unwrap()
+        .interval();
+    let mut output = vec![0xaa; 64000];
+    let mut foreign = turn.clip.clone();
+    *foreign.last_mut().unwrap() ^= 1;
+    for (clip, offset, why) in [
+        (&foreign, 441, WindowRefusal::DifferentClip),
+        (&turn.clip, 0, WindowRefusal::InsufficientContext),
+        (&turn.clip, 6050, WindowRefusal::InsufficientContext),
+        (&turn.clip, u32::MAX, WindowRefusal::InvalidExtent),
+    ] {
+        assert_eq!(
+            converter.project(interval, clip, offset, &mut output),
+            Err(why)
+        );
+        assert!(output.iter().all(|&b| b == 0xaa));
+    }
+    let window = converter
+        .project(interval, &turn.clip, 441, &mut output)
+        .unwrap();
+    for (i, bytes) in output.as_chunks::<4>().0.iter().enumerate() {
+        let expected = 0.25 * (std::f64::consts::TAU * 440.0 * (i + 441) as f64 / 22050.0).sin();
+        assert!(
+            (f64::from(f32::from_le_bytes(*bytes)) - expected).abs() < 0.0001,
+            "sample {i}"
+        );
+    }
+    let mut subset = [0; 400];
+    let overlap = converter
+        .project(interval, &turn.clip, 447, &mut subset)
+        .unwrap();
+    assert_eq!(subset, output[24..424]);
+    assert_ne!(window, overlap);
+    assert_eq!(window.source(), overlap.source());
 }
