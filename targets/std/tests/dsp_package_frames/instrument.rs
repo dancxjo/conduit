@@ -106,4 +106,10 @@ fn periodic_instrument_uses_checked_pitch_and_nonzero_resonator_feedback() {
         renders.push(samples);
     }
     assert_ne!(renders[0], renders[1]);
+    for samples in renders {
+        pcm::verify_instrument_blocks(&samples);
+    }
 }
+
+#[path = "instrument/pcm.rs"]
+mod pcm;

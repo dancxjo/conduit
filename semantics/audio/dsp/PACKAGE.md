@@ -158,4 +158,8 @@ periodic, resonator, envelope and gain frame composition with an exact
 `48000 × 256 / frequency_hz` to the Q8 period, and starts the phase and
 filter history at zero with a 160-frame budget. The input also supplies
 the seed and two Q14 filter coefficients. This finite render profile
-does not retune a running oscillator or qualify physical output.
+does not retune a running oscillator or qualify physical output. The hosted
+fixture packs its reference-matched samples through a second sealed Plan
+using `audio/pack-pcm16`. It checks adjacent 5-, 5-, and 2-frame blocks at
+48 kHz, held-output pressure, normal closure, and zero Play allocations.
+The fixture supplies the block boundaries explicitly.

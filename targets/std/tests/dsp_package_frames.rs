@@ -3,10 +3,9 @@ use conduit_core::*;
 use conduit_plot::*;
 use conduit_std_host::flow_activation::PreparedValuePairFactory;
 use std::collections::BTreeMap;
-#[path = "../../../architecture/plot/tests/common/allocation_probe.rs"]
-mod allocation_probe;
-#[global_allocator]
-static ALLOCATOR: allocation_probe::Allocator = allocation_probe::Allocator;
+#[path = "common_acoustic_timed/partition_kernel.rs"]
+mod producer;
+use producer::allocation_probe;
 #[path = "common_acoustic_value/kernel.rs"]
 mod kernel;
 fn prepare(entry: &str) -> (Plan, CheckedFront, PreparedValuePairFactory) {
