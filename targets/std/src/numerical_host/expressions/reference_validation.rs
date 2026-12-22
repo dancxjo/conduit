@@ -23,6 +23,10 @@ fn ty(value: &StructuredInfoType) -> Result<(), String> {
 fn node(value: &PortableExpressionNode) -> Result<(), String> {
     ty(&value.value_type)?;
     match &value.operation {
+        Op::Match { scrutinee, arms } => {
+            node(scrutinee)?;
+            arms.iter().try_for_each(|(_, body)| node(body))
+        }
         Op::Binding { initializer, body } => {
             node(initializer)?;
             node(body)

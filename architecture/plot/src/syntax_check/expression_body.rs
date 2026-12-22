@@ -72,6 +72,7 @@ fn input_spans(expression: &crate::ExpressionSyntax, spans: &mut Vec<crate::Span
             input_spans(left, spans);
             input_spans(right, spans);
         }
+        E::Match { scrutinee, .. } => input_spans(scrutinee, spans),
         E::Binding {
             initializer, body, ..
         } => {

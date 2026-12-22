@@ -132,6 +132,7 @@ fn projected_inputs(
             }
         }
         E::Unary { operand, .. } => projected_inputs(operand, named_pair, edits)?,
+        E::Match { scrutinee, .. } => projected_inputs(scrutinee, named_pair, edits)?,
         E::Binding {
             initializer: left,
             body: right,

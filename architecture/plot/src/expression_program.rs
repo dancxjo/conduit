@@ -11,6 +11,7 @@ mod checked_node;
 use checked_node::{node, same_span};
 mod constant;
 pub(crate) mod input_bound;
+pub(crate) mod matching;
 pub(crate) mod value_contract;
 pub(crate) use checked_encoding::checked_canonical_hex;
 
@@ -57,6 +58,10 @@ pub enum PortableExpressionOperation {
         proven: bool,
         left: Box<PortableExpressionNode>,
         right: Box<PortableExpressionNode>,
+    },
+    Match {
+        scrutinee: Box<PortableExpressionNode>,
+        arms: Vec<(String, PortableExpressionNode)>,
     },
     Binding {
         initializer: Box<PortableExpressionNode>,
@@ -305,6 +310,15 @@ fn push_node(
             encoded.push(u8::from(*proven));
             push_node(encoded, left)?;
             push_node(encoded, right)?;
+        }
+        PortableExpressionOperation::Match { scrutinee, arms } => {
+            encoded.push(16);
+            push_node(encoded, scrutinee)?;
+            push_len(encoded, arms.len());
+            for (tag, body) in arms {
+                push_text(encoded, tag);
+                push_node(encoded, body)?;
+            }
         }
         PortableExpressionOperation::Binding { initializer, body } => {
             encoded.push(14);

@@ -102,6 +102,16 @@ pub(super) fn prepare_scoped(
             right,
             ..
         } => equality::binary(*operator, kind, left, right, input_type, prepared_input)?,
+        PortableExpressionOperation::Match { scrutinee, arms } => {
+            PreparedOperation::Match(Box::new(matching::PreparedMatch::new(
+                scrutinee,
+                arms,
+                &node.value_type,
+                input_type,
+                prepared_input,
+                locals,
+            )?))
+        }
         PortableExpressionOperation::Binding { initializer, body } => {
             if locals.len() >= conduit_core::MAXIMUM_STRUCTURED_INFO_DEPTH
                 || !scalar_tape::supported(leaf_kind(&initializer.value_type)?)

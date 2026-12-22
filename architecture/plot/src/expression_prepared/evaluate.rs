@@ -133,6 +133,9 @@ pub(super) fn evaluate_scoped<'a>(
             let right = evaluate_scoped(right, input, input_kind, locals)?;
             evaluate_binary(*operator, *proven, expected, &left, &right)?
         }
+        PreparedOperation::Match(selection) => {
+            PrimitiveValue::borrowed(expected, selection.evaluate(input, locals)?)?
+        }
         PreparedOperation::Binding { initializer, body } => {
             let initial = evaluate_scoped(initializer, input, input_kind, locals)?;
             let local = Local::new(locals, initial.kind, initial.as_slice())?;

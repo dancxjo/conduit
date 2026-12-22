@@ -151,6 +151,11 @@ fn value_nodes(ty: &StructuredInfoType) -> Option<usize> {
 }
 fn expression_nodes(node: &Node) -> Option<usize> {
     let children = match &node.operation {
+        Op::Match { scrutinee, arms } => arms
+            .iter()
+            .try_fold(expression_nodes(scrutinee)?, |n, (_, body)| {
+                n.checked_add(expression_nodes(body)?)
+            })?,
         Op::Binding { initializer, body } => {
             expression_nodes(initializer)?.checked_add(expression_nodes(body)?)?
         }

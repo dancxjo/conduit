@@ -29,6 +29,9 @@ pub(super) fn infer_binding(
 fn references(syntax: &ExpressionSyntax, name: &str) -> bool {
     use ExpressionSyntax as E;
     match syntax {
+        E::Match {
+            scrutinee, arms, ..
+        } => references(scrutinee, name) || arms.iter().any(|arm| references(&arm.body, name)),
         E::Atomic(value) => value.text == name,
         E::Projection { value, .. }
         | E::Unary { operand: value, .. }

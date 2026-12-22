@@ -203,6 +203,14 @@ impl Budget {
                 self.law(left, depth + 1)?;
                 self.law(right, depth + 1)?;
             }
+            Law::Match {
+                scrutinee, arms, ..
+            } => {
+                self.law(scrutinee, depth + 1)?;
+                for arm in arms {
+                    self.law(&arm.body, depth + 1)?;
+                }
+            }
             Law::Binding {
                 initializer, body, ..
             } => {

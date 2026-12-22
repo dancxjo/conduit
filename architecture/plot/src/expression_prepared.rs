@@ -24,6 +24,7 @@ pub use scalar_tape::{
 mod inspection;
 mod shared_input;
 use shared_input::SharedBytes;
+mod matching;
 mod member_selection;
 mod nominal;
 mod sequence_selection;
@@ -88,6 +89,48 @@ enum PreparedInput {
 }
 
 impl PreparedInput {
+    fn for_type(
+        value_type: &conduit_core::StructuredInfoType,
+        maximum_bytes: Option<u32>,
+        quantity_profile: conduit_core::QuantityValueProfile,
+    ) -> Result<Self, Refusal> {
+        Ok(match value_type.shape() {
+            StructuredInfoTypeShape::Leaf(_) if resource_reference::is_reference(value_type) => {
+                PreparedInput::ResourceReference(maximum_bytes)
+            }
+            StructuredInfoTypeShape::Leaf(_) => PreparedInput::Primitive {
+                kind: leaf_kind(value_type)?,
+                info_kind: prepare_info_kind(value_type)?,
+                nominal_type: None,
+                quantity_profile,
+                maximum_bytes,
+            },
+            StructuredInfoTypeShape::Nominal { representation, .. }
+                if matches!(representation.shape(), StructuredInfoTypeShape::Leaf(_)) =>
+            {
+                PreparedInput::Primitive {
+                    kind: leaf_kind(value_type)?,
+                    info_kind: prepare_info_kind(value_type)?,
+                    quantity_profile,
+                    maximum_bytes,
+                    nominal_type: Some(
+                        value_type
+                            .canonical_bytes()
+                            .map_err(|_| Refusal::InvalidProgram)?
+                            .into(),
+                    ),
+                }
+            }
+            _ => PreparedInput::Structured(
+                value_type
+                    .canonical_bytes()
+                    .map_err(|_| Refusal::InvalidProgram)?
+                    .into(),
+                maximum_bytes,
+            ),
+        })
+    }
+
     fn quantity_profile(&self) -> conduit_core::QuantityValueProfile {
         match self {
             Self::Primitive {
@@ -177,6 +220,7 @@ enum PreparedOperation {
         left: Box<PreparedNode>,
         right: Box<PreparedNode>,
     },
+    Match(Box<matching::PreparedMatch>),
     Binding {
         initializer: Box<PreparedNode>,
         body: Box<PreparedNode>,
@@ -257,45 +301,11 @@ impl PreparedPortableExpressionEvaluator {
         program: &PortableExpressionProgram,
         quantity_profile: conduit_core::QuantityValueProfile,
     ) -> Result<Self, Refusal> {
-        let input = match program.input_type.shape() {
-            StructuredInfoTypeShape::Leaf(_)
-                if resource_reference::is_reference(&program.input_type) =>
-            {
-                PreparedInput::ResourceReference(program.input_maximum_bytes)
-            }
-            StructuredInfoTypeShape::Leaf(_) => PreparedInput::Primitive {
-                kind: leaf_kind(&program.input_type)?,
-                info_kind: prepare_info_kind(&program.input_type)?,
-                nominal_type: None,
-                quantity_profile,
-                maximum_bytes: program.input_maximum_bytes,
-            },
-            StructuredInfoTypeShape::Nominal { representation, .. }
-                if matches!(representation.shape(), StructuredInfoTypeShape::Leaf(_)) =>
-            {
-                PreparedInput::Primitive {
-                    kind: leaf_kind(&program.input_type)?,
-                    info_kind: prepare_info_kind(&program.input_type)?,
-                    quantity_profile,
-                    maximum_bytes: program.input_maximum_bytes,
-                    nominal_type: Some(
-                        program
-                            .input_type
-                            .canonical_bytes()
-                            .map_err(|_| Refusal::InvalidProgram)?
-                            .into(),
-                    ),
-                }
-            }
-            _ => PreparedInput::Structured(
-                program
-                    .input_type
-                    .canonical_bytes()
-                    .map_err(|_| Refusal::InvalidProgram)?
-                    .into(),
-                program.input_maximum_bytes,
-            ),
-        };
+        let input = PreparedInput::for_type(
+            &program.input_type,
+            program.input_maximum_bytes,
+            quantity_profile,
+        )?;
         program
             .validate_input_bound()
             .map_err(|_| Refusal::InvalidProgram)?;

@@ -102,6 +102,28 @@ pub(super) fn substitute_immutable_values(
             )?),
             span: *span,
         },
+        ExpressionSyntax::Match {
+            scrutinee,
+            arms,
+            span,
+        } => ExpressionSyntax::Match {
+            scrutinee: Box::new(substitute_immutable_values(
+                scrutinee,
+                source_plot,
+                environment,
+            )?),
+            arms: arms
+                .iter()
+                .map(|arm| {
+                    Ok(crate::ExpressionMatchArm {
+                        owner: arm.owner.clone(),
+                        case: arm.case.clone(),
+                        body: substitute_immutable_values(&arm.body, source_plot, environment)?,
+                    })
+                })
+                .collect::<Result<_, _>>()?,
+            span: *span,
+        },
         ExpressionSyntax::Binding {
             name,
             initializer,
@@ -259,6 +281,14 @@ fn immutable_names<'a>(expression: &'a ExpressionSyntax, names: &mut BTreeSet<&'
         ExpressionSyntax::Binary { left, right, .. } => {
             immutable_names(left, names);
             immutable_names(right, names);
+        }
+        ExpressionSyntax::Match {
+            scrutinee, arms, ..
+        } => {
+            immutable_names(scrutinee, names);
+            for arm in arms {
+                immutable_names(&arm.body, names);
+            }
         }
         ExpressionSyntax::Binding {
             initializer, body, ..

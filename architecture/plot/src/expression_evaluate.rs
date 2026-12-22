@@ -145,6 +145,19 @@ fn evaluate_node(
             evaluate_node(right, input, input_type, locals)?,
             &node.value_type,
         )?,
+        PortableExpressionOperation::Match { scrutinee, arms } => {
+            let selected =
+                structured::structured_value(evaluate_node(scrutinee, input, input_type, locals)?)?;
+            let StructuredInfoValueShape::Variant { tag, payload } = selected.shape() else {
+                return Err(PortableExpressionEvaluationRefusal::InvalidProgram);
+            };
+            let (_, body) = arms
+                .iter()
+                .find(|(case, _)| case == tag)
+                .ok_or(PortableExpressionEvaluationRefusal::InvalidProgram)?;
+            let payload = encoded_structured(payload.clone())?;
+            evaluate_node(body, &payload.encoded, &payload.value_type, locals)?
+        }
         PortableExpressionOperation::Binding { initializer, body } => {
             let initializer = evaluate_node(initializer, input, input_type, locals)?;
             if locals.len() >= conduit_core::MAXIMUM_STRUCTURED_INFO_DEPTH {

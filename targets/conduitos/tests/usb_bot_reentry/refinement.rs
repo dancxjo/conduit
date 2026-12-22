@@ -171,6 +171,11 @@ fn expression_depth(node: &conduit_plot::PortableExpressionNode) -> usize {
             arguments: values, ..
         } => values.iter().map(expression_depth).max(),
         Op::Variant { payload, .. } => Some(expression_depth(payload)),
+        Op::Match { scrutinee, arms } => Some(
+            arms.iter()
+                .map(|(_, arm)| expression_depth(arm))
+                .fold(expression_depth(scrutinee), usize::max),
+        ),
         Op::Binding { initializer, body } => {
             Some(expression_depth(initializer).max(expression_depth(body)))
         }

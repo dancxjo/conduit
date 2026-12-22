@@ -102,6 +102,15 @@ fn lower<'a>(
             left: Box::new(lower(left, checked, locals)?),
             right: Box::new(lower(right, checked, locals)?),
         },
+        ExpressionSyntax::Match {
+            scrutinee, arms, ..
+        } => PortableExpressionOperation::Match {
+            scrutinee: Box::new(lower(scrutinee, checked, locals)?),
+            arms: arms
+                .iter()
+                .map(|arm| Ok((arm.case.text.clone(), lower(&arm.body, checked, locals)?)))
+                .collect::<Result<_, PortableExpressionProgramRefusal>>()?,
+        },
         ExpressionSyntax::Binding {
             name,
             initializer,

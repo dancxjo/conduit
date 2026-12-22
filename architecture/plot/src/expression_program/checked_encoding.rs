@@ -175,6 +175,17 @@ fn push_checked<'a>(
             push_checked(sink, left, checked, locals)?;
             push_checked(sink, right, checked, locals)?;
         }
+        ExpressionSyntax::Match {
+            scrutinee, arms, ..
+        } => {
+            sink.push(16);
+            push_checked(sink, scrutinee, checked, locals)?;
+            push_len(sink, arms.len());
+            for arm in arms {
+                push_text(sink, &arm.case.text);
+                push_checked(sink, &arm.body, checked, locals)?;
+            }
+        }
         ExpressionSyntax::Binding {
             name,
             initializer,

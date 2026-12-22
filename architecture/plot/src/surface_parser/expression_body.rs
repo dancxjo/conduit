@@ -47,6 +47,7 @@ pub(crate) fn bind_input(expression: &mut E, name: &str) -> Result<(), (PlotErro
             bind_input(left, name)?;
             bind_input(right, name)?;
         }
+        E::Match { scrutinee, .. } => bind_input(scrutinee, name)?,
         E::Binding {
             name: binding,
             initializer,

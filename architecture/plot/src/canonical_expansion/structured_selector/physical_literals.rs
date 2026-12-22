@@ -283,6 +283,28 @@ fn walk(
                 payloads,
             )?
         }
+        E::Match {
+            scrutinee, arms, ..
+        } => {
+            walk(
+                scrutinee,
+                bindings,
+                catalog,
+                generic_quantities,
+                types,
+                payloads,
+            )?;
+            for arm in arms {
+                walk(
+                    &mut arm.body,
+                    bindings,
+                    catalog,
+                    generic_quantities,
+                    types,
+                    payloads,
+                )?;
+            }
+        }
         E::Binding {
             initializer, body, ..
         } => {

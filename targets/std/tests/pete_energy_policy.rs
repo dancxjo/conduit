@@ -15,10 +15,7 @@ const SOURCE: &str = include_str!("../../../bodies/pete/plots/energy-classificat
 
 #[test]
 fn pete_policy_source_changes_behavior_on_both_installed_expression_backs() {
-    let revised = SOURCE.replace(
-        ".reserve.measured <= .critical_permille",
-        ".reserve.measured < .critical_permille",
-    );
+    let revised = SOURCE.replace(". <= critical", ". < critical");
     let mut checked_id = None;
     for (source, expected) in [(SOURCE, "critical"), (revised.as_str(), "low")] {
         let (mut case, program) = fixture::case_for_source(

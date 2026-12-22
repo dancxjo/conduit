@@ -172,6 +172,16 @@ fn node(
             child(left)?;
             child(right)
         }
+        Op::Match { scrutinee, arms } => {
+            child(scrutinee)?;
+            for (_, body) in arms {
+                child(body)?;
+            }
+            for (tag, _) in arms {
+                budget.charge(tag.len())?;
+            }
+            Ok(())
+        }
         Op::Binding { initializer, body } => {
             child(initializer)?;
             child(body)
