@@ -253,6 +253,19 @@ separately before treating this as intelligible speech.
 The three ice-answer segments measured 0.528, 0.441 and 0.644 forward
 versus 0.121, 0.060 and 0.261 reversed. The estimated spacing between
 aligned PCM buffers was 518 and 328 ms. This excludes pauses within the
-rendered audio. Each segment currently waits for the preceding external
-player to drain before requesting synthesis. Overlap successor preparation
-while preserving ordered drain acknowledgments and bounded buffering.
+rendered audio. In this baseline each segment waited for the preceding
+external player to drain before requesting synthesis.
+
+The observer now accepts one successor while the current player drains.
+The sender checks the selected committed Mask text before staging it.
+One ordered reader checks the exact turn, index and bounded whole-sample
+byte count before releasing credit. The observer starts the initial player
+in parallel with synthesis and can hold one successor packet at the drain
+gate. Its active player queue holds two packets. It never acknowledges
+synthesis as playback or starts a second player before the first drains.
+
+Two physical reruns prepared both successor packets during preceding
+playback. Estimated gaps were 65 and 191 ms, then 140 and 178 ms with
+concurrent initial player setup. All segments drained in order and each
+forward return exceeded its reversed control. These are individual runs,
+not a latency guarantee. The external player still reopens per segment.
