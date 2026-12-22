@@ -38,20 +38,57 @@ mod tests {
             numeric_types: &BTreeSet::new(),
             semantic_kinds: &BTreeMap::new(),
         };
-        let source = "let flag = . in let alternate = !flag in alternate || .";
+        let source = "(let flag = . let alternate = !flag in alternate || .)";
         let syntax = crate::pure_expression::parse(source, source, 0).unwrap();
         let checked = check_expression(&syntax, &context).unwrap();
         assert_eq!(checked.value_type, input);
 
         for (source, offending) in [
-            ("let flag = flag in .", "flag"),
-            ("let flag = later in let later = . in flag", "later"),
-            ("let flag = . in let flag = . in flag", "flag"),
+            ("(let flag = flag in .)", "flag"),
+            ("(let flag = later let later = . in flag)", "later"),
+            ("(let flag = . let flag = . in flag)", "flag"),
             ("(let flag = . in flag) || flag", "flag"),
         ] {
             let syntax = crate::pure_expression::parse(source, source, 0).unwrap();
             let error = check_expression(&syntax, &context).unwrap_err();
             assert_eq!(&source[error.span.start..error.span.end], offending);
         }
+    }
+
+    #[test]
+    fn portable_bindings_round_trip_and_remain_lazy() {
+        use crate::{PortableExpressionOperation, PortableExpressionProgram};
+        let input = CheckedExpressionType::semantic("value/i32");
+        let context = ExpressionTypeContext {
+            glyph_values: None,
+            input: &input,
+            immutable_values: &BTreeMap::new(),
+            structured_types: &BTreeMap::new(),
+            literal_types: &BTreeMap::new(),
+            numeric_types: &BTreeSet::new(),
+            semantic_kinds: &BTreeMap::new(),
+        };
+        let source =
+            ". == 0 ? . : (let quotient = . / . let twice = quotient + quotient in twice + .)";
+        let syntax = crate::pure_expression::parse(source, source, 0).unwrap();
+        let checked = check_expression(&syntax, &context).unwrap();
+        let program = PortableExpressionProgram::from_checked(&checked).unwrap();
+        let hex = crate::expression_program::checked_canonical_hex(&checked).unwrap();
+        assert_eq!(program.canonical_hex().unwrap(), hex);
+        let mut decoded = PortableExpressionProgram::from_canonical_hex(&hex).unwrap();
+        assert_eq!(decoded, program);
+        assert!(crate::PreparedPortableExpressionEvaluator::new(&decoded).is_err());
+        assert_eq!(
+            decoded.evaluate(&0_i32.to_le_bytes()).unwrap(),
+            0_i32.to_le_bytes()
+        );
+        assert_eq!(
+            decoded.evaluate(&8_i32.to_le_bytes()).unwrap(),
+            10_i32.to_le_bytes()
+        );
+
+        decoded.root.operation = PortableExpressionOperation::Local(0);
+        let orphan = decoded.canonical_bytes().unwrap();
+        assert!(PortableExpressionProgram::from_canonical_bytes(&orphan).is_err());
     }
 }

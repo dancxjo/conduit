@@ -134,8 +134,6 @@ impl Parser<'_> {
         let start = self.offset;
         let mut value = if let Some(literal) = self.notation()? {
             literal
-        } else if self.keyword("let") {
-            self.binding(start, depth)?
         } else {
             match self.peek() {
                 Some('!') => {
@@ -241,6 +239,10 @@ impl Parser<'_> {
     fn parenthesized(&mut self, depth: usize) -> Result<ExpressionSyntax, (String, Span)> {
         let start = self.offset;
         self.take('(')?;
+        self.whitespace();
+        if self.keyword("let") {
+            return self.binding_group(start, depth);
+        }
         let first = self.expression(0, depth + 1)?;
         self.whitespace();
         if self.peek() != Some(',') {

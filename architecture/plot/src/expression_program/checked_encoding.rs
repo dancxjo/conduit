@@ -44,17 +44,18 @@ fn encode(
         value_contract::push_contract(sink, checked.input_value_contract.as_ref());
         value_contract::push_contract(sink, checked.output_value_contract.as_ref());
     }
-    push_checked(sink, &checked.syntax, checked)?;
+    push_checked(sink, &checked.syntax, checked, &mut Vec::new())?;
     if sink.length > MAXIMUM_PURE_EXPRESSION_PROGRAM_BYTES {
         return Err(PortableExpressionProgramRefusal::TooLarge);
     }
     Ok(())
 }
 
-fn push_checked(
+fn push_checked<'a>(
     sink: &mut ProgramSink,
-    syntax: &ExpressionSyntax,
+    syntax: &'a ExpressionSyntax,
     checked: &CheckedExpression,
+    locals: &mut Vec<&'a str>,
 ) -> Result<(), PortableExpressionProgramRefusal> {
     let value_type = {
         let ty = checked
@@ -88,7 +89,10 @@ fn push_checked(
         }
         ExpressionSyntax::Input(_) => sink.push(0),
         ExpressionSyntax::Atomic(value) => {
-            if let Some(constant) = checked.immutable_constants.get(&value.text) {
+            if let Some(index) = locals.iter().rposition(|name| *name == value.text) {
+                sink.push(15);
+                sink.extend_from_slice(&(index as u16).to_le_bytes());
+            } else if let Some(constant) = checked.immutable_constants.get(&value.text) {
                 if constant.value_type() != &value_type {
                     return Err(PortableExpressionProgramRefusal::MalformedEncoding);
                 }
@@ -132,7 +136,7 @@ fn push_checked(
         }
         ExpressionSyntax::Projection { value, member, .. } => {
             sink.push(2);
-            push_checked(sink, value, checked)?;
+            push_checked(sink, value, checked, locals)?;
             match member {
                 ExpressionProjection::Field(field) => {
                     sink.push(0);
@@ -153,7 +157,7 @@ fn push_checked(
         } => {
             sink.push(3);
             sink.push(unary_tag(*operator));
-            push_checked(sink, operand, checked)?;
+            push_checked(sink, operand, checked, locals)?;
         }
         ExpressionSyntax::Binary {
             operator,
@@ -168,11 +172,21 @@ fn push_checked(
                     .proven_arithmetic
                     .contains(&(syntax.span().start, syntax.span().end)),
             ));
-            push_checked(sink, left, checked)?;
-            push_checked(sink, right, checked)?;
+            push_checked(sink, left, checked, locals)?;
+            push_checked(sink, right, checked, locals)?;
         }
-        ExpressionSyntax::Binding { .. } => {
-            return Err(PortableExpressionProgramRefusal::RuntimeBindingUnsupported);
+        ExpressionSyntax::Binding {
+            name,
+            initializer,
+            body,
+            ..
+        } => {
+            sink.push(14);
+            push_checked(sink, initializer, checked, locals)?;
+            locals.push(&name.text);
+            let result = push_checked(sink, body, checked, locals);
+            locals.pop();
+            result?;
         }
         ExpressionSyntax::Conditional {
             condition,
@@ -182,49 +196,50 @@ fn push_checked(
         } => {
             sink.push(5);
             for value in [condition, when_true, when_false] {
-                push_checked(sink, value, checked)?;
+                push_checked(sink, value, checked, locals)?;
             }
         }
         ExpressionSyntax::Tuple { values, .. } => {
             sink.push(6);
-            push_values(sink, values, checked)?;
+            push_values(sink, values, checked, locals)?;
         }
         ExpressionSyntax::Record { fields, .. } => {
             sink.push(7);
             push_len(sink, fields.len());
             for field in fields {
                 push_text(sink, &field.name.text);
-                push_checked(sink, &field.value, checked)?;
+                push_checked(sink, &field.value, checked, locals)?;
             }
         }
         ExpressionSyntax::Collection { values, .. } => {
             sink.push(8);
-            push_values(sink, values, checked)?;
+            push_values(sink, values, checked, locals)?;
         }
         ExpressionSyntax::Variant { tag, payload, .. } => {
             sink.push(9);
             push_text(sink, tag.text.rsplit('.').next().expect("checked tag"));
-            push_checked(sink, payload, checked)?;
+            push_checked(sink, payload, checked, locals)?;
         }
         ExpressionSyntax::SemanticCall {
             kind, arguments, ..
         } => {
             sink.push(10);
             push_text(sink, &kind.text);
-            push_values(sink, arguments, checked)?;
+            push_values(sink, arguments, checked, locals)?;
         }
     }
     Ok(())
 }
 
-fn push_values(
+fn push_values<'a>(
     sink: &mut ProgramSink,
-    values: &[ExpressionSyntax],
+    values: &'a [ExpressionSyntax],
     checked: &CheckedExpression,
+    locals: &mut Vec<&'a str>,
 ) -> Result<(), PortableExpressionProgramRefusal> {
     push_len(sink, values.len());
     for value in values {
-        push_checked(sink, value, checked)?;
+        push_checked(sink, value, checked, locals)?;
     }
     Ok(())
 }

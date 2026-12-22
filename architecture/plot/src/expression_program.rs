@@ -58,6 +58,11 @@ pub enum PortableExpressionOperation {
         left: Box<PortableExpressionNode>,
         right: Box<PortableExpressionNode>,
     },
+    Binding {
+        initializer: Box<PortableExpressionNode>,
+        body: Box<PortableExpressionNode>,
+    },
+    Local(u16),
     Conditional {
         condition: Box<PortableExpressionNode>,
         when_true: Box<PortableExpressionNode>,
@@ -84,7 +89,6 @@ pub enum PortableExpressionProjection {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PortableExpressionProgramRefusal {
-    RuntimeBindingUnsupported,
     MissingCheckedNodeType,
     InvalidTupleIndex,
     InvalidType(StructuredInfoRefusal),
@@ -301,6 +305,15 @@ fn push_node(
             encoded.push(u8::from(*proven));
             push_node(encoded, left)?;
             push_node(encoded, right)?;
+        }
+        PortableExpressionOperation::Binding { initializer, body } => {
+            encoded.push(14);
+            push_node(encoded, initializer)?;
+            push_node(encoded, body)?;
+        }
+        PortableExpressionOperation::Local(index) => {
+            encoded.push(15);
+            encoded.extend_from_slice(&index.to_le_bytes());
         }
         PortableExpressionOperation::Conditional {
             condition,

@@ -2,31 +2,47 @@
 use super::*;
 
 impl Parser<'_> {
-    pub(super) fn binding(
+    pub(super) fn binding_group(
         &mut self,
         start: usize,
         depth: usize,
     ) -> Result<ExpressionSyntax, (String, Span)> {
-        self.offset += "let".len();
-        self.whitespace();
-        const EXPECTED_NAME: &str = "expected a runtime binding name after 'let'";
-        if self.peek().is_none() {
-            return Err(self.error(EXPECTED_NAME));
+        let mut clauses = Vec::new();
+        while self.keyword("let") {
+            self.enter(depth + clauses.len() + 1)?;
+            let clause_start = self.offset;
+            self.offset += "let".len();
+            self.whitespace();
+            const EXPECTED_NAME: &str = "expected a runtime binding name after 'let'";
+            if self.peek().is_none() {
+                return Err(self.error(EXPECTED_NAME));
+            }
+            let name = self.name(EXPECTED_NAME)?;
+            self.take('=')?;
+            let initializer = self.expression(0, depth + clauses.len() + 1)?;
+            clauses.push((clause_start, name, initializer));
         }
-        let name = self.name(EXPECTED_NAME)?;
-        self.take('=')?;
-        let initializer = self.expression(0, depth + 1)?;
         if !self.keyword("in") {
-            return Err(self.error("expected 'in' after runtime binding initializer"));
+            return Err(self.error("expected 'in' after runtime binding clauses"));
         }
         self.offset += "in".len();
-        let body = self.expression(0, depth + 1)?;
-        Ok(ExpressionSyntax::Binding {
-            name,
-            initializer: Box::new(initializer),
-            span: self.from(start, body.span().end - self.source_start),
-            body: Box::new(body),
-        })
+        let mut body = self.expression(0, depth + clauses.len())?;
+        self.take(')')?;
+        let end = self.offset;
+        while let Some((clause_start, name, initializer)) = clauses.pop() {
+            let begin = if clauses.is_empty() {
+                start
+            } else {
+                clause_start
+            };
+            body = ExpressionSyntax::Binding {
+                name,
+                initializer: Box::new(initializer),
+                body: Box::new(body),
+                span: self.from(begin, end),
+            };
+        }
+        Ok(body)
     }
 
     pub(super) fn keyword(&self, word: &str) -> bool {
@@ -43,7 +59,12 @@ mod tests {
 
     #[test]
     fn refuses_incomplete_bindings_with_source_spans() {
-        for source in ["let ", "let value =", "let value = .", "let value = . in "] {
+        for source in [
+            "(let ",
+            "(let value =",
+            "(let value = .",
+            "(let value = . in ",
+        ] {
             let (_, span) = parse(source, source, 0).unwrap_err();
             assert!(span.start <= span.end && span.end <= source.len());
         }

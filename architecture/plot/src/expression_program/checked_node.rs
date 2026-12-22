@@ -5,6 +5,14 @@ pub(super) fn node(
     syntax: &ExpressionSyntax,
     checked: &CheckedExpression,
 ) -> Result<PortableExpressionNode, PortableExpressionProgramRefusal> {
+    lower(syntax, checked, &mut Vec::new())
+}
+
+fn lower<'a>(
+    syntax: &'a ExpressionSyntax,
+    checked: &CheckedExpression,
+    locals: &mut Vec<&'a str>,
+) -> Result<PortableExpressionNode, PortableExpressionProgramRefusal> {
     let value_type = checked
         .node_types
         .iter()
@@ -26,7 +34,9 @@ pub(super) fn node(
         }
         ExpressionSyntax::Input(_) => PortableExpressionOperation::Input,
         ExpressionSyntax::Atomic(value) => {
-            if let Some(constant) = checked.immutable_constants.get(&value.text) {
+            if let Some(index) = locals.iter().rposition(|name| *name == value.text) {
+                PortableExpressionOperation::Local(index as u16)
+            } else if let Some(constant) = checked.immutable_constants.get(&value.text) {
                 if constant.value_type() != &value_type {
                     return Err(PortableExpressionProgramRefusal::MalformedEncoding);
                 }
@@ -57,7 +67,7 @@ pub(super) fn node(
         }
         ExpressionSyntax::Projection { value, member, .. } => {
             PortableExpressionOperation::Projection {
-                value: Box::new(node(value, checked)?),
+                value: Box::new(lower(value, checked, locals)?),
                 member: match member {
                     ExpressionProjection::Field(field) => {
                         PortableExpressionProjection::Field(field.text.clone())
@@ -77,7 +87,7 @@ pub(super) fn node(
             operator, operand, ..
         } => PortableExpressionOperation::Unary {
             operator: *operator,
-            operand: Box::new(node(operand, checked)?),
+            operand: Box::new(lower(operand, checked, locals)?),
         },
         ExpressionSyntax::Binary {
             operator,
@@ -89,11 +99,23 @@ pub(super) fn node(
             proven: checked
                 .proven_arithmetic
                 .contains(&(syntax.span().start, syntax.span().end)),
-            left: Box::new(node(left, checked)?),
-            right: Box::new(node(right, checked)?),
+            left: Box::new(lower(left, checked, locals)?),
+            right: Box::new(lower(right, checked, locals)?),
         },
-        ExpressionSyntax::Binding { .. } => {
-            return Err(PortableExpressionProgramRefusal::RuntimeBindingUnsupported);
+        ExpressionSyntax::Binding {
+            name,
+            initializer,
+            body,
+            ..
+        } => {
+            let initializer = Box::new(lower(initializer, checked, locals)?);
+            locals.push(&name.text);
+            let body = lower(body, checked, locals);
+            locals.pop();
+            PortableExpressionOperation::Binding {
+                initializer,
+                body: Box::new(body?),
+            }
         }
         ExpressionSyntax::Conditional {
             condition,
@@ -101,31 +123,36 @@ pub(super) fn node(
             when_false,
             ..
         } => PortableExpressionOperation::Conditional {
-            condition: Box::new(node(condition, checked)?),
-            when_true: Box::new(node(when_true, checked)?),
-            when_false: Box::new(node(when_false, checked)?),
+            condition: Box::new(lower(condition, checked, locals)?),
+            when_true: Box::new(lower(when_true, checked, locals)?),
+            when_false: Box::new(lower(when_false, checked, locals)?),
         },
         ExpressionSyntax::Tuple { values, .. } => PortableExpressionOperation::Tuple(
             values
                 .iter()
-                .map(|value| node(value, checked))
+                .map(|value| lower(value, checked, locals))
                 .collect::<Result<_, _>>()?,
         ),
         ExpressionSyntax::Record { fields, .. } => PortableExpressionOperation::Record(
             fields
                 .iter()
-                .map(|field| Ok((field.name.text.clone(), node(&field.value, checked)?)))
+                .map(|field| {
+                    Ok((
+                        field.name.text.clone(),
+                        lower(&field.value, checked, locals)?,
+                    ))
+                })
                 .collect::<Result<_, PortableExpressionProgramRefusal>>()?,
         ),
         ExpressionSyntax::Collection { values, .. } => PortableExpressionOperation::Collection(
             values
                 .iter()
-                .map(|value| node(value, checked))
+                .map(|value| lower(value, checked, locals))
                 .collect::<Result<_, _>>()?,
         ),
         ExpressionSyntax::Variant { tag, payload, .. } => PortableExpressionOperation::Variant {
             tag: tag.text.rsplit('.').next().expect("checked tag").into(),
-            payload: Box::new(node(payload, checked)?),
+            payload: Box::new(lower(payload, checked, locals)?),
         },
         ExpressionSyntax::SemanticCall {
             kind, arguments, ..
@@ -133,7 +160,7 @@ pub(super) fn node(
             kind: kind.text.clone(),
             arguments: arguments
                 .iter()
-                .map(|argument| node(argument, checked))
+                .map(|argument| lower(argument, checked, locals))
                 .collect::<Result<_, _>>()?,
         },
     };

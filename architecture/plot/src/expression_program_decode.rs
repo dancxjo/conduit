@@ -18,7 +18,10 @@ impl PortableExpressionProgram {
         if encoded.len() > MAXIMUM_PURE_EXPRESSION_PROGRAM_BYTES {
             return Err(PortableExpressionProgramRefusal::TooLarge);
         }
-        let mut cursor = Cursor { remaining: encoded };
+        let mut cursor = Cursor {
+            remaining: encoded,
+            locals: Vec::new(),
+        };
         let input_maximum_bytes = if encoded.starts_with(super::expression_program::input_bound::V3)
         {
             cursor.expect(super::expression_program::input_bound::V3)?;
@@ -66,6 +69,7 @@ impl PortableExpressionProgram {
 
 struct Cursor<'a> {
     remaining: &'a [u8],
+    locals: Vec<StructuredInfoType>,
 }
 
 impl<'a> Cursor<'a> {
@@ -204,6 +208,28 @@ impl<'a> Cursor<'a> {
                 left: Box::new(self.node(depth + 1, remaining_nodes)?),
                 right: Box::new(self.node(depth + 1, remaining_nodes)?),
             },
+            14 => {
+                let initializer = Box::new(self.node(depth + 1, remaining_nodes)?);
+                self.locals.push(initializer.value_type.clone());
+                let body = self.node(depth + 1, remaining_nodes);
+                self.locals.pop();
+                let body = Box::new(body?);
+                if body.value_type != value_type {
+                    return Err(PortableExpressionProgramRefusal::MalformedEncoding);
+                }
+                PortableExpressionOperation::Binding { initializer, body }
+            }
+            15 => {
+                let index = u16::from_le_bytes(
+                    self.take(2)?
+                        .try_into()
+                        .map_err(|_| PortableExpressionProgramRefusal::MalformedEncoding)?,
+                );
+                if self.locals.get(usize::from(index)) != Some(&value_type) {
+                    return Err(PortableExpressionProgramRefusal::MalformedEncoding);
+                }
+                PortableExpressionOperation::Local(index)
+            }
             5 => PortableExpressionOperation::Conditional {
                 condition: Box::new(self.node(depth + 1, remaining_nodes)?),
                 when_true: Box::new(self.node(depth + 1, remaining_nodes)?),

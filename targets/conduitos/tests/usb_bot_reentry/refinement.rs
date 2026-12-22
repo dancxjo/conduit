@@ -171,7 +171,12 @@ fn expression_depth(node: &conduit_plot::PortableExpressionNode) -> usize {
             arguments: values, ..
         } => values.iter().map(expression_depth).max(),
         Op::Variant { payload, .. } => Some(expression_depth(payload)),
-        Op::Input | Op::Literal(_) | Op::CanonicalLiteral(_) | Op::Constant(_) => None,
+        Op::Binding { initializer, body } => {
+            Some(expression_depth(initializer).max(expression_depth(body)))
+        }
+        Op::Input | Op::Local(_) | Op::Literal(_) | Op::CanonicalLiteral(_) | Op::Constant(_) => {
+            None
+        }
     };
     child_depth.map_or(0, |depth| depth + 1)
 }

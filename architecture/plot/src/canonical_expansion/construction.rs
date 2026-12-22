@@ -136,6 +136,10 @@ fn validate_node(
             validate_node(left, input_type, types, facts)?;
             validate_node(right, input_type, types, facts)?;
         }
+        Op::Binding { initializer, body } => {
+            validate_node(initializer, input_type, types, facts)?;
+            validate_node(body, input_type, types, facts)?;
+        }
         Op::Conditional {
             condition,
             when_true,
@@ -165,7 +169,7 @@ fn validate_node(
             }
         }
         Op::Variant { payload, .. } => validate_node(payload, input_type, types, facts)?,
-        Op::Input | Op::Literal(_) | Op::CanonicalLiteral(_) | Op::Constant(_) => {}
+        Op::Input | Op::Local(_) | Op::Literal(_) | Op::CanonicalLiteral(_) | Op::Constant(_) => {}
     }
     Ok(())
 }
