@@ -1,6 +1,5 @@
 use super::*;
-#[path = "../../../tests/common/gallery_expression.rs"]
-mod checked;
+use crate::installed_std_tests::gallery_expression as checked;
 #[path = "../../../tests/common/window_playback.rs"]
 mod window_playback;
 use conduit_core::{BootId, HostId, MonotonicClockIdentity, MonotonicInstant, TemporalScale};

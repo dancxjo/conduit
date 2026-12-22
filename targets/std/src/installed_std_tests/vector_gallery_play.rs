@@ -2,9 +2,7 @@ use super::*;
 #[path = "../../../../plots/live-conversation/proof/familiarity.rs"]
 mod proof;
 
-#[path = "../../tests/common/gallery_expression.rs"]
-mod checked;
-use checked::expression;
+use crate::installed_std_tests::gallery_expression::expression;
 
 /// These synthetic unit vectors differ by sign flips, so all cosines are
 /// exact multiples of 1/128. No learned threshold or identity is implied.
