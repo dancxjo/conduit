@@ -38,12 +38,10 @@ fn request(ty: &StructuredInfoType, address: u8) -> ValuePayload {
                     "address" => StructuredInfoValue::leaf(ty.clone(), vec![address]),
                     "read" => StructuredInfoValue::leaf(ty.clone(), vec![0]),
                     "write" => {
-                        let StructuredInfoTypeShape::Collection { element, .. } = ty.shape() else {
-                            panic!()
-                        };
-                        StructuredInfoValue::collection(
+                        let element = StructuredInfoType::leaf(kind_id("value/u8")).unwrap();
+                        StructuredInfoValue::sequence(
                             ty.clone(),
-                            vec![StructuredInfoValue::leaf(element.clone(), vec![0x10]).unwrap()],
+                            vec![StructuredInfoValue::leaf(element, vec![0x10]).unwrap()],
                         )
                     }
                     _ => panic!(),
