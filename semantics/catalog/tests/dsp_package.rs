@@ -28,7 +28,7 @@ fn profiles(package: &DspSourcePackage) -> ProfileCatalog {
 #[test]
 fn owned_source_package_checks_all_public_component_bodies_and_exact_fronts() {
     let package = prepare_dsp_source_package().unwrap();
-    assert_eq!(package.bundle.members.len(), 11);
+    assert_eq!(package.bundle.members.len(), 12);
     let profiles = profiles(&package);
     for leaf in [
         "experimental-independent-excitation",
@@ -46,6 +46,7 @@ fn owned_source_package_checks_all_public_component_bodies_and_exact_fronts() {
         "mix-four",
         "one-pole",
         "one-pole-value",
+        "periodic-instrument-pcm",
         "noise-gain-example",
     ] {
         let export = package

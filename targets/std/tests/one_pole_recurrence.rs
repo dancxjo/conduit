@@ -349,3 +349,6 @@ fn instrument_filter_stream_preserves_signal_and_frame_controls_through_play() {
         }
     }
 }
+
+#[path = "one_pole_recurrence/instrument_pcm.rs"]
+mod instrument_pcm;

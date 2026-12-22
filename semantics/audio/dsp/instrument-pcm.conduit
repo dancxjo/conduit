@@ -1,0 +1,54 @@
+# A finite 48 kHz instrument window driven by explicit frame ticks.
+with ./frame/experimental-q14-frame as render_frame
+with data/pair/paired as InstrumentPair
+
+plot instrument-prior-state (
+    >> pair: InstrumentPair
+    result: SharedExcitationStage >>
+) = (.0)
+
+plot instrument-frame-retain (
+    >> value: SharedExcitationStage <= 32768B
+    result: SharedExcitationStage <= 32768B >>
+) = (.)
+
+plot instrument-frame-step (
+    >> accumulator: SharedExcitationStage <= 32768B
+    >> item: SharedExcitationStage <= 32768B
+    combined: SharedExcitationStage <= 32768B >>
+) {
+    pair: data/pair()
+    prior: instrument-prior-state()
+    render: render_frame()
+    retain: instrument-frame-retain()
+    accumulator >> pair.left
+    item >> pair.right
+    pair.paired >> prior.pair
+    prior.result >> render.value
+    render.result >> retain.value
+    retain.result >> combined
+}
+
+plot instrument-sample (
+    >> state: SharedExcitationStage...| <= 32768B
+    sample: I32...| <= 4B >>
+) = (. is context && .context.valid ? .context.cursor.sample : 0)
+
+# Invalid or exhausted frame states contribute silence at the explicit tick.
+# The public PCM projection never exposes the resonator or oscillator cursors.
+plot periodic-instrument-pcm (
+    initial: SharedExcitationStage = context({cursor: {word: 31, remaining: 160, frame: 0, total: 160, attack: 8, release: 16, sample: 0, periodic: true, period_q8: 27927, phase_q8: 0, b: 4096, c: -2048, y1: 0, y2: 0}, next_word: 31, next_remaining: 160, noise: 0, filtered: 0, level: 0, valid: false})
+    clock_id: Count = 1
+    start_frame: Count = 0
+    block_frames: Count = 16
+    >> ticks: Empty...|
+    pcm: PcmFrames...| <= 541B >>
+) {
+    frames: scan(initial, maximum-items = 64) instrument-frame-step()
+    project: instrument-sample()
+    blocks: audio/block-pcm16(block-frames = block_frames, maximum-frames = 64, clock-id = clock_id, start-frame = start_frame)
+    ticks >> (SharedExcitationStage.tick(false)) >> frames.item
+    frames.combined >> project.state
+    project.sample >> blocks.samples
+    blocks.pcm >> pcm
+}

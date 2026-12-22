@@ -154,7 +154,18 @@ pub fn prepare_dsp_source_package() -> Result<DspSourcePackage, String> {
         &mut startup,
         &mut profiles,
     )?;
+    startup
+        .insert_value_kind_alias(
+            "PcmFrames",
+            conduit_core::kind_id(conduit_audio::AUDIO_PCM_INFO_ID),
+        )
+        .map_err(|error| format!("DSP PCM alias: {error:?}"))?;
+    super::install_pcm16_block_catalog(&mut startup, &mut profiles)?;
     let members = [
+        PackageMemberSource {
+            path: "instrument",
+            source: include_str!("../../audio/dsp/instrument-pcm.conduit"),
+        },
         PackageMemberSource {
             path: "excitation",
             source: excitation,
