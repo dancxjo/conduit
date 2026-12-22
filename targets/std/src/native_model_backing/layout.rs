@@ -240,7 +240,7 @@ impl Layout {
         let width = if self == Self::Sequence {
             usize::from(frame[self.bytes()])
         } else {
-            1
+            self.widths()[0]
         };
         if !self.widths().contains(&width) {
             return Err(NativeBackingRefusal::InvalidInput);
@@ -249,13 +249,13 @@ impl Layout {
         if frame[n..self.bytes()].iter().any(|&b| b != 0) {
             return Err(NativeBackingRefusal::Protocol);
         }
+        if self == Self::Window && !finite_f32(&frame[..n]) {
+            return Err(NativeBackingRefusal::InvalidInput);
+        }
         Ok(&frame[..n])
     }
     pub(super) fn valid_output(self, bytes: &[u8]) -> bool {
-        bytes.len() == self.output_bytes()
-            && bytes
-                .chunks_exact(4)
-                .all(|v| f32::from_le_bytes(v.try_into().unwrap()).is_finite())
+        bytes.len() == self.output_bytes() && finite_f32(bytes)
     }
     pub(super) fn source_index(self, output: usize) -> usize {
         match self {
@@ -265,9 +265,29 @@ impl Layout {
     }
 }
 
+fn finite_f32(bytes: &[u8]) -> bool {
+    bytes
+        .chunks_exact(4)
+        .all(|v| f32::from_le_bytes(v.try_into().unwrap()).is_finite())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn window_frame_uses_full_selected_width_and_refuses_nonfinite_tail() {
+        let layout = Layout::Window;
+        let mut frame = vec![0; layout.wire_bytes()];
+        assert_eq!(layout.unpack(&frame).unwrap().len(), 64000);
+        frame[63996..].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert_eq!(
+            layout.unpack(&frame),
+            Err(NativeBackingRefusal::InvalidInput)
+        );
+        assert!(!layout.valid_output(&frame[64000 - 1024..]));
+        assert!(!layout.valid_output(&frame[..1020]));
+        assert!(layout.valid_output(&frame[..1024]));
+    }
     #[test]
     fn exact_graph_selects_layout_without_trusting_the_extent() {
         let mut graph = *include_bytes!("../../tests/fixtures/model-pair-f32.onnx");
