@@ -123,7 +123,7 @@ fn resident_preparation_reopens_streaming_image_and_places_chat() {
             .unwrap();
         conduit_planner::default_expanded_placements(
             &chat.expanded,
-            &[runtime.truth().advertisement.clone()],
+            &[runtime.truth().advertisement],
         )
         .unwrap();
         assert_eq!(fs::read(installation).unwrap(), before);
