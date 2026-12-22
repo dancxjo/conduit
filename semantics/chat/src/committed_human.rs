@@ -1,5 +1,8 @@
 //! Locate the semantic row for late, independently admitted turn evidence.
-use crate::{ChatStateRefusal, CHAT_MESSAGE_AUTHOR_PROPERTY, CHAT_REPLY_SEGMENT_PROPERTY};
+use crate::{
+    ChatStateRefusal, CHAT_MESSAGE_AUTHOR_PROPERTY, CHAT_REPLY_SEGMENT_PROPERTY,
+    CHAT_REPLY_TO_TURN_PROPERTY,
+};
 use conduit_face::{Face, FacePropertyValue, FaceRelationshipKind, FaceRole, FaceSubject};
 
 pub const CHAT_COMMITTED_HUMAN_TURN_PROPERTY: &str = "chat/committed-human-turn";
@@ -33,24 +36,20 @@ pub fn committed_human_subject<'a>(
             .iter()
             .find(|row| row.identity == property.subject)
             .ok_or(InvalidFace)?;
-        let mut human = false;
-        let mut cited = false;
-        for field in face.properties.iter().filter(|f| f.subject == row.identity) {
-            match field.name.as_str() {
-                CHAT_MESSAGE_AUTHOR_PROPERTY
-                    if !human
-                        && matches!(&field.value,FacePropertyValue::Identity(author) if author=="chat/author/human") =>
-                {
-                    human = true
-                }
-                CHAT_COMMITTED_HUMAN_TURN_PROPERTY if !cited => cited = true,
-                CHAT_MESSAGE_AUTHOR_PROPERTY
-                | CHAT_COMMITTED_HUMAN_TURN_PROPERTY
-                | CHAT_REPLY_SEGMENT_PROPERTY => return Err(InvalidFace),
-                _ => {}
-            }
-        }
-        if !human
+        let row_fields = || face.properties.iter().filter(|f| f.subject == row.identity);
+        let mut authors = row_fields().filter(|f| f.name == CHAT_MESSAGE_AUTHOR_PROPERTY);
+        if !matches!(authors.next().map(|f| &f.value), Some(FacePropertyValue::Identity(role)) if role == "chat/author/human")
+            || authors.next().is_some()
+            || row_fields()
+                .filter(|f| f.name == CHAT_COMMITTED_HUMAN_TURN_PROPERTY)
+                .count()
+                != 1
+            || row_fields().any(|f| {
+                matches!(
+                    f.name.as_str(),
+                    CHAT_REPLY_SEGMENT_PROPERTY | CHAT_REPLY_TO_TURN_PROPERTY
+                )
+            })
             || found.is_some()
             || row.role != FaceRole::Item
             || face

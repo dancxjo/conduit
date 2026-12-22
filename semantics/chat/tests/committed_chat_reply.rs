@@ -382,3 +382,34 @@ fn repeated_nonconsecutive_turn_identity_is_ambiguous() {
         Err(ChatStateRefusal::InvalidFace)
     );
 }
+
+#[test]
+fn structurally_valid_body_row_cannot_claim_a_human_turn() {
+    let mut state = chat(2);
+    state
+        .receive_committed_human("turn/a", b"Question")
+        .unwrap();
+    let mut face = state.face().unwrap();
+    let author = face
+        .properties
+        .iter_mut()
+        .find(|item| item.name == CHAT_MESSAGE_AUTHOR_PROPERTY)
+        .unwrap();
+    author.value = FacePropertyValue::Identity("chat/author/body".into());
+    let changed = Face::new_with_semantics(
+        face.revision,
+        face.basis,
+        face.subjects,
+        face.relationships,
+        face.properties,
+        face.text,
+        face.actions,
+        face.disclosures,
+    )
+    .unwrap();
+    changed.validate().unwrap();
+    assert_eq!(
+        conduit_chat::committed_human_subject(&changed, "turn/a"),
+        Err(ChatStateRefusal::InvalidFace)
+    );
+}
