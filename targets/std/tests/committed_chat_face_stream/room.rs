@@ -32,22 +32,63 @@ impl Room {
         let stream = &mut self.stream;
         // Open the next selected interval only after all prior audio drained.
         stream.write_all(&[0; 12]).unwrap();
-        let mut header = [0u8; 12];
-        stream.read_exact(&mut header).unwrap();
-        let start = u64::from_le_bytes(header[..8].try_into().unwrap());
-        let frames = u32::from_le_bytes(header[8..].try_into().unwrap()) as usize;
-        assert!(start >= self.end && (1600..=96000).contains(&frames));
-        self.end = start.checked_add(frames as u64).unwrap();
-        let mut pcm = vec![0; frames * 2];
-        stream.read_exact(&mut pcm).unwrap();
-        let samples: Vec<_> = pcm
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .copied()
-            .map(i16::from_le_bytes)
-            .collect();
-        whisper::whisper_turn(&mut self.adapter, &samples, start)
+        use conduit_audio::{PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation};
+        use conduit_tongues::{EndpointAdmission, EnergyEndpointReason, QueuedEnergyEndpoint};
+        let mut endpoint = QueuedEnergyEndpoint::new(40).unwrap();
+        // The lab sends raw 100 ms microphone blocks. Only the Tongues
+        // detector decides where speech starts and ends inside this listen.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        for block in 0..80 {
+            if block > 0 {
+                stream.write_all(&[255; 12]).unwrap();
+            }
+            let mut packet = [0u8; 8 + 3200];
+            let left = deadline.saturating_duration_since(Instant::now());
+            assert!(!left.is_zero(), "room capture deadline");
+            stream.set_read_timeout(Some(left)).unwrap();
+            stream.read_exact(&mut packet).unwrap();
+            let start = u64::from_le_bytes(packet[..8].try_into().unwrap());
+            assert!(if block == 0 {
+                start >= self.end
+            } else {
+                start == self.end
+            });
+            self.end = start.checked_add(1600).unwrap();
+            for (i, raw) in packet[8..].chunks_exact(320).enumerate() {
+                let header = PcmFrameHeader::new(
+                    PcmSampleRepresentation::Signed16LittleEndian,
+                    16_000,
+                    PcmChannelLayout::Mono,
+                    160,
+                    8,
+                    start + i as u64 * 160,
+                    false,
+                )
+                .unwrap();
+                let frame = header.encode_frame(raw).unwrap();
+                assert_eq!(endpoint.push(&frame), Ok(EndpointAdmission::Accepted));
+                if let Some(window) = endpoint.pending() {
+                    assert_eq!(window.reason, EnergyEndpointReason::Silence);
+                    let samples: Vec<_> = window
+                        .pcm
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .copied()
+                        .map(i16::from_le_bytes)
+                        .collect();
+                    let first = window.start_frame;
+                    let clock = window.clock;
+                    assert!(endpoint.acknowledge(clock, first));
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(25)))
+                        .unwrap();
+                    eprintln!("Tongues endpoint start={first} frames={}", samples.len());
+                    return whisper::whisper_turn(&mut self.adapter, &samples, first);
+                }
+            }
+        }
+        panic!("no complete utterance within eight seconds")
     }
 }
 

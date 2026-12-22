@@ -96,29 +96,25 @@ threading.Thread(target=receive, daemon=True).start()
 with lock:
     assert lock.wait_for(lambda: count > 0, 5)
 
-def acquire(i):
+def play_cue(i):
     time.sleep(0.35)
-    with lock:
-        start = count
     try:
         sp.run(mixer + ['--', '-9dB'], check=True)
         time.sleep(0.25)
         sp.run('aplay -q --fatal-errors -D plughw:CARD=sofhdadsp,DEV=0 -t raw -r22050 -c1 -f S16_LE'.split(), input=cues[i], check=True, timeout=5)
     finally:
         sp.run(mixer + ['56'], check=True)
+
+def next_packet(cursor):
     with lock:
-        assert lock.wait_for(lambda: count >= start + 36, 5)
-        assert count <= start + 40
-        raw = b''.join(list(recent)[-(count - start):])
+        assert lock.wait_for(lambda: count > cursor, 3)
+        assert count - cursor <= len(recent)
+        raw = recent[cursor - count]
     samples = array.array('h', raw)
-    peak = max(map(abs, samples))
-    assert peak > 0
-    clip = array.array('h', (int(x * min(20, 28000 / peak)) for x in samples)).tobytes()
-    out = audit(clip)
-    print('interval', start * 1600, len(samples), 'matches', [w for w in ['pete', 'name', 'ice', 'water'] if w in out], flush=True)
-    if not all((w in out for w in [['pete', 'name'], ['water']][i])):
-        raise RuntimeError('cue failed')
-    return struct.pack('<QI', start * 1600, len(samples)) + clip
+    # Fixed input gain avoids using future samples to normalize a window.
+    clip = array.array('h', (min(32767, max(-32768, x * 16)) for x in samples))
+    return struct.pack('<Q', cursor * 1600) + clip.tobytes()
+
 with tempfile.TemporaryDirectory() as td, socket.socket(socket.AF_UNIX) as server:
     path = td + '/room.sock'
     server.bind(path)
@@ -146,9 +142,18 @@ with tempfile.TemporaryDirectory() as td, socket.socket(socket.AF_UNIX) as serve
                         break
                     if h == bytes(12):
                         assert opened < 2
-                        c.sendall(acquire(opened))
+                        with lock:
+                            cursor = count
+                        cue = threading.Thread(target=play_cue, args=(opened,))
+                        cue.start()
                         opened += 1
+                    if h in (bytes(12), bytes([255]) * 12):
+                        assert opened
+                        c.sendall(next_packet(cursor))
+                        cursor += 1
                         continue
+                    cue.join(timeout=5)
+                    assert not cue.is_alive()
                     turn, index, size = struct.unpack('<III', h)
                     assert 0 < size <= 1024
                     text = read(f, size).decode()

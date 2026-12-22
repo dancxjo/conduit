@@ -19,6 +19,15 @@ pub(super) fn submit_question(
         Some(turn) => turn.action(face, &show, sequence)?,
         None => controlled::controlled_turn(text, sequence).action(face, &show, sequence)?,
     };
+    if captured.is_some() {
+        let addresses = conduit_text::AddressSet::new(&["Pete"]).unwrap();
+        let addressed = addresses
+            .detect_borrowed(&action.message().text)
+            .map_err(|e| format!("{e:?}"))?;
+        if addressed.is_some() != (sequence == 0) {
+            return Err("expected an addressed first turn and an unaddressed follow-up".into());
+        }
+    }
     let unstarted = BodyLiveForeQueue::for_local_unseeded_flow_fragment(
         committed.scope().fragment,
         "human",
