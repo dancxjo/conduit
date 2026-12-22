@@ -85,28 +85,56 @@ pub fn prepare_private_human_face(
     approved_label: Option<&str>,
     revision: u64,
 ) -> Result<Option<Face>, ChatStateRefusal> {
-    use ChatStateRefusal::InvalidFace;
     let Some(label) = approved_label else {
         return Ok(None);
     };
+    prepare_private_human_turns(shared, expected, &[(turn, label)], revision)
+}
+
+/// Project a complete, freshly approved set of (turn, label) pairs together.
+/// Always start from the canonical shared Face. Omitted approvals therefore
+/// disappear without carrying a previous view forward. Evicted turns have no
+/// target. Conflicting or duplicate approvals refuse the whole projection.
+/// With no retained targets, restore shared content on the existing surface.
+pub fn prepare_private_human_turns(
+    shared: &Face,
+    expected: &conduit_face::FaceContentId,
+    approvals: &[(&str, &str)],
+    revision: u64,
+) -> Result<Option<Face>, ChatStateRefusal> {
+    use ChatStateRefusal::InvalidFace;
+    if approvals.is_empty() {
+        return Ok(None);
+    }
     if &shared.identity != expected
         || revision <= shared.revision
-        || label.len() > conduit_face::MAX_FACE_TEXT_BYTES
-        || label.trim().is_empty()
-        || label.chars().any(char::is_control)
+        || approvals.len() > crate::MAXIMUM_CHAT_HISTORY_ITEMS
     {
         return Err(InvalidFace);
     }
-    let Some(target) = committed_human_subject(shared, turn)? else {
+    let mut view = None;
+    for (index, &(turn, label)) in approvals.iter().enumerate() {
+        if label.len() > conduit_face::MAX_FACE_TEXT_BYTES
+            || label.trim().is_empty()
+            || label.chars().any(char::is_control)
+            || approvals[..index].iter().any(|&(prior, _)| prior == turn)
+        {
+            return Err(InvalidFace);
+        }
+        let Some(target) = committed_human_subject(shared, turn)? else {
+            continue;
+        };
+        let private = view.get_or_insert_with(|| shared.clone());
+        let row = private
+            .subjects
+            .iter_mut()
+            .find(|s| s.identity == target.identity)
+            .ok_or(InvalidFace)?;
+        row.name = label.into();
+    }
+    let Some(mut private) = view else {
         return Ok(None);
     };
-    let mut private = shared.clone();
-    let row = private
-        .subjects
-        .iter_mut()
-        .find(|s| s.identity == target.identity)
-        .ok_or(InvalidFace)?;
-    row.name = label.into();
     private.revision = revision;
     private.reseal_prepared().map_err(|_| InvalidFace)?;
     Ok(Some(private))
