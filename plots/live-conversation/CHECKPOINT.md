@@ -448,8 +448,16 @@ The observer waits for the first listen before opening the USB microphone.
 The owner checks the recovered Body ID, name, workset and revision and
 requires ambient Home, Patchbay and Chat in one Play.
 
-The first two cues ask for the time and full name. Their text comes from
-the spoken Mask on the composite Face. The unaddressed activity question
+The first cue asks for the time without an address. The owner must route
+it as perception only, with no reading or current follow-up. The observer
+requires a second opening interval before any response. Forebrain then
+asks “Hey Pete, what time is it?” followed by “What is your full name?”
+without an address. Both readings come from the composite Face through
+the spoken Mask. The test requires a current encounter before the name
+question. Only one fresh opening interval is funded by this fixture.
+A second missed address fails the trial.
+
+The unaddressed activity question
 uses the same owner encounter. Each committed Chat clause is forwarded
 as it appears. A bounded lab worker handles recognition and waits for
 external player drains while the owner progresses. After those drains
@@ -541,3 +549,22 @@ Small negative estimates reflect alignment uncertainty. The microphone
 was released and both mixers restored. This run establishes a continuous
 acoustic example within measurement precision. It does not establish
 reliable address recognition or prove every spoken word intelligible.
+
+### One address after ambient speech in the recovered owner
+
+The single-address streaming trial routed the initial “What time is it?”
+as perception only, reopened capture, read “It is 8:58 AM.” and answered
+the unaddressed name question. It stopped before Chat submission because
+the microphone recognition contained “free sentences” for “three
+sentences”. The digital cue transcription contained “three”. The earlier
+four-turn success used two addresses and does not cover this change.
+
+The single-address activity trial passed in 135.42 seconds including
+installation, recovery and Lull. It also withheld the ambient question.
+The spoken readings were “It is 9:00 AM.” and “My name is Pete Oakesworth.”
+The next unaddressed question reached Chat and the committed reply was
+“I'm currently processing your request.” The terminal Mask then received
+a reply about tides in the same Play. Whisper took 320–331 ms. The three
+external drains covered 67,584, 60,416 and 90,112 bytes. Microphone
+forward/reverse scores were 0.543/0.152, 0.514/0.103 and 0.602/0.121.
+No USB PCM handle remained open and the two mixers were restored.
