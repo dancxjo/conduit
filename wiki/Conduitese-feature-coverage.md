@@ -39,6 +39,22 @@ for the published product's exact release.
 | Cancellation request `~` and terminal propagation | [[Cancellation|Terminals-and-concurrency#semantic-cancellation]] |
 | Inferred effect eligibility and semantic realization | [[Effects|Effects-and-realization]] with [[Body Chat|Conduitese-by-example#body-chat-application-meaning-model-choice-still-realization]] |
 
+## Formatting and checking authored algorithms
+
+Run `conduit fmt <source.conduit>` to print formatted Source, or
+`conduit fmt <source.conduit> --check` to check the file in place. The
+formatter preserves the layout required by multiline variant Types and
+indents record payloads inside their cases. In the
+[one-pole filter](../semantics/audio/dsp/one-pole.conduit), formatting preserves
+the expanded expression program and its result, including the `let` bindings
+and nested record. Changed bytes receive a new Source identity.
+
+Run `conduit check <source.conduit> --json` for located diagnostics. For
+`type Vector<N: U16> = collection U8 = N`, specializing `Vector<1025>`
+identifies `N` as the failing extent and prints the resolved count and the
+allowed range. Reversed sequence bounds identify the maximum expression and
+the minimum count it must admit. These failures occur during Source checking.
+
 ## Values, Types and pure computation
 
 | Current feature | Example in this handbook |
