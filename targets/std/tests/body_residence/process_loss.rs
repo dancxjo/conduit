@@ -127,5 +127,8 @@ fn committed_successor_survives_writer_loss() {
         "boot/after-loss",
     )
     .unwrap();
-    readback::read(root, previous, recovered);
+    assert_eq!(
+        readback::read(root, previous, recovered, 11, |_, _, _| ()).0,
+        residence::JSON
+    );
 }
