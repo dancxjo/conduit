@@ -1,0 +1,117 @@
+//! Synthetic correlation in one capture session. This is a deterministic
+//! repeat-input check, not a speaker threshold or evidence of identification.
+use super::{ExactVectorManifest, VectorSearchValue};
+use conduit_chat::{prepare_private_human_face, ChatFaceConfiguration, ChatFaceState};
+use conduit_std_host::hosted_microphone::{
+    PlaybackEchoTurn, RecognitionInterval, RecognitionWindow,
+};
+#[path = "gallery_expression.rs"]
+mod checked;
+#[path = "gallery_graphics.rs"]
+mod graphics;
+#[path = "../../../../plots/live-conversation/proof/familiarity.rs"]
+mod proof;
+
+pub(super) struct Projection {
+    shared: conduit_face::Face,
+    interval: RecognitionInterval,
+    turn: String,
+    text: String,
+}
+
+impl Projection {
+    pub(super) fn new(turn: &PlaybackEchoTurn<'_>) -> Self {
+        let event = conduit_tongues::decode_recognition_event(turn.user_event().unwrap()).unwrap();
+        let message = conduit_tongues::committed_user_message(&event)
+            .unwrap()
+            .unwrap();
+        let mut chat = ChatFaceState::new(ChatFaceConfiguration {
+            title: "Chat".into(),
+            history_label: "History".into(),
+            input_label: "Message".into(),
+            submit_label: "Send".into(),
+            status_label: "Status".into(),
+            maximum_message_bytes: 256,
+            maximum_history_items: 4,
+        })
+        .unwrap();
+        chat.receive_committed_human(&message.turn_identity, message.text.as_bytes())
+            .unwrap();
+        Self {
+            shared: chat.face().unwrap(),
+            interval: turn.interval(),
+            turn: message.turn_identity,
+            text: message.text,
+        }
+    }
+
+    pub(super) fn check(
+        &self,
+        result: &VectorSearchValue<String>,
+        manifest: &ExactVectorManifest,
+        current: u64,
+        window: RecognitionWindow,
+        expected: bool,
+    ) {
+        use proof::read;
+        let mut rank = proof::ranker(
+            checked::expression(
+                include_str!("../../../../plots/live-conversation/familiarity-ranking.conduit"),
+                "familiarity-ranking",
+            ),
+            result.index_generation,
+        );
+        let mut display = proof::display(checked::expression(
+            include_str!("../../../../plots/live-conversation/familiarity-display.conduit"),
+            "familiarity-display",
+        ));
+        let samples: Vec<_> = result
+            .hits
+            .iter()
+            .map(|hit| {
+                let slot = hit.value.strip_prefix("slot/").unwrap().parse().unwrap();
+                // Map the cosine grid [-1,1] to unsigned millionths. Only a
+                // near-exact repeated tone is expected to reach the top bin.
+                let cosine = f64::from(hit.score.value());
+                assert!((-1.0..=1.0).contains(&cosine));
+                (
+                    u64::from(hit.rank),
+                    hit.index_generation,
+                    slot,
+                    ((cosine + 1.0) * 1_000_000.0).round() as u64,
+                )
+            })
+            .collect();
+        let state = rank(manifest.pages().len() as u64, &samples);
+        let eligible = display(&[
+            (
+                "same_utterance",
+                u64::from(window.source() == self.interval),
+            ),
+            ("gallery_generation", current),
+            ("result_generation", read(&state, "generation")),
+            ("winner_slot", read(&state, "winner")),
+            ("binding_slot", 0),
+            ("score", read(&state, "score")),
+            ("minimum_score", 2_000_000),
+            ("separation", read(&state, "separation")),
+            ("minimum_separation", 1),
+            ("comparison_complete", read(&state, "comparison_complete")),
+        ]);
+        assert_eq!(eligible, expected);
+        let view = prepare_private_human_face(
+            &self.shared,
+            &self.shared.identity,
+            &self.turn,
+            eligible.then_some("Alex"),
+            self.shared.revision + 1,
+        )
+        .unwrap()
+        .unwrap_or_else(|| self.shared.clone());
+        assert_eq!(view.text, self.shared.text);
+        let rows = graphics::headings(view);
+        assert_eq!(rows.iter().any(|s| s == "Alex"), expected);
+        let position = rows.iter().position(|s| s == &self.text).unwrap();
+        assert_eq!(rows[position - 1], if expected { "Alex" } else { "Human" });
+    }
+}

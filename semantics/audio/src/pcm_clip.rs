@@ -198,6 +198,40 @@ impl<'a> PcmClipView<'a> {
     pub fn block_count(&self) -> usize {
         self.block_count
     }
+    /// Copy the complete interleaved payload into an exact, caller-owned
+    /// window. Check the selected clock, format, origin and exact extent
+    /// before writing. Equal byte counts do not imply equal sample rates.
+    pub fn copy_payload_into(
+        &self,
+        expected: PcmClipProfile,
+        start: u64,
+        output: &mut [u8],
+    ) -> Result<(), PcmClipError> {
+        if self.profile.clock_id() != expected.clock_id() {
+            return Err(PcmClipError::MixedClock);
+        }
+        if self.profile != expected {
+            return Err(PcmClipError::MixedProfile);
+        }
+        let width = usize::from(self.profile.layout().channels())
+            * usize::from(self.profile.representation().bytes_per_sample());
+        if (self.frame_count as usize).checked_mul(width) != Some(output.len()) {
+            return Err(PcmClipError::DeclaredExtentMismatch);
+        }
+        let mut frames = self.frames();
+        let first = frames.next().ok_or(PcmClipError::Empty)?;
+        if first.header.start_frame() != start {
+            return Err(PcmClipError::NonContiguous);
+        }
+        let mut offset = 0;
+        for frame in core::iter::once(first).chain(frames) {
+            let end = offset + frame.payload.len();
+            output[offset..end].copy_from_slice(frame.payload);
+            offset = end;
+        }
+        Ok(())
+    }
+
     /// Returns each original encoded frame, retaining its clock and offset.
     pub fn encoded_frames(&self) -> PcmClipEncodedFrames<'a> {
         PcmClipEncodedFrames {

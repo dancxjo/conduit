@@ -3,7 +3,7 @@
 // Marker-based intervals use a subset of this shared test allocator API.
 #[allow(dead_code)]
 #[path = "../../../../architecture/plot/tests/common/allocation_probe.rs"]
-pub(super) mod probe;
+pub(crate) mod probe;
 use conduit_core::*;
 use conduit_std_host::{KernelTimingPhase, StdHost, TimerAdapter};
 use std::time::Duration;

@@ -21,7 +21,7 @@ pub fn worker_main() -> Result<(), NativeBackingRefusal> {
     let bootstrap: Bootstrap = protocol::receive(&mut std::io::stdin())?;
     bootstrap.profile.validate()?;
     bootstrap.grant.validate()?;
-    let layout = Layout::identify(&bootstrap.graph)?;
+    let (layout, graph) = protocol::receive_graph(&mut std::io::stdin(), bootstrap.graph_sha256)?;
     let original = 0u8;
     let snapshot = Snapshot::capture(std::process::id())?;
     let (start, end) = snapshot.stack_at((&original as *const u8) as u64)?;
@@ -62,6 +62,7 @@ pub fn worker_main() -> Result<(), NativeBackingRefusal> {
     let context = Box::new(WorkerContext {
         layout,
         bootstrap,
+        graph,
         stack: BackingSpan {
             start: stack as u64,
             end: stack as u64 + stack_bytes as u64,
@@ -90,6 +91,7 @@ pub fn worker_main() -> Result<(), NativeBackingRefusal> {
 struct WorkerContext {
     layout: Layout,
     bootstrap: Bootstrap,
+    graph: Vec<u8>,
     stack: BackingSpan,
 }
 static mut FROZEN: bool = false;
@@ -116,12 +118,13 @@ fn prepare_and_run(context: &WorkerContext) -> Result<(), NativeBackingRefusal> 
         return Err(NativeBackingRefusal::UnsupportedProfile);
     }
     let layout = context.layout;
+    let mut request = protocol::request::prepare(layout.wire_bytes())?;
     let regions = layout.tensor_regions()?;
     let (io, io_span) = regions.map_for_worker()?;
     let mut native = unsafe {
         ort_api::NativeSession::prepare(
             &context.bootstrap.profile,
-            &context.bootstrap.graph,
+            &context.graph,
             layout,
             io.cast(),
         )
@@ -130,6 +133,13 @@ fn prepare_and_run(context: &WorkerContext) -> Result<(), NativeBackingRefusal> 
         0x15, 0x21, 0x80, 0x40, 0x37, 0x12, 0x20, 0xc0, 0x13, 0x67, 0x30, 0x40, 0, 0, 0, 0,
     ];
     for &width in layout.widths() {
+        if layout == Layout::Window {
+            let observed = native.infer(&request[5..])?;
+            if !layout.valid_output(observed) {
+                return Err(NativeBackingRefusal::InvalidOutput);
+            }
+            continue;
+        }
         let observed = native.infer(&warm[..layout.payload_bytes(width)])?;
         if observed.len() != layout.payload_bytes(layout.output_width(width))
             || (0..layout.count()).any(|i| {
@@ -142,10 +152,17 @@ fn prepare_and_run(context: &WorkerContext) -> Result<(), NativeBackingRefusal> 
             return Err(NativeBackingRefusal::InvalidOutput);
         }
     }
+    // A full window needs more transient CPU workspace than the scalar
+    // layouts. Seed before the ledger snapshot, validation and syscall seal.
+    let seed_bytes = if layout == Layout::Window {
+        4 * 1024 * 1024
+    } else {
+        super::profile::HEAP_SEED_BYTES
+    };
     let mut seed = Vec::new();
-    seed.try_reserve_exact(super::profile::HEAP_SEED_BYTES)
+    seed.try_reserve_exact(seed_bytes)
         .map_err(|_| NativeBackingRefusal::BackingPreparation)?;
-    seed.resize(super::profile::HEAP_SEED_BYTES, 0u8);
+    seed.resize(seed_bytes, 0u8);
     drop(seed);
     if std::fs::read_dir("/proc/self/task")
         .map_err(|_| NativeBackingRefusal::Io)?
@@ -183,10 +200,8 @@ fn prepare_and_run(context: &WorkerContext) -> Result<(), NativeBackingRefusal> 
         unsafe { libc::_exit(2) }
     }
     for sequence in 1..=context.bootstrap.profile.maximum_calls {
-        let mut request = [0u8; 5 + MAX_WIRE];
-        let request = &mut request[..5 + layout.wire_bytes()];
         input
-            .read_exact(request)
+            .read_exact(&mut request)
             .map_err(|_| NativeBackingRefusal::Io)?;
         if request[0] == 0 {
             unsafe { libc::_exit(0) }

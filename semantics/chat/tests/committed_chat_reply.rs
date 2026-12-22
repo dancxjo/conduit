@@ -329,3 +329,135 @@ fn targeted_projection_refuses_ambiguous_or_split_turn_citations() {
         Err(ChatStateRefusal::InvalidFace)
     );
 }
+
+#[test]
+fn late_evidence_targets_only_the_unique_retained_human_turn() {
+    use conduit_chat::committed_human_subject as locate;
+    let mut state = chat(4);
+    state
+        .receive_committed_human("first", b"Same words")
+        .unwrap();
+    state
+        .receive_reply_for_current_turn(segment(1, 0, "Same words"))
+        .unwrap();
+    state.finish_body_reply_stream().unwrap();
+    state
+        .receive_committed_human("second", b"Same words")
+        .unwrap();
+    let face = state.face().unwrap();
+    assert_eq!(
+        locate(&face, "first").unwrap().unwrap().identity,
+        "chat/message/0"
+    );
+    assert_ne!(
+        locate(&face, "first").unwrap(),
+        locate(&face, "second").unwrap()
+    );
+    assert_eq!(locate(&face, "third").unwrap(), None);
+    assert_eq!(locate(&face, ""), Err(ChatStateRefusal::MalformedMessage));
+    state
+        .receive_reply_for_current_turn(segment(2, 0, "Same words"))
+        .unwrap();
+    state.finish_body_reply_stream().unwrap();
+    state
+        .receive_committed_human("third", b"Same words")
+        .unwrap();
+    let evicted = state.face().unwrap();
+    assert_eq!(locate(&evicted, "first").unwrap(), None);
+    assert!(locate(&evicted, "second").unwrap().is_some());
+}
+
+#[test]
+fn repeated_nonconsecutive_turn_identity_is_ambiguous() {
+    let mut state = chat(8);
+    for (i, id) in ["first", "second", "first"].into_iter().enumerate() {
+        state.receive_committed_human(id, b"Question").unwrap();
+        state
+            .receive_reply_for_current_turn(segment(i as u64 + 1, 0, "Answer"))
+            .unwrap();
+        state.finish_body_reply_stream().unwrap();
+    }
+    assert_eq!(
+        conduit_chat::committed_human_subject(&state.face().unwrap(), "first"),
+        Err(ChatStateRefusal::InvalidFace)
+    );
+}
+
+#[test]
+fn structurally_valid_body_row_cannot_claim_a_human_turn() {
+    let mut state = chat(2);
+    state
+        .receive_committed_human("turn/a", b"Question")
+        .unwrap();
+    let mut face = state.face().unwrap();
+    let author = face
+        .properties
+        .iter_mut()
+        .find(|item| item.name == CHAT_MESSAGE_AUTHOR_PROPERTY)
+        .unwrap();
+    author.value = FacePropertyValue::Identity("chat/author/body".into());
+    let changed = Face::new_with_semantics(
+        face.revision,
+        face.basis,
+        face.subjects,
+        face.relationships,
+        face.properties,
+        face.text,
+        face.actions,
+        face.disclosures,
+    )
+    .unwrap();
+    changed.validate().unwrap();
+    assert_eq!(
+        conduit_chat::committed_human_subject(&changed, "turn/a"),
+        Err(ChatStateRefusal::InvalidFace)
+    );
+}
+
+#[test]
+fn private_label_requires_fresh_face_and_never_mutates_shared_history() {
+    use conduit_chat::{committed_human_subject as row, prepare_private_human_face as project};
+    let mut state = chat(3);
+    let previous = state.face().unwrap();
+    state.receive_committed_human("a", b"Question").unwrap();
+    let source = state.face().unwrap();
+    let next = source.revision + 1;
+    let prepare = |label: Option<&str>| project(&source, &source.identity, "a", label, next);
+    assert_eq!(prepare(None).unwrap(), None);
+    assert_eq!(
+        project(&source, &source.identity, "absent", Some("Alex"), next).unwrap(),
+        None
+    );
+    for bad in [
+        "",
+        "  ",
+        "line\nbreak",
+        &"x".repeat(conduit_face::MAX_FACE_TEXT_BYTES + 1),
+    ] {
+        assert_eq!(prepare(Some(bad)), Err(ChatStateRefusal::InvalidFace));
+    }
+    assert_eq!(
+        project(&source, &previous.identity, "a", Some("Alex"), next),
+        Err(ChatStateRefusal::InvalidFace)
+    );
+    assert_eq!(
+        project(
+            &source,
+            &source.identity,
+            "a",
+            Some("Alex"),
+            source.revision
+        ),
+        Err(ChatStateRefusal::InvalidFace)
+    );
+    let view = prepare(Some("Renée")).unwrap().unwrap();
+    view.validate().unwrap();
+    assert_eq!(row(&view, "a").unwrap().unwrap().name, "Renée");
+    assert_eq!(row(&source, "a").unwrap().unwrap().name, "Human");
+    assert_eq!(source, state.face().unwrap());
+    assert_eq!(view.text, source.text);
+    assert_eq!(view.actions, source.actions);
+    assert_eq!(view.basis, source.basis);
+    assert_eq!(view.revision, next);
+    assert_ne!(view.identity, source.identity);
+}

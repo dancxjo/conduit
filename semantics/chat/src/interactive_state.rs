@@ -400,7 +400,7 @@ impl ChatFaceState {
                     text.clone(),
                     committed_turn
                         .as_ref()
-                        .map(|turn| ("chat/committed-human-turn", turn)),
+                        .map(|turn| (crate::CHAT_COMMITTED_HUMAN_TURN_PROPERTY, turn)),
                 ),
                 MessageRow::Reply {
                     segment,

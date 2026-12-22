@@ -1,0 +1,246 @@
+//! Round-trip sealed worker features from synthetic tones only.
+use conduit_ai::*;
+use conduit_core::*;
+use conduit_std_host as host;
+use host::{
+    hosted_vector_search::snapshot::{
+        ExactVectorChange, ExactVectorManifest, ExactVectorSnapshot, PreparedPagedRevision,
+        SnapshotRefusal,
+    },
+    json_snapshot_file::SelectedJsonSnapshotResidence,
+};
+#[path = "gallery_search.rs"]
+mod gallery_search;
+#[path = "snapshot_selection.rs"]
+mod selection;
+#[path = "window_face.rs"]
+mod window_face;
+use host::hosted_microphone::{PlaybackEchoTurn, RecognitionWindow};
+pub(super) fn verify(
+    [(foreign, a), (_, b), (window, repeat)]: [(RecognitionWindow, Vec<f32>); 3],
+    turn: &PlaybackEchoTurn<'_>,
+) {
+    let profile = EmbeddingProfile {
+        identity: "proof/window-f32@1".into(),
+        semantic_space_identity: "proof/tone-22050-16000@1".into(),
+        model_identity: "sha256:4026c25f3289465781123659e8013c53e1de1d6a97ba41c712e68848768c710e"
+            .into(),
+        provider_identity: "proof/ort-cpu".into(),
+        dimensions: 256,
+        normalization: EmbeddingNormalization::None,
+        compatible_metrics: CompatibleMetrics::new(true, true, true).unwrap(),
+    };
+    let c = VectorIndexContract {
+        index_identity: "proof/tones".into(),
+        generation: 1,
+        embedding_profile: profile.clone(),
+        pool_id: ResourcePoolId::from("pool/tones"),
+        class_id: ResourceClassId::from(VECTOR_INDEX_RESOURCE_CLASS),
+        bounds: VectorIndexBounds {
+            maximum_items: 2,
+            maximum_storage_bytes: 16384,
+            maximum_query_work_units: MAXIMUM_VECTOR_INDEX_QUERY_WORK_UNITS,
+            maximum_results: 2,
+            maximum_concurrent_queries: 1,
+        },
+    };
+    let embed = |v| Embedding::from_values(profile.clone(), v).unwrap();
+    const PRODUCER: &str = "CONDUIT_TEST_TONE_PRODUCER_ROOT";
+    const STAGED: i32 = 73;
+    let producer = std::env::var_os(PRODUCER);
+    let temporary = producer.is_none().then(|| tempfile::tempdir().unwrap());
+    let root = match &temporary {
+        Some(dir) => dir.path(),
+        None => std::path::Path::new(producer.as_ref().unwrap()),
+    };
+    let snapshots = root.join("snapshots");
+    let storage = |r: &BoundedResourceRef, boot: &str, write| {
+        let limit = conduit_std_offers::JSON_SNAPSHOT_MAXIMUM_BYTES;
+        (
+            selection::selection(&snapshots, boot, write, r.clone(), limit),
+            selection::binding(boot, write, r.clone(), limit).0,
+        )
+    };
+    let publish = |s: &ExactVectorSnapshot| {
+        let (w, p) = storage(s.reference(), "producer", true);
+        s.publish(&w, &p).unwrap();
+    };
+    let deletion = |m: &ExactVectorManifest, boot: &str| {
+        let selections: Vec<_> = m.pages().iter().map(|r| storage(r, boot, false)).collect();
+        let auth = VectorIndexAuthorization {
+            authority_identity: "proof/remove".into(),
+            authority: VectorIndexAuthority {
+                query: false,
+                delete: true,
+                insert: false,
+                upsert: false,
+                maintain: false,
+            },
+        };
+        let handle = VectorIndexState::new(c.clone(), vec![auth.clone()])
+            .unwrap()
+            .handle(&auth.authority_identity)
+            .unwrap();
+        PreparedPagedRevision::prepare(
+            &c,
+            m.root().reference(),
+            m,
+            &selections,
+            auth,
+            &handle,
+            "remove/0".into(),
+            ExactVectorChange::Delete("tone/0"),
+        )
+        .unwrap()
+    };
+    if producer.is_some() {
+        std::fs::create_dir(&snapshots).unwrap();
+        std::fs::create_dir(root.join("state")).unwrap();
+        let records = {
+            [a, b]
+                .into_iter()
+                .enumerate()
+                .map(|(i, v)| ExactVectorSearchCandidate {
+                    record: VectorRecord {
+                        value: format!("slot/{i}"),
+                        embedding: embed(v),
+                        source_identity: format!("tone/{i}"),
+                        resource_identity: format!("record/{i}"),
+                        metadata: vec![],
+                        temporal_provenance: None,
+                    },
+                    temporal_source: TemporalSource::Event,
+                    boundary: None,
+                    transition: None,
+                    validity: TemporalValidity::Current,
+                })
+                .collect::<Vec<_>>()
+        };
+
+        let m = ExactVectorManifest::prepare(&c, &records).unwrap();
+        for item in &records {
+            publish(&ExactVectorSnapshot::prepare(&c, std::slice::from_ref(item)).unwrap());
+        }
+        super::gallery_current::commit(root, m.root(), None);
+        let candidate = deletion(&m, "editor");
+        assert_eq!(candidate.pages().len(), 1);
+        publish(&candidate.pages()[0]);
+        // Exit after the successor page, before the manifest or KEEP change.
+        std::process::exit(STAGED);
+    }
+    drop(b);
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            std::thread::current().name().unwrap(),
+            "--ignored",
+            "--test-threads=1",
+            "--nocapture",
+        ])
+        .env(PRODUCER, root)
+        .status()
+        .unwrap();
+    assert_eq!(child.code(), Some(STAGED));
+    let (reference, json, body) = super::gallery_current::recover(root, 10);
+    let m = ExactVectorManifest::from_json_text(&c, &reference, &json).unwrap();
+    let pages: Vec<_> = m
+        .pages()
+        .iter()
+        .map(|r| storage(r, "consumer", false))
+        .collect::<Vec<_>>();
+    let grant = VectorIndexAuthorization {
+        authority_identity: "proof/query".into(),
+        authority: VectorIndexAuthority {
+            query: true,
+            insert: false,
+            upsert: false,
+            delete: false,
+            maintain: false,
+        },
+    };
+    let (adapter, lookup) = m
+        .reopen("process/consumer", c.clone(), grant.clone(), &pages)
+        .unwrap();
+    let query = SimilarityQuery {
+        embedding: embed(repeat),
+        metric: SimilarityMetric::CosineSimilarity,
+        top_k: 2,
+        threshold: None,
+        filters: MetadataFilters::from_values(vec![]).unwrap(),
+        temporal_intent: None,
+    };
+    let result = gallery_search::search(
+        adapter,
+        serde_json::to_vec(&query).unwrap(),
+        c.bounds.maximum_results,
+    );
+    assert_eq!(result.hits.len(), 2);
+    let best = &result.hits[0];
+    assert_eq!(best.source_identity, "tone/0");
+    assert!(best.score.value() > result.hits[1].score.value());
+    let r = lookup.locate(best).unwrap();
+    let (reader, p) = storage(r, "fetch", false);
+    let record = ExactVectorSnapshot::fetch_source(&c, r, best, &reader, &p).unwrap();
+    assert_eq!(record.embedding.values_f32(), query.embedding.values_f32());
+    let projection = window_face::Projection::new(turn);
+    projection.check(&result, &m, c.generation, window, true);
+    // Equal embeddings do not imply an equal capture. Search the earlier
+    // interval independently and compare every hit before testing the join.
+    assert_ne!(foreign.source(), window.source());
+    let (earlier, _) = m
+        .reopen("process/earlier", c.clone(), grant.clone(), &pages)
+        .unwrap();
+    let other = SimilarityQuery {
+        embedding: embed(a),
+        ..query.clone()
+    };
+    let other_result = gallery_search::search(
+        earlier,
+        serde_json::to_vec(&other).unwrap(),
+        c.bounds.maximum_results,
+    );
+    assert_eq!(other_result.hits, result.hits);
+    projection.check(&other_result, &m, c.generation, foreign, false);
+    let candidate = deletion(&m, "reconcile");
+    assert_eq!(candidate.predecessor(), &reference);
+    for page in candidate.pages() {
+        let (writer, p) = storage(page.reference(), "reconcile", true);
+        page.reconcile_publication(&writer, &p).unwrap();
+    }
+    super::gallery_current::commit(root, candidate.manifest().root(), Some((&reference, body)));
+    let (current, bytes, _) = super::gallery_current::recover(root, 13);
+    assert_eq!(&current, candidate.manifest().root().reference());
+    let mut next = c.clone();
+    next.generation = candidate.proposed_mutation().generation;
+    assert!(matches!(
+        ExactVectorManifest::from_json_text(&next, &reference, &json),
+        Err(SnapshotRefusal::WrongGeneration)
+    ));
+    let updated = ExactVectorManifest::from_json_text(&next, &current, &bytes).unwrap();
+    let reads: Vec<_> = updated
+        .pages()
+        .iter()
+        .map(|r| storage(r, "revised", false))
+        .collect();
+    let (adapter, lookup) = updated
+        .reopen("process/revised", next, grant, &reads)
+        .unwrap();
+    assert!(matches!(
+        lookup.locate(best),
+        Err(SnapshotRefusal::WrongGeneration)
+    ));
+    let hits = gallery_search::search(
+        adapter,
+        serde_json::to_vec(&query).unwrap(),
+        c.bounds.maximum_results,
+    );
+    let generation = candidate.proposed_mutation().generation;
+    projection.check(&result, &m, generation, window, false);
+    projection.check(&hits, &updated, generation, window, false);
+    assert_eq!(hits.hits.len(), 1);
+    assert_eq!(hits.hits[0].source_identity, "tone/1");
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}

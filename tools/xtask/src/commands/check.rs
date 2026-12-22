@@ -144,6 +144,7 @@ pub fn run(args: CheckArgs, opts: &GlobalOpts) -> Result<(), StepError> {
         CheckSuite::CategoricalRuntime => run_suite(categorical_runtime::STEPS, &root, opts),
         CheckSuite::ModelInference => run_suite(model_inference::STEPS, &root, opts),
         CheckSuite::ModelNativeBacking => run_suite(model_native_backing::STEPS, &root, opts),
+        CheckSuite::ModelNativeWindow => run_suite(model_native_inference::WINDOW, &root, opts),
         CheckSuite::ModelNativeInference => run_suite(model_native_inference::STEPS, &root, opts),
         CheckSuite::AcousticFlow => run_suite(acoustic_flow::STEPS, &root, opts),
         CheckSuite::AsrCommonLanguage => run_suite(asr_common_language::STEPS, &root, opts),
