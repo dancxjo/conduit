@@ -213,7 +213,10 @@ type Window2x64 = Window<2, 64>
 zero through N elements. The formatter retains existing `collection T = N`
 and `sequence T <= N` spellings, which remain accepted. Use
 `sequence T in Min..=Max` when the lower bound matters. Changing spellings
-changes the Source identity and preserves the checked Type.
+changes the Source identity and preserves the checked Type. Pack content
+identities and Source-bound receipts follow the new bytes after an edit.
+The formatter keeps the spelling and comments of existing declarations.
+Coverage for a Source-owned parser is tracked in [S7](https://github.com/dancxjo/conduit/issues/6452).
 
 The Window computes 192 items and a two-by-64 history. The first Info profile
 uses U16 or a checked U16 refinement. Literals, `+`, `*`, and parentheses have
