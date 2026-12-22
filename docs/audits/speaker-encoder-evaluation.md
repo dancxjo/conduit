@@ -47,19 +47,22 @@ is needed for longer trials. Overlapping windows share evidence.
 ## Published synthetic pages and recovery (#7422, #3954)
 
 `cargo xtask check model-native-window` also runs two independent instances
-of the pinned encoder on synthetic tones. The owner predicts a manifest
-reference from its own deterministic outputs. A separate producer publishes
-two immutable pages and then their manifest through selected Linux snapshot
-Backs. The producer exits without unwinding the publication stack. The
-owner opens that exact manifest and both pages with fresh read grants,
-supplies query authority and runs an installed exact-search Play using a
-repeat inference. A separate source read must return all 256 components
-of the winning tone unchanged. No participant data enters this fixture.
+of the pinned encoder on synthetic tones. A separate producer publishes two
+immutable pages. The selected IMAGE residence Plot publishes their manifest
+and commits its reference through `keep ResourceRef? <= 1KiB for life`.
+The fixture retains the Body and exits the producer process. A replacement
+Boot runs the read-only Plot with no manifest input. Its recovered Current
+selects an independent snapshot read Play. Exact content, generation and
+profile checks precede opening both pages under fresh read grants. With
+query authority, an installed exact-search Play ranks the repeated tone
+first. A separate source read must return all 256 components unchanged.
+No participant data enters this fixture.
 
-This exercises explicit publication and recovery under process loss. The
-test harness connects the Plays and supplies the reference. It does not
-establish automatic KEEP continuity, power-loss safety, a recoverable
-consent ledger or identification accuracy. A live consumer needs a current
+The harness supplies the retained Body, selects grants and connects Plays.
+This exercises hosted Body-lived KEEP for a manifest reference after a
+completed publication. It does not establish power-loss safety, an atomic
+multi-file transaction, a recoverable consent ledger or identification
+accuracy. A live consumer needs a current
 authorized source generation across Lull, Wake and restart. Derived indexes
 must be replaceable from permitted evidence and stale results must lose
 eligibility immediately upon withdrawal. A surviving file grants no access.

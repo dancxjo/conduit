@@ -207,3 +207,30 @@ fn missing_file_refuses_the_whole_corpus_even_with_every_read_selected() {
         .reopen("process/complete", c, grant(), &reads)
         .unwrap();
 }
+
+#[test]
+fn readback_requires_the_current_exact_manifest_and_bounded_bytes() {
+    let mut c = contract();
+    let records = corpus();
+    let manifest = ExactVectorManifest::prepare(&c, &records).unwrap();
+    let reference = manifest.root().reference();
+    let bytes = manifest.root().json_text();
+    let check = |input: &[u8]| ExactVectorManifest::from_json_text(&c, reference, input);
+    assert_eq!(check(bytes).unwrap().pages(), manifest.pages());
+    let mut altered = bytes.to_vec();
+    altered[0] ^= 1;
+    for input in [&bytes[1..], &altered, &[0; 4097]] {
+        assert!(matches!(check(input), Err(SnapshotRefusal::WrongContent)));
+    }
+    let mut wrong = reference.clone();
+    wrong.access_class = "other".into();
+    assert!(matches!(
+        ExactVectorManifest::from_json_text(&c, &wrong, bytes),
+        Err(SnapshotRefusal::WrongContent)
+    ));
+    c.generation += 1;
+    assert!(matches!(
+        ExactVectorManifest::from_json_text(&c, reference, bytes),
+        Err(SnapshotRefusal::WrongGeneration)
+    ));
+}
