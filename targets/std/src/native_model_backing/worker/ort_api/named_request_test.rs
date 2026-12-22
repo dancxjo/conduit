@@ -6,7 +6,7 @@ use super::{
 use conduit_ai::PreparedModelTensorIo;
 use conduit_data::*;
 use conduit_plot::rust_binding::{BoundedBytes, BoundedSequence, NativeRustBinding};
-pub(super) const MAX_IDS: usize = 64;
+pub(super) const MAX_IDS: usize = 80;
 const CAPACITY: usize = 64 * 1024;
 const SCALES: [f32; 3] = [0.667, 1.0, 0.8];
 

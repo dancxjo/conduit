@@ -58,10 +58,10 @@ impl Projector {
     pub(super) fn request(&mut self, sequence: u32, frame: &mut [u8]) {
         // Exercise split text deltas and a final flush on the same stream.
         let chunks: [&[&str]; 4] = [
-            &["Good mor", "ning. "],
-            &["Hel", "lo. "],
-            &["Can you ", "hear me? "],
-            &["I am ", "here."],
+            &["My name is Pete ", "Oakesworth. "],
+            &["I am ", "listening. "],
+            &["We are having ", "a conversation. "],
+            &["What would you ", "like to know?"],
         ];
         let mut segments = Vec::new();
         for delta in chunks[sequence as usize - 1] {

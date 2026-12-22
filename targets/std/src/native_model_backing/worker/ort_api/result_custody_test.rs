@@ -138,11 +138,27 @@ pub(super) fn receive(
     }
     assert_eq!(store.retained_bytes(), total);
     assert_eq!(store.generation_count(), 4);
+    // Optional independent local observation of these four synthetic clauses
+    // only. Never route microphone input or write audio to a recording.
+    let mut observer = project
+        .then(|| std::env::var_os("CONDUIT_TEST_SYNTHETIC_OBSERVER"))
+        .flatten()
+        .map(|path| {
+            let socket = UnixStream::connect(path).unwrap();
+            socket
+                .set_write_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            socket
+        });
     // Earlier results must still resolve after the receive buffer is reused.
     for (reference, digest) in references {
-        assert_eq!(
-            tensor_content_digest(store.load_encoded(&reference).unwrap()),
-            digest
-        );
+        let bytes = store.load_encoded(&reference).unwrap();
+        assert_eq!(tensor_content_digest(bytes), digest);
+        if let Some(socket) = &mut observer {
+            socket
+                .write_all(&u32::try_from(bytes.len()).unwrap().to_le_bytes())
+                .unwrap();
+            socket.write_all(bytes).unwrap();
+        }
     }
 }
