@@ -27,12 +27,13 @@ pub(super) fn commit(
     root: &Path,
     reference: &BoundedResourceRef,
     bytes: &[u8],
-    prior: Option<(&BoundedResourceRef, History)>,
+    prior: Option<(&BoundedResourceRef, History, u64)>,
 ) {
-    let (boot, sequence, expected, previous) = match prior {
-        None => ("boot/publish", 1, None, None),
-        Some((reference, body)) => ("boot/revision", 12, Some(reference), Some(body)),
+    let (sequence, expected, previous) = match prior {
+        None => (1, None, None),
+        Some((reference, body, sequence)) => (sequence, Some(reference), Some(body)),
     };
+    let boot = &format!("boot/publish/{sequence}");
     let selected = Arc::new(residence::selected(
         &root.join("snapshots"),
         boot,

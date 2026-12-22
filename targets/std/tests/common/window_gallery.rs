@@ -222,17 +222,10 @@ pub(super) fn verify(
         assert_eq!(other_result.hits, result.hits);
         projection.check(&other_result, &m, c.generation, &owner, source, false);
     }
-    let candidate = deletion(&m, "reconcile");
-    assert_eq!(candidate.predecessor(), &reference);
-    for page in candidate.pages() {
-        let (writer, p) = storage(page.reference(), "reconcile", true);
-        page.reconcile_publication(&writer, &p).unwrap();
-    }
-    let successor = candidate.manifest().root();
-    let (writer, gear) = storage(successor.reference(), "revision", true);
-    successor.publish(&writer, &gear).unwrap();
+    // Consent changes independently of index maintenance. Recover on a new
+    // Boot before granting the editor any opportunity to finish deletion.
     let withdrawn = Current {
-        manifest: successor.reference().encode().unwrap(),
+        manifest: owner.manifest.clone(),
         consent_revision: 6,
         consent_current: false,
         binding_revision: 4,
@@ -243,9 +236,38 @@ pub(super) fn verify(
         root,
         &Current::reference(&encoded),
         &encoded,
-        Some((&prior, body)),
+        Some((&prior, body, 12)),
     );
-    let (latest, bytes, _) = super::gallery_current::recover(root, 13);
+    let (withdrawal, persisted, body) = super::gallery_current::recover(root, 13);
+    assert_eq!(withdrawal, Current::reference(&encoded));
+    assert!(Current::open(&withdrawal, &json).is_none());
+    let revoked = Current::open(&withdrawal, &persisted).unwrap();
+    assert_eq!(revoked.manifest, owner.manifest);
+    assert!(!revoked.consent_current && revoked.binding.is_none());
+    // Keep the pre-withdrawal result in flight. No new query is authorized
+    // by the continued existence of the old pages.
+    projection.check(&result, &m, c.generation, &revoked, window, false);
+    let candidate = deletion(&m, "reconcile");
+    assert_eq!(candidate.predecessor(), &reference);
+    for page in candidate.pages() {
+        let (writer, p) = storage(page.reference(), "reconcile", true);
+        page.reconcile_publication(&writer, &p).unwrap();
+    }
+    let successor = candidate.manifest().root();
+    let (writer, gear) = storage(successor.reference(), "revision", true);
+    successor.publish(&writer, &gear).unwrap();
+    let revised = Current {
+        manifest: successor.reference().encode().unwrap(),
+        ..revoked
+    };
+    let revised_bytes = serde_json::to_vec(&revised).unwrap();
+    super::gallery_current::commit(
+        root,
+        &Current::reference(&revised_bytes),
+        &revised_bytes,
+        Some((&withdrawal, body, 15)),
+    );
+    let (latest, bytes, _) = super::gallery_current::recover(root, 16);
     assert!(Current::open(&latest, &json).is_none());
     assert!(Current::open(&prior, &bytes).is_none());
     let recovered = Current::open(&latest, &bytes).unwrap();
