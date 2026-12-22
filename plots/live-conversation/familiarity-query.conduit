@@ -3,6 +3,8 @@
 # query and proves the selected manifest is the exact current reference.
 type FamiliarityQueryEvidence = {
     current_manifest: Boolean
+    consenting_profiles: Count
+    indexed_samples: Count
     consent_revision: Count
     indexed_consent_revision: Count
 }
@@ -10,6 +12,6 @@ plot familiarity-query (
     >> evidence: FamiliarityQueryEvidence
     eligible: Boolean >>
 ) = (
-    .current_manifest &&
+    .current_manifest && .consenting_profiles > 0 && .indexed_samples > 0 &&
     .indexed_consent_revision == .consent_revision
 )

@@ -87,6 +87,8 @@ impl QueryPolicy {
         let case = &mut self.case;
         let program = &self.program;
         let same = owner.manifest == manifest.root().reference().encode().unwrap();
+        let profiles = owner.consent_current.iter().filter(|flag| **flag).count() as u64;
+        let samples = manifest.pages().len() as u64;
         let input = [ExternalForeInput {
             front_port_id: "evidence".into(),
             track: ConnectionTrack::Payload,
@@ -95,6 +97,8 @@ impl QueryPolicy {
                 same,
                 owner.consent_revision,
                 owner.indexed_consent_revision,
+                profiles,
+                samples,
             ),
         }];
         let expected = query::evaluate(
@@ -102,6 +106,8 @@ impl QueryPolicy {
             same,
             owner.consent_revision,
             owner.indexed_consent_revision,
+            profiles,
+            samples,
         );
         let mut decision = None;
         for plan in [&case.previous, &case.candidate] {

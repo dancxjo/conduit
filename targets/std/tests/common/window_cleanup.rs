@@ -87,6 +87,11 @@ pub(super) fn withdraw_remaining(
             .unwrap();
         assert_eq!(remaining.len(), expected);
         assert_eq!(manifest.pages().len(), expected);
+        assert!(policy
+            .with_search(&owner, &manifest, || panic!(
+                "opened after final withdrawal"
+            ))
+            .is_none());
         if remaining.is_empty() {
             assert_eq!(owner.indexed_consent_revision, owner.consent_revision);
             return;
@@ -94,9 +99,6 @@ pub(super) fn withdraw_remaining(
         assert!(manifest
             .sources_for_value(&contract, &reference, &reads[1..], "slot/1")
             .is_err());
-        assert!(policy
-            .with_search(&owner, &manifest, || panic!("opened during cleanup"))
-            .is_none());
         let revision = deletion(&contract, &manifest, &reads, &remaining[0]);
         let receipt = revision.proposed_mutation();
         assert_eq!(receipt.source_identity, remaining[0]);

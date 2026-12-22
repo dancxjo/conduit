@@ -7,8 +7,10 @@ pub fn evaluate(
     same_manifest: bool,
     consent: u64,
     indexed: u64,
+    profiles: u64,
+    samples: u64,
 ) -> bool {
-    let bytes = input(program, same_manifest, consent, indexed);
+    let bytes = input(program, same_manifest, consent, indexed, profiles, samples);
     let mut prepared = conduit_plot::PreparedPortableExpressionEvaluator::new(program).unwrap();
     let result = prepared.evaluate(&bytes).unwrap();
     assert_eq!(result, program.evaluate(&bytes).unwrap());
@@ -20,6 +22,8 @@ pub fn input(
     same_manifest: bool,
     consent: u64,
     indexed: u64,
+    profiles: u64,
+    samples: u64,
 ) -> Vec<u8> {
     let StructuredInfoTypeShape::Record { fields, .. } = program.input_type.shape() else {
         panic!()
@@ -30,6 +34,8 @@ pub fn input(
         .map(|field| {
             let bytes = match field.name() {
                 "current_manifest" => vec![u8::from(same_manifest)],
+                "consenting_profiles" => encode_count(profiles).to_vec(),
+                "indexed_samples" => encode_count(samples).to_vec(),
                 "consent_revision" => encode_count(consent).to_vec(),
                 "indexed_consent_revision" => encode_count(indexed).to_vec(),
                 _ => panic!(),
