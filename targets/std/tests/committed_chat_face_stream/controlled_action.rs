@@ -115,12 +115,24 @@ impl PreparedTurn {
         show: &MaskShow,
         sequence: u64,
     ) -> Result<SpokenChatAction, String> {
+        self.route(face, show, sequence, None)
+    }
+
+    pub(crate) fn route(
+        &self,
+        face: &Face,
+        show: &MaskShow,
+        sequence: u64,
+        encounter: Option<super::host::spoken_face_mask::SpokenEncounterTurn<'_>>,
+    ) -> Result<SpokenChatAction, String> {
         let turn = self.qualified_turn();
         let mut mask = SpokenFaceSession::new(face.clone(), show.clone())
             .map_err(|why| format!("prepare recognized input: {why:?}"))?;
-        let routed = mask
-            .route_recognized_interaction(face, show, &turn, None, sequence)
-            .map_err(|why| format!("route recognized input: {why:?}"))?;
+        let routed = match encounter {
+            Some(policy) => mask.route_encounter(face, show, &turn, policy, sequence),
+            None => mask.route_recognized_interaction(face, show, &turn, None, sequence),
+        }
+        .map_err(|why| format!("route recognized input: {why:?}"))?;
         match routed {
             SpokenRecognitionInteraction::Chat(action) => Ok(action),
             SpokenRecognitionInteraction::Reading(_) => {

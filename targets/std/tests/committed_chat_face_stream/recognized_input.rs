@@ -12,15 +12,23 @@ pub(super) fn submit_question(
     ingress: &BodyLiveForeQueue,
     text: &str,
     sequence: u64,
-    captured: Option<&room::Capture>,
+    mut captured: Option<(&room::Capture, &mut room_encounter::Encounter)>,
 ) -> Result<String, String> {
     let show = face_fixture::available_mask_show(face);
-    let action = match captured {
-        Some(capture) => capture.turn.action(face, &show, sequence)?,
+    let play = &committed.scope().play.active_play_id;
+    let now = Instant::now();
+    let action = match captured.as_mut() {
+        Some((capture, encounter)) => {
+            capture
+                .turn
+                .route(face, &show, sequence, Some(encounter.turn(play, now)))?
+        }
         None => controlled::controlled_turn(text, sequence).action(face, &show, sequence)?,
     };
-    if let Some(capture) = captured {
-        verify_room_address(&action.message().text, sequence)?;
+    if let Some((capture, _)) = &captured {
+        if !matches!(capture.source, room::Source::Participant) {
+            verify_room_address(&action.message().text, sequence)?;
+        }
         if sequence == 1 && matches!(capture.source, room::Source::Regression) {
             verify_ice_cue(&action.message().text)?;
             eprintln!("Whisper recovered all six follow-up words in order");
@@ -42,6 +50,9 @@ pub(super) fn submit_question(
         action.submit_to_chat_input(committed, &show, ingress)?,
         BodyLiveForeAdmission::Accepted { sequence }
     );
+    if let Some((_, encounter)) = captured {
+        encounter.accepted(play, now);
+    }
     Ok(action.message().turn_identity.clone())
 }
 

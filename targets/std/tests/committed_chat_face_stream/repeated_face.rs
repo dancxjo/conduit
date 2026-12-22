@@ -6,6 +6,8 @@ use std::sync::mpsc::{self, SyncSender};
 mod recognized_input;
 #[path = "room.rs"]
 mod room;
+#[path = "room_encounter.rs"]
+mod room_encounter;
 
 #[test]
 #[ignore = "requires two selected microphone intervals, Whisper, Ollama and an external acoustic observer"]
@@ -155,6 +157,7 @@ fn run_face(
     // Admit storage for every segment in the selected turn budget.
     let (speech, pending) = mpsc::sync_channel::<SpeechWork>(segments);
     let reader = Replies {
+        encounter: acoustic.then(|| room_encounter::Encounter::prepare(&context.display_name)),
         context,
         ingress: &ingress,
         control: &control,
@@ -292,6 +295,7 @@ struct SpeechWork {
 }
 
 struct Replies<'a> {
+    encounter: Option<room_encounter::Encounter>,
     context: conduit_body::BodyConversationContext,
     ingress: &'a BodyLiveForeQueue,
     control: &'a RunControl,
@@ -344,7 +348,7 @@ impl ExternalForeOutputAdapter for Replies<'_> {
                 self.ingress,
                 self.first_question,
                 0,
-                self.first_capture.as_ref(),
+                self.first_capture.as_ref().zip(self.encounter.as_mut()),
             )?);
             return Ok(());
         }
@@ -413,7 +417,7 @@ impl ExternalForeOutputAdapter for Replies<'_> {
                         self.ingress,
                         QUESTION,
                         self.closed as u64,
-                        next_capture.as_ref(),
+                        next_capture.as_ref().zip(self.encounter.as_mut()),
                     )?
                 };
                 self.current = Some(next);
