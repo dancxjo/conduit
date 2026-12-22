@@ -202,10 +202,10 @@ pub(super) fn read_property(
     assert_eq!(name, "Pete Oakesworth");
     let names = encounter.addresses;
     assert!(
-        matches!(
-            names.detect(&message.text).unwrap(),
-            conduit_text::AddressDetection::Addressed(_)
-        ),
+        names
+            .detect_spoken_borrowed(&message.text)
+            .unwrap()
+            .is_some_and(|(_, request)| !request.trim().is_empty()),
         "missing address in {:?}",
         message.text
     );

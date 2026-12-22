@@ -49,8 +49,7 @@ fn microphone_questions_share_one_resumed_owner_wake() {
     stream.set_write_timeout(timeout).unwrap();
     let (request, start) = sync_channel(1);
     let (ready, turns) = sync_channel(1);
-    let (packets, output) =
-        sync_channel(usize::from(conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS) + 1);
+    let (packets, output) = sync_channel(conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS + 1);
     let (done, complete) = sync_channel(1);
     let lab = Output { packets, complete };
     std::thread::scope(|scope| {
@@ -69,7 +68,8 @@ fn microphone_questions_share_one_resumed_owner_wake() {
                 ready.send(capture).unwrap();
                 let mut index = 0;
                 loop {
-                    let Some((position, text)) = output.recv().unwrap() else {
+                    let Ok(packet) = output.recv() else { return };
+                    let Some((position, text)) = packet else {
                         assert_eq!(turn, 3);
                         assert!(index > 0);
                         done.send(()).unwrap();
