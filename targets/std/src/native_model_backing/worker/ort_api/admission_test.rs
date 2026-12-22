@@ -61,6 +61,7 @@ pub(super) fn admit(graph: Vec<u8>, cpu: &NativeCpuProfile) -> ImportedOnnxResou
     let resource = AdmittedModelResource::adopt(artifact, signature, bytes, &read).unwrap();
     let model =
         ImportedOnnxResource::bind_with_inspection_budget(resource, &sidecar, SIZE).unwrap();
+    check_native_ports(&model);
     let runtime = ModelComputeRuntimeIdentity {
         provider_name: "CPUExecutionProvider".into(),
         runtime_name: "onnxruntime".into(),
@@ -141,4 +142,69 @@ pub(super) fn admit(graph: Vec<u8>, cpu: &NativeCpuProfile) -> ImportedOnnxResou
     let receipt = check(&profile).unwrap();
     assert_eq!(receipt.checkpoint().graph, GRAPH);
     model
+}
+
+// The checkpoint remains outside the installed offer set. Exercise the same
+// semantic admission checks before opening its isolated test session.
+fn check_native_ports(model: &ImportedOnnxResource) {
+    use crate::hosted_native_model::port::{Extent::*, Port};
+    use conduit_data::{TensorAxisRole::*, TensorElement::*};
+    let signature = model.resource().signature();
+    let inputs = [
+        Port {
+            name: "tokens",
+            graph: c"input",
+            element: I64,
+            axes: &[(Batch, Fixed(1)), (Feature, Bounded(1, 1024))],
+            finite: true,
+        },
+        Port {
+            name: "length",
+            graph: c"input_lengths",
+            element: I64,
+            axes: &[(Batch, Fixed(1))],
+            finite: true,
+        },
+        Port {
+            name: "scales",
+            graph: c"scales",
+            element: F32,
+            axes: &[(Feature, Fixed(3))],
+            finite: true,
+        },
+    ];
+    assert_eq!(signature.inputs.get().len(), inputs.len());
+    assert_eq!(model.sidecar().inputs.len(), inputs.len());
+    for (i, expected) in inputs.iter().enumerate() {
+        expected
+            .check(&signature.inputs.get()[i], &model.sidecar().inputs[i])
+            .unwrap();
+    }
+    let mut output = Port {
+        name: "waveform",
+        graph: c"output",
+        element: F32,
+        axes: &[
+            (Batch, Fixed(1)),
+            (Feature, Fixed(1)),
+            (Channel, Fixed(1)),
+            (Time, Bounded(1, super::LIMIT as u64)),
+        ],
+        finite: true,
+    };
+    assert_eq!(signature.outputs.get().len(), 1);
+    assert_eq!(model.sidecar().outputs.len(), 1);
+    let port = &signature.outputs.get()[0];
+    let binding = &model.sidecar().outputs[0];
+    output.check(port, binding).unwrap();
+    output.axes = &[
+        (Batch, Fixed(1)),
+        (Channel, Fixed(1)),
+        (Feature, Fixed(1)),
+        (Time, Bounded(1, super::LIMIT as u64)),
+    ];
+    assert!(matches!(
+        output.check(port, binding),
+        Err(ModelComputeRefusal::UnsupportedShape)
+    ));
 }

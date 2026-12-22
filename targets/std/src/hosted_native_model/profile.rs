@@ -71,58 +71,11 @@ pub(super) fn validate_model(
             layout.outputs(),
         ),
     ] {
-        let (names, elements) = if output {
-            (layout.output_names(), layout.output_elements())
-        } else {
-            (layout.names(), layout.elements())
-        };
         if ports.len() != expected.len() || bindings.len() != expected.len() {
             return Err(ModelComputeRefusal::UnsupportedShape);
         }
         for (index, port) in ports.iter().enumerate() {
-            if bindings[index].semantic_port != names[index]
-                || bindings[index].graph_name.as_bytes() != expected[index].to_bytes()
-            {
-                return Err(ModelComputeRefusal::UnsupportedShape);
-            }
-            let ModelValueConstraint::Tensor(value) = &port.value else {
-                return Err(ModelComputeRefusal::UnsupportedShape);
-            };
-            let tensor = value.constraint();
-            let rank = if output {
-                layout.output_rank()
-            } else {
-                layout.rank()
-            };
-            let extent = if output {
-                layout
-                    .output_range(index, layout.output_width(*layout.widths().last().unwrap()))
-                    .len()
-            } else {
-                layout.range(index).len()
-            };
-            if port.identity.get() != names[index]
-                || port.semantic_kind.get() != "data/tensor@1"
-                || port.presence != ModelPortPresence::Required
-                || tensor.elements.get().as_slice() != [elements[index]]
-                || tensor.axes.get().len() != rank
-                || tensor.axes.get().iter().any(|axis| {
-                    axis.role != TensorAxisRole::Feature
-                        || !match &axis.dimension {
-                            ModelDimensionConstraint::Fixed(v) => {
-                                layout == Layout::Expand && *v.value() == Layout::EXPANDED as u64
-                            }
-                            ModelDimensionConstraint::Bounded(v) => {
-                                layout == Layout::Sequence && *v.minimum() == 1 && *v.maximum() == 2
-                            }
-                        }
-                })
-                || (layout == Layout::Expand
-                    && tensor.numeric_policy != ModelTensorNumericPolicy::FiniteOnly)
-                || tensor.maximum_bytes != extent as u64
-            {
-                return Err(ModelComputeRefusal::UnsupportedShape);
-            }
+            super::port::Port::installed(layout, output, index).check(port, &bindings[index])?;
         }
     }
     Ok(())

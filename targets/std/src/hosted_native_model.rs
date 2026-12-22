@@ -1,6 +1,7 @@
 //! One admitted native CPU Back behind the existing named-inference boundary.
 //! One pending operation retains its exact transport generation until take or retirement.
 mod generation;
+pub(crate) mod port;
 mod profile;
 use crate::{
     hosted_model_compute::{
