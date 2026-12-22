@@ -114,6 +114,7 @@ pub(super) fn admit(graph: Vec<u8>, cpu: &NativeCpuProfile) -> ImportedOnnxResou
         matches!(check(&incomplete),Err(ImportedBackRefusal::UnsupportedOperator(op)) if op.name=="RandomNormalLike")
     );
     let receipt = check(&profile).unwrap();
+    eprintln!("checkpoint {:?}",receipt.checkpoint());
     assert_eq!(receipt.checkpoint().graph, GRAPH);
     model
 }
