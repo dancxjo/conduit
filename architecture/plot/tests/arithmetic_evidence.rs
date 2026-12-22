@@ -166,3 +166,66 @@ fn belief_prediction_is_inductive_over_the_exact_per_mille_state_domain() {
         })
     );
 }
+
+#[test]
+fn fixed_collection_index_replays_against_the_checked_extent() {
+    let source = "type Samples = {\n items: collection U32 = 3\n}\nplot tail (\n >> samples: Samples <= 256B\n sample: U32 >>\n) = (.items.2)\n";
+    let plot = "tail";
+    let graph = expanded(source, plot);
+    let gear = &graph.gears[0];
+    let evidence = ArithmeticEvidence::from_expanded(&graph, &gear.gear_id).unwrap();
+    let [site] = evidence.collection_indices.as_slice() else {
+        panic!("one fixed collection index");
+    };
+    assert_eq!((site.index, site.extent), (2, 3));
+
+    let startup = StartupCatalog::new();
+    let profiles = ProfileCatalog::new();
+    evidence
+        .verify(source, plot, &gear.gear_id, &startup, &profiles)
+        .unwrap();
+    let mut forged = evidence;
+    forged.collection_indices[0].extent = 4;
+    assert_eq!(
+        forged
+            .verify(source, plot, &gear.gear_id, &startup, &profiles)
+            .unwrap_err(),
+        ArithmeticEvidenceRefusal::ClaimMismatch
+    );
+
+    let shortened = source.replace("U32 = 3", "U32 = 2");
+    let checked = check_syntax_document(&parse_syntax_document(&shortened), &startup).unwrap();
+    let error = expand_canonical_plot_for_authoring(&checked, plot, &profiles).unwrap_err();
+    assert!(
+        error
+            .message
+            .contains("index is outside the exact collection"),
+        "{error}"
+    );
+
+    let ConfigurationValue::Text(encoded) = &gear.configuration[0].value else {
+        panic!("portable expression");
+    };
+    let program = PortableExpressionProgram::from_canonical_hex(encoded).unwrap();
+    let mut prepared = PreparedPortableExpressionEvaluator::new(&program).unwrap();
+    let element = StructuredInfoType::leaf(kind_id("value/u32")).unwrap();
+    let values = [4_u32, 9, 27]
+        .into_iter()
+        .map(|value| {
+            StructuredInfoValue::leaf(element.clone(), value.to_le_bytes().to_vec()).unwrap()
+        })
+        .collect();
+    let StructuredInfoTypeShape::Record { fields, .. } = program.input_type.shape() else {
+        panic!("sample record");
+    };
+    let samples = StructuredInfoValue::collection(fields[0].value_type().clone(), values).unwrap();
+    let payload = StructuredInfoValue::record(
+        program.input_type.clone(),
+        vec![StructuredFieldValue::new("items", samples).unwrap()],
+    )
+    .unwrap()
+    .canonical_bytes()
+    .unwrap();
+    assert_eq!(prepared.evaluate(&payload).unwrap(), 27_u32.to_le_bytes());
+    assert!(prepared.evaluate(&payload[..payload.len() - 4]).is_err());
+}

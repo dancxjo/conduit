@@ -4,13 +4,15 @@ An arithmetic receipt records the exact Source, checked Plot, expanded Plot,
 Gear and expression contract revision. Preorder indices locate arithmetic
 operations within that Gear's checked portable program. Each entry records
 whether the existing range checker established the arithmetic bound or the
-operation still needs its Play check.
+operation still needs its Play check. For an indexed fixed collection the
+receipt also records the zero-based index and the exact checked extent.
 
 The verifier takes Source and an independently selected Plot and Gear. It
 reruns the ordinary checker and expansion, then compares each claim against
 the resulting expression program. A receipt has no authority to change a
 program, waive any check or select a Back. The replay currently accepts the
-ordinary source-checker context supplied by the caller. The verified receipt can be compared with a sealed Plan placement. It checks the
+ordinary source-checker context supplied by the caller. The verified receipt
+can be compared with a sealed Plan placement. It checks the
 exact expression configuration, Kind revision, semantic contract and Fore
 against the checked Gear. The caller supplies an independently expected
 placement, implementation, execution profile and artifact. A changed
@@ -30,12 +32,17 @@ existing checker and Plan.
 | Generated binding and decode | Exact Type, finite byte envelope and retained law validation |
 | Plan verification | Exact selected contracts and finite admitted work |
 | Play | Exact Value admission and remaining dynamic arithmetic checks |
-| Arithmetic receipt | Replayable evidence of which arithmetic facts the checker established for one expression |
+| Arithmetic receipt | Replayable evidence of arithmetic and fixed-index bounds for one expression |
+| Qualified estimate | Model or numerical error claims require independent evidence with its own assumptions |
+| Unknown | Claims outside the exact program and eligible Back are unverified |
 
 For an Interval with `.start <= .end`, the checker establishes that
 `.end - .start` fits its unsigned result. The same Type permits zero as a
 start value, so `.end / .start` still refuses a zero divisor during Play.
-A changed Source or forged disposition fails replay.
+A changed Source or forged disposition fails replay. A tail projection
+`.items.2` is safe for a three-element collection. Specializing the collection
+to two elements refuses expansion. The checked input still requires a
+complete encoded Value at Play.
 
 ## Induction over finite state
 

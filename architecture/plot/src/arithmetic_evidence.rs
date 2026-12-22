@@ -4,12 +4,14 @@ use crate::expression_definition::PURE_EXPRESSION_REVISION;
 use crate::{
     check_syntax_document, expand_canonical_plot_for_authoring, parse_syntax_document,
     BinaryOperator, CheckedGear, ExpandedCanonicalPlot, PortableExpressionNode,
-    PortableExpressionOperation, PortableExpressionProgram, ProfileCatalog, StartupCatalog,
+    PortableExpressionOperation, PortableExpressionProgram, PortableExpressionProjection,
+    ProfileCatalog, StartupCatalog,
 };
 use alloc::vec::Vec;
 use conduit_core::{
     verify_plan, ArtifactId, CheckedPlotId, ConfigurationValue, ExecutionProfileId, ExpandedPlotId,
     GearId, ImplementationId, KindIdentity, PlacementId, Plan, SourceDocumentId,
+    StructuredInfoTypeShape,
 };
 use serde::{Deserialize, Serialize};
 
@@ -42,6 +44,14 @@ pub struct ArithmeticSite {
     pub disposition: ArithmeticDisposition,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FixedCollectionIndex {
+    /// Zero-based preorder index in the exact checked program.
+    pub node: u16,
+    pub index: u16,
+    pub extent: u16,
+}
+
 /// Transportable claim. Verify against independently known Source and Gear
 /// before using it as evidence. A receipt conveys no execution authority.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,6 +62,7 @@ pub struct ArithmeticEvidence {
     pub gear_id: GearId,
     pub kind_contract_revision: KindIdentity,
     pub sites: Vec<ArithmeticSite>,
+    pub collection_indices: Vec<FixedCollectionIndex>,
 }
 
 /// Expectations supplied by an owner that has independently qualified a Back.
@@ -133,7 +144,11 @@ impl ArithmeticEvidence {
         startup: &StartupCatalog,
         profiles: &ProfileCatalog,
     ) -> Result<VerifiedArithmeticEvidence, ArithmeticEvidenceRefusal> {
-        if self.sites.len() > usize::from(MAXIMUM_NODES)
+        if self
+            .sites
+            .len()
+            .saturating_add(self.collection_indices.len())
+            > usize::from(MAXIMUM_NODES)
             || source.len() > crate::MAXIMUM_PLOT_SOURCE_BYTES
         {
             return Err(ArithmeticEvidenceRefusal::Capacity);
@@ -182,15 +197,16 @@ fn read_expanded<'a>(
         .filter(|gear| gear.kind_contract_revision.as_str() == PURE_EXPRESSION_REVISION)
         .ok_or(ArithmeticEvidenceRefusal::Contract)?;
     let program = decode_program(gear)?;
-    let mut sites = Vec::new();
-    collect(&program.root, &mut 0, &mut sites)?;
+    let mut claims = ExpressionClaims::default();
+    collect(&program.root, &mut claims)?;
     let evidence = ArithmeticEvidence {
         source_document_id: expanded.source_document_id.clone(),
         checked_plot_id: expanded.checked_plot_id.clone(),
         expanded_plot_id: expanded.expanded_plot_id.clone(),
         gear_id: gear_id.clone(),
         kind_contract_revision: gear.kind_contract_revision.clone(),
-        sites,
+        sites: claims.arithmetic,
+        collection_indices: claims.collection_indices,
     };
     Ok((evidence, gear))
 }
@@ -213,18 +229,24 @@ fn decode_program(
         .map_err(|_| ArithmeticEvidenceRefusal::Program)
 }
 
+#[derive(Default)]
+struct ExpressionClaims {
+    visited: u16,
+    arithmetic: Vec<ArithmeticSite>,
+    collection_indices: Vec<FixedCollectionIndex>,
+}
+
 fn collect(
     node: &PortableExpressionNode,
-    next: &mut u16,
-    sites: &mut Vec<ArithmeticSite>,
+    claims: &mut ExpressionClaims,
 ) -> Result<(), ArithmeticEvidenceRefusal> {
     use PortableExpressionOperation as Op;
-    let index = *next;
+    let index = claims.visited;
     if index >= MAXIMUM_NODES {
         return Err(ArithmeticEvidenceRefusal::Capacity);
     }
-    *next += 1;
-    let mut visit = |child| collect(child, next, sites);
+    claims.visited += 1;
+    let mut visit = |child| collect(child, claims);
     match &node.operation {
         Op::Binary {
             operator,
@@ -241,7 +263,7 @@ fn collect(
                 _ => None,
             };
             if let Some(operation) = arithmetic {
-                sites.push(ArithmeticSite {
+                claims.arithmetic.push(ArithmeticSite {
                     node: index,
                     operation,
                     disposition: if *proven {
@@ -251,8 +273,8 @@ fn collect(
                     },
                 });
             }
-            collect(left, next, sites)?;
-            collect(right, next, sites)?;
+            collect(left, claims)?;
+            collect(right, claims)?;
         }
         Op::Binding { initializer, body } => {
             visit(initializer)?;
@@ -273,8 +295,24 @@ fn collect(
             visit(when_true)?;
             visit(when_false)?;
         }
+        Op::Projection { value, member } => {
+            if let (
+                PortableExpressionProjection::TupleIndex(position),
+                StructuredInfoTypeShape::Collection { length, .. },
+            ) = (member, value.value_type.shape())
+            {
+                if position >= &length {
+                    return Err(ArithmeticEvidenceRefusal::Program);
+                }
+                claims.collection_indices.push(FixedCollectionIndex {
+                    node: index,
+                    index: *position,
+                    extent: length,
+                });
+            }
+            collect(value, claims)?;
+        }
         Op::ValueContract { value, .. }
-        | Op::Projection { value, .. }
         | Op::Unary { operand: value, .. }
         | Op::Variant { payload: value, .. } => visit(value)?,
         Op::Record(fields) => {

@@ -52,7 +52,7 @@ mod expression_program_decode;
 pub use arithmetic_evidence::{
     ArithmeticBackAnchor, ArithmeticDisposition, ArithmeticEvidence, ArithmeticEvidenceRefusal,
     ArithmeticOperation, ArithmeticSite, FiniteRecurrenceEvidence, FiniteRecurrenceRefusal,
-    VerifiedArithmeticEvidence,
+    FixedCollectionIndex, VerifiedArithmeticEvidence,
 };
 mod expression_proof;
 mod expression_quantity;
