@@ -451,3 +451,6 @@ fn paged_changes_require_current_complete_membership_and_specific_authority() {
 
 #[path = "vector_page_interruption.rs"]
 mod interruption;
+
+#[path = "vector_page_removal.rs"]
+mod removal;
