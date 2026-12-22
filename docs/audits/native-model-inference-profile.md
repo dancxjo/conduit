@@ -85,6 +85,7 @@ proves a finite dynamic dimension on CPU. It does not cover arbitrary
 sequence lengths or data-dependent waveform output.
 
 ## Fixed window encoder (#5220, #7525)
+
 See [checkpoint provenance and evaluation protocol](speaker-encoder-evaluation.md).
 
 The optional `std/ort-cpu-window-f32@1` profile selects one external
@@ -93,7 +94,9 @@ The optional `std/ort-cpu-window-f32@1` profile selects one external
 It binds semantic `window` to graph input `audio` and `features` to output
 `se`. The graph declares symbolic sample and channel dimensions and a
 symbolic leading output dimension. This Back accepts only finite F32
-[16,000 time samples at 22,050 Hz, 1 channel] and returns [1 batch, 256 features].
+[16,000 time samples, 1 channel] and returns [1 batch, 256 features].
+The PCM fixture checks 22,050 Hz before constructing the tensor. The
+tensor interface itself has no sample-rate field.
 The worker warms the full window and seeds 4 MiB of temporary heap space
 before backing measurement and syscall sealing. The same grant checks apply.
 
