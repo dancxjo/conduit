@@ -236,6 +236,10 @@ enum PreparedOperation {
     Projection(Box<PreparedMemberSelection>),
     SequenceSelection(Box<sequence_selection::PreparedSequenceSelection>),
     Widen(Box<PreparedNode>),
+    FiniteFloat {
+        call: crate::expression_float::FiniteFloatCall,
+        operand: Box<PreparedNode>,
+    },
     TextMaterial(Box<PreparedNode>),
     Inspection(inspection::PreparedInspection),
     Bytes(byte_observation::PreparedByteObservation),
