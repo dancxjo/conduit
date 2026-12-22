@@ -1,12 +1,12 @@
 //! Bounded lookahead for one admitted Chat interaction. Only the current
-//! packet can receive a delivery receipt. A preview permits synthesis only.
+//! batch can receive a delivery receipt. A preview permits synthesis only.
 use super::*;
 
 pub struct SpokenReplyWindow {
     reader: SpokenFaceSession,
     identity: String,
     maximum: usize,
-    preview: Option<SpokenSegment>,
+    preview: Option<SpokenBatch>,
     stopped: bool,
 }
 
@@ -40,7 +40,9 @@ impl SpokenReplyWindow {
             {
                 return Err(SpokenFaceRefusal::StaleFace);
             }
-            if face.revision == packet.face_revision && show.show_id.as_str() != packet.show_id {
+            if face.revision == packet.face_revision
+                && show.show_id.as_str() != packet.source_show_id
+            {
                 return Err(SpokenFaceRefusal::StaleShow);
             }
         }
@@ -67,17 +69,22 @@ impl SpokenReplyWindow {
     }
 
     /// Return one speculative synthesis input only once. Reuse its output
-    /// only when the full packet equals a subsequent dispatch() result.
+    /// only when the full batch equals a subsequent dispatch() result.
     pub fn preview(
         &mut self,
         face: &Face,
         show: &MaskShow,
-    ) -> Result<Option<SpokenSegment>, SpokenFaceRefusal> {
+    ) -> Result<Option<SpokenBatch>, SpokenFaceRefusal> {
         self.check_source(face, show)?;
         if self.stopped || self.preview.is_some() || self.reader.reading.is_some() {
             return Ok(None);
         }
-        let Some(position) = self.reader.pending.as_ref().and_then(|p| p.chat_reply) else {
+        let Some(position) = self
+            .reader
+            .pending_batch
+            .as_ref()
+            .and_then(|p| p.segments.first()?.chat_reply)
+        else {
             return Ok(None);
         };
         let rows = conduit_chat::committed_chat_replies_for_turn(face, &self.identity)
@@ -98,7 +105,8 @@ impl SpokenReplyWindow {
             turn: *row.turn(),
             index: *row.index(),
         });
-        self.preview = next.next_segment_up_to(self.maximum)?;
+        self.preview =
+            next.next_batch_with_limits(conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS, self.maximum)?;
         Ok(self.preview.clone())
     }
 
@@ -108,11 +116,11 @@ impl SpokenReplyWindow {
         &mut self,
         face: &Face,
         show: &MaskShow,
-    ) -> Result<Option<SpokenSegment>, SpokenFaceRefusal> {
+    ) -> Result<Option<SpokenBatch>, SpokenFaceRefusal> {
         if self.stopped {
             return Ok(None);
         }
-        if self.reader.pending.is_some() {
+        if self.reader.pending_batch.is_some() {
             return Err(SpokenFaceRefusal::SpeechPressure);
         }
         self.check_source(face, show)?;
@@ -131,14 +139,15 @@ impl SpokenReplyWindow {
         } else {
             self.reader.check_current(face, show)?;
         }
-        self.reader.next_segment_up_to(self.maximum)
+        self.reader
+            .next_batch_with_limits(conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS, self.maximum)
     }
 
     pub fn acknowledge(
         &mut self,
-        delivery: SpokenDelivery,
+        delivery: SpokenBatchDelivery,
     ) -> Result<Option<SpokenTurnReceipt>, SpokenFaceRefusal> {
-        let receipt = self.reader.acknowledge(delivery)?;
+        let receipt = self.reader.acknowledge_batch(delivery)?;
         if receipt
             .as_ref()
             .is_some_and(|r| r.outcome != SpokenTurnOutcome::Completed)

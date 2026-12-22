@@ -1,5 +1,5 @@
 use super::*;
-use crate::spoken_face_mask::tests::{common, receipt};
+use crate::spoken_face_mask::tests::{common, fixture_batch_receipt as receipt};
 use conduit_chat::{BodyChatReplySegment, ChatFaceConfiguration, ChatFaceState};
 
 fn chat() -> ChatFaceState {
@@ -33,30 +33,30 @@ fn every_successor_on_one_show_can_overlap_but_never_overtake_its_predecessor() 
     let mut window =
         SpokenReplyWindow::new(face.clone(), show.clone(), "turn/current", 64).unwrap();
     let mut packet = window.dispatch(&face, &show).unwrap().unwrap();
-    assert_eq!(packet.segment.text, "First.");
+    assert_eq!(packet.segments[0].segment.text, "First.");
     for words in ["Second.", "Third."] {
         let next = window.preview(&face, &show).unwrap().unwrap();
-        assert_eq!(next.segment.text, words);
+        assert_eq!(next.segments[0].segment.text, words);
         assert_eq!(window.preview(&face, &show).unwrap(), None);
         assert_eq!(
             window.dispatch(&face, &show),
             Err(SpokenFaceRefusal::SpeechPressure)
         );
         assert_eq!(
-            window.acknowledge(SpokenDelivery::Completed(receipt(&next))),
+            window.acknowledge(SpokenBatchDelivery::Completed(receipt(&next))),
             Err(SpokenFaceRefusal::SpeechReceipt)
         );
         let done = window
-            .acknowledge(SpokenDelivery::Completed(receipt(&packet)))
+            .acknowledge(SpokenBatchDelivery::Completed(receipt(&packet)))
             .unwrap()
             .unwrap();
-        assert_eq!(done.chat_reply, packet.chat_reply);
+        assert_eq!(done.chat_reply, packet.segments[0].chat_reply);
         packet = window.dispatch(&face, &show).unwrap().unwrap();
         assert_eq!(packet, next);
     }
     assert_eq!(window.preview(&face, &show).unwrap(), None);
     window
-        .acknowledge(SpokenDelivery::Completed(receipt(&packet)))
+        .acknowledge(SpokenBatchDelivery::Completed(receipt(&packet)))
         .unwrap()
         .unwrap();
     assert_eq!(window.dispatch(&face, &show).unwrap(), None);
@@ -76,9 +76,9 @@ fn later_publication_during_playback_pins_the_new_revision_without_replaying_his
     let face = chat.face().unwrap();
     let show = common::available_mask_show(&face);
     let next = window.preview(&face, &show).unwrap().unwrap();
-    assert_eq!(next.segment.text, "Second.");
+    assert_eq!(next.segments[0].segment.text, "Second.");
     window
-        .acknowledge(SpokenDelivery::Completed(receipt(&packet)))
+        .acknowledge(SpokenBatchDelivery::Completed(receipt(&packet)))
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -101,14 +101,14 @@ fn failure_and_cancellation_discard_preview_and_never_advance() {
         let packet = window.dispatch(&face, &show).unwrap().unwrap();
         let next = window.preview(&face, &show).unwrap().unwrap();
         let delivery = if failed {
-            SpokenDelivery::Failed("lost".into())
+            SpokenBatchDelivery::Failed("lost".into())
         } else {
             let stop = window.stop(&face, &show, 1).unwrap();
             assert_eq!(
                 stop.cancel_stream_identity.as_ref(),
-                Some(&packet.segment.stream_identity)
+                Some(&packet.stream_identity)
             );
-            SpokenDelivery::Completed(receipt(&packet))
+            SpokenBatchDelivery::Completed(receipt(&packet))
         };
         let done = window.acknowledge(delivery).unwrap().unwrap();
         assert_eq!(
@@ -121,8 +121,38 @@ fn failure_and_cancellation_discard_preview_and_never_advance() {
         );
         assert_eq!(window.dispatch(&face, &show).unwrap(), None);
         assert_eq!(
-            window.acknowledge(SpokenDelivery::Completed(receipt(&next))),
+            window.acknowledge(SpokenBatchDelivery::Completed(receipt(&next))),
             Err(SpokenFaceRefusal::SpeechReceipt)
         );
     }
+}
+
+#[test]
+fn bounded_tongues_flow_preserves_every_utf8_byte_of_the_preview() {
+    let mut chat = chat();
+    append(&mut chat, 0, "First.");
+    let wording = "Three, deux, drei. Café au lait.";
+    append(&mut chat, 1, wording);
+    let face = chat.face().unwrap();
+    let show = common::available_mask_show(&face);
+    let mut window = SpokenReplyWindow::new(face.clone(), show.clone(), "turn/current", 8).unwrap();
+    let first = window.dispatch(&face, &show).unwrap().unwrap();
+    let next = window.preview(&face, &show).unwrap().unwrap();
+    next.validate(&face, &show).unwrap();
+    assert!(next.segments.len() > 1);
+    assert_eq!(
+        next.segments
+            .iter()
+            .map(|p| p.segment.text.as_str())
+            .collect::<String>(),
+        wording
+    );
+    for packet in &next.segments {
+        packet.encode_tongues().unwrap();
+    }
+    window
+        .acknowledge(SpokenBatchDelivery::Completed(receipt(&first)))
+        .unwrap()
+        .unwrap();
+    assert_eq!(window.dispatch(&face, &show).unwrap(), Some(next));
 }
