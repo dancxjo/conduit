@@ -53,7 +53,36 @@ pub struct BoundPlaybackEcho {
     clip_bytes: u32,
 }
 
+/// Local correlation within one capture session. This is neither a durable
+/// speaker identifier nor evidence that a speaker is present. A cross-session
+/// consumer must separately qualify the owning capture and Play.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct RecognitionInterval {
+    clock: u64,
+    first: u64,
+    frames: u64,
+    clip_bytes: u32,
+    clip_sha256: [u8; 32],
+}
+
+impl std::fmt::Debug for RecognitionInterval {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RecognitionInterval(..)")
+    }
+}
+
 impl BoundPlaybackEcho {
+    /// Supply the same opaque key to parallel consumers before ASR completes.
+    pub fn interval(&self) -> RecognitionInterval {
+        RecognitionInterval {
+            clock: self.summary.capture_stream,
+            first: self.summary.first_capture_frame,
+            frames: self.summary.capture_frames,
+            clip_bytes: self.clip_bytes,
+            clip_sha256: self.clip_sha256,
+        }
+    }
+
     /// Match the provider result while it still carries its input extent and
     /// digest, before projecting a terminal event into the Chat Flow.
     pub fn match_recognition_result(

@@ -1,6 +1,6 @@
 //! Commands over one exact acknowledged Face and its bounded reading cursors.
 use super::*;
-use crate::hosted_microphone::PlaybackEchoTurn;
+use crate::hosted_microphone::{PlaybackEchoTurn, RecognitionInterval};
 use conduit_face::FaceInteraction;
 use conduit_tongues::CommittedUserMessage;
 
@@ -27,11 +27,18 @@ pub enum SpokenRecognitionInteraction {
 /// The exact committed turn and the acknowledged Chat action that exposed it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpokenChatAction {
+    interval: RecognitionInterval,
     message: CommittedUserMessage,
     interaction: FaceInteraction,
 }
 
 impl SpokenChatAction {
+    /// Correlate a parallel observation within this capture session without
+    /// publishing its PCM or digest on the Face.
+    pub fn interval(&self) -> RecognitionInterval {
+        self.interval
+    }
+
     pub fn message(&self) -> &CommittedUserMessage {
         &self.message
     }
@@ -159,7 +166,7 @@ impl SpokenFaceSession {
     ) -> Result<SpokenRecognitionInteraction, SpokenFaceRefusal> {
         let route =
             self.route_recognized_turn(current_face, current_show, turn, addresses, sequence)?;
-        self.interaction_for_route(current_face, current_show, route, sequence)
+        self.interaction_for_route(current_face, current_show, route, sequence, turn.interval())
     }
 
     /// Apply the selected Plot before any reading or Chat action changes the session.
@@ -178,7 +185,7 @@ impl SpokenFaceSession {
             Admission::Encounter(encounter),
             sequence,
         )?;
-        self.interaction_for_route(current_face, current_show, route, sequence)
+        self.interaction_for_route(current_face, current_show, route, sequence, turn.interval())
     }
 
     fn interaction_for_route(
@@ -187,6 +194,7 @@ impl SpokenFaceSession {
         current_show: &MaskShow,
         route: SpokenRecognitionRoute,
         sequence: u64,
+        interval: RecognitionInterval,
     ) -> Result<SpokenRecognitionInteraction, SpokenFaceRefusal> {
         match route {
             SpokenRecognitionRoute::PerceptionOnly => {
@@ -199,6 +207,7 @@ impl SpokenFaceSession {
                 let interaction =
                     self.submit_chat_message(current_face, current_show, &message, sequence)?;
                 Ok(SpokenRecognitionInteraction::Chat(SpokenChatAction {
+                    interval,
                     message,
                     interaction,
                 }))

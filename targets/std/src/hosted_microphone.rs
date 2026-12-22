@@ -17,7 +17,7 @@ pub use playback_projection::{
     BoundPlaybackEcho, ObservedPlaybackWindow, PlaybackEchoEvidence, PlaybackEchoEvidenceRefusal,
     PlaybackEchoSummary, PlaybackEchoTurn, PlaybackEchoTurnDisposition, PlaybackEchoTurnLimits,
     PlaybackEchoTurnRefusal, PlaybackProjectionEvidenceRefusal, PlaybackProjectionOutcome,
-    PreparedPlaybackProjection,
+    PreparedPlaybackProjection, RecognitionInterval,
 };
 use provider_discovery::capture_command;
 pub use recognition_projection::{
