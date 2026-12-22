@@ -153,14 +153,18 @@ pub trait HostedLocalModelAdapter: Send {
     fn cancel_stream(&mut self) {}
 }
 
+fn memory_offer(limits: &conduit_ai::LocalModelLimits) -> conduit_core::ResourceOffer {
+    conduit_core::resource_offer(
+        "std/local-model-memory",
+        conduit_ai::LOCAL_MODEL_MEMORY_RESOURCE,
+        limits.admitted_memory_mib,
+    )
+}
+
 /// Exact pools required by the reviewed local model at IMAGE preparation.
 pub fn resource_offers(limits: &conduit_ai::LocalModelLimits) -> Vec<conduit_core::ResourceOffer> {
     vec![
-        conduit_core::resource_offer(
-            "std/local-model-memory",
-            conduit_ai::LOCAL_MODEL_MEMORY_RESOURCE,
-            limits.admitted_memory_mib,
-        ),
+        memory_offer(limits),
         conduit_core::compute_resource_offer(
             "std/local-model-compute",
             conduit_ai::LOCAL_MODEL_COMPUTE_RESOURCE,
