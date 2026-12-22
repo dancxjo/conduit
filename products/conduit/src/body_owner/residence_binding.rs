@@ -24,7 +24,7 @@ impl Owner {
     pub(crate) fn has_residence(&self) -> bool {
         self.residence.is_some()
     }
-    pub(crate) fn run_residence_json(
+    pub(in crate::durable_host::owner) fn run_residence_json(
         &mut self,
         root: &Path,
         json: Option<String>,
