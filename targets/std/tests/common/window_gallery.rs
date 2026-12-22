@@ -309,6 +309,22 @@ pub(super) fn verify(
     );
     later.check(&result, &m, c.generation, &owner, window, false);
     projection.check_pair([sam.unwrap(), alex.unwrap()]);
+    // Repeat the private projection with corroboration required. The
+    // exact singleton must lose its label despite its perfect top score.
+    let [single, pair, held_out] =
+        window_face::Projection::turns([turn, second, unknown], active, &owner)
+            .map(window_face::Projection::require_pair);
+    single.check(&result, &m, c.generation, &owner, window, false);
+    pair.check(&prefix, &m, c.generation, &owner, other_window, false);
+    pair.check(&second_result, &m, c.generation, &owner, other_window, true);
+    held_out.check(
+        &unseen_result,
+        &m,
+        c.generation,
+        &owner,
+        unknown_window,
+        false,
+    );
     // Same tone at another offset, then the same offset on a new Boot.
     for (process, source, values) in [
         ("process/earlier", foreign, a),
