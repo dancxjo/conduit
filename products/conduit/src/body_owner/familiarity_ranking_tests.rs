@@ -1,4 +1,5 @@
 use super::proof::{ranker, read};
+use conduit_core::StructuredInfoValue;
 #[test]
 fn margin_uses_the_first_distinct_profile_in_a_complete_exact_ranking() {
     let program = super::super::program(
