@@ -174,7 +174,12 @@ pub(super) fn worker(host: &mut StdHost, expected: &PoolRealizationEnvelope) {
         assert_eq!(prior.unreserved_units, released.unreserved_units);
         assert_eq!(prior.utilized_units, released.utilized_units);
     }
-    emit(&host.advertisement().host_id);
+    emit(&(&host.advertisement().host_id, exchange::Reply::Released));
+}
+
+pub(super) enum Progress {
+    Ready,
+    Released(usize),
 }
 
 pub(super) fn handshake(
@@ -182,7 +187,7 @@ pub(super) fn handshake(
     hosts: &[HostAdvertisement; 3],
     assignments: &[Assignment],
     mut workers: Option<&mut [StdHost; 2]>,
-    trigger: impl FnOnce(),
+    mut progress: impl FnMut(Progress),
 ) {
     assert_eq!(assignments.len(), 2);
     let mut consumers = assignments
@@ -227,16 +232,9 @@ pub(super) fn handshake(
             accept(consumer, &incoming, hello);
         }
     }
-    trigger();
-    exchange::run(&mut consumers, &mut members, workers.as_deref_mut());
-    if let Some(pair) = workers {
-        for (host, member) in pair.iter_mut().zip(members) {
-            host.release_local_model_pool_member(member).unwrap();
-        }
-    } else {
-        for host in &hosts[1..] {
-            assert_eq!(receive::<HostId>(), host.host_id);
-        }
-    }
+    progress(Progress::Ready);
+    exchange::run(&mut consumers, members, workers, hosts, |i| {
+        progress(Progress::Released(i))
+    });
     println!("workers=2 active_directional_sessions=4 reservations_released=2");
 }

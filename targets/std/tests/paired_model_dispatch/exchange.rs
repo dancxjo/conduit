@@ -10,7 +10,7 @@ use conduit_wire::{
 };
 use PoolMemberSessionDirection::{Input, Output};
 
-pub(super) const REQUESTS: [&[u8]; 2] = [b"Name one planet.", b"Name one metal."];
+pub(super) const REQUESTS: [&[u8]; 2] = [b"Explain in two sentences how a telescope focuses light. Compare a lens with a curved mirror and describe the role of each optical surface.", b"Name one metal."];
 type Bytes = Vec<u8>;
 const ACCEPT: Message<'static> = Message::Accepted { sequence: 0 };
 const DELIVER: Message<'static> = Message::Delivered { sequence: 0 };
@@ -145,15 +145,22 @@ fn retire(sessions: &mut PoolMemberSessions, end: &Bytes) {
 }
 
 pub(super) fn worker(host: &mut StdHost, member: &mut AdmittedLocalModelPoolMember) {
-    emit(&execute(host, member, &receive()));
-    emit(&finish(member.sessions_mut(), &receive()));
+    let id = host.advertisement().host_id.clone();
+    let (elapsed, frames) = execute(host, member, &receive());
+    emit(&(&id, Reply::Result(elapsed, frames)));
+    emit(&(
+        &id,
+        Reply::Terminal(finish(member.sessions_mut(), &receive())),
+    ));
     retire(member.sessions_mut(), &receive());
 }
 
 pub(super) fn run(
     consumers: &mut [PoolMemberSessions],
-    members: &mut [AdmittedLocalModelPoolMember],
-    mut workers: Option<&mut [StdHost; 2]>,
+    mut members: Vec<AdmittedLocalModelPoolMember>,
+    workers: Option<&mut [StdHost; 2]>,
+    hosts: &[HostAdvertisement; 3],
+    mut release: impl FnMut(usize),
 ) {
     let requests = [0, 1].map(|i| {
         send(
@@ -164,50 +171,97 @@ pub(super) fn run(
             },
         )
     });
-    let start = std::time::Instant::now();
-    if workers.is_none() {
-        for request in &requests {
-            emit(request);
+    if let Some(pair) = workers {
+        // Complete the second assignment first, including both terminal frames.
+        let mut order = CompletionOrder::default();
+        for worker in [2, 1] {
+            let i = order.accept(hosts, &hosts[worker].host_id).unwrap();
+            let (_, result) = execute(&mut pair[i], &mut members[i], &requests[i]);
+            let ack = deliver(&mut consumers[i], &result, REQUESTS[i]);
+            let terminal = finish(members[i].sessions_mut(), &ack);
+            let end = close(&mut consumers[i], &terminal);
+            retire(members[i].sessions_mut(), &end);
+            // Reverse order keeps the remaining member at its original index.
+            pair[i]
+                .release_local_model_pool_member(members.pop().unwrap())
+                .unwrap();
+            release(i);
+            assert!(order.accept(hosts, &hosts[worker].host_id).is_none());
         }
+        assert!(order.accept(hosts, &hosts[0].host_id).is_none());
+        return;
+    }
+    let start = std::time::Instant::now();
+    for request in &requests {
+        emit(request);
     }
     let mut durations = [0u64; 2];
-    let acks = [0, 1].map(|i| {
-        let (elapsed, result) = if let Some(pair) = workers.as_mut() {
-            execute(&mut pair[i], &mut members[i], &requests[i])
-        } else {
-            receive()
-        };
-        durations[i] = elapsed;
-        deliver(&mut consumers[i], &result, REQUESTS[i])
-    });
-    let enclosing = start.elapsed().as_micros();
-    if workers.is_none() {
-        // Both adapter calls are contained in this coordinator interval.
-        // Compare durations only. Host absolute clock origins differ.
-        let sum = durations.iter().copied().map(u128::from).sum::<u128>();
-        println!(
-            "adapter_us={durations:?} enclosing_us={enclosing} overlap_lower_bound_us={}",
-            sum.saturating_sub(enclosing)
-        );
-        for ack in &acks {
-            emit(ack);
+    let mut results = CompletionOrder::default();
+    let mut terminals = CompletionOrder::default();
+    let mut enclosing = 0;
+    let mut releases = CompletionOrder::default();
+    for _ in 0..6 {
+        let (id, reply): (HostId, Reply) = receive();
+        match reply {
+            Reply::Result(elapsed, result) => {
+                let i = results
+                    .accept(hosts, &id)
+                    .expect("unexpected or repeated result");
+                durations[i] = elapsed;
+                let ack = deliver(&mut consumers[i], &result, REQUESTS[i]);
+                enclosing = start.elapsed().as_micros();
+                println!("worker={} delivered_us={enclosing}", id.as_str());
+                emit(&ack);
+            }
+            Reply::Released => {
+                let i = releases
+                    .accept(hosts, &id)
+                    .expect("unexpected or repeated release");
+                assert!(terminals.seen[i], "release before terminal");
+                release(i);
+                println!(
+                    "worker={} released_us={}",
+                    id.as_str(),
+                    start.elapsed().as_micros()
+                );
+            }
+            Reply::Terminal(terminal) => {
+                let i = terminals
+                    .accept(hosts, &id)
+                    .expect("unexpected or repeated terminal");
+                assert!(results.seen[i], "terminal before its result");
+                emit(&close(&mut consumers[i], &terminal));
+                println!(
+                    "worker={} closed_us={}",
+                    id.as_str(),
+                    start.elapsed().as_micros()
+                );
+            }
         }
     }
-    let ends = [0, 1].map(|i| {
-        let terminal = if workers.is_some() {
-            finish(members[i].sessions_mut(), &acks[i])
-        } else {
-            receive()
-        };
-        close(&mut consumers[i], &terminal)
-    });
-    if workers.is_none() {
-        for end in &ends {
-            emit(end);
-        }
-    } else {
-        for (member, end) in members.iter_mut().zip(&ends) {
-            retire(member.sessions_mut(), end);
-        }
+    assert_eq!(releases.seen, [true; 2]);
+    // Adapter calls are contained in this interval. Compare durations only.
+    let sum = durations.iter().copied().map(u128::from).sum::<u128>();
+    println!(
+        "adapter_us={durations:?} enclosing_us={enclosing} overlap_lower_bound_us={}",
+        sum.saturating_sub(enclosing)
+    );
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) enum Reply {
+    Released,
+    Result(u64, [Bytes; 3]),
+    Terminal([Bytes; 3]),
+}
+
+#[derive(Default)]
+struct CompletionOrder {
+    seen: [bool; 2],
+}
+impl CompletionOrder {
+    fn accept(&mut self, hosts: &[HostAdvertisement; 3], id: &HostId) -> Option<usize> {
+        let i = hosts[1..].iter().position(|host| host.host_id == *id)?;
+        (!std::mem::replace(&mut self.seen[i], true)).then_some(i)
     }
 }
