@@ -71,9 +71,13 @@ Follow the canonical [ownership and handoff flow](CONTRIBUTING.md#keep-ownership
 - Do not modify another agent's branch, rewrite its history, or absorb its work
   without a handoff. Refresh stale candidates onto current `dev` using their
   smallest clean product delta; avoid compatibility machinery for stale ancestry.
-- If combined `dev` is red, repair it before admitting more work. The shepherd
-  owns integration fallout and should fix it or revert the smallest offending
-  change through a reviewable PR.
+- Coordinate `dev` writes through the integration shepherd and the
+  [admission cycle](docs/contributing/ci.md#coordinate-dev-admission). While
+  that cycle is proving its captured source, keep later changes on their PR
+  branches and continue independent work and Candidate checks.
+- If combined `dev` is red, the shepherd admits the smallest reviewed repair
+  or revert and verifies its source before admitting the next feature batch.
+  Report a runner cancellation separately from a failed product assertion.
 
 ## Preserve the architecture
 
