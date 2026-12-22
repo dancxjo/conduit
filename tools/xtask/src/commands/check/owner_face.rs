@@ -99,6 +99,22 @@ pub(super) const STEPS: &[Step] = &[
         ],
     ),
     Step::new(
+        "owner-face.worker-text",
+        "Reject retired worker results and stale release after same-Plan reuse",
+        "cargo",
+        &[
+            "test",
+            "--locked",
+            "-p",
+            "conduit",
+            "--bin",
+            "conduit",
+            "worker_text::tests",
+            "--",
+            "--test-threads=1",
+        ],
+    ),
+    Step::new(
         "owner-face.kernel",
         "Prove terminal Mask bounds, acknowledgement, cancellation and typed return",
         "cargo",
