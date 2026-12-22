@@ -29,7 +29,9 @@ mod command_validation;
 mod encounter;
 pub use encounter::{PreparedSpokenEncounter, SpokenEncounterTurn};
 mod commands;
-pub use commands::{SpokenChatAction, SpokenRecognitionInteraction, SpokenRecognitionRoute};
+pub use commands::{
+    CapturedChatTurn, SpokenChatAction, SpokenRecognitionInteraction, SpokenRecognitionRoute,
+};
 mod committed_chat;
 pub use committed_chat::SpokenReplyProgress;
 mod reply_window;

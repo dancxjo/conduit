@@ -5,6 +5,8 @@
     target_arch = "x86_64",
     target_env = "gnu"
 ))]
+#[path = "../../../semantics/face/tests/common/mod.rs"]
+mod face_fixture;
 #[path = "common/gallery_current.rs"]
 mod gallery_current;
 #[path = "replan_common/expression.rs"]

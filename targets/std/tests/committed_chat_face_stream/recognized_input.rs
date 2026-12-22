@@ -317,3 +317,39 @@ fn context_trial_requires_the_complete_follow_up_in_its_own_turn() {
         assert!(verify_context_cue(ordinal + 1, full).is_err());
     }
 }
+
+#[test]
+fn delayed_observation_requires_the_original_producer_and_exact_clip() {
+    use host::hosted_microphone::FiniteCaptureSource;
+    let producer = |boot: &str| {
+        let play = conduit_core::bind_active_play(
+            &"proof/plan".into(),
+            &"proof/microphone".into(),
+            &boot.into(),
+            1,
+        );
+        FiniteCaptureSource::bind(&play, &"proof/capture".into()).unwrap()
+    };
+    let active = producer("boot/first");
+    let replaced = producer("boot/second");
+    let clip = |source: FiniteCaptureSource, sequence, sample| {
+        controlled::controlled_on_clock("Hello", sequence, &[sample; 160], source.clock())
+    };
+    let face = connected_face();
+    let show = face_fixture::available_mask_show(&face);
+    let first = clip(active, 1, 1000);
+    let action = first.action(&face, &show, 1).unwrap();
+    let identity = action.message().turn_identity.clone();
+    assert!(action.clone().into_captured_turn(replaced).is_none());
+    let captured = action.into_captured_turn(active).unwrap();
+    for (source, sequence, sample, expected) in [
+        (active, 2, 1000, None),
+        (active, 1, 1001, None),
+        (replaced, 1, 1000, None),
+        (active, 1, 1000, Some(identity.as_str())),
+    ] {
+        let input = clip(source, sequence, sample);
+        let interval = source.qualify(input.qualified_turn().interval()).unwrap();
+        assert_eq!(captured.turn_for(interval), expected);
+    }
+}
