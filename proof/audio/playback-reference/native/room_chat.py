@@ -107,8 +107,10 @@ def play_cue(i):
     time.sleep(0.35)
     try:
         sp.run(mixer + ['--', '-9dB'], check=True)
-        time.sleep(0.25)
-        sp.run('aplay -q --fatal-errors -D plughw:CARD=sofhdadsp,DEV=0 -t raw -r22050 -c1 -f S16_LE'.split(), input=cues[i], check=True, timeout=5)
+        # Prime the actual ALSA stream. Sleeping before opening the device
+        # still left the first consonant at the amplifier wake boundary.
+        lead_in = bytes(2 * (22050 // 2))
+        sp.run('aplay -q --fatal-errors -D plughw:CARD=sofhdadsp,DEV=0 -t raw -r22050 -c1 -f S16_LE'.split(), input=lead_in + cues[i], check=True, timeout=5)
     finally:
         sp.run(mixer + ['56'], check=True)
 

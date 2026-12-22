@@ -21,6 +21,10 @@ pub(super) fn submit_question(
     };
     if captured.is_some() {
         verify_room_address(&action.message().text, sequence)?;
+        if sequence == 1 {
+            verify_ice_cue(&action.message().text)?;
+            eprintln!("Whisper recovered all six follow-up words in order");
+        }
     }
     let unstarted = BodyLiveForeQueue::for_local_unseeded_flow_fragment(
         committed.scope().fragment,
@@ -98,4 +102,31 @@ fn room_requires_a_complete_first_address_and_independent_follow_up() {
     assert!(verify_room_address("Why?", 1).is_ok());
     assert!(verify_room_address("", 1).is_err());
     assert!(verify_room_address("Why?", 2).is_err());
+}
+
+// Verify the independently spoken test cue. Never supply its words to the model.
+fn verify_ice_cue(text: &str) -> Result<(), String> {
+    let mut words = text
+        .split(|c: char| !c.is_alphabetic())
+        .filter(|w| !w.is_empty());
+    for expected in ["why", "does", "ice", "float", "in", "water"] {
+        if !words
+            .next()
+            .is_some_and(|word| word.eq_ignore_ascii_case(expected))
+        {
+            return Err(format!("follow-up cue missing or changed word {expected}"));
+        }
+    }
+    if words.next().is_some() {
+        return Err("extra speech after follow-up cue".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn follow_up_rejects_a_lost_opening_word() {
+    assert!(verify_ice_cue("Why does ice float in water?").is_ok());
+    assert!(verify_ice_cue("Does ice float in water?").is_err());
+    assert!(verify_ice_cue("Why does ice float?").is_err());
+    assert!(verify_ice_cue("Why does ice float in water? Again.").is_err());
 }
