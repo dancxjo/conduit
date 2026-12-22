@@ -443,14 +443,24 @@ fn resident_chat_publication_without_input_keeps_the_reply_and_refuses_send() {
         BodyChatReplySegment::new(0, "I am listening.".into(), 1).unwrap(),
     )
     .unwrap();
-    let source = chat
-        .face_fragment(FaceContributionBasis {
+    let publication = |chat: &ChatFaceState| {
+        chat.face_fragment(FaceContributionBasis {
             checked_plot_id: "checked/chat".into(),
             plan_id: "plan/chat".into(),
             active_play_id: "play/chat".into(),
             required_interaction_context: None,
         })
-        .unwrap();
+        .unwrap()
+    };
+    let pending = publication(&chat);
+    assert!(matches!(
+        &pending.actions[0].availability,
+        FaceActionAvailability::Unavailable { reason_code, .. } if reason_code == "chat/reply-pending"
+    ));
+    assert_eq!(chat_without_ingress(&pending), pending);
+
+    chat.finish_body_reply_stream().unwrap();
+    let source = publication(&chat);
     let display = chat_without_ingress(&source);
     assert_eq!(display.text, source.text);
     assert_eq!(display.properties, source.properties);
