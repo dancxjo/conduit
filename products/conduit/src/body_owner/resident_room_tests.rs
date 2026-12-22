@@ -15,11 +15,16 @@ use capture::{drain, Listen, RoomInput};
 pub(super) struct Output {
     packets: SyncSender<Option<(ChatReplyPosition, String)>>,
     complete: Receiver<()>,
+    opening: SyncSender<bool>,
     pub(super) turn: u64,
     pub(super) last: u64,
 }
 
 impl Output {
+    pub(super) fn opening_result(&self, admitted: bool) {
+        self.opening.try_send(admitted).unwrap();
+    }
+
     pub(super) fn expected(&self) -> &str {
         match (self.last, self.turn) {
             (4, 3) => "Explain rain in three sentences.",
@@ -72,7 +77,9 @@ fn run_room(last: u64) {
     let (ready, turns) = sync_channel(1);
     let (packets, output) = sync_channel(conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS + 1);
     let (done, complete) = sync_channel(1);
+    let (opening, decision) = sync_channel(1);
     let lab = Output {
+        opening,
         packets,
         complete,
         turn: 3,
@@ -81,17 +88,31 @@ fn run_room(last: u64) {
     std::thread::scope(|scope| {
         scope.spawn(move || {
             for turn in 1..=last {
-                let Ok(sequence) = start.recv() else { return };
-                assert_eq!(sequence, turn);
-                let listen = if turn >= 3 {
-                    Listen::FollowUp
-                } else {
-                    Listen::Address
-                };
-                let capture = input
-                    .interval(&mut stream, listen, false)
-                    .expect("missing room question");
-                ready.send(capture).unwrap();
+                let mut reopen = false;
+                loop {
+                    let Ok(sequence) = start.recv() else { return };
+                    assert_eq!(sequence, turn);
+                    let listen = if turn == 1 {
+                        Listen::Address
+                    } else {
+                        Listen::FollowUp
+                    };
+                    let capture = input
+                        .interval(&mut stream, listen, reopen)
+                        .expect("missing room question");
+                    ready.send(capture).unwrap();
+                    if turn != 1 {
+                        break;
+                    }
+                    let Ok(admitted) = decision.recv() else {
+                        return;
+                    };
+                    if admitted {
+                        break;
+                    }
+                    assert!(!reopen, "no address in either opening interval");
+                    reopen = true;
+                }
                 if !play_turn(&mut stream, &output, turn).unwrap() {
                     return;
                 }

@@ -206,7 +206,7 @@ fn run_residents(
                     let current = encounter.get_or_insert_with(|| {
                         prepared.take().unwrap().bind(&owner.session).unwrap()
                     });
-                    encounter::read_property(
+                    let admitted = encounter::read_property(
                         &face,
                         mask.show().unwrap(),
                         &input,
@@ -215,7 +215,12 @@ fn run_residents(
                         current,
                         &owner,
                     );
-                    readings += 1;
+                    if readings == 0 {
+                        if let Some(lab) = &output {
+                            lab.opening_result(admitted);
+                        }
+                    }
+                    readings += u64::from(admitted);
                 }
                 std::thread::sleep(Duration::from_millis(5));
                 continue;

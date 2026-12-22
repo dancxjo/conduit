@@ -121,10 +121,12 @@ if readdress:
     prompts = ['Hey Pete. What is the capital of Japan?', 'What is the capital of Spain?',
                'Hey Pete. What is the capital of France?', 'What about Italy?']
 if resident:
-    prompts = ['Hey Pete, what time is it?', 'Hey Pete, what is your full name?',
+    prompts = ['Hey Pete, what time is it?', 'What is your full name?',
                'What are you doing right now?']
 if resident_stream:
     prompts[2:] = ['Explain rain in three sentences.', 'What about snow?']
+if resident:
+    prompts.insert(0, 'What time is it?')
 # Give quiet consonants enough level at the distant microphone. Limit
 # peaks on the independent cue speaker only. Do not alter Pete's output.
 def cue_pcm(question):
@@ -401,7 +403,7 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                             active.result(timeout=35)
                             active = None
                         if reopen:
-                            assert (participant or readdress) and opened and not replied and reopens < 2
+                            assert (participant or readdress or resident) and opened and not replied and reopens < 2
                             reopens += 1
                         else:
                             assert opened < turns and (opened == 0 or replied)
@@ -412,6 +414,12 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                             cursor = count
                         if participant:
                             print('Listening for', 'follow-up' if opened > 1 and not reopen else 'address', flush=True)
+                        elif resident:
+                            if reopen:
+                                assert opened == 1 and reopens == 1
+                                cue.result(timeout=5)
+                                renewal_checked = True
+                            cue = stimulus.submit(play_cue, opened if renewal_checked else 0)
                         elif readdress:
                             # Leave the second listen quiet until the host requests
                             # another address. A stray question must consume no turn.
@@ -433,6 +441,8 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                         c.sendall(next_packet(cursor))
                         cursor += 1
                         continue
+                    if resident:
+                        assert renewal_checked, 'response before initial address'
                     if readdress and opened == 2:
                         assert reopens == 2, 'response before fresh address'
                         renewal_checked = True
