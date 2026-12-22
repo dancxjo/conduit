@@ -71,6 +71,14 @@ remaining singleton after deletion. The exact-repeat test maps cosine
 to unsigned millionths and requires the top bin. This tests correlation
 and projection, not a calibrated threshold for people.
 
+Before publishing any gallery change, the fixture reuses the successful
+search and committed row. Switching to a shared view, withdrawing consent,
+renewing consent at a later revision or correcting the binding each returns
+the original shared Face unchanged. The native graphical commands must show
+“Human” above the text and omit the fixture name everywhere. The fixture
+supplies those revisions directly. It does not persist participant consent
+or exercise an already visible screen during withdrawal.
+
 The owner reconciles the staged page under fresh write authority and
 publishes the new manifest through the same KEEP. Another Boot must recover
 only the remaining tone and reject the prior hit and generation. The
