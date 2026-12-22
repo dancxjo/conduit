@@ -58,7 +58,12 @@ fn show_entry() -> conduit_core::BaseProviderEntry {
         }],
     }
 }
-struct Display(Vec<u32>, u64);
+struct Display {
+    pending: Vec<u32>,
+    visible: Vec<u32>,
+    commits: u64,
+    lost: bool,
+}
 impl PixelTarget for Display {
     fn format(&self) -> DisplayFormat {
         DisplayFormat {
@@ -73,11 +78,15 @@ impl PixelTarget for Display {
     }
     fn write_pixel(&mut self, x: u32, y: u32, value: u32) -> Result<(), DisplayError> {
         assert!(x < 1280 && y < 800);
-        self.0[(1280 * y + x) as usize] = value;
+        self.pending[(1280 * y + x) as usize] = value;
         Ok(())
     }
     fn commit_frame(&mut self) -> Result<(), DisplayError> {
-        self.1 += 1;
+        if self.lost {
+            return Err(DisplayError::Lost);
+        }
+        self.visible.copy_from_slice(&self.pending);
+        self.commits += 1;
         Ok(())
     }
 }
@@ -87,7 +96,17 @@ impl InitializedNativeOutput for Display {
     }
 }
 pub(super) fn replace(shared: &Face, private: &Face) {
-    let mut output = Display(vec![0; 1280 * 800], 0);
+    for lose_output in [false, true] {
+        exercise(shared, private, lose_output);
+    }
+}
+fn exercise(shared: &Face, private: &Face, lose_output: bool) {
+    let mut output = Display {
+        pending: vec![0; 1280 * 800],
+        visible: vec![0; 1280 * 800],
+        commits: 0,
+        lost: false,
+    };
     let provider =
         NativeSurfaceProvider::from_initialized_output(show_entry(), [7; 32], &mut output).unwrap();
     let mut mask = NativeFaceMask::prepare(
@@ -100,23 +119,52 @@ pub(super) fn replace(shared: &Face, private: &Face) {
         &provider,
     )
     .unwrap();
-    let mut present = |face: &Face, sequence, output: &mut Display| {
-        let commits = output.1;
+    let present = |mask: &mut NativeFaceMask, face: &Face, sequence, output: &mut Display| {
+        let commits = output.commits;
         mask.present_read_only(face.clone(), sequence, sequence, output)
             .unwrap();
-        assert!(output.1 > commits);
+        assert!(output.commits > commits);
         assert_eq!(mask.scene().unwrap().face(), face);
         mask.show().unwrap().show.manifestation_id.clone()
     };
-    let first = present(shared, 1, &mut output);
-    let clean = output.0.clone();
-    let named = present(private, 2, &mut output);
+    let first = present(&mut mask, shared, 1, &mut output);
+    let clean = output.visible.clone();
+    let named = present(&mut mask, private, 2, &mut output);
     assert_ne!(first, named);
-    assert!(clean != output.0);
+    assert!(clean != output.visible);
     let replacement =
         conduit_chat::prepare_shared_chat_successor(shared, &shared.identity, private.revision)
             .unwrap();
-    let restored = present(&replacement, 3, &mut output);
+    let restored = if lose_output {
+        use conduitos::{
+            native_compositor::NativeCompositorError, native_face_mask::NativeFaceMaskError,
+        };
+        let previous = output.visible.clone();
+        let commits = output.commits;
+        output.lost = true;
+        assert!(matches!(
+            mask.present_read_only(replacement.clone(), 3, 3, &mut output),
+            Err(NativeFaceMaskError::Compositor(
+                NativeCompositorError::Display(DisplayError::Lost)
+            ))
+        ));
+        assert_eq!(output.commits, commits);
+        assert!(previous == output.visible);
+        assert!(mask.show().is_none() && mask.render_receipt().is_none());
+        output.lost = false;
+        assert!(mask.show().is_none());
+        // The failed composition already consumed a surface revision. The
+        // owner requests a new presentation from the canonical shared Face.
+        let fresh = conduit_chat::prepare_shared_chat_successor(
+            shared,
+            &shared.identity,
+            replacement.revision,
+        )
+        .unwrap();
+        present(&mut mask, &fresh, 4, &mut output)
+    } else {
+        present(&mut mask, &replacement, 3, &mut output)
+    };
     assert_ne!(restored, named);
-    assert!(clean == output.0, "withdrawal left different pixels");
+    assert!(clean == output.visible, "withdrawal left different pixels");
 }
