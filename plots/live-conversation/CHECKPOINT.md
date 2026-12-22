@@ -475,3 +475,40 @@ found Pete and worth on the name reading. It did not confirm the time
 or activity wording. The USB handle closed and both mixers returned to
 their initial values. These timings exclude endpointing and do not
 measure latency to the first audible word.
+
+### Resumed owner with a streamed reply and a spoken follow-up
+
+Select `--authorize-resident-stream-audio` with the same owner test
+executable and bundle. The clock and name questions are followed by
+“Explain rain in three sentences.” and “What about snow?” without a fresh
+address. The fourth question replaces the terminal input in this mode.
+The test checks the recognized word sequences before submitting them.
+No expected reply text is supplied. The same recovered owner must remain
+active through the final external drain before Lull.
+
+The owner hands off committed clauses through a bounded queue. The lab
+worker can send one successor while the previous player drains. Before
+sending a third it checks the first report against the exact turn, index
+and bounded whole-sample length. The observer requires the first Ryan
+packet for both successor segments to arrive during preceding playback.
+The ordering test withholds the first report until it receives two clauses
+and checks that a wrong index prevents the third from crossing the socket.
+This checks external playback overlap. It does not measure when generation
+closed relative to the first acoustic sample.
+
+The first four-turn owner trial passed in 172.86 seconds including
+installation, fresh Boot recovery and Lull. The owner read “It is 8:32 AM.”
+and “My name is Pete Oakesworth.” It generated three sentences about rain
+in six segments, then answered the unaddressed snow question in four
+segments. All twelve external drains arrived in order. On both generated
+turns the first two Ryan packets were logged before the observer saw the
+closed Chat reply. All eight successor packets began arriving during
+previous playback. This is observed log order and does not time the
+model's internal end of generation.
+
+Whisper took 317–346 ms per question. Microphone alignment estimated
+200, 107, 188, 120 and 135 ms between rain segments, then 191, 124 and
+182 ms between snow segments. All twelve forward scores exceeded their
+reversed controls. The observer still starts a separate external player
+per segment. Neither complete acoustic intelligibility nor uninterrupted
+sample delivery follows from these measurements.
