@@ -104,14 +104,13 @@ fn run_room(last: u64) {
     });
 }
 
-// At most one successor crosses the socket before an ordered drain.
-// The active player can run while the next committed clause is synthesized.
+// A bounded turn ends with an empty frame at the next index. The observer
+// can feed one player continuously, then report every segment after EOF.
 fn play_turn(
     stream: &mut UnixStream,
     output: &Receiver<Option<(ChatReplyPosition, String)>>,
     turn: u64,
 ) -> Result<bool, String> {
-    let mut pending = None;
     let mut index = 0;
     loop {
         let Ok(packet) = output.recv() else {
@@ -119,8 +118,12 @@ fn play_turn(
         };
         let Some((position, text)) = packet else {
             assert!(turn >= 3 && index > 0);
+            for field in [u32::try_from(turn).unwrap(), u32::from(index), 0] {
+                stream.write_all(&field.to_le_bytes()).unwrap();
+            }
             break;
         };
+        assert!(usize::from(index) < conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS);
         assert_eq!(position, ChatReplyPosition { turn, index });
         stream
             .write_all(&u32::try_from(turn).unwrap().to_le_bytes())
@@ -130,29 +133,25 @@ fn play_turn(
             .write_all(&u32::try_from(text.len()).unwrap().to_le_bytes())
             .unwrap();
         stream.write_all(text.as_bytes()).unwrap();
-        if let Some(previous) = pending.replace(position) {
-            report(stream, previous)?;
-        }
+        index += 1;
         if turn < 3 {
             break;
         }
-        index += 1;
     }
-    report(stream, pending.unwrap())?;
+    let mut total = 0;
+    for index in 0..index {
+        let bytes = drain(stream, ChatReplyPosition { turn, index })?;
+        total += bytes;
+        if total > 1_323_000 {
+            return Err("room turn exceeds thirty seconds".into());
+        }
+        eprintln!("External room drain {turn}/{index}: {bytes} PCM bytes");
+    }
     Ok(true)
 }
 
-fn report(stream: &mut UnixStream, position: ChatReplyPosition) -> Result<(), String> {
-    let bytes = drain(stream, position)?;
-    eprintln!(
-        "External room drain {}/{}: {bytes} PCM bytes",
-        position.turn, position.index
-    );
-    Ok(())
-}
-
 #[test]
-fn successor_is_staged_but_third_clause_requires_first_drain() {
+fn turn_requires_ordered_drains_after_the_last_clause() {
     use std::io::Read;
     for valid in [false, true] {
         let (mut speaker, mut sender) = UnixStream::pair().unwrap();
@@ -186,9 +185,13 @@ fn successor_is_staged_but_third_clause_requires_first_drain() {
         };
         read(&mut speaker, 0);
         read(&mut speaker, 1);
+        read(&mut speaker, 2);
+        let mut end = [0; 12];
+        speaker.read_exact(&mut end).unwrap();
+        assert_eq!(end, [3, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(!worker.is_finished());
         ack(&mut speaker, u32::from(!valid));
         if valid {
-            read(&mut speaker, 2);
             ack(&mut speaker, 1);
             ack(&mut speaker, 2);
             assert_eq!(worker.join().unwrap(), Ok(true));

@@ -93,10 +93,7 @@ def play_reply(audio):
     total = 0
     with sp.Popen(args, stdin=sp.PIPE, bufsize=0) as speaker:
         try:
-            while True:
-                packet = audio.get(timeout=25)
-                if packet is None:
-                    break
+            for packet in audio:
                 if reference is not None:
                     reference.extend(packet)
                 view = memoryview(packet)
@@ -172,7 +169,7 @@ if not participant:
 # Tie the private SSH control socket to the lifetime of this capture.
 control_dir = tempfile.TemporaryDirectory()
 ssh[1:1] = ['-S', control_dir.name + '/capture.sock']
-recent = collections.deque(maxlen=120)
+recent = collections.deque(maxlen=360 if resident else 120)
 count = 0
 lock = threading.Condition()
 
@@ -260,12 +257,87 @@ def next_packet(cursor):
     clip = array.array('h', (min(32767, max(-32768, x * 4)) for x in samples))
     return struct.pack('<Q', cursor * 1600) + clip.tobytes()
 
+def resident_reply(c, f, turn, size, overlapping, diagnostics, checks):
+    sizes = []
+
+    def audio():
+        nonlocal size
+        first = None
+        total = 0
+        while size:
+            index = len(sizes)
+            assert index < 32 and 0 < size <= 1024
+            text = read(f, size).decode()
+            before = total
+            for packet in packets(text):
+                if total == before:
+                    now = time.monotonic()
+                    if first is None:
+                        first = now
+                    # Earliest possible end at nominal sample rate, independent
+                    # of transport and device buffering. No playback claim.
+                    margin = before / 44100 - (now - first)
+                    if margin > 0:
+                        overlapping.add((turn, index))
+                    print('Ryan segment', turn, index, 'lead ms', round(margin * 1000), flush=True)
+                total += len(packet)
+                assert total <= 1323000
+                yield packet
+            sizes.append(total - before)
+            sequence, successor, size = struct.unpack('<III', read(f, 12))
+            assert (sequence, successor) == (turn, len(sizes))
+
+    with lock:
+        start = count
+    total, reference = play_reply(audio())
+    assert sum(sizes) == total and sizes
+    with lock:
+        end = count
+    for index, length in enumerate(sizes):
+        c.sendall(struct.pack('<III', turn, index, length))
+    while checks and checks[0].done():
+        checks.popleft().result()
+    if len(checks) < 2:
+        checks.append(diagnostics.submit(check_segments, turn, start, end, reference, sizes))
+    else:
+        print('acoustic observation busy', turn, flush=True)
+
+
+def check_segments(turn, start, end, reference, sizes):
+    # Search near each nominal onset, allowing for player startup. Compare
+    # independent microphone alignments without transcribing a whole turn.
+    with lock:
+        if not lock.wait_for(lambda: count >= end + 4, 2) or start < count - len(recent):
+            print('acoustic observation unavailable', turn, flush=True)
+            return
+        offset = count - len(recent)
+        observed = b''.join(list(recent)[start - offset:end + 4 - offset])
+    cursor = 0
+    previous_end = None
+    for index, length in enumerate(sizes):
+        begin = max(0, cursor * 160 // 441 - 3200)
+        stop = (cursor + length) * 160 // 441 + 24000
+        result = compare_return(reference[cursor:cursor + length], observed[2 * begin:2 * stop])
+        cursor += length
+        if result is None:
+            print('incomplete comparison window', turn, index, flush=True)
+            previous_end = None
+            continue
+        forward, reverse, lag = result
+        onset = begin + lag
+        print('room return', turn, index, 'forward', round(forward, 3),
+              'reverse', round(reverse, 3), flush=True)
+        if previous_end is not None:
+            print('estimated reference gap ms', round((onset - previous_end) / 16, 1), flush=True)
+        previous_end = onset + length * 160 / 441
+
+
 def play_and_report(c, header, audio, diagnostics, checks):
     turn, index, _ = struct.unpack('<III', header)
     with lock:
         start = count
     try:
-        size, reference = play_reply(audio)
+        size, reference = play_reply(iter(lambda: audio.get(timeout=25), None))
     except BaseException:
         c.shutdown(socket.SHUT_RDWR)
         raise
@@ -374,6 +446,11 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                     else:
                         assert turn + readings == opened
                     assert 0 < size <= 1024
+                    if resident and turn >= 3:
+                        assert index == 0 and not replied and active is None
+                        resident_reply(c, f, turn, size, overlapping, diagnostics, checks)
+                        replied = True
+                        continue
                     text = read(f, size).decode()
                     if (context_trial or readdress) and capitals[turn - 1] in re.findall('[a-z]+', text.lower()):
                         matched.add(turn)
