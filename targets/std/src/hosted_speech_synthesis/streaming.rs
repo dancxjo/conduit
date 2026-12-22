@@ -301,7 +301,7 @@ mod tests {
         let stream = conduit_tongues::streaming_synthesize_semantic_contract();
         assert_eq!(
             single.kind_contract_revision.as_str(),
-            "conduit.speech/synthesize@2"
+            "conduit.speech/synthesize@3"
         );
         assert_eq!(single.configuration.len(), 2);
         assert_eq!(

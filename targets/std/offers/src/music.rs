@@ -38,10 +38,10 @@ pub const AUDIO_WAV_ARTIFACT_ARTIFACT: &str = "conduit-std-host/wav-artifact@1";
 pub const AUDIO_WAV_ARTIFACT_OPERATION: &str = "conduit.host/audio-wav-write@1";
 pub const AUDIO_WAV_ARTIFACT_RESOURCE_CLASS: &str = "conduit.resource/storage/artifact@1";
 pub const AUDIO_WAV_ARTIFACT_AUTHORITY_CONTRACT: &str = "conduit.authority/artifact-write@1";
-pub const AUDIO_CONVERT_PCM_PROFILE: &str = "std/pcm-s16le-mono-22050-to-stereo-48000@2";
+pub const AUDIO_CONVERT_PCM_PROFILE: &str = "std/pcm-s16le-mono-22050-to-stereo-48000@3";
 pub const AUDIO_CONVERT_PCM_IMPLEMENTATION: &str =
-    "std/kernel-pcm-nearest-s16le-mono-22050-to-stereo-48000@2";
-pub const AUDIO_CONVERT_PCM_ARTIFACT: &str = "conduit-std-host/pcm-profile-conversion@2";
+    "std/kernel-pcm-nearest-s16le-mono-22050-to-stereo-48000@3";
+pub const AUDIO_CONVERT_PCM_ARTIFACT: &str = "conduit-std-host/pcm-profile-conversion@3";
 pub const AUDIO_CONVERT_PCM_OPERATION: &str = "conduit.host/pcm-profile-convert@1";
 pub const AUDIO_CONVERT_PCM_INPUT_MAXIMUM_BYTES: u32 = 131_072;
 /// Keep one converted block within the admitted 256-frame ALSA period.

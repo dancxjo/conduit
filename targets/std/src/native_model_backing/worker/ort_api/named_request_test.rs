@@ -98,7 +98,9 @@ impl Reader {
         }
     }
     pub(super) fn bind(&self, frame: &[u8], sequence: u32, input: &mut Inputs) -> Result<(), R> {
-        let body = request::payload(frame, sequence)?;
+        self.bind_payload(request::payload(frame, sequence)?, input)
+    }
+    pub(super) fn bind_payload(&self, body: &[u8], input: &mut Inputs) -> Result<(), R> {
         if body.len() != CAPACITY + 4 {
             return Err(R::Protocol);
         }
@@ -131,8 +133,11 @@ impl Reader {
             return Err(R::InvalidInput);
         }
         let ids = tokens
-            .chunks_exact(8)
-            .map(|b| i64::from_le_bytes(b.try_into().unwrap()));
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .copied()
+            .map(i64::from_le_bytes);
         if ids.clone().any(|id| !(0..256).contains(&id)) {
             return Err(R::InvalidInput);
         }

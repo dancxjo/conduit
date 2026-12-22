@@ -20,12 +20,25 @@ impl Binding<'_> {
         bytes: usize,
         dimensions: &mut [i64],
     ) -> Result<(), R> {
+        if self.resolve_bytes(kind, axes, dimensions)? != bytes {
+            return Err(R::BackingPreparation);
+        }
+        Ok(())
+    }
+
+    // A byte budget never supplies a missing symbol assignment.
+    pub(in super::super) fn resolve_bytes(
+        &self,
+        kind: Element,
+        axes: &[Axis],
+        dimensions: &mut [i64],
+    ) -> Result<usize, R> {
         let mut size: usize = match kind {
             Element::ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64 => 8,
             Element::ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT => 4,
             _ => return Err(R::UnsupportedProfile),
         };
-        if dimensions.len() != axes.len() {
+        if axes.len() > conduit_data::MAXIMUM_TENSOR_RANK || dimensions.len() != axes.len() {
             return Err(R::UnsupportedProfile);
         }
         for (dst, axis) in dimensions.iter_mut().zip(axes) {
@@ -47,10 +60,10 @@ impl Binding<'_> {
                 .checked_mul(usize::try_from(*dst).map_err(|_| R::Capacity)?)
                 .ok_or(R::Capacity)?;
         }
-        if size != bytes || size > isize::MAX as usize {
-            return Err(R::BackingPreparation);
+        if size > isize::MAX as usize {
+            return Err(R::Capacity);
         }
-        Ok(())
+        Ok(size)
     }
 
     // SAFETY: the caller retains a live API and memory descriptor, a verified
@@ -97,6 +110,31 @@ impl Binding<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn result_bytes_respect_rank_repeated_symbols_and_addressable_storage() {
+        let binding = Binding {
+            symbols: &[(c"width", 3)],
+        };
+        let width = Axis::Named(c"width");
+        let float = Element::ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT;
+        let mut dimensions = [0; 2];
+        assert_eq!(
+            binding.resolve_bytes(float, &[width, width], &mut dimensions),
+            Ok(36)
+        );
+        assert_eq!(dimensions, [3, 3]);
+        const OVER: usize = conduit_data::MAXIMUM_TENSOR_RANK + 1;
+        assert_eq!(
+            binding.resolve_bytes(float, &[Axis::Fixed(1); OVER], &mut [0; OVER]),
+            Err(R::UnsupportedProfile)
+        );
+        let too_many = Axis::Fixed((isize::MAX / 4 + 1) as i64);
+        assert_eq!(
+            binding.resolve_bytes(float, &[too_many], &mut [0]),
+            Err(R::Capacity)
+        );
+    }
+
     #[test]
     fn independent_ports_share_only_their_named_extents() {
         let binding = Binding {
