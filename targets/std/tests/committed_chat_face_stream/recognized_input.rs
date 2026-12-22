@@ -35,8 +35,8 @@ pub(super) fn submit_question(
                 SpokenRecognitionInteraction::Chat(action) => {
                     if matches!(capture.source, room::Source::Readdress) {
                         let expected = match ordinal {
-                            0 => "hey pete tell me the capital of japan",
-                            1 => "hey pete tell me the capital of france",
+                            0 => "pete what is the capital of japan",
+                            1 => "pete what is the capital of france",
                             2 => "what about italy",
                             _ => return Err("unexpected renewal turn".into()),
                         };
@@ -171,6 +171,16 @@ fn spoken_action_keeps_exact_capture_interval_without_publishing_audio() {
 
 // Reject unrelated intervals before creating a Chat action. The ordinary
 // submission path still validates the exact action against the current Show.
+pub(super) fn verify_unaddressed_cue(capture: &controlled::PreparedTurn) {
+    let turn = capture.qualified_turn();
+    let event = conduit_tongues::decode_recognition_event(turn.user_event().unwrap()).unwrap();
+    let message = conduit_tongues::committed_user_message(&event)
+        .unwrap()
+        .unwrap();
+    verify_cue(&message.text, "what is the capital of spain").unwrap();
+    eprintln!("Complete unaddressed cue confirmed after expiry");
+}
+
 pub(super) fn has_address(capture: &controlled::PreparedTurn) -> bool {
     let turn = capture.qualified_turn();
     let Some(bytes) = turn.user_event() else {

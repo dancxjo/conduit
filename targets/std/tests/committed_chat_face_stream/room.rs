@@ -96,6 +96,9 @@ impl Room {
     fn await_address(&mut self, reopen: bool) -> Capture {
         for attempt in 0..if reopen { 2 } else { 3 } {
             if let Some(capture) = self.interval(Listen::Address, reopen || attempt > 0) {
+                if matches!(self.source, Source::Readdress) && reopen && attempt == 0 {
+                    super::recognized_input::verify_unaddressed_cue(&capture.turn);
+                }
                 if super::recognized_input::has_address(&capture.turn) {
                     return capture;
                 }
@@ -122,6 +125,9 @@ impl Room {
             {
                 return capture;
             }
+        }
+        if matches!(self.source, Source::Readdress) {
+            assert!(!encounter.turn(play, Instant::now()).current_follow_up);
         }
         eprintln!("No eligible follow-up. Waiting for a fresh address.");
         self.await_address(true)

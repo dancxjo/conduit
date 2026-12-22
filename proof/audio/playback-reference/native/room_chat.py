@@ -113,8 +113,8 @@ if context_trial:
     prompts = ['Hey Pete, tell me the capital of Japan.', 'And what about France?',
                'What about Italy?', 'And Germany?']
 if readdress:
-    prompts = ['Hey Pete, tell me the capital of Japan.', 'What is the capital of Spain?',
-               'Hey Pete, tell me the capital of France.', 'What about Italy?']
+    prompts = ['Pete, what is the capital of Japan?', 'What is the capital of Spain?',
+               'Pete, what is the capital of France?', 'What about Italy?']
 # Give quiet consonants enough level at the distant microphone. Limit
 # peaks on the independent cue speaker only. Do not alter Pete's output.
 def cue_pcm(question):
