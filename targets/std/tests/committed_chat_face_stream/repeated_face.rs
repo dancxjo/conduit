@@ -4,6 +4,14 @@ use std::sync::mpsc::{self, SyncSender};
 
 #[path = "recognized_input.rs"]
 mod recognized_input;
+#[path = "room.rs"]
+mod room;
+
+#[test]
+#[ignore = "requires two selected microphone intervals, Whisper, Ollama and an external acoustic observer"]
+fn microphone_intervals_reach_two_committed_spoken_replies() {
+    run_face(false, false, "", Some(room::Room::connect()));
+}
 
 #[test]
 #[ignore = "requires an installed Ollama model and selected eSpeak installation"]
@@ -51,6 +59,19 @@ fn run_repeated_face(
     graphical_follow_up: bool,
     first_question: &str,
 ) -> Vec<(ChatReplyPosition, String)> {
+    run_face(speaker, graphical_follow_up, first_question, None)
+}
+fn run_face(
+    speaker: bool,
+    graphical_follow_up: bool,
+    first_question: &str,
+    room: Option<room::Room>,
+) -> Vec<(ChatReplyPosition, String)> {
+    let acoustic = room.is_some();
+    let (captured, mut external) = match room {
+        Some(room) => (Some(room.turns), Some(room.stream)),
+        None => (None, None),
+    };
     let endpoint = std::env::var("CONDUIT_PROOF_OLLAMA").unwrap();
     let model = std::env::var("CONDUIT_PROOF_OLLAMA_MODEL").unwrap();
     let memory_mib = std::env::var("CONDUIT_PROOF_OLLAMA_MEMORY_MIB")
@@ -117,22 +138,26 @@ fn run_repeated_face(
         follow_up: None,
         graphical_follow_up,
         first_question,
+        captured,
         started: Instant::now(),
     };
     let (text, acknowledged) = std::thread::scope(|scope| {
         let mut reader = reader;
         let artifact_path = artifacts.path();
         let playback = scope.spawn(move || -> Result<Vec<(ChatReplyPosition, String)>, String> {
+            let mut mask = (!acoustic).then(|| {
             let provider = selected_speech_provider();
-            let mut mask = if speaker {
+            if speaker {
                 SpokenProof::selected_speaker(provider)
             } else {
                 SpokenProof::new(provider, artifact_path)
-            };
+            }});
             let mut acknowledged = Vec::with_capacity(2 * conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS);
             for reply in pending {
                 let SpeechWork { face, position, text, submitted, committed } = reply;
-                let bytes = mask.produce(&face, position, &text)?;
+                let bytes = if let Some(stream) = external.as_mut() {
+                    room::observe(stream,&face,position,&text)?
+                } else { mask.as_mut().unwrap().produce(&face, position, &text)? };
                 println!(
                     "turn {} segment {} committed after {:.1} ms, acknowledged after {:.1} ms ({bytes} PCM bytes)",
                     position.turn,
@@ -189,6 +214,9 @@ fn run_repeated_face(
         assert!(acknowledged.len() >= 2);
         (reader.text, acknowledged)
     });
+    if acoustic {
+        return acknowledged;
+    }
     assert!(text[0].contains("Pete Oakesworth"), "{:?}", text);
     let follow_up = text[1].to_lowercase();
     assert!(
@@ -222,6 +250,7 @@ struct Replies<'a> {
     follow_up: Option<String>,
     graphical_follow_up: bool,
     first_question: &'a str,
+    captured: Option<[recognized_input::controlled::PreparedTurn; 2]>,
     started: Instant,
 }
 
@@ -261,6 +290,7 @@ impl ExternalForeOutputAdapter for Replies<'_> {
                 self.ingress,
                 self.first_question,
                 0,
+                self.captured.as_ref().map(|turns| &turns[0]),
             )?);
             return Ok(());
         }
@@ -311,7 +341,14 @@ impl ExternalForeOutputAdapter for Replies<'_> {
                 let next = if self.graphical_follow_up {
                     submit_graphical_follow_up(&committed, &face, self.ingress, QUESTION)?
                 } else {
-                    recognized_input::submit_question(&committed, &face, self.ingress, QUESTION, 1)?
+                    recognized_input::submit_question(
+                        &committed,
+                        &face,
+                        self.ingress,
+                        QUESTION,
+                        1,
+                        self.captured.as_ref().map(|turns| &turns[1]),
+                    )?
                 };
                 self.follow_up = Some(next);
                 self.ingress.close()?;

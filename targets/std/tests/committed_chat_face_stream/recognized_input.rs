@@ -2,7 +2,9 @@
 use super::*;
 use conduit_std_host as host;
 #[path = "controlled_action.rs"]
-mod controlled;
+pub(super) mod controlled;
+#[path = "whisper.rs"]
+pub(super) mod whisper;
 
 pub(super) fn submit_question(
     committed: &conduit_std_host::CommittedForeValue<'_>,
@@ -10,9 +12,13 @@ pub(super) fn submit_question(
     ingress: &BodyLiveForeQueue,
     text: &str,
     sequence: u64,
+    captured: Option<&controlled::PreparedTurn>,
 ) -> Result<String, String> {
     let show = face_fixture::available_mask_show(face);
-    let action = controlled::controlled_turn(text, sequence).action(face, &show, sequence)?;
+    let action = match captured {
+        Some(turn) => turn.action(face, &show, sequence)?,
+        None => controlled::controlled_turn(text, sequence).action(face, &show, sequence)?,
+    };
     let unstarted = BodyLiveForeQueue::for_local_unseeded_flow_fragment(
         committed.scope().fragment,
         "human",
