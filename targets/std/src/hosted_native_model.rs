@@ -265,7 +265,10 @@ impl ModelComputeAdapter for NativeCpuModelAdapter {
     ) -> Result<Option<conduit_data::NamedTensorBundle>, ModelComputeRefusal> {
         // The outer single template is valid only for fixed geometry.
         // Each variable output already has its own admitted canonical writer.
-        Ok((self.layout.output_rank() == 0).then(|| profile::output_template(self.layout, 1)))
+        Ok(
+            (self.layout.output_rank() == 0 || self.layout == Layout::Window)
+                .then(|| profile::output_template(self.layout, 1)),
+        )
     }
     fn execute(
         &mut self,
@@ -309,6 +312,7 @@ impl ModelComputeAdapter for NativeCpuModelAdapter {
             if input.name != *expected
                 || input.element != self.layout.elements()[index]
                 || input.dimensions().len() != self.layout.rank()
+                || (self.layout == Layout::Window && input.dimensions() != [width as u64, 1])
                 || input
                     .dimensions()
                     .first()
@@ -384,14 +388,18 @@ impl ModelComputeAdapter for NativeCpuModelAdapter {
             unreachable!()
         };
         let written = match native.take_values(pending.token, |value| {
-            value.len() == layout.output_payload_bytes(shape.width)
+            value.len() == layout.output_payload_bytes(layout.output_width(shape.width))
                 && layout
                     .output_names()
                     .iter()
                     .enumerate()
                     .all(|(index, name)| {
                         output
-                            .write(name, &value[layout.output_range(index, shape.width)])
+                            .write(
+                                name,
+                                &value
+                                    [layout.output_range(index, layout.output_width(shape.width))],
+                            )
                             .is_ok()
                     })
         }) {

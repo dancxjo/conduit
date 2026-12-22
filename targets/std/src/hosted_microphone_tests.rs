@@ -483,7 +483,7 @@ mod pipe_deadline;
 mod pcm_stream;
 
 #[path = "hosted_microphone_tests/finite_remote.rs"]
-mod finite_remote;
+pub(crate) mod finite_remote;
 
 #[test]
 fn reviewed_microphone_refuses_executable_drift_before_provider_invocation() {

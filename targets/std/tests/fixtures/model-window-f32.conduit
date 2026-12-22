@@ -1,0 +1,9 @@
+# A fixed mono window becomes one row of finite features.
+plot linear-model (
+    >> inputs: NamedTensorBundle <= 262144B
+    outputs: NamedTensorBundle <= 262144B >>
+) {
+    model: model/infer(signature = { identity: "test/audio-vector@1", compatibility_version: 1, operations: [infer(empty)], inputs: [{ identity: "window", semantic_kind: "data/tensor@1", presence: required(empty), value: tensor({ constraint: { elements: [f32(empty)], axes: [{ role: time(empty), dimension: fixed({ value: 16000 }) }, { role: channel(empty), dimension: fixed({ value: 1 }) }], maximum_bytes: 64000, numeric_policy: finite_only(empty) } }) }], outputs: [{ identity: "features", semantic_kind: "data/tensor@1", presence: required(empty), value: tensor({ constraint: { elements: [f32(empty)], axes: [{ role: batch(empty), dimension: fixed({ value: 1 }) }, { role: feature(empty), dimension: fixed({ value: 256 }) }], maximum_bytes: 1024, numeric_policy: finite_only(empty) } }) }] })
+    inputs >> model.inputs
+    model.outputs >> outputs
+}.

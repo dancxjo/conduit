@@ -1,85 +1,19 @@
-//! The harness feeds records and carries the checked result unchanged.
-use super::*;
-use conduit_core::{decode_count, StructuredInfoType, StructuredInfoValueShape};
-
-fn record(
-    ty: &StructuredInfoType,
-    mut value: impl FnMut(&str, &StructuredInfoType) -> StructuredInfoValue,
-) -> StructuredInfoValue {
-    let StructuredInfoTypeShape::Record { fields, .. } = ty.shape() else {
-        panic!()
-    };
-    StructuredInfoValue::record(
-        ty.clone(),
-        fields
-            .iter()
-            .map(|field| {
-                StructuredFieldValue::new(field.name(), value(field.name(), field.value_type()))
-                    .unwrap()
-            })
-            .collect(),
-    )
-    .unwrap()
-}
-fn count(ty: &StructuredInfoType, n: u64) -> StructuredInfoValue {
-    StructuredInfoValue::leaf(ty.clone(), encode_count(n).to_vec()).unwrap()
-}
-fn read(state: &StructuredInfoValue, key: &str) -> u64 {
-    let StructuredInfoValueShape::Record(fields) = state.shape() else {
-        panic!()
-    };
-    let StructuredInfoValueShape::Leaf(bytes) = fields
-        .iter()
-        .find(|f| f.name() == key)
-        .unwrap()
-        .value()
-        .shape()
-    else {
-        panic!()
-    };
-    match bytes {
-        [v] => u64::from(*v),
-        _ => decode_count(bytes).unwrap(),
-    }
-}
+use super::proof::{ranker, read};
+use conduit_core::StructuredInfoValue;
 #[test]
 fn margin_uses_the_first_distinct_profile_in_a_complete_exact_ranking() {
     let program = super::super::program(
         include_str!("../../../../plots/live-conversation/familiarity-ranking.conduit"),
         "familiarity-ranking",
     );
-    let mut evaluator = PreparedPortableExpressionEvaluator::new(&program).unwrap();
-    let mut reduce = |expected: u64, hits: &[(u64, u64, u64, u64)]| {
-        let mut state = record(&program.output_type, |name, ty| match name {
-            "generation" => count(ty, 9),
-            "expected" => count(ty, expected),
-            "valid" | "competitor_seen" | "comparison_complete" => {
-                StructuredInfoValue::leaf(ty.clone(), vec![u8::from(name == "valid")]).unwrap()
-            }
-            _ => count(ty, 0),
-        });
-        for &(rank, generation, slot, score) in hits {
-            let input = record(&program.input_type, |name, ty| match name {
-                "prior" => state.clone(),
-                "rank" => count(ty, rank),
-                "result_generation" => count(ty, generation),
-                "profile_slot" => count(ty, slot),
-                "sample_score" => count(ty, score),
-                _ => panic!(),
-            })
-            .canonical_bytes()
-            .unwrap();
-            let bytes = evaluator.evaluate(&input).unwrap();
-            assert_eq!(bytes, program.evaluate(&input).unwrap());
-            state = StructuredInfoValue::from_canonical_bytes(bytes).unwrap();
-        }
-        state
-    };
+    let mut reduce = ranker(program, 9);
     let mut display = super::display_policy();
-    let mut visible = |state: &StructuredInfoValue| {
+    let mut visible = |state: &StructuredInfoValue, slot| {
         display(&[
             ("result_generation", read(state, "generation")),
             ("gallery_generation", 9),
+            ("winner_slot", read(state, "winner")),
+            ("binding_slot", slot),
             ("score", read(state, "score")),
             ("separation", read(state, "separation")),
             ("comparison_complete", read(state, "comparison_complete")),
@@ -89,11 +23,13 @@ fn margin_uses_the_first_distinct_profile_in_a_complete_exact_ranking() {
     let result = reduce(4, &scored);
     assert_eq!(read(&result, "winner"), 42);
     assert_eq!(read(&result, "separation"), 20);
-    assert!(visible(&result));
-    assert!(!visible(&reduce(4, &scored[..3])));
+    assert!(visible(&result, 42));
+    assert!(!visible(&reduce(4, &scored[..3]), 42));
     let hits = [(1, 9, 0, 98), (2, 9, 0, 97), (3, 9, 4, 85), (4, 9, 8, 63)];
     let ranked = reduce(4, &hits);
     assert_eq!(read(&ranked, "winner"), 0);
+    assert!(visible(&ranked, 0));
+    assert!(!visible(&ranked, 42));
     assert_eq!(read(&ranked, "score"), 98);
     assert_eq!(read(&ranked, "separation"), 13);
     assert_eq!(read(&ranked, "comparison_complete"), 1);
@@ -104,7 +40,7 @@ fn margin_uses_the_first_distinct_profile_in_a_complete_exact_ranking() {
     let tied = reduce(2, &[hits[0], (2, 9, 2, 98)]);
     assert_eq!(read(&tied, "comparison_complete"), 1);
     assert_eq!(read(&tied, "separation"), 0);
-    assert!(!visible(&tied));
+    assert!(!visible(&tied, 0));
     for bad in [
         (0, 9, 4, 90),
         (1, 9, 4, 90),
