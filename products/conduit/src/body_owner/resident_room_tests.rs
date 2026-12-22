@@ -134,7 +134,11 @@ fn run_room(last: u64, dialogue: bool) {
                     if admitted {
                         break;
                     }
-                    assert!(!reopen, "no address in either opening interval");
+                    // The service budget bounds dialogue. Perception alone
+                    // consumes neither a reply slot nor the pending address.
+                    if !dialogue {
+                        assert!(!reopen, "missing scripted address");
+                    }
                     reopen = true;
                 }
                 if !play_turn(&mut stream, &output, turn, dialogue).unwrap() {

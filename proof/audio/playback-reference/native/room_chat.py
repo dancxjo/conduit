@@ -136,6 +136,8 @@ if resident_stream:
 if dialogue:
     prompts = ['Hey Pete, what is your full name?', 'Why is the sky blue?',
                'What time is it?', 'What makes clouds white?']
+if args.authorize_dialogue_audio:
+    prompts.insert(0, 'What is your full name?')
 if resident:
     prompts.insert(0, 'What time is it?')
 # Give quiet consonants enough level at the distant microphone. Limit
@@ -253,8 +255,8 @@ def check_return(turn, index, start, end, reference):
 def play_cue(i):
     # Cross the former eight-second cutoff on the first context follow-up.
     # The synthetic dialogue also waits beyond the old eight-second
-    # address cutoff after its first, unaddressed observation.
-    delayed = i == 1 and (context_trial or args.authorize_dialogue_audio)
+    # address cutoff after two unaddressed observations.
+    delayed = (context_trial and i == 1) or (args.authorize_dialogue_audio and i == 2)
     time.sleep(9.0 if delayed else 0.35)
     try:
         sp.run(mixer + ['--', '-9dB'], check=True, timeout=3)
@@ -369,8 +371,8 @@ def check_segments(turn, start, end, reference, sizes, prompt, input_end):
         forward, reverse, lag = result
         onset = begin + lag
         if index == 0 and args.authorize_dialogue_audio:
-            # The synthetic trial has one preceding unaddressed cue.
-            timing = response_frames(cues[turn], prompt, reference[:length], result,
+            # The synthetic trial has two preceding unaddressed cues.
+            timing = response_frames(cues[turn + 1], prompt, reference[:length], result,
                                      (start - input_end) * 1600)
             if timing is None:
                 print('response timing unavailable', turn, flush=True)
@@ -460,7 +462,8 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                             active.result(timeout=35)
                             active = None
                         if reopen:
-                            assert (participant or readdress or resident) and opened and not replied and reopens < 2
+                            assert (participant or readdress or resident) and opened and not replied
+                            assert args.authorize_dialogue_participant or reopens < 2
                             reopens += 1
                         else:
                             assert opened < turns and (opened == 0 or replied)
@@ -472,6 +475,15 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                             listen_start = count
                         if participant:
                             print('Listening for', 'follow-up' if opened > 1 and not reopen else 'address', flush=True)
+                        elif args.authorize_dialogue_audio:
+                            # Exactly one presentation of each synthetic prompt.
+                            # Never resubmit an address after a failed recognition.
+                            if reopen:
+                                assert opened == 1 and reopens <= 2
+                                cue.result(timeout=5)
+                                renewal_checked = reopens == 2
+                            ordinal = reopens if opened == 1 else opened + 1
+                            cue = stimulus.submit(play_cue, ordinal)
                         elif resident:
                             if reopen:
                                 assert opened == 1 and reopens == 1

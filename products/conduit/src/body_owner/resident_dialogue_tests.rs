@@ -17,7 +17,7 @@ enum Route {
 pub(super) struct Dialogue {
     observation: u64,
     routes: [Option<Route>; 4],
-    observed: [[u8; 32]; 5],
+    observed: [[u8; 32]; 6],
     reply: Option<reply::Readout>,
     draining: bool,
 }
@@ -46,7 +46,7 @@ impl Dialogue {
                         .unwrap()
                         .write_all(self.observed.as_flattened())
                         .unwrap();
-                    assert_eq!(self.observation, 5);
+                    assert_eq!(self.observation, 6);
                     assert_eq!(self.routes, [Reading, Chat, Reading, Chat].map(Some));
                 }
                 return true;
