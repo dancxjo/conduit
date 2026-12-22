@@ -11,6 +11,8 @@ mod checked;
 mod graphics;
 #[path = "../../../../plots/live-conversation/proof/familiarity.rs"]
 mod proof;
+#[path = "window_scanout.rs"]
+mod scanout;
 
 pub(super) struct Projection {
     shared: conduit_face::Face,
@@ -38,7 +40,7 @@ impl Projection {
         chat.receive_committed_human(&message.turn_identity, message.text.as_bytes())
             .unwrap();
         Self {
-            shared: chat.face().unwrap(),
+            shared: chat.face_for_body(&scanout::context()).unwrap(),
             interval: active.qualify(turn.interval()).unwrap(),
             turn: message.turn_identity,
             text: message.text,
@@ -130,6 +132,9 @@ impl Projection {
             assert_ne!(view.identity, self.shared.identity);
         } else {
             assert_eq!(view, self.shared);
+        }
+        if expected {
+            scanout::replace(&self.shared, &view);
         }
         let rows = graphics::headings(view);
         assert_eq!(rows.iter().any(|s| s == "Alex"), expected);
