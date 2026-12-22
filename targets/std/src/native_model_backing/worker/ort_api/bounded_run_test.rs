@@ -187,22 +187,15 @@ fn child() -> ! {
         for ids in [SHORT, LONG] {
             run(api, session, memory, ids, &mut dst);
         }
-        let mut reserve = vec![0u8; 64 * 1024 * 1024];
+        let mut reserve = vec![0u8; 32 * 1024 * 1024];
         for page in reserve.chunks_mut(4096) {
             ptr::write_volatile(page.as_mut_ptr(), 1);
         }
         drop(reserve);
-        for line in std::fs::read_to_string("/proc/self/status")
-            .unwrap()
-            .lines()
-        {
-            if line.starts_with("VmSize:")
-                || line.starts_with("VmRSS:")
-                || line.starts_with("RssAnon:")
-            {
-                eprintln!("before freeze {line}");
-            }
-        }
+        let snapshot = linux::Snapshot::capture(std::process::id()).unwrap();
+        let private = snapshot.private_capacity().unwrap();
+        eprintln!("before freeze private writable bytes={private}");
+        drop(snapshot);
         linux::freeze().unwrap();
         let mut sizes = [0usize; 4];
         for (slot, ids) in sizes.iter_mut().zip([LONG, SHORT, LONG, SHORT]) {
