@@ -104,6 +104,7 @@ pub fn display(program: PortableExpressionProgram) -> impl FnMut(&[(&str, u64)])
                     | "quality_passed"
                     | "compatible_calibration"
                     | "comparison_complete"
+                    | "support_met"
                     | "result_consent_revision"
                     | "current_consent_revision"
                     | "winner_slot"

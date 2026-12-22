@@ -21,6 +21,7 @@ pub(super) fn verify_margin(
             "familiarity-ranking",
         ),
         generation,
+        1,
     );
     let mut display = proof::display(expression(
         include_str!("../../../../plots/live-conversation/familiarity-display.conduit"),
@@ -62,6 +63,7 @@ pub(super) fn verify_margin(
             ("binding_slot", slot),
             ("binding_revision", 9),
             ("current_binding_revision", 9),
+            ("support_met", read(&state, "support_met")),
             ("score", read(&state, "score")),
             ("separation", read(&state, "separation")),
             ("minimum_separation", minimum),

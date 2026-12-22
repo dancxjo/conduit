@@ -23,6 +23,7 @@ fn private_name_requires_current_distinct_supported_evidence() {
         "quality_passed",
         "compatible_calibration",
         "comparison_complete",
+        "support_met",
     ] {
         assert!(!eligible(&[(gate, 0), ("score", 100)]), "{gate}");
     }
