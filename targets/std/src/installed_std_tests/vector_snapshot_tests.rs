@@ -57,6 +57,16 @@ fn search(
     reference: &BoundedResourceRef,
     boot: &str,
 ) -> VectorSearchValue<String> {
+    search_expected(root, contract, reference, boot, &candidates())
+}
+
+fn search_expected(
+    root: &Path,
+    contract: VectorIndexContract,
+    reference: &BoundedResourceRef,
+    boot: &str,
+    expected: &[ExactVectorSearchCandidate<String>],
+) -> VectorSearchValue<String> {
     let (selected, read) = storage(root, boot, false, reference);
     let reopen = || {
         ExactVectorSearchAdapter::reopen_snapshot(
@@ -106,8 +116,8 @@ fn search(
             ExactVectorSnapshot::fetch_source(&contract, reference, hit, &source, &fetch).unwrap();
         assert_eq!(
             record,
-            candidates()
-                .into_iter()
+            expected
+                .iter()
                 .find(|c| c.record.source_identity == hit.source_identity)
                 .unwrap()
                 .record
@@ -345,3 +355,6 @@ fn owner_recovery_finishes_an_exact_private_generation_without_reissuing_a_write
         "value/alpha"
     );
 }
+
+#[path = "vector_revision_tests.rs"]
+mod revision;

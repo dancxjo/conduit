@@ -1,0 +1,134 @@
+//! Real temporary files, synthetic records, independent selections per Boot.
+use super::*;
+use crate::hosted_vector_search::snapshot::{ExactVectorChange as Change, PreparedVectorRevision};
+use conduit_ai::{VectorIndexHandle, VectorIndexResourceRefusal as R};
+
+fn editor(contract: &VectorIndexContract) -> (VectorIndexAuthorization, VectorIndexHandle) {
+    let permission = VectorIndexAuthorization {
+        authority_identity: "authority/edit".into(),
+        authority: VectorIndexAuthority {
+            insert: true,
+            upsert: true,
+            delete: true,
+            query: false,
+            maintain: false,
+        },
+    };
+    let handle = VectorIndexState::new(contract.clone(), vec![permission.clone()])
+        .unwrap()
+        .handle(&permission.authority_identity)
+        .unwrap();
+    (permission, handle)
+}
+
+#[test]
+fn selected_revision_survives_reopen_and_reconciles_only_its_exact_publication() {
+    let root = tempfile::tempdir().unwrap();
+    let mut contract = state().contract;
+    let mut records = candidates();
+    let alpha = records.remove(0);
+    let mut corrected = alpha.clone();
+    corrected.record.value = "value/corrected".into();
+    let mut current = publish(root.path(), &contract, &records);
+    let (_, stale) = editor(&contract);
+    for (operation, change, first) in [
+        ("insert", Change::Insert(&alpha), "value/alpha"),
+        ("correct", Change::Upsert(&corrected), "value/corrected"),
+        ("delete", Change::Delete("source/alpha"), "value/beta"),
+    ] {
+        let (selected, read) = storage(root.path(), "reader", false, &current);
+        let (permission, handle) = editor(&contract);
+        let prepare = |auth, handle: &VectorIndexHandle, change| {
+            PreparedVectorRevision::prepare(
+                &contract,
+                &current,
+                &selected,
+                &read,
+                auth,
+                handle,
+                format!("mutation/{operation}"),
+                change,
+            )
+        };
+        if operation != "insert" {
+            assert!(matches!(
+                prepare(permission.clone(), &stale, Change::Delete("source/alpha")),
+                Err(SnapshotRefusal::Resource(R::StaleGeneration))
+            ));
+        }
+        let revision = prepare(permission, &handle, change).unwrap();
+        let (writer, write) = storage(root.path(), "writer", true, revision.reference());
+        assert!(revision.publish(&writer, &read).is_err());
+        let receipt = revision.publish(&writer, &write).unwrap();
+        assert_eq!(receipt.predecessor, current);
+        assert_eq!(receipt.mutation.prior_generation, contract.generation);
+        assert_eq!(receipt.mutation.generation, contract.generation + 1);
+        assert!(revision.publish(&writer, &write).is_err());
+        let (fresh, recover) = storage(root.path(), "reconcile", true, revision.reference());
+        assert_eq!(
+            revision.reconcile_publication(&fresh, &recover).unwrap(),
+            receipt
+        );
+        match operation {
+            "insert" => records.push(alpha.clone()),
+            "correct" => *records.last_mut().unwrap() = corrected.clone(),
+            _ => {
+                records.pop().unwrap();
+            }
+        }
+        assert_eq!(receipt.mutation.item_count as usize, records.len());
+        contract.generation = receipt.mutation.generation;
+        current = receipt.successor;
+        let result = search_expected(root.path(), contract.clone(), &current, operation, &records);
+        assert_eq!(result.hits[0].value, first);
+        if operation == "delete" {
+            assert!(result
+                .hits
+                .iter()
+                .all(|hit| hit.source_identity != "source/alpha"));
+        }
+    }
+}
+
+#[test]
+fn mutation_denials_and_overflow_leave_only_the_original_generation() {
+    let root = tempfile::tempdir().unwrap();
+    let contract = state().contract;
+    let records = candidates();
+    let current = publish(root.path(), &contract, &records);
+    let (reader, read) = storage(root.path(), "reader", false, &current);
+    let (permission, handle) = editor(&contract);
+    let prepare = |auth, change| {
+        PreparedVectorRevision::prepare(
+            &contract,
+            &current,
+            &reader,
+            &read,
+            auth,
+            &handle,
+            "mutation/test".into(),
+            change,
+        )
+    };
+    let mut denied = permission.clone();
+    denied.authority.delete = false;
+    assert!(matches!(
+        prepare(denied, Change::Delete("source/alpha")),
+        Err(SnapshotRefusal::Resource(R::DeleteNotAuthorized))
+    ));
+    assert!(matches!(
+        prepare(permission.clone(), Change::Insert(&records[0])),
+        Err(SnapshotRefusal::Resource(R::SourceAlreadyPresent))
+    ));
+    let mut huge = records[0].clone();
+    huge.record.value = "x".repeat(4096);
+    assert!(matches!(
+        prepare(permission, Change::Upsert(&huge)),
+        Err(SnapshotRefusal::Capacity)
+    ));
+    assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+    assert_eq!(
+        search(root.path(), contract, &current, "original").hits[0].value,
+        "value/alpha"
+    );
+}
