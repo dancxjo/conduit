@@ -192,3 +192,27 @@ pub fn prepare_shared_chat_successor(
     }
     Ok(next)
 }
+
+/// Prepare the next Chat view for an existing surface from the owner's
+/// current shared Face and the complete set of freshly authorized labels.
+/// An empty or entirely evicted set still produces a replacement. Include
+/// failed presentation attempts in the surface watermark. Only a successful
+/// presentation establishes that a withdrawn name has left the display.
+pub fn prepare_chat_surface_successor(
+    shared: &Face,
+    expected: &conduit_face::FaceContentId,
+    last_surface_revision: u64,
+    approvals: &[(&str, &str)],
+) -> Result<Face, ChatStateRefusal> {
+    if !approvals.is_empty() {
+        let revision = shared
+            .revision
+            .max(last_surface_revision)
+            .checked_add(1)
+            .ok_or(ChatStateRefusal::InvalidFace)?;
+        if let Some(view) = prepare_private_human_turns(shared, expected, approvals, revision)? {
+            return Ok(view);
+        }
+    }
+    prepare_shared_chat_successor(shared, expected, last_surface_revision)
+}
