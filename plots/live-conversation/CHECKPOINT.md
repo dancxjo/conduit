@@ -96,9 +96,21 @@ water after the second. The returned markers alone cannot establish the
 scientific correctness of the answer.
 
 One USB capture handle spans both prompts and both answers. The second
-prompt starts only after the first reply drains. The fixture selects
-windows externally and holds the closed-turn callback for a bounded wait
-to retain its borrowed Face authority. It cannot certify autonomous
-endpointing, autophony discrimination, continuous scheduling, the standing
-Body, or speech through a Plan-selected Ryan Back. Do not deploy this
-observer as a service. Keep those distinctions when reproducing the run.
+prompt starts only after the first reply drains. Each listen now streams
+100 ms microphone blocks to the existing Tongues endpoint detector. The
+fixture applies fixed 4× capture gain, a 17,000 millionths RMS threshold,
+a 12-frame onset window and 400 ms trailing silence. It retains up to
+600 ms extra lead-in within that listen so the quiet vocative survives.
+The earlier higher gain admitted room noise through the clip ceiling.
+Without the lead-in, the truncated question took the Face reading route.
+
+The detector selected 37,920 and 43,840 samples in one successful run.
+Whisper took 1.23 s per clip. Chat committed replies 284 and 315 ms after
+submission. The microphone returned Pete and worth, then ice, water and
+float. The test checks the first address and the absence of another
+address in the second recognized message.
+
+The fixture still opens each listen and holds the closed-turn callback
+during a bounded handoff. It cannot certify autophony discrimination,
+continuous scheduling, the standing Body, or speech through a Plan-selected
+Ryan Back. Do not deploy this observer as a service.

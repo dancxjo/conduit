@@ -20,13 +20,7 @@ pub(super) fn submit_question(
         None => controlled::controlled_turn(text, sequence).action(face, &show, sequence)?,
     };
     if captured.is_some() {
-        let addresses = conduit_text::AddressSet::new(&["Pete", "Hey Pete"]).unwrap();
-        let addressed = addresses
-            .detect_borrowed(&action.message().text)
-            .map_err(|e| format!("{e:?}"))?;
-        if addressed.is_some() != (sequence == 0) {
-            return Err("expected an addressed first turn and an unaddressed follow-up".into());
-        }
+        verify_room_address(&action.message().text, sequence)?;
     }
     let unstarted = BodyLiveForeQueue::for_local_unseeded_flow_fragment(
         committed.scope().fragment,
@@ -75,4 +69,33 @@ fn spoken_action_keeps_exact_capture_interval_without_publishing_audio() {
     let other_words = controlled::controlled_turn("Hallo", 1);
     assert_eq!(interval, other_words.qualified_turn().interval());
     assert_eq!(action.message().text, "Hello");
+}
+
+// This checks what the two lab cues demonstrated. It is not the resident
+// encounter policy, which may also accept an addressed second turn.
+fn verify_room_address(text: &str, sequence: u64) -> Result<(), String> {
+    let addresses =
+        conduit_text::AddressSet::new(&["Pete", "Hey Pete"]).map_err(|e| format!("{e:?}"))?;
+    let addressed = addresses
+        .detect_borrowed(text)
+        .map_err(|e| format!("{e:?}"))?;
+    match (sequence, addressed) {
+        (0, Some((_, request))) if !request.trim().is_empty() => Ok(()),
+        (1, None) if !text.trim().is_empty() => Ok(()),
+        _ => Err("expected an addressed first turn and an unaddressed follow-up".into()),
+    }
+}
+
+#[test]
+fn room_requires_a_complete_first_address_and_independent_follow_up() {
+    for text in ["Pete, can you hear me?", "Hey Pete, are you there?"] {
+        assert!(verify_room_address(text, 0).is_ok());
+        assert!(verify_room_address(text, 1).is_err());
+    }
+    for text in ["Peter, listen", "I saw Pete", "Pete", "Where are you?"] {
+        assert!(verify_room_address(text, 0).is_err());
+    }
+    assert!(verify_room_address("Why?", 1).is_ok());
+    assert!(verify_room_address("", 1).is_err());
+    assert!(verify_room_address("Why?", 2).is_err());
 }
