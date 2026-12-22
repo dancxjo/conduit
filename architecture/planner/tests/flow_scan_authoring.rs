@@ -195,3 +195,69 @@ fn sixty_four_item_scan_keeps_exact_child_and_top_level_fore() {
     )
     .is_err());
 }
+
+#[test]
+fn ordinary_source_feedback_refuses_before_any_play() {
+    let source = r#"
+plot test/invert (
+    >> input: Boolean <= 1B
+    result: Boolean <= 1B >>
+) = (!.)
+plot test/uninitialized-feedback {
+    first: test/invert()
+    second: test/invert()
+    first.result >> second.input
+    second.result >> first.input
+}
+"#;
+    let startup = StartupCatalog::new();
+    let profile = ProfileCatalog::new();
+    let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
+    let expanded =
+        conduit_plot::expand_canonical_plot(&checked, "test/uninitialized-feedback", &profile)
+            .unwrap();
+    let gear = &expanded.gears[0];
+    let offer = conduit_core::capability_offer_from_parts! {
+        semantic_contract: gear.semantic_contract.clone(),
+        startup_parameters: gear.startup_parameters.clone(),
+        shorthand: gear.shorthand.clone(),
+        capability_id: CapabilityId::from("fixture/invert"),
+        kind_id: gear.kind_id.clone(),
+        kind_contract_revision: gear.kind_contract_revision.clone(),
+        implementation: conduit_core::ImplementationOffer {
+            execution_profile_id: ExecutionProfileId::from("fixture/invert@1"),
+            implementation_id: ImplementationId::from("fixture/invert@1"),
+            artifact_id: ArtifactId::from("fixture/invert@1"),
+        },
+        inputs: gear.inputs.clone(),
+        outputs: gear.outputs.clone(),
+        host_calls: vec![],
+        resource_requirements: vec![],
+        authority_requirements: vec![],
+        limits: CapabilityLimits {
+            max_active_instances: 2,
+            max_queue_items: 1,
+            max_queue_bytes: 1,
+        },
+    };
+    let hosts = [HostAdvertisement {
+        declared_name: None,
+        protocol_version: PROTOCOL_VERSION,
+        host_id: HostId::from("feedback-host"),
+        boot_id: BootId::from("feedback-boot"),
+        offer_generation: OfferGeneration(1),
+        profile: HostProfileId::from("feedback-profile"),
+        bases: vec![],
+        resources: vec![],
+        planner_capabilities: vec![],
+        capabilities: vec![offer],
+    }];
+    let placements = default_expanded_placements(&expanded, &hosts).unwrap();
+    assert!(matches!(
+        conduit_planner::plan_expanded_canonical(
+            &expanded, &hosts, &placements, &[BaseImplementationId::from("conduit.base/local@1")],
+        ),
+        Err(conduit_planner::PlannerError::CyclicStartupDependencies(name))
+            if name == "test/uninitialized-feedback"
+    ));
+}
