@@ -56,9 +56,10 @@ allowed range. Reversed sequence bounds identify the maximum expression and
 the minimum count it must admit. These failures occur during Source checking.
 
 Patchbay's Cord inspection shows the authored Plot, line and column when
-the checked graph carries one exact source origin. The composite filter
-layout test moves the DSP Gear and reopens its geometry with identical
-Source, checked Plot and expanded Plot identities. An edit to the filter's
+the checked graph carries one exact source origin. The Patchbay Workbench
+opens the composite filter with its named child and exact input and output
+ports. The layout test moves the DSP Gear and reopens its geometry with
+identical Source, checked Plot and expanded Plot identities. An edit to the filter's
 arithmetic changes the child Plot and the expanded graph while retaining
 the outer Fore. The previous graph selection then refuses as stale.
 
