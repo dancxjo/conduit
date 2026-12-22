@@ -1,0 +1,41 @@
+# Concise finite numerical composition
+
+Use an inline Gear when one checked Fore supplies an unambiguous input and
+output for the Cord. Keep the Gear named when the graph uses several independent
+ports, as it does for exact pairing and the normalization sampler.
+
+The [integer dot product](../../semantics/ai/finite_integer_dot.conduit)
+traverses its two collections into a named exact zipper, then folds the pairs.
+The Fold declares its initial I64 value and maximum accepted item count.
+
+```conduit
+zipped: flow/zip/exact
+sum: fold(0, maximum-items = capacity) numeric/combine-product()
+left >> flow/traverse() >> zipped.left
+right >> flow/traverse() >> zipped.right
+zipped.paired >> sum.item
+sum.combined >> result
+```
+
+The explicit form names each `flow/traverse` Gear and connects its `collection`
+and `values` ports on separate lines. In the concise form, the same checked
+traversal Fore supplies those ends. The zip still requires equal closing
+lengths. A closing Flow of pairs remains distinct from the input collection
+values.
+
+The [norm](../../semantics/ai/finite_float_norm.conduit) and
+[cosine](../../semantics/ai/finite_float_cosine.conduit) name each widened
+component once within its invocation. F32-to-F64 widening remains exact.
+The multiplication, addition and arrival order are unchanged. The arithmetic
+and retention Plots remain explicit pipeline stages. The retention stage owns
+a separate bounded port and remains part of the expanded graph.
+
+| Source | Lines before | Lines after | Named catalog or Plot Gear declarations before | After |
+|---|---:|---:|---:|---:|
+| Integer dot product | 48 | 38 | 6 | 2 |
+| Norm | 78 | 67 | 7 | 2 |
+| Cosine | 88 | 80 | 6 | 2 |
+
+Line counts include comments and blank lines. The Gear column counts named
+ordinary catalogue and Plot calls. It excludes the Fold declarations, which
+remain named with explicit bounds. The numbers describe authoring size.
