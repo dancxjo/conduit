@@ -34,7 +34,16 @@ impl Room {
         stream.write_all(&[0; 12]).unwrap();
         use conduit_audio::{PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation};
         use conduit_tongues::{EndpointAdmission, EnergyEndpointReason, QueuedEnergyEndpoint};
-        let mut endpoint = QueuedEnergyEndpoint::new(40).unwrap();
+        let field = |key: &str, value| conduit_core::ConfigurationEntry {
+            key: key.into(),
+            value: conduit_core::ConfigurationValue::U64(value),
+        };
+        let settings = conduit_tongues::EndpointSettings::from_configuration(&[
+            field("minimum-rms-millionths", 17_000),
+            field("onset-window-frames", 12),
+        ])
+        .unwrap();
+        let mut endpoint = QueuedEnergyEndpoint::configured(settings);
         // The lab sends raw 100 ms microphone blocks. Only the Tongues
         // detector decides where speech starts and ends inside this listen.
         let deadline = Instant::now() + Duration::from_secs(10);
