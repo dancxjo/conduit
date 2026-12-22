@@ -2,7 +2,7 @@
 //! collect its actual output. No fixture request source or sink is installed.
 use super::*;
 use crate::{ExternalForeDelivery, ExternalForeInput, ExternalForeOutputAdapter};
-use conduit_core::ConnectionTrack;
+use conduit_core::{ConnectionTrack, PortDirection};
 use conduit_planner::{ConnectionQueueLimits, ForeBoundaryKey};
 
 const SOURCE: &str = r#"plot query-gallery (
