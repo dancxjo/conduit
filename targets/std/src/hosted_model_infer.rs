@@ -4,6 +4,8 @@ use conduit_ai::model_infer_catalog::{model_infer_contract, signature_configurat
 use conduit_ai::{AdmittedModelResource, ModelComputeOperation, ModelComputeRequirement};
 use conduit_core::*;
 
+mod input_generation;
+pub use input_generation::InputGenerationRefusal;
 mod imported;
 pub use imported::ImportedModelPrepareRefusal;
 mod resource_custody;
@@ -18,6 +20,7 @@ pub const MODEL_INFER_MAXIMUM_BYTES: u32 = MAXIMUM_STRUCTURED_CANONICAL_BYTES as
 /// while Play is advancing. The existing adapter retains its compute session.
 pub struct PreparedModelInfer<A: ModelComputeAdapter> {
     model: ModelCustody,
+    input_generation: Option<input_generation::InputGeneration>,
     adapter: A,
     requirement: ModelComputeRequirement,
     maximum_input_bytes: u64,
@@ -25,9 +28,8 @@ pub struct PreparedModelInfer<A: ModelComputeAdapter> {
     signature_profile: KindId,
     resource: ResourceOffer,
     next_request: u32,
-    cancelled: bool,
+    state: execution::InferenceState,
     unloaded: bool,
-    pending: Option<execution::PendingInference>,
     pending_input: Vec<u8>,
     runtime: conduit_ai::ModelComputeRuntimeIdentity,
     output_reader: conduit_data::PreparedNamedTensorBundleView,
@@ -37,6 +39,24 @@ pub struct PreparedModelInfer<A: ModelComputeAdapter> {
 }
 
 impl<A: ModelComputeAdapter> PreparedModelInfer<A> {
+    /// Delegate a local reader before handing this provider to the Host.
+    pub fn output_reader(&self, port: &str) -> Option<crate::hosted_model_work::ModelOutputReader> {
+        if self.unloaded
+            || !self
+                .model
+                .signature()
+                .outputs
+                .get()
+                .iter()
+                .any(|output| output.identity.get() == port)
+        {
+            return None;
+        }
+        self.adapter
+            .output_residence(port)
+            .and_then(|storage| storage.reader(port))
+    }
+
     pub fn prepare(
         model: AdmittedModelResource,
         adapter: A,
@@ -196,6 +216,7 @@ impl<A: ModelComputeAdapter> PreparedModelInfer<A> {
         let output_reader = conduit_data::PreparedNamedTensorBundleView::prepare()
             .map_err(|e| format!("model output reader preparation: {e}"))?;
         Ok(Self {
+            input_generation: None,
             model,
             adapter,
             maximum_input_bytes: requirement.input_bytes,
@@ -210,9 +231,8 @@ impl<A: ModelComputeAdapter> PreparedModelInfer<A> {
                 content: None,
             },
             next_request: 1,
-            cancelled: false,
+            state: execution::InferenceState::Ready,
             unloaded: false,
-            pending: None,
             pending_input: Vec::with_capacity(MODEL_INFER_MAXIMUM_BYTES as usize),
             runtime,
             output_reader,

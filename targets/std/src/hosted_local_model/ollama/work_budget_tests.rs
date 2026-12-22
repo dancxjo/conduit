@@ -287,3 +287,33 @@ fn worker_dispatch_observes_sequence_advanced_while_idle() {
     assert_eq!(adapter.next_request_sequence, 9);
     assert_eq!(adapter.generation_worker.as_ref().unwrap().next_sequence, 9);
 }
+
+#[test]
+fn finite_generation_scales_with_the_admitted_slot_and_work() {
+    use conduit_ai::{
+        LLM_GENERATE_FLOW_KIND, LLM_GENERATE_KIND, LLM_INTERPRET_KIND, LLM_PRESENT_KIND,
+    };
+    let offered = LlmWorkBounds::new(4096, 1, 8192, 4096, 0).unwrap();
+    for (output, work, expected) in [
+        (2048, 4096, 1),
+        (2560, 4096, 64),
+        (4096, 4096, 256),
+        (8192, 4096, 512),
+        (8192, 37, 37),
+    ] {
+        let mut gear = placement();
+        set(&mut gear, "maximum-output-bytes", output);
+        set(&mut gear, "maximum-work-units", work);
+        let budget = FiniteWorkBudget::admit(&gear, offered, 1).unwrap();
+        for kind in [LLM_GENERATE_KIND, LLM_GENERATE_FLOW_KIND] {
+            assert_eq!(budget.finite_decoder_tokens(kind), expected);
+        }
+    }
+    let budget = FiniteWorkBudget::admit(&placement(), offered, 1).unwrap();
+    assert_eq!(budget.finite_decoder_tokens(LLM_INTERPRET_KIND), 256);
+    assert_eq!(budget.finite_decoder_tokens(LLM_PRESENT_KIND), 512);
+    assert_eq!(
+        budget.finite_decoder_tokens(conduit_ai::LLM_CLASSIFY_KIND),
+        64
+    );
+}

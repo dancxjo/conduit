@@ -3,6 +3,7 @@ mod fore;
 mod materialization;
 pub(super) mod residence;
 mod startup;
+mod value_slots;
 use super::*;
 use crate::{
     body_execution::BodyRunRequest,
@@ -19,6 +20,7 @@ pub(crate) struct TickPreparationLayout {
     pub(crate) peak_bytes: usize,
     pub(crate) lowering_bytes: usize,
     pub(crate) value_bytes: usize,
+    slots: value_slots::ValueSlots,
     pub(crate) clock_identity_bytes: usize,
 }
 fn add(total: &mut usize, bytes: usize) -> Result<(), String> {
@@ -44,6 +46,10 @@ pub(crate) fn bounds() -> FragmentSetBounds {
     }
 }
 impl TickPreparationLayout {
+    pub(super) fn value_capacities(&self) -> impl Iterator<Item = u32> + '_ {
+        self.slots.capacities()
+    }
+
     pub(crate) fn prepare_delegated<T: TimerAdapter>(
         request: &BodyRunRequest<'_>,
         global_play: &conduit_body::BodyPlayIdentity,
@@ -99,7 +105,7 @@ impl TickPreparationLayout {
             has_output,
             playback,
             [native, None],
-            interaction,
+            interaction.as_slice(),
             None,
             &[],
         )
@@ -115,7 +121,7 @@ impl TickPreparationLayout {
         has_output: bool,
         selected_playback: Option<&crate::hosted_audio::HostedPlaybackSelection>,
         native: [Option<&crate::selected_native_source::InitializedNativeSource>; 2],
-        interaction: Option<&BodyLiveForeQueue>,
+        interaction: &[&BodyLiveForeQueue],
         residence: Option<crate::body_execution::BodyExecutionResidence<'_>>,
         inputs: &[ExternalForeInput],
     ) -> Result<Self, String> {
@@ -134,15 +140,15 @@ impl TickPreparationLayout {
                 .iter()
                 .flat_map(|part| &part.plan.fragments),
         )?;
-        if let Some(queue) = interaction {
-            fore::validate_interaction(request, queue)?;
+        if !interaction.is_empty() {
+            fore::validate_interaction(request, interaction)?;
         }
         let first = &request.plan.plots[0].plan;
         let mut plans = [first; conduit_body::MAX_BODY_PLOTS];
         let mut reservations = [(first, false); conduit_body::MAX_BODY_PLOTS];
         let mut items = 0u16;
         let mut value_quota = 0u32;
-        let mut maximum = 1u32;
+        let mut slots = value_slots::ValueSlots::new();
         let mut signs = 32u16;
         let mut requests = 0usize;
         let mut tick_vectors = 0usize;
@@ -155,29 +161,14 @@ impl TickPreparationLayout {
                 return Err("funded Tick requires one local fragment per Plot".into());
             }
             for gear in &part.plan.fragments[0].placements {
-                if !matches!(
-                    gear.implementation_id.as_str(),
-                    conduit_std_offers::TICK_IMPLEMENTATION
-                        | conduit_std_offers::TIME_EVERY_IMPLEMENTATION
-                        | conduit_std_offers::BODY_WAKE_IMPLEMENTATION
-                        | conduit_std_offers::STARTUP_CHIME_IMPLEMENTATION
-                        | conduit_std_offers::SILENT_STARTUP_CHIME_IMPLEMENTATION
-                        | conduit_std_offers::AMBIENT_CLOCK_FACE_IMPLEMENTATION
-                        | conduit_std_offers::AMBIENT_WALLPAPER_FACE_IMPLEMENTATION
-                        | conduit_std_offers::AMBIENT_HOME_FACE_IMPLEMENTATION
-                        | conduit_std_offers::QUANTITY_OBSERVATION_FACE_IMPLEMENTATION
-                        | conduit_std_offers::REPORTED_GENERATION_FACE_IMPLEMENTATION
-                        | conduit_std_offers::REPORTED_GENERATION_PAIR_FACE_IMPLEMENTATION
-                        | conduit_std_offers::AMBIENT_HOME_SOURCE_IMPLEMENTATION
-                        | conduit_std_offers::AMBIENT_CLOCK_SOURCE_IMPLEMENTATION
-                        | conduit_std_offers::AMBIENT_WALLPAPER_SOURCE_IMPLEMENTATION
-                        | conduit_std_offers::ENVIRONMENT_RECORDING_HISTORY_IMPLEMENTATION
-                        | conduit_std_offers::ENVIRONMENT_RECORDING_PAIR_HISTORY_IMPLEMENTATION
-                        | conduit_std_offers::SOURCE_CHECK_IMPLEMENTATION
-                ) && !(residence.is_some() && residence::supports_back(gear))
+                if !startup::supports(gear.implementation_id.as_str())
+                    && !generation::supports(gear)
+                    && !speech_commit::supports(gear)
+                    && !chat_prompt::supports(gear)
+                    && !(residence.is_some() && residence::supports_back(gear))
                     && !(gear.implementation_id.as_str()
                         == super::super::patchbay_interaction_factory::IMPLEMENTATION
-                        && interaction.is_some_and(|queue| {
+                        && interaction.iter().any(|queue| {
                             queue.matches_plan(&part.plan, request.control)
                                 && queue.port().placement_id == gear.placement_id
                         }))
@@ -219,7 +210,7 @@ impl TickPreparationLayout {
                     .checked_add(budget.value_bytes)
                     .filter(|n| *n <= 16 * 1024 * 1024)
                     .ok_or("Tick value byte budget overflow")?;
-                maximum = maximum.max(budget.maximum_value_bytes);
+                slots.add(budget.value_items, budget.maximum_value_bytes)?;
                 signs = signs
                     .checked_add(budget.sign_items)
                     .ok_or("Tick Sign budget overflow")?;
@@ -235,6 +226,8 @@ impl TickPreparationLayout {
                     gear.implementation_id.as_str(),
                 )
                 .is_some()
+                    || gear.implementation_id.as_str()
+                        == conduit_std_offers::RESIDENT_CHAT_FACE_IMPLEMENTATION
                     || gear.implementation_id.as_str()
                         == conduit_std_offers::QUANTITY_OBSERVATION_FACE_IMPLEMENTATION
                     || gear.implementation_id.as_str()
@@ -257,14 +250,14 @@ impl TickPreparationLayout {
                 add(&mut tick_vectors, backing)?;
             }
             for port in &part.plan.fragments[0].fore_ports {
-                if let Some(queue) = interaction.filter(|queue| queue.port() == port) {
+                if let Some(queue) = interaction.iter().find(|queue| queue.port() == port) {
                     items = items
                         .checked_add(port.item_capacity)
                         .ok_or("Tick Fore value items overflow")?;
                     value_quota = value_quota
                         .checked_add(port.byte_capacity)
                         .ok_or("Tick Fore value bytes overflow")?;
-                    maximum = maximum.max(port.byte_capacity);
+                    slots.add(port.item_capacity, port.byte_capacity)?;
                     signs = signs
                         .checked_add(
                             queue
@@ -285,7 +278,7 @@ impl TickPreparationLayout {
                     value_quota = value_quota
                         .checked_add(port.byte_capacity)
                         .ok_or("residence Fore value bytes overflow")?;
-                    maximum = maximum.max(port.byte_capacity);
+                    slots.add(port.item_capacity, port.byte_capacity)?;
                     signs = signs
                         .checked_add(
                             port.item_capacity
@@ -319,7 +312,7 @@ impl TickPreparationLayout {
             },
             bounds(),
         )
-        .map_err(|_| "selected Tick lowering footprint is unsupported")?;
+        .map_err(|why| format!("selected Tick lowering footprint is unsupported: {why:?}"))?;
         if lowered.nodes == 0 {
             return Err("funded IMAGE requires actual installed Back".into());
         }
@@ -333,9 +326,7 @@ impl TickPreparationLayout {
                 )
                 .ok_or("Tick Fore Sign overflow")?;
         }
-        let value_bytes =
-            HostedValueStore::canonical_storage_bytes((0..items.max(1)).map(|_| maximum))
-                .map_err(|_| "Tick value storage footprint is invalid")?;
+        let value_bytes = slots.backing_bytes()?;
         let clock_identity_bytes = timer
             .monotonic_identity_backing_bound(&host.host_id, &host.boot_id)
             .ok_or("selected timer has no finite clock identity preparation bound")?;
@@ -393,6 +384,7 @@ impl TickPreparationLayout {
             peak_bytes: peak,
             lowering_bytes: lowered.peak_owned_bytes,
             value_bytes,
+            slots,
             clock_identity_bytes,
         })
     }

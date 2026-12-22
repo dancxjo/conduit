@@ -79,3 +79,66 @@ printf 'turn text\n' > "${out}.txt"
     drop(adapter);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn verification_yields_before_spawn_and_cancellation_releases_the_turn() {
+    let (root, executable, model) = fixture("#!/bin/sh\ntouch \"$0.started\"\nexit 1\n");
+    fs::write(&model, vec![7; 3 * 65536 + 1]).unwrap();
+    let mut adapter = discover(&executable, &model)
+        .initialize(WhisperLimits::clip_recognition(1, Duration::from_secs(2)))
+        .unwrap();
+    let audio = pcm(&[1, 2]);
+    let clip = conduit_audio::encode_pcm_clip(&[&audio]).unwrap();
+    let request = crate::hosted_language::tests::request("language/english");
+    for _ in 0..2 {
+        let mut progress = adapter.begin_clip(&clip, &request, || false).unwrap();
+        // One executable read and three model reads still leave one byte.
+        for _ in 0..4 {
+            let RecognitionProgress::Pending(call) = progress else {
+                panic!("early completion")
+            };
+            assert!(!call.waiting_on_child());
+            progress = call.poll(&mut adapter, false).unwrap();
+        }
+        let RecognitionProgress::Pending(call) = progress else {
+            panic!("early completion")
+        };
+        assert!(!call.waiting_on_child());
+        assert!(matches!(
+            call.poll(&mut adapter, true),
+            Err(WhisperFailure::Cancelled)
+        ));
+        assert!(!root.join("whisper-cli.started").exists());
+        assert!(adapter.take_receipt().is_none());
+        assert!(!adapter.workspace.join("turn").exists());
+    }
+    drop(adapter);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn replacement_after_executable_check_cannot_launch_the_new_path() {
+    let (root, executable, model) = fixture("#!/bin/sh\nexit 1\n");
+    let mut adapter = discover(&executable, &model)
+        .initialize(WhisperLimits::clip_recognition(1, Duration::from_secs(2)))
+        .unwrap();
+    let audio = pcm(&[1, 2]);
+    let clip = conduit_audio::encode_pcm_clip(&[&audio]).unwrap();
+    let request = crate::hosted_language::tests::request("language/english");
+    let RecognitionProgress::Pending(call) = adapter.begin_clip(&clip, &request, || false).unwrap()
+    else {
+        panic!("expected verification")
+    };
+    let progress = call.poll(&mut adapter, false).unwrap();
+    let other = root.join("replacement");
+    fs::write(&other, "#!/bin/sh\nexit 2\n").unwrap();
+    fs::set_permissions(&other, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::rename(other, &executable).unwrap();
+    assert_eq!(
+        adapter.wait_for_recognition(progress, || false),
+        Err(WhisperFailure::ProviderChanged)
+    );
+    assert!(adapter.take_receipt().is_none());
+    drop(adapter);
+    fs::remove_dir_all(root).unwrap();
+}

@@ -67,6 +67,23 @@ impl FiniteWorkBudget {
     pub(super) fn decoder_tokens(&self, proposed: u64) -> u64 {
         proposed.min(self.bounds.maximum_work_units())
     }
+    /// Reserve envelope space for provenance and accounting. Token estimates
+    /// never replace the final encoded-byte check or reported work checks.
+    pub(super) fn finite_decoder_tokens(&self, kind: &str) -> u64 {
+        use conduit_ai::{
+            LLM_GENERATE_FLOW_KIND, LLM_GENERATE_KIND, LLM_INTERPRET_KIND, LLM_PRESENT_KIND,
+        };
+        let (bytes_per_token, ceiling) = match kind {
+            // A Face clause may include two long opaque identities.
+            LLM_PRESENT_KIND => (4, 512),
+            // Leave room for multi-sentence generation within the offered slot.
+            LLM_GENERATE_KIND | LLM_GENERATE_FLOW_KIND => (8, 512),
+            LLM_INTERPRET_KIND => (8, 256),
+            _ => (8, 64),
+        };
+        let payload = self.output_bytes().saturating_sub(2048);
+        self.decoder_tokens((payload / bytes_per_token).clamp(1, ceiling))
+    }
     fn work(&self, reported: Option<u64>) -> Result<u64, LocalModelAdapterTerminal> {
         let work = reported.ok_or(LocalModelAdapterTerminal::InvalidStructuredResult)?;
         if work > self.bounds.maximum_work_units() {

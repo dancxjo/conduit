@@ -335,18 +335,14 @@ fn exercise_demand(demand_bytes: usize, expected_provider: usize) {
     ));
     let costs = prepared.into_iter().map(|p| p.cost).collect::<Vec<_>>();
     let calibration = [PoolCostCalibrationRevision::new(calibration_id.clone(), 1).unwrap()];
+    let changed = PoolCostCalibrationRevision::new(calibration_id.clone(), 2).unwrap();
+    assert!(matches!(
+        current[0].pool_evaluation(&changed),
+        Err(CostEvidenceRefusal::Scope(CostScopeChange::Calibration))
+    ));
     let execution = current
         .iter()
-        .map(|e| PoolCostExecutionEvaluation {
-            host: e.source().host(),
-            offer: e.source().offer(),
-            resource: e.source().resource(),
-            calibration: &calibration[0],
-            sign: e.source().sign(),
-            observed: e.source().window().observed(),
-            expires: e.source().window().expires(),
-            condition: e.condition(),
-        })
+        .map(|e| e.pool_evaluation(&calibration[0]).unwrap())
         .collect::<Vec<_>>();
     let evaluations = hosts[1..]
         .iter()

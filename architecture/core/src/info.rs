@@ -194,10 +194,29 @@ impl Scalar {
 /// Domain semantic owners use this generic mechanism without moving their
 /// value families back into `conduit-core`.
 pub fn semantic_digest(info_id: &str, encoded: &[u8]) -> [u8; 32] {
-    let mut hash = Sha256::new();
-    hash.update(SEMANTIC_DIGEST_DOMAIN);
-    hash.update((info_id.len() as u16).to_le_bytes());
-    hash.update(info_id.as_bytes());
-    hash.update(encoded);
-    hash.finalize().into()
+    let mut digest = SemanticDigestBuilder::new(info_id);
+    digest.update(encoded);
+    digest.finish()
+}
+
+/// Incremental form of `semantic_digest` for one encoded value. Chunk
+/// boundaries are transport facts and do not enter the value identity.
+pub struct SemanticDigestBuilder(Sha256);
+
+impl SemanticDigestBuilder {
+    pub fn new(info_id: &str) -> Self {
+        let mut hash = Sha256::new();
+        hash.update(SEMANTIC_DIGEST_DOMAIN);
+        hash.update((info_id.len() as u16).to_le_bytes());
+        hash.update(info_id.as_bytes());
+        Self(hash)
+    }
+
+    pub fn update(&mut self, bytes: &[u8]) {
+        self.0.update(bytes);
+    }
+
+    pub fn finish(self) -> [u8; 32] {
+        self.0.finalize().into()
+    }
 }

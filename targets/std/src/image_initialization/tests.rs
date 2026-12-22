@@ -194,3 +194,98 @@ mod owner_identity;
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
 mod startup;
+
+#[test]
+fn resident_chat_processing_requires_exact_checked_image_selection() {
+    let offers = conduit_std_offers::resident_chat_processing_offers();
+    let declarations = offers
+        .iter()
+        .map(|offer| {
+            format!(
+                "  capability = {{kind: {:?}, pinned_implementation: {:?}}}\n",
+                offer.kind_id.as_str(),
+                offer.implementation.implementation_id.as_str()
+            )
+        })
+        .collect::<String>();
+    let selected = SOURCE.replace("  need =", &format!("{declarations}  need ="));
+    let baseline = host(&image(SOURCE), "boot/chat-baseline").unwrap();
+    let initialized = host(&image(&selected), "boot/chat-selected").unwrap();
+    for offer in offers {
+        assert!(!baseline.advertisement().capabilities.contains(&offer));
+        assert!(initialized.advertisement().capabilities.contains(&offer));
+    }
+}
+
+mod installed_model;
+
+#[test]
+fn image_context_is_bound_to_the_retained_body_before_the_offer_is_published() {
+    let offer = conduit_std_offers::body_conversation_context_std_offer();
+    let source = SOURCE.replace(
+        "  need =",
+        &format!(
+            "  capability = {{kind: {:?}, pinned_implementation: {:?}}}\n  need =",
+            offer.kind_id.as_str(),
+            offer.implementation.implementation_id.as_str()
+        ),
+    );
+    let config = StdHostConfig {
+        host_id: "host/image-context".into(),
+        boot_id: "boot/image-context".into(),
+        offer_generation: OfferGeneration(1),
+    };
+    let catalog = conduit_workspace_make::catalog();
+    let checked = check_host_configuration(
+        parse_host_configuration_conduit(&source).unwrap(),
+        &catalog,
+        &conduit_workspace_make::package_set(),
+    )
+    .unwrap();
+    let selected = image(&source);
+    let body_id = |sequence| {
+        conduit_body::Body::born(
+            "source/context-image".into(),
+            "checked/context-image".into(),
+            sequence,
+            "sign/context-born".into(),
+        )
+        .unwrap()
+        .body_id
+    };
+    let body = body_id(1);
+    let foreign = body_id(2);
+    assert!(host(&selected, "boot/missing-context").is_err());
+    let mut unselected = host(&image(SOURCE), "boot/no-context").unwrap();
+    assert!(unselected.prepare_body_conversation_context(&body).is_err());
+    let memory = crate::kernel_preparation::StagedImageMemory::verified(
+        &config, &selected, &checked, &catalog,
+    )
+    .unwrap();
+    let prepare = crate::BodyConversationContextSource::prepare_selected;
+    assert!(prepare(&selected, None, &memory).is_err());
+    let plain = image(SOURCE);
+    assert!(prepare(&plain, Some(&body), &memory).is_err());
+    assert!(prepare(&plain, None, &memory).unwrap().is_none());
+    let context = prepare(&selected, Some(&body), &memory).unwrap().unwrap();
+    let mut initialized = StdHost::from_selected_initial_bases(
+        config.clone(),
+        &selected,
+        &catalog,
+        InitialBases {
+            conversation_context: Some(context),
+            memory: Some(memory),
+            ..InitialBases::default()
+        },
+    )
+    .unwrap();
+    let published = initialized.advertisement().clone();
+    assert!(published.capabilities.contains(&offer));
+    initialized
+        .prepare_body_conversation_context(&body)
+        .unwrap();
+    assert!(initialized
+        .prepare_body_conversation_context(&foreign)
+        .is_err());
+    assert_eq!(initialized.advertisement(), &published);
+}

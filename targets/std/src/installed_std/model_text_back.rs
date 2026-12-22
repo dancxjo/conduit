@@ -1,5 +1,6 @@
 //! Installed validated projection from a model-derived envelope to bounded text.
 
+pub(super) mod completed;
 use super::back::{BackBudget, BackFactory, InstalledBack};
 use conduit_core::PlannedGear;
 use conduit_kernel::{
@@ -32,7 +33,7 @@ impl<const PORTS: usize> StepBack<PORTS> for ModelTextBack {
             }
             match (outcome.disposition, outcome.output, outcome.failure) {
                 (HostCallDisposition::Completed, Some(output), None) => {
-                    if !io.output_ready(PortId(0)) {
+                    if !io.output_ready_for(PortId(0), output.value.byte_len) {
                         return StepOutcome::Await;
                     }
                     io.consume_host_completion()
@@ -160,4 +161,47 @@ fn prepare(
         ),
         maximum_input_bytes: offer.host_calls[0].maximum_input_bytes,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use conduit_kernel::{HostCallOutcome, ValueRef};
+
+    #[test]
+    fn model_text_waits_for_byte_credit_before_releasing_completion() {
+        for flow in [false, true] {
+            let id = RequestId(0);
+            let mut back = ModelTextBack {
+                pending: Some(id),
+                next_request: 1,
+                emitted: false,
+                flow,
+                maximum_input_bytes: 32,
+            };
+            let value = ValueRef {
+                slot: 0,
+                generation: 1,
+                byte_len: 12,
+            };
+            let completion = Some((
+                id,
+                HostCallOutcome {
+                    disposition: HostCallDisposition::Completed,
+                    output: Some(BoundedValueRef::new(value, 12).unwrap()),
+                    failure: None,
+                },
+            ));
+            let bytes = StepInputBytes::test_frame([None], None);
+            let mut blocked = StepIo::test_frame([None], [false], [Some(11)], completion, 8);
+            assert_eq!(back.step(&mut blocked, &bytes), StepOutcome::Await);
+            assert!(!blocked.test_host_completion_consumed());
+            assert_eq!(blocked.test_output(PortId(0)), None);
+
+            let mut ready = StepIo::test_frame([None], [false], [Some(12)], completion, 8);
+            assert_eq!(back.step(&mut ready, &bytes), StepOutcome::Progress);
+            assert!(ready.test_host_completion_consumed());
+            assert_eq!(ready.test_output(PortId(0)), Some(value));
+        }
+    }
 }

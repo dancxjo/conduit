@@ -11,7 +11,9 @@ use super::audio_spectral_analysis_back::FACTORY as AUDIO_SPECTRAL_ANALYSIS_FACT
 use super::audio_time_analysis_back::FACTORY as AUDIO_TIME_ANALYSIS_FACTORY;
 use super::audio_tone_back::FACTORY as AUDIO_TONE_FACTORY;
 use super::back::BackFactory;
-use super::body_chat_prompt_back::FACTORY as BODY_CHAT_PROMPT_FACTORY;
+use super::body_chat_prompt_back::{
+    FACTORY as BODY_CHAT_PROMPT_FACTORY, TURN_FACTORY as BODY_CHAT_TURN_PROMPT_FACTORY,
+};
 use super::body_conversation_context_back::FACTORY as BODY_CONVERSATION_CONTEXT_FACTORY;
 use super::bool_face::BOOL_FACE_FACTORY;
 use super::calendar_proposal_back::FACTORY as CALENDAR_PROPOSAL_FACTORY;
@@ -43,10 +45,14 @@ use super::flow_collect_back::FACTORY as FLOW_COLLECT_FACTORY;
 use super::flow_first_back::FLOW_FIRST_FACTORY;
 use super::flow_gate_back::FLOW_GATE_SCALAR_FACTORY;
 use super::flow_join_by_key_back::FACTORY as FLOW_JOIN_BY_KEY_FACTORY;
+use super::flow_merge_text_back::FACTORY as FLOW_MERGE_TEXT_FACTORY;
 use super::flow_pressure_backs::{FLOW_BACKPRESSURE_FACTORY, FLOW_COALESCE_LATEST_FACTORY};
 use super::flow_state_backs::{FLOW_TEE_SCALAR_FACTORY, STATE_LATEST_SCALAR_FACTORY};
 use super::flow_zip_back::FACTORY as FLOW_ZIP_FACTORY;
-use super::generated_speech_commit_back::FACTORY as GENERATED_SPEECH_COMMIT_FACTORY;
+use super::generated_speech_commit_back::{
+    FACTORY as GENERATED_SPEECH_COMMIT_FACTORY,
+    TURN_FACTORY as GENERATED_SPEECH_COMMIT_TURNS_FACTORY,
+};
 use super::generated_validation_backs::{
     ENVELOPE_FACTORY as GENERATED_VALIDATION_ENVELOPE_FACTORY,
     RETAIN_FACTORY as RETAIN_GENERATED_VALIDATION_FACTORY,
@@ -120,6 +126,7 @@ use super::robotics_backs::{
     ROBOTICS_OBSERVE_RANGE_FACTORY, ROBOTICS_VELOCITY_INTENT_FACTORY,
 };
 use super::sequence_normalization_back::FACTORY as SEQUENCE_NORMALIZATION_FACTORY;
+use super::speech_endpoint_back::FACTORY as SPEECH_ENDPOINT_FACTORY;
 use super::speech_recognition_adapter_back::{
     RESULT_STREAM_FACTORY as SPEECH_RESULT_STREAM_FACTORY, WINDOW_FACTORY as SPEECH_WINDOW_FACTORY,
 };

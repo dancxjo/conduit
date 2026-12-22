@@ -10,7 +10,7 @@ use conduit_core::{
 };
 use conduit_plot::{
     check_syntax_document, parse_syntax_document, CanonicalBackCatalog, KindProjection,
-    KindSignature, ProfileCatalog, StartupCatalog,
+    ProfileCatalog, StartupCatalog,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -27,6 +27,8 @@ use crate::{
 };
 use speaking::{SegmentId, TextRole};
 
+pub const SPEECH_ENDPOINT_TO_CLIPS_KIND: &str = "speech/endpoint-to-clips";
+pub const SPEECH_ENDPOINT_TO_CLIPS_REVISION: &str = "conduit.speech/endpoint-to-clips@3";
 pub const SPEECH_WINDOW_TO_CLIP_KIND: &str = "speech/window-to-clip";
 pub const SPEECH_WINDOW_TO_CLIP_REVISION: &str = "conduit.speech/window-to-clip@1";
 pub const SPEECH_RESULT_TO_EVENT_STREAM_KIND: &str = "speech/result-to-event-stream";
@@ -154,6 +156,38 @@ pub fn speech_window_to_clip_definition() -> KindProjection {
     }
 }
 
+/// Endpoint normalized PCM into successive finite utterances. Closing the
+/// input closes the clip flow; it is not the delimiter for an utterance.
+pub fn speech_endpoint_to_clips_semantic_contract() -> Kind {
+    let definition = KindProjection {
+        kind_id: kind_id(SPEECH_ENDPOINT_TO_CLIPS_KIND),
+        kind_contract_revision: KindIdentity::from(SPEECH_ENDPOINT_TO_CLIPS_REVISION),
+        inputs: vec![port(
+            "frames",
+            conduit_audio::AUDIO_PCM_INFO_ID,
+            PortDirection::Input,
+            PortTemporal::Flow { closes: true },
+        )],
+        outputs: vec![port(
+            "clips",
+            conduit_audio::AUDIO_PCM_CLIP_INFO_ID,
+            PortDirection::Output,
+            PortTemporal::Flow { closes: true },
+        )],
+        configuration: Default::default(),
+    };
+    let mut kind = semantic_contract(
+        definition,
+        CapabilityLimits {
+            max_active_instances: 1,
+            max_queue_items: 1,
+            max_queue_bytes: conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32,
+        },
+    );
+    crate::endpoint_settings::declare(&mut kind);
+    kind
+}
+
 pub fn speech_result_to_event_stream_definition() -> KindProjection {
     KindProjection {
         kind_id: kind_id(SPEECH_RESULT_TO_EVENT_STREAM_KIND),
@@ -224,16 +258,11 @@ pub fn install_speech_recognition_adapters(
     profile: &mut ProfileCatalog,
 ) -> Result<(), String> {
     for kind in [
+        speech_endpoint_to_clips_semantic_contract(),
         speech_window_to_clip_semantic_contract(),
         speech_result_to_event_stream_semantic_contract(),
     ] {
-        startup.insert(KindSignature {
-            kind: kind.kind_id.as_str().to_string(),
-            startup_parameters: Vec::new(),
-        })?;
-        profile
-            .insert_kind(kind)
-            .map_err(|error| error.to_string())?;
+        crate::contract::install_speech_kind(startup, profile, kind)?;
     }
     Ok(())
 }

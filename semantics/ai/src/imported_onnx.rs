@@ -1,7 +1,10 @@
 //! Checkpoint-local names bound to existing semantic model ports during preparation.
 
 use crate::{
-    onnx_metadata::{inspect_onnx, OnnxDimension, OnnxMetadata, OnnxMetadataRefusal, OnnxPort},
+    onnx_metadata::{
+        inspect_onnx_with_limit, inspected_onnx_operators, OnnxDimension, OnnxMetadata,
+        OnnxMetadataRefusal, OnnxOperator, OnnxPort, MAXIMUM_ONNX_BYTES,
+    },
     AdmittedModelResource, ModelDimensionConstraint, ModelPortConstraint, ModelValueConstraint,
 };
 use alloc::{string::String, vec::Vec};
@@ -39,6 +42,7 @@ pub enum ImportedOnnxRefusal {
     Rank,
     Dimension,
     SymbolBounds,
+    DefaultNumericPolicy,
 }
 
 /// Cannot be constructed from a claimed digest alone: retains the already
@@ -55,6 +59,15 @@ impl ImportedOnnxResource {
         resource: AdmittedModelResource,
         sidecar: &OnnxSidecar,
     ) -> Result<Self, ImportedOnnxRefusal> {
+        Self::bind_with_inspection_budget(resource, sidecar, MAXIMUM_ONNX_BYTES)
+    }
+
+    /// Prepare an already admitted resource under the caller's explicit byte budget.
+    pub fn bind_with_inspection_budget(
+        resource: AdmittedModelResource,
+        sidecar: &OnnxSidecar,
+        maximum_graph_bytes: usize,
+    ) -> Result<Self, ImportedOnnxRefusal> {
         use ImportedOnnxRefusal as R;
         if resource.artifact().format_profile != ONNX_FORMAT_PROFILE {
             return Err(R::Format);
@@ -66,7 +79,9 @@ impl ImportedOnnxResource {
         if signature.semantic_digest().map_err(|_| R::Signature)? != sidecar.signature_identity {
             return Err(R::Signature);
         }
-        let metadata = inspect_onnx(resource.bytes(), sidecar.graph_sha256).map_err(R::Metadata)?;
+        let metadata =
+            inspect_onnx_with_limit(resource.bytes(), sidecar.graph_sha256, maximum_graph_bytes)
+                .map_err(R::Metadata)?;
         if metadata.graph_name != sidecar.graph_name {
             return Err(R::GraphName);
         }
@@ -83,6 +98,40 @@ impl ImportedOnnxResource {
             &sidecar.outputs,
             &mut symbols,
         )?;
+        // Defaults describe real graph inputs, but never relax the checked
+        // semantic presence. Validate the concrete values under its policy.
+        for (port, binding) in signature
+            .inputs
+            .get()
+            .as_slice()
+            .iter()
+            .zip(&sidecar.inputs)
+        {
+            let Some(default) = metadata
+                .input_defaults
+                .iter()
+                .find(|item| item.graph_name == binding.graph_name)
+            else {
+                continue;
+            };
+            let ModelValueConstraint::Tensor(value) = &port.value else {
+                return Err(R::Signature);
+            };
+            let tensor = value.constraint();
+            for (axis, n) in tensor.axes.get().as_slice().iter().zip(&default.dimensions) {
+                if let ModelDimensionConstraint::Bounded(bounds) = &axis.dimension {
+                    if n < bounds.minimum() || n > bounds.maximum() {
+                        return Err(R::Dimension);
+                    }
+                }
+            }
+            crate::model_tensor_numeric::validate(
+                tensor.numeric_policy,
+                tensor.elements.get().as_slice()[0],
+                Some(&resource.bytes()[default.range.clone()]),
+            )
+            .map_err(|_| R::DefaultNumericPolicy)?;
+        }
         let mut bytes = Vec::new();
         bytes.extend_from_slice(&resource.descriptor_identity());
         bytes.extend_from_slice(&sidecar.graph_sha256);
@@ -110,6 +159,29 @@ impl ImportedOnnxResource {
     pub fn metadata(&self) -> &OnnxMetadata {
         &self.metadata
     }
+    pub(crate) fn operators(&self) -> Result<Vec<OnnxOperator>, OnnxMetadataRefusal> {
+        inspected_onnx_operators(self.resource.bytes())
+    }
+
+    /// Borrow the exact little-endian graph default by its semantic input name.
+    /// This is inspection, not authority to omit the port during execution.
+    pub fn input_default(&self, semantic_port: &str) -> Option<(&[u64], &[u8])> {
+        let binding = self
+            .sidecar
+            .inputs
+            .iter()
+            .find(|item| item.semantic_port == semantic_port)?;
+        let default = self
+            .metadata
+            .input_defaults
+            .iter()
+            .find(|item| item.graph_name == binding.graph_name)?;
+        Some((
+            &default.dimensions,
+            &self.resource.bytes()[default.range.clone()],
+        ))
+    }
+
     pub fn sidecar(&self) -> &OnnxSidecar {
         &self.sidecar
     }

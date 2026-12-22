@@ -1,4 +1,9 @@
 //! Dynamic optional tensor inputs; initializer defaults and optional outputs stay distinct.
+#[path = "optional_onnx_inputs/defaults.rs"]
+mod defaults;
+#[cfg(target_has_atomic = "ptr")]
+#[path = "optional_onnx_inputs/external.rs"]
+mod external_weights;
 use conduit_ai::{
     imported_onnx::*, onnx_metadata::*, onnx_tensor_io::ImportedOnnxTensorRefusal,
     ModelAxisConstraint, ModelDimensionConstraint, ModelPortPresence, ModelSignature,
@@ -62,6 +67,12 @@ fn inspect(bytes: &[u8]) -> Result<OnnxMetadata, OnnxMetadataRefusal> {
     inspect_onnx(bytes, Sha256::digest(bytes).into())
 }
 fn signature(presence: ModelPortPresence) -> ModelSignature {
+    signature_with_policy(presence, conduit_ai::ModelTensorNumericPolicy::Ieee)
+}
+fn signature_with_policy(
+    presence: ModelPortPresence,
+    policy: conduit_ai::ModelTensorNumericPolicy,
+) -> ModelSignature {
     let original = signature_fixture::signature();
     let ports = |ports: &[conduit_ai::ModelPortConstraint]| {
         ports
@@ -75,6 +86,7 @@ fn signature(presence: ModelPortPresence) -> ModelSignature {
                     unreachable!()
                 };
                 let mut tensor = value.constraint().clone();
+                tensor.numeric_policy = policy;
                 tensor.elements = ModelTensorElements::new(
                     BoundedSequence::try_from_iter([TensorElement::F32]).unwrap(),
                 )

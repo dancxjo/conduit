@@ -180,16 +180,33 @@ impl<'a> BodyConversationContextHost<'a> {
 }
 
 fn validate(placement: &PlannedGear) -> Result<(), String> {
-    let offer = conduit_std_offers::body_conversation_context_std_offer();
-    if placement.kind_id != offer.kind_id
-        || placement.kind_contract_revision != offer.kind_contract_revision
+    // Layout is computed before the IMAGE grants storage. Compare borrowed
+    // descriptors directly instead of constructing another owned offer.
+    let output_matches = matches!(placement.outputs.as_slice(), [output]
+        if output.port_id.as_str() == "context"
+        && output.value_kind.as_str() == conduit_body::BODY_CONVERSATION_CONTEXT_VALUE_KIND
+        && output.direction == conduit_core::PortDirection::Output
+        && output.temporal == conduit_core::PortTemporal::Current
+        && output.abnormal_kind.is_none());
+    let call_matches = matches!(placement.host_calls.as_slice(), [call]
+        if call.contract_id.as_str() == conduit_std_offers::BODY_CONVERSATION_CONTEXT_OPERATION
+        && call.target_kind.as_ref() == Some(&placement.kind_id)
+        && call.maximum_in_flight == 1
+        && call.maximum_input_bytes == 0
+        && call.maximum_output_bytes == conduit_chat::MAXIMUM_BODY_CHAT_CONTEXT_BYTES as u32);
+    if placement.kind_id.as_str() != conduit_chat::BODY_CONVERSATION_CONTEXT_KIND
+        || placement.kind_contract_revision.as_str()
+            != conduit_chat::BODY_CONVERSATION_CONTEXT_REVISION
         || placement.execution_profile_id.as_str()
             != conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_PROFILE
+        || placement.implementation_id.as_str()
+            != conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION
         || placement.artifact_id.as_str()
             != conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_ARTIFACT
-        || placement.inputs != offer.inputs
-        || placement.outputs != offer.outputs
-        || placement.host_calls != offer.host_calls
+        || !placement.inputs.is_empty()
+        || !placement.configuration.is_empty()
+        || !output_matches
+        || !call_matches
     {
         return Err(
             "planned body conversation context identity does not match installation".into(),

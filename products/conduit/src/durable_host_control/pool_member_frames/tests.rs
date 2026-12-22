@@ -1,6 +1,7 @@
 //! Actual selected-session state and encoded responses, with synthetic model
 //! terminal inputs. No provider inference or physical transport is invoked.
 use super::*;
+use conduit_std_host::pool_member_sessions::PoolMemberSession;
 use conduit_wire::{
     decode_session_frame, SessionBinding, SessionMachine, SessionRole, SessionTerminalDisposition,
 };
@@ -214,10 +215,17 @@ fn pressure_reoffers_exact_chunk_before_normal_stream_close() {
         panic!("expected exact input and output Cords");
     };
     let chunk = conduit_ai::GeneratedTextChunk::new(0, "It is noon.".into()).unwrap();
-    let payload = conduit_ai::encode_generated_text_chunk(&chunk).unwrap();
-    let offer = SessionMessage::Offered {
-        sequence: 0,
-        payload: &payload,
+    let encode_offer = |session: &mut PoolMemberSession, fill: u8| {
+        let mut storage = [fill; conduit_ai::MAXIMUM_GENERATED_TEXT_CHUNK_VALUE_BYTES];
+        let length = conduit_ai::encode_generated_text_chunk_into(&chunk, &mut storage).unwrap();
+        pool_member_response(
+            session,
+            SessionMessage::Offered {
+                sequence: *chunk.sequence(),
+                payload: &storage[..length],
+            },
+        )
+        .unwrap()
     };
     fn respond(peer: &mut Peer, sessions: &mut PoolMemberSessions, message: SessionMessage<'_>) {
         let session = sessions
@@ -230,7 +238,7 @@ fn pressure_reoffers_exact_chunk_before_normal_stream_close() {
     let session = sessions
         .session_for_binding_mut(&output.binding.identity())
         .unwrap();
-    let first = pool_member_response(session, offer).unwrap();
+    let first = encode_offer(session, 0xa5);
     output.receive(&first);
     respond(
         output,
@@ -240,7 +248,7 @@ fn pressure_reoffers_exact_chunk_before_normal_stream_close() {
     let session = sessions
         .session_for_binding_mut(&output.binding.identity())
         .unwrap();
-    let retry = pool_member_response(session, offer).unwrap();
+    let retry = encode_offer(session, 0x5a);
     assert_eq!(first, retry);
     output.receive(&retry);
     respond(

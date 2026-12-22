@@ -24,7 +24,6 @@ impl BodyLiveForeQueue {
             return Err("FaceInteraction ingress requires one exact input Fore".into());
         };
         if port.track != ConnectionTrack::Payload
-            || port.front_port_id.as_str() != "interaction"
             || port.gear_port_id.as_str() != "interaction"
             || &port.placement_id != owner
             || port.temporal != (PortTemporal::Flow { closes: true })
@@ -43,6 +42,7 @@ impl BodyLiveForeQueue {
             maximum_items,
             control,
             initial: None,
+            resident_chat: false,
             wait_timeout: None,
             state: Arc::new(Mutex::new(QueueState {
                 slots: vec![Vec::with_capacity(port.byte_capacity as usize)],
@@ -53,19 +53,53 @@ impl BodyLiveForeQueue {
                 close_requested: false,
                 kernel_closed: false,
                 play_terminal: false,
-                play_started: false,
+                play: None,
                 started_at: None,
                 idle_stop: None,
             })),
         })
     }
 
+    /// The owner supplies its current Face and Show and the selected interaction
+    /// queue. Commit ledger custody before the queue can expose the interaction.
+    pub fn submit_face_interaction(
+        &self,
+        ledger: &mut conduit_face::FaceInteractionLedger,
+        face: &conduit_face::Face,
+        show: &conduit_face::MaskShow,
+        interaction: conduit_face::FaceInteraction,
+    ) -> Result<BodyLiveForeAdmission, String> {
+        if self.port.value_kind.as_str() != conduit_face::FACE_INTERACTION_VALUE_KIND {
+            return Err("FaceInteraction requires its selected live Fore kind".into());
+        }
+        interaction
+            .validate_against(face, show)
+            .map_err(|refusal| format!("live Fore FaceInteraction: {refusal:?}"))?;
+        match ledger.check_admit(&interaction) {
+            Ok(()) => {}
+            Err(conduit_face::FaceInteractionRefusal::QueuePressure) => {
+                return Ok(BodyLiveForeAdmission::Full);
+            }
+            Err(refusal) => return Err(format!("live Fore FaceInteraction ledger: {refusal:?}")),
+        }
+        self.stage_submission(|slot| {
+            interaction
+                .encode_prepared(slot)
+                .map_err(|refusal| format!("live Fore FaceInteraction encoding: {refusal:?}"))?;
+            self.validate_submission(slot)?;
+            ledger
+                .admit(interaction)
+                .map_err(|refusal| format!("live Fore FaceInteraction ledger: {refusal:?}"))
+        })
+    }
+
     /// Heap retained exclusively by the one-slot interaction queue. The
     /// caller accounts for its inline queue handle and shared RunControl.
-    pub(crate) fn face_interaction_backing_bytes(&self) -> Option<usize> {
+    pub(crate) fn funded_interaction_backing_bytes(&self) -> Option<usize> {
         use core::mem::size_of;
         let port = &self.port;
-        if port.value_kind.as_str() != conduit_face::FACE_INTERACTION_VALUE_KIND
+        if (port.value_kind.as_str() != conduit_face::FACE_INTERACTION_VALUE_KIND
+            && !self.is_resident_chat_input())
             || self.initial.is_some()
             || port.abnormal_kind.is_some()
             || port.selected_line.is_some()
@@ -77,10 +111,7 @@ impl BodyLiveForeQueue {
             return None;
         };
         let contract_bytes = match &port.value_contract {
-            Some(contract) if contract.constraints.capacity() == 0 => {
-                contract.value_kind.0.capacity()
-            }
-            Some(_) => return None,
+            Some(contract) => contract.retained_backing_bytes()?,
             None => 0,
         };
         [
@@ -91,6 +122,7 @@ impl BodyLiveForeQueue {
             state.queued.capacity().checked_mul(size_of::<usize>())?,
             slot.capacity(),
             self.plan_id.0.capacity(),
+            self.fragment_id.as_ref().map_or(0, |id| id.0.capacity()),
             port.front_port_id.0.capacity(),
             port.gear_port_id.0.capacity(),
             port.placement_id.0.capacity(),

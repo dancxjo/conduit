@@ -1,4 +1,5 @@
 //! Exact bounded installed executable and model identity, before adapter preparation.
+pub(super) mod verification;
 use super::WhisperFailure;
 use sha2::{Digest, Sha256};
 use std::{
@@ -17,6 +18,9 @@ pub struct WhisperDiscovery {
     pub model_sha256: String,
     pub model_bytes: u64,
     pub(super) coverage: Option<conduit_language::LanguageCoverage>,
+    pub(super) coverage_digest: Option<[u8; 32]>,
+    pub(super) coverage_profile: Option<conduit_core::KindId>,
+    pub(super) language_request_type: Option<([u8; 32], conduit_core::KindId)>,
 }
 
 impl WhisperDiscovery {
@@ -37,6 +41,22 @@ impl WhisperDiscovery {
     ) -> Result<Self, WhisperFailure> {
         crate::hosted_language::declare(&self.provider_identity(), &coverage)
             .map_err(WhisperFailure::Language)?;
+        let property =
+            conduit_language::language_coverage_property(coverage.clone()).map_err(|refusal| {
+                WhisperFailure::Language(crate::hosted_language::HostedLanguageRefusal::Coverage(
+                    refusal,
+                ))
+            })?;
+        self.coverage_digest = Some(Sha256::digest(property.canonical_value()).into());
+        self.coverage_profile = Some(property.profile().clone());
+        let request_type = conduit_language::LanguageRequest::semantic_type().map_err(|_| {
+            WhisperFailure::Language(crate::hosted_language::HostedLanguageRefusal::Configuration)
+        })?;
+        let request_digest = request_type.semantic_digest().map_err(|_| {
+            WhisperFailure::Language(crate::hosted_language::HostedLanguageRefusal::Configuration)
+        })?;
+        self.language_request_type =
+            Some((request_digest, conduit_language::language_request_profile()));
         self.coverage = Some(coverage);
         Ok(self)
     }
@@ -73,6 +93,9 @@ impl WhisperDiscovery {
             executable,
             model,
             coverage: None,
+            coverage_digest: None,
+            coverage_profile: None,
+            language_request_type: None,
         })
     }
 }

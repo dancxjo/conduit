@@ -17,13 +17,17 @@ struct Pending {
     maximum_output_bytes: u32,
 }
 
-pub(super) struct InstalledModelWorkHost<'a> {
-    adapter: Option<&'a mut (dyn HostedModelWorkAdapter + 'static)>,
+use std::ops::DerefMut;
+mod member;
+pub(crate) use member::MemberInference;
+
+pub(super) struct InstalledModelWorkHost<A: DerefMut<Target = dyn HostedModelWorkAdapter>> {
+    adapter: Option<A>,
     pending: Option<Pending>,
     last_request: Option<HostCallRequest>,
 }
 
-impl<'a> InstalledModelWorkHost<'a> {
+impl<'a> InstalledModelWorkHost<&'a mut (dyn HostedModelWorkAdapter + 'static)> {
     pub(super) fn new(adapter: Option<&'a mut (dyn HostedModelWorkAdapter + 'static)>) -> Self {
         Self {
             adapter,
@@ -31,6 +35,9 @@ impl<'a> InstalledModelWorkHost<'a> {
             last_request: None,
         }
     }
+}
+
+impl<A: DerefMut<Target = dyn HostedModelWorkAdapter>> InstalledModelWorkHost<A> {
     pub(super) fn is_pending(&self) -> bool {
         self.pending.is_some()
     }
@@ -162,7 +169,7 @@ impl<'a> InstalledModelWorkHost<'a> {
     }
 }
 
-impl Drop for InstalledModelWorkHost<'_> {
+impl<A: DerefMut<Target = dyn HostedModelWorkAdapter>> Drop for InstalledModelWorkHost<A> {
     fn drop(&mut self) {
         if self.pending.take().is_some() {
             // Errors/early return cannot strand a retained worker with a live

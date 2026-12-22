@@ -150,11 +150,7 @@ impl LoweredSharedPool {
             });
             for (resource_index, binding) in realization.resources.iter().enumerate() {
                 let resource = observation
-                    .resources
-                    .iter()
-                    .find(|item| {
-                        item.pool_id == binding.pool_id && item.class_id == binding.class_id
-                    })
+                    .current_resource(binding)
                     .ok_or(PoolObservationLoweringError::InvalidCurrentObservation)?;
                 let sign = push_sign(&mut observation_sign_ids, &resource.sign_id)?;
                 observations.push(LoweredPoolObservation {

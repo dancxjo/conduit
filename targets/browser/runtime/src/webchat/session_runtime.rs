@@ -1,5 +1,5 @@
 use super::session::{BrowserChatEffect, BrowserChatSession, InteractionFrame};
-use conduit_face::{FaceInteraction, FaceInteractionDisposition};
+use conduit_face::FaceInteractionDisposition;
 use conduit_kernel::scheduler::{HostCallRequest, SchedulerStatus};
 use conduit_kernel::{BoundedValueRef, Failure, FailureCode, HostCallDisposition, HostCallOutcome};
 
@@ -158,7 +158,7 @@ impl BrowserChatSession {
             .map_err(|_| -252)?;
         let interaction = receipt.correlation.interaction;
         self.interaction_ledger
-            .admit(interaction.clone())
+            .check_admit(&interaction)
             .map_err(interaction_refusal_code)?;
         let encoded = interaction.encode();
         match self
@@ -175,6 +175,11 @@ impl BrowserChatSession {
                 if sequence == frame.sequence => {}
             _ => return Err(-225),
         }
+        // Exclusive ownership keeps the ledger preflight valid through ingress.
+        // A refused Fore leaves no queued interaction to consume on a later turn.
+        self.interaction_ledger
+            .admit(interaction)
+            .map_err(interaction_refusal_code)?;
         let receive = self.current.take().ok_or(-223)?;
         self.complete_request(
             receive,
@@ -304,17 +309,14 @@ impl BrowserChatSession {
                     let input = self
                         .scheduler
                         .host_value(request.input.value)
-                        .map_err(|_| -232)?
-                        .to_vec();
-                    let interaction = FaceInteraction::decode(&input).map_err(|_| -239)?;
-                    let argument = interaction
-                        .arguments
-                        .iter()
-                        .find(|argument| argument.name == conduit_chat::CHAT_MESSAGE_INPUT)
-                        .ok_or(-239)?;
+                        .map_err(|_| -232)?;
+                    let message = self
+                        .chat_state
+                        .submitted_message(input, &self.interaction_ledger)
+                        .map_err(|_| -239)?;
                     let value = self
                         .scheduler
-                        .store_host_value(&argument.value)
+                        .store_host_value(message.as_bytes())
                         .map_err(|_| -232)?;
                     let output =
                         BoundedValueRef::new(value, conduit_chat::MAXIMUM_CHAT_MESSAGE_BYTES)

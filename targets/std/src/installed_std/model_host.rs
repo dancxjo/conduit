@@ -105,7 +105,7 @@ pub(super) fn execute(
     {
         return Ok(ModelHostCompletion::Refused);
     }
-    if placement.kind_id.as_str() == conduit_ai::LLM_STREAM_GENERATE_KIND {
+    if conduit_ai::is_streaming_generation_kind(placement.kind_id.as_str()) {
         return Ok(finish_stream_step(
             adapter.execute_stream_step(placement, input),
             output,
@@ -121,12 +121,18 @@ pub(super) fn finish_stream_step(
 ) -> ModelHostCompletion {
     match step {
         LocalModelStreamStep::Chunk(chunk) => {
-            match conduit_ai::encode_generated_text_chunk(&chunk) {
-                Ok(encoded) => {
-                    output.extend_from_slice(&encoded);
-                    ModelHostCompletion::Output
+            let length = conduit_ai::generated_text_chunk_encoded_len(&chunk);
+            output.clear();
+            if length > output.capacity() {
+                return ModelHostCompletion::ResponseBoundExceeded;
+            }
+            output.resize(length, 0);
+            match conduit_ai::encode_generated_text_chunk_into(&chunk, output) {
+                Ok(_) => ModelHostCompletion::Output,
+                Err(_) => {
+                    output.clear();
+                    ModelHostCompletion::InvalidStructuredResult
                 }
-                Err(_) => ModelHostCompletion::InvalidStructuredResult,
             }
         }
         LocalModelStreamStep::Terminal(evidence) => match *evidence.terminal() {
@@ -134,6 +140,9 @@ pub(super) fn finish_stream_step(
             conduit_ai::GeneratedTextFlowTerminal::Cancelled => ModelHostCompletion::Cancelled,
             conduit_ai::GeneratedTextFlowTerminal::ProviderLost => {
                 ModelHostCompletion::ProviderLost
+            }
+            conduit_ai::GeneratedTextFlowTerminal::OutputBoundExhausted => {
+                ModelHostCompletion::ResponseBoundExceeded
             }
             _ => ModelHostCompletion::Failed,
         },
@@ -234,6 +243,46 @@ mod tests {
         assert_eq!(lost.disposition, HostCallDisposition::Failed);
         assert_eq!(malformed.failure.unwrap().detail, 55);
         assert_eq!(lost.failure.unwrap().detail, 54);
+    }
+
+    #[test]
+    fn stream_chunk_uses_only_prepared_output_and_refuses_short_storage() {
+        let chunk = conduit_ai::GeneratedTextChunk::new(7, "hé".into()).unwrap();
+        let mut output = Vec::with_capacity(conduit_ai::generated_text_chunk_encoded_len(&chunk));
+        let step = LocalModelStreamStep::Chunk(chunk.clone());
+        let probe = crate::allocation_probe::begin();
+        let completion = finish_stream_step(step, &mut output);
+        assert_eq!(probe.finish(), 0);
+        assert!(matches!(completion, ModelHostCompletion::Output));
+        assert_eq!(
+            conduit_ai::decode_generated_text_chunk(&output).unwrap(),
+            chunk
+        );
+        let mut short = vec![1];
+        let completion = finish_stream_step(LocalModelStreamStep::Chunk(chunk), &mut short);
+        assert!(matches!(
+            completion,
+            ModelHostCompletion::ResponseBoundExceeded
+        ));
+        assert!(short.is_empty());
+        assert_eq!(short.capacity(), 1);
+    }
+
+    #[test]
+    fn stream_output_exhaustion_keeps_its_exact_failure_detail() {
+        let evidence = conduit_ai::GeneratedTextFlowEvidence::new(
+            0,
+            0,
+            conduit_ai::GeneratedTextFlowTerminal::OutputBoundExhausted,
+            false,
+        )
+        .unwrap();
+        let mut output = Vec::new();
+        let outcome =
+            finish_stream_step(LocalModelStreamStep::Terminal(evidence), &mut output).outcome(None);
+        assert_eq!(outcome.disposition, HostCallDisposition::Failed);
+        assert_eq!(outcome.failure.unwrap().detail, 57);
+        assert!(output.is_empty());
     }
 
     #[test]

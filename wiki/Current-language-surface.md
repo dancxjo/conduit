@@ -302,8 +302,16 @@ An expression-bodied plot can use its declared runtime input by name:
 plot distance-to-pitch (
     >> distance: Distance
     frequency: Frequency >>
-) = (1760Hz - (distance / 1cm) * 55Hz)
+) = (
+    1760Hz - (distance / 1cm) * 55Hz
+)
 ```
+
+An opening parenthesis after `=` allows the expression to continue across
+lines. Close all delimiters before a trailing comment. Ordinary Cord
+statements still occupy one logical line. Line wrapping changes source
+identity. The checker retains the authored spans and can show the equivalent
+single-line Cord.
 
 The name lowers to the same incoming-value operation as `.`. Neither spelling
 introduces a loop or determines cadence. Authored spelling and spans remain

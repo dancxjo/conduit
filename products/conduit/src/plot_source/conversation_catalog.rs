@@ -15,6 +15,33 @@ pub(super) fn install(
     conduit_chat::install_browser_chat_catalogs(startup, profiles)?;
     conduit_semantic_catalog::install_value_primitive_catalogs(startup, profiles)?;
     conduit_chat::install_body_chat_catalog(startup, profiles)?;
+    let text_kind = conduit_core::kind_id(conduit_text::TEXT_VALUE_KIND);
+    let text_schema =
+        conduit_core::StructuredInfoType::leaf(text_kind.clone()).map_err(|e| format!("{e:?}"))?;
+    let message = conduit_core::CheckedValueContract::new(
+        text_kind,
+        conduit_chat::MAXIMUM_CHAT_MESSAGE_BYTES,
+        vec![],
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    conduit_semantic_catalog::install_flow_merge_finite_kind(
+        &message,
+        &text_schema,
+        startup,
+        profiles,
+    )?;
+    conduit_chat::install_committed_chat_face_catalog(
+        startup,
+        profiles,
+        conduit_tongues::CHAT_MESSAGE_VALUE_KIND,
+        conduit_tongues::SPEAKABLE_TEXT_VALUE_KIND,
+    )?;
+    conduit_chat::install_committed_chat_turns_face_catalog(
+        startup,
+        profiles,
+        conduit_tongues::CHAT_MESSAGE_VALUE_KIND,
+        conduit_tongues::COMMITTED_TURN_SPEECH_VALUE_KIND,
+    )?;
     conduit_ai::install_llm_semantic_catalog(startup, profiles)?;
     conduit_ai::install_model_text_catalog(startup, profiles)?;
     // The existing sound catalog also owns push-to-talk capture.
@@ -70,6 +97,22 @@ mod tests {
                 "missing {kind}"
             );
         }
+    }
+
+    #[test]
+    fn public_catalog_checks_the_committed_speech_chat_fore() {
+        let source = super::super::parse(include_str!(
+            "../../../../plots/body-chat/committed-speech.conduit"
+        ))
+        .unwrap();
+        source.check().unwrap();
+        let authored = source.expand_entry_for_authoring().unwrap();
+        assert_eq!(authored.input_bindings.len(), 2);
+        assert!(authored
+            .expanded
+            .gears
+            .iter()
+            .any(|gear| gear.kind_id.as_str() == conduit_semantic_catalog::FLOW_MERGE_FINITE_KIND));
     }
 
     #[test]

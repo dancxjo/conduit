@@ -38,13 +38,12 @@ impl PreparedEpisodeRetrievalContext {
                 // that same question. Factual reports rank ahead of questions.
                 let origin =
                     decode_text(raw_items::text_field(item, "origin").map_err(R::Projection)?)?;
-                let score = if origin.as_str() == "human_reported" && content.as_str().contains('?')
-                {
-                    0
-                } else {
-                    shared_terms(query, content.as_str(), identity.as_str())
-                };
-                if score >= best.0 {
+                if let Some(score) = replacement_score(
+                    best.0,
+                    origin.as_str() == "human_reported",
+                    || content.as_str().contains('?'),
+                    || shared_terms(query, content.as_str(), identity.as_str()),
+                ) {
                     best = (score, *key_index);
                 }
             }
@@ -92,3 +91,21 @@ fn decode_text(raw: &str) -> Result<crate::FixedEvidenceText<4096>, R> {
         .map(|(value, _)| value)
         .map_err(|_| R::Malformed)
 }
+
+fn replacement_score(
+    best: usize,
+    human_report: bool,
+    contains_question: impl FnOnce() -> bool,
+    matches: impl FnOnce() -> usize,
+) -> Option<usize> {
+    let score = if human_report && contains_question() {
+        0
+    } else {
+        matches()
+    };
+    (score >= best).then_some(score)
+}
+
+#[cfg(test)]
+#[path = "item_choice_tests.rs"]
+mod item_choice_tests;

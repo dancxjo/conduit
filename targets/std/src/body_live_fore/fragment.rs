@@ -108,6 +108,7 @@ impl BodyLiveForeQueue {
             maximum_items,
             control,
             initial,
+            resident_chat: false,
             wait_timeout: None,
             state: Arc::new(Mutex::new(QueueState {
                 slots: (0..queue_slots)
@@ -120,11 +121,23 @@ impl BodyLiveForeQueue {
                 close_requested: false,
                 kernel_closed: false,
                 play_terminal: false,
-                play_started: false,
+                play: None,
                 started_at: None,
                 idle_stop: None,
             })),
         })
+    }
+
+    pub(crate) fn matches_committed_fragment(&self, scope: &crate::CommittedForeScope<'_>) -> bool {
+        self.plan_id == scope.fragment.plan_id
+            && self.fragment_id.as_ref() == Some(&scope.fragment.fragment_id)
+            && scope.fragment.fore_ports.contains(&self.port)
+            && self
+                .state
+                .lock()
+                .expect("live Fore queue lock poisoned")
+                .play
+                == Some(QueuePlayBinding::Fragment(scope.play.play_sequence))
     }
 
     pub(crate) fn matches_local_flow_fragment(

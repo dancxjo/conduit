@@ -76,6 +76,13 @@ selection flags preserves that exact choice. Removing the choice or adding
 generation requires an explicit selection change. A generation offer alone
 does not create a shared pool, admit a request, or connect another Host.
 
+For resident Chat, select `--model-profile stream-generate-turns` with the
+complete Ollama selection. This profile serves `llm/generate-turns`. The checked
+Host configuration must select the `model/ollama` Base with the reviewed
+`model_content_identity` and the corresponding resource pools. Supply its
+matching Make IMAGE with `--image` when selecting the configuration. Each Boot
+checks the current provider against the retained equipment before offering it.
+
 To select incremental generation explicitly, add `--model-profile stream-generate`
 with the complete model selection. Repeat `--model-profile` for several reviewed
 semantic profiles. Explicit profiles replace the presentation default and are
