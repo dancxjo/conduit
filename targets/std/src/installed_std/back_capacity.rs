@@ -41,6 +41,10 @@ impl InstalledBack {
             Self::TimeSample(operation) => operation.allocation_capacity(),
             Self::TimeWindow(operation) => operation.allocation_capacity(),
             Self::FlowCollect(operation) => operation.allocation_capacity(),
+            Self::FlowTraverse(operation) => operation.allocation_capacity(),
+            Self::FlowSingleton(operation) => {
+                operation.retained_backing_bytes().unwrap_or(usize::MAX)
+            }
             Self::BodyScan(operation) => operation.allocation_capacity(),
             Self::BodyEach(operation) => operation.allocation_capacity(),
             Self::TimedButtonAttempt(operation) => operation.allocation_capacity(),

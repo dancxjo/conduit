@@ -1,0 +1,49 @@
+with flow/zip/exact/paired as IntegerPair
+with data/pair/paired as DotAccumulation
+
+plot numeric/add-product (
+    >> pair: DotAccumulation
+    result: I64 >>
+) = (.0 + value/i64(.1.0) * value/i64(.1.1))
+
+plot numeric/retain-dot (
+    >> value: I64 <= 8B
+    total: I64 <= 8B >>
+) = (.)
+
+# 209B is the exact zip envelope for two 4B I32 inputs.
+plot numeric/combine-product (
+    >> accumulator: I64 <= 8B
+    >> item: IntegerPair <= 209B
+    combined: I64 <= 8B >>
+) {
+    pair: data/pair()
+    product: numeric/add-product()
+    retain: numeric/retain-dot()
+    accumulator >> pair.left
+    item >> pair.right
+    pair.paired >> product.pair
+    product.result >> retain.value
+    retain.total >> combined
+}
+
+# Both inputs must have the same exact fixed collection Type. The zipper also
+# requires matching closing-flow lengths and never discards a trailing item.
+plot numeric/dot (
+    samples: type
+    capacity: U16
+    >> left: samples <= 1024B
+    >> right: samples <= 1024B
+    result: I64 <= 8B >>
+) {
+    left-elements: flow/traverse()
+    right-elements: flow/traverse()
+    zipped: flow/zip/exact
+    sum: fold(0, maximum-items = capacity) numeric/combine-product()
+    left >> left-elements.collection
+    right >> right-elements.collection
+    left-elements.values >> zipped.left
+    right-elements.values >> zipped.right
+    zipped.paired >> sum.item
+    sum.combined >> result
+}

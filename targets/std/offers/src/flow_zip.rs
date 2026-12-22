@@ -77,6 +77,49 @@ pub fn flow_zip_typed_offer(
     .build())
 }
 
+pub const FLOW_ZIP_EXACT_EXECUTION_PROFILE: &str = "conduit.std/flow-zip-exact-bounded@1";
+
+pub fn flow_zip_exact_offer(
+    left: &CheckedValueContract,
+    left_type: &conduit_core::StructuredInfoType,
+    right: &CheckedValueContract,
+    right_type: &conduit_core::StructuredInfoType,
+    maximum_pairs: u16,
+) -> Result<CapabilityOffer, &'static str> {
+    if left.maximum_bytes > FLOW_ZIP_MAXIMUM_INPUT_BYTES
+        || right.maximum_bytes > FLOW_ZIP_MAXIMUM_INPUT_BYTES
+    {
+        return Err("std exact zip specialization exceeds its prepared input bounds");
+    }
+    let contract = conduit_semantic_catalog::flow_zip_bounded_exact_semantic_contract(
+        left,
+        left_type,
+        right,
+        right_type,
+        maximum_pairs,
+    )?;
+    let paired = contract.outputs[0].value_kind.clone();
+    Ok(BackOfferBuilder::new(
+        contract,
+        Back {
+            capability_id: format!(
+                "flow-zip-exact-{}-{}-{}-{maximum_pairs}",
+                paired.as_str(),
+                left.maximum_bytes,
+                right.maximum_bytes,
+            )
+            .into(),
+            execution_profile_id: FLOW_ZIP_EXACT_EXECUTION_PROFILE.into(),
+            implementation_id: FLOW_ZIP_IMPLEMENTATION.into(),
+            artifact_id: FLOW_ZIP_ARTIFACT.into(),
+            host_calls: vec![],
+            resource_requirements: vec![],
+            authority_requirements: vec![],
+        },
+    )
+    .build())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

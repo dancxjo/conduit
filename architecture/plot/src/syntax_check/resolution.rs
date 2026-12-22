@@ -46,6 +46,12 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    pub(super) fn is_u16_parameter(&self, name: &str) -> bool {
+        self.parameters
+            .get(name)
+            .is_some_and(|kind| kind.as_str() == "value/u16")
+    }
+
     pub(crate) fn bound_glyph_context(&mut self) {
         self.context_budget = Some((0, 0));
     }

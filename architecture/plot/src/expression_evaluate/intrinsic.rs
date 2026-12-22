@@ -36,6 +36,23 @@ pub(super) fn intrinsic_call(
             encoded,
         });
     }
+    if let Some(call) = crate::expression_float::FiniteFloatCall::from_name(kind) {
+        let [argument] = arguments.as_slice() else {
+            return Err(PortableExpressionEvaluationRefusal::InvalidProgram);
+        };
+        if leaf_kind(&argument.value_type)? != call.source_kind()
+            || leaf_kind(expected)? != conduit_core::F64_INFO_ID
+        {
+            return Err(PortableExpressionEvaluationRefusal::InvalidProgram);
+        }
+        let encoded = call
+            .evaluate(&argument.encoded)
+            .ok_or(PortableExpressionEvaluationRefusal::Arithmetic)?;
+        return Ok(Value {
+            value_type: expected.clone(),
+            encoded: encoded.to_vec(),
+        });
+    }
     if kind == "text/material" {
         let [argument] = arguments.as_slice() else {
             return Err(PortableExpressionEvaluationRefusal::InvalidProgram);

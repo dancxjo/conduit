@@ -135,6 +135,7 @@ pub use advice::{
     MAXIMUM_ADVICE_LINES, MAXIMUM_ADVICE_PLACEMENTS,
 };
 pub use body_envelope::plan_with_resource_allowances;
+pub use canonical::plan_expanded_authoring_with_activations_and_connection_limits;
 pub use canonical::{
     checked_connection_value_bytes, default_expanded_placements,
     plan_canonical_realization_with_options, plan_expanded_authoring_with_activations,

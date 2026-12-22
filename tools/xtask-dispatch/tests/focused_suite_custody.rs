@@ -31,6 +31,11 @@ fn changed_or_missing_suite_refuses_before_launching_cargo() {
             include_bytes!("../../xtask/src/suites/acoustic_flow.rs").as_slice(),
         ),
         (
+            "numerical-collections",
+            "numerical_collections.rs",
+            include_bytes!("../../xtask/src/suites/numerical_collections.rs").as_slice(),
+        ),
+        (
             "acoustic-control",
             "acoustic_control.rs",
             include_bytes!("../../xtask/src/suites/acoustic_control.rs").as_slice(),

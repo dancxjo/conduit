@@ -62,7 +62,24 @@ pub(super) fn infer_match(
         }
     }
     if seen.len() != cases.len() || arms.is_empty() {
-        return refuse(span, "variant expression must name every case exactly once");
+        let missing = cases
+            .iter()
+            .filter(|case| !seen.contains(case.tag()))
+            .map(|case| match owner {
+                Some(owner) => format!("[{owner}.{}]", case.tag()),
+                None => format!("[{}]", case.tag()),
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        return refuse(
+            span,
+            &format!(
+                "variant expression must name every case exactly once: expected {} arms, found {}; add {}",
+                cases.len(),
+                seen.len(),
+                missing,
+            ),
+        );
     }
     result.ok_or_else(|| ExpressionTypeDiagnostic {
         span,
@@ -134,7 +151,7 @@ mod tests {
             (
                 "[EnergyReserve.absent] >> EnergyClassification.unknown",
                 "",
-                "every case exactly once",
+                "expected 2 arms, found 1; add [EnergyReserve.absent]",
             ),
             (
                 "[EnergyReserve.measured]",
@@ -161,6 +178,9 @@ mod tests {
             assert_ne!(malformed, SOURCE);
             let error = expand(&malformed).unwrap_err();
             assert!(error.contains(message), "{error}");
+            if replacement.is_empty() {
+                assert!(error.contains("pure expression at 28:"), "{error}");
+            }
         }
     }
 

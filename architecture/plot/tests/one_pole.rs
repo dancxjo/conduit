@@ -12,9 +12,9 @@ mod allocation_probe;
 #[global_allocator]
 static ALLOCATOR: allocation_probe::Allocator = allocation_probe::Allocator;
 const SOURCE: &str = include_str!("../../../semantics/audio/dsp/one-pole.conduit");
-fn program() -> PortableExpressionProgram {
-    let source = parse_syntax_document(SOURCE);
-    assert_eq!(source.round_trip(), SOURCE);
+fn program_from(text: &str) -> PortableExpressionProgram {
+    let source = parse_syntax_document(text);
+    assert_eq!(source.round_trip(), text);
     let checked = check_syntax_document(&source, &StartupCatalog::new()).unwrap();
     let expanded =
         expand_canonical_plot_for_authoring(&checked, "dsp/one-pole", &ProfileCatalog::new())
@@ -100,7 +100,7 @@ fn reference(x: i32, y: i32, a: i32, remaining: i32, reset: bool) -> [i32; 4] {
 }
 #[test]
 fn extrema_and_reset_match_independent_wide_recurrence_in_both_evaluators() {
-    let p = program();
+    let p = program_from(SOURCE);
     let mut e = PreparedPortableExpressionEvaluator::new(&p).unwrap();
     for x in [-32767, -16384, -1, 0, 1, 16384, 32767] {
         for y in [-32767, -1, 0, 1, 32767] {
@@ -119,7 +119,7 @@ fn extrema_and_reset_match_independent_wide_recurrence_in_both_evaluators() {
     }
 }
 fn history(blocks: &[usize]) -> Vec<Vec<u8>> {
-    let p = program();
+    let p = program_from(SOURCE);
     let mut out = Vec::new();
     let mut y = 0;
     let mut i = 0;
@@ -151,7 +151,7 @@ fn admitted_coefficient_modulation_and_serialized_state_survive_fresh_windows() 
 }
 #[test]
 fn fixed_pole_impulse_dc_and_nyquist_match_independent_response_profile() {
-    let p = program();
+    let p = program_from(SOURCE);
     let mut e = PreparedPortableExpressionEvaluator::new(&p).unwrap();
     let mut y = 0;
     for i in 0..16 {
@@ -188,7 +188,7 @@ fn fixed_pole_impulse_dc_and_nyquist_match_independent_response_profile() {
 }
 #[test]
 fn invalid_operands_exhaustion_and_cancellation_refuse_without_hidden_growth() {
-    let p = program();
+    let p = program_from(SOURCE);
     let mut e = PreparedPortableExpressionEvaluator::new(&p).unwrap();
     for (x, y, a, n, cancelled, tag) in [
         (-32768, 0, 0, 1, false, "invalid_profile"),
@@ -279,8 +279,31 @@ fn checked_samples_arm_retains_one_weighted_sum_and_one_difference() {
     }
 
     let mut counts = [0; 4];
-    work(&program().root, &mut counts);
+    work(&program_from(SOURCE).root, &mut counts);
     // Three bindings, two weighted products, one Q14 division, and the
     // coefficient, high-pass difference and remaining-budget subtractions.
     assert_eq!(counts, [3, 2, 1, 3]);
+}
+
+#[test]
+fn formatting_the_authored_filter_preserves_the_executable_program() {
+    let source = SOURCE.replace("    | invalid_profile", "\t| invalid_profile");
+    let startup = StartupCatalog::new();
+    let formatted = conduit_plot::format_syntax(&source, &startup).unwrap();
+    assert_ne!(
+        parse_syntax_document(&source).source_document_id(),
+        parse_syntax_document(&formatted).source_document_id()
+    );
+    assert_eq!(
+        conduit_plot::format_syntax(&formatted, &startup).unwrap(),
+        formatted
+    );
+    let before = program_from(&source);
+    let after = program_from(&formatted);
+    let input = input(&before, 12000, -3000, 8192, 5, false, false);
+    assert_eq!(before, after);
+    assert_eq!(
+        before.evaluate(&input).unwrap(),
+        after.evaluate(&input).unwrap()
+    );
 }

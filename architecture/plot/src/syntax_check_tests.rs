@@ -1773,8 +1773,19 @@ fn scientific_quantity_defaults_and_locals_are_checked_typed_values() {
 
 #[test]
 fn scientific_quantity_dimension_and_canonical_spelling_are_checked() {
-    let wrong_dimension = diagnostic("plot bad (\n target: Temperature = 12V\n) {\n}\n");
+    let source = "plot bad (\n target: Temperature = 12V\n) {\n}\n";
+    let wrong_dimension = diagnostic(source);
     assert_eq!(wrong_dimension.code, "CND-FRM-055");
+    assert_eq!(
+        &source[wrong_dimension.span.start..wrong_dimension.span.end],
+        "12V"
+    );
+    assert!(
+        wrong_dimension.message.contains("physical value '12V'"),
+        "{wrong_dimension:?}"
+    );
+    assert!(wrong_dimension.message.contains("'Temperature'"));
+    assert!(wrong_dimension.message.contains("°C"));
 
     let near_miss = diagnostic("plot bad (\n target: Temperature = 21C\n) {\n}\n");
     assert_eq!(near_miss.code, "CND-FRM-055");

@@ -281,6 +281,7 @@ name = "conduit-plot"
 version = "0.1.0"
 dependencies = [
  "conduit-core",
+ "libm",
  "serde",
  "sha2",
 ]

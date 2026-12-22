@@ -164,6 +164,24 @@ pub(super) fn prepare_scoped(
         PortableExpressionOperation::SemanticCall {
             kind: call,
             arguments,
+        } if crate::expression_float::FiniteFloatCall::from_name(call).is_some() => {
+            let call = crate::expression_float::FiniteFloatCall::from_name(call)
+                .ok_or(Refusal::InvalidProgram)?;
+            let [argument] = arguments.as_slice() else {
+                return Err(Refusal::InvalidProgram);
+            };
+            let operand = child(argument)?;
+            if kind != PrimitiveInfoKind::F64 || kind_name(operand.kind) != call.source_kind() {
+                return Err(Refusal::InvalidProgram);
+            }
+            PreparedOperation::FiniteFloat {
+                call,
+                operand: Box::new(operand),
+            }
+        }
+        PortableExpressionOperation::SemanticCall {
+            kind: call,
+            arguments,
         } if crate::expression_semantic_call::integer_widening_target(call).is_some() => {
             let [argument] = arguments.as_slice() else {
                 return Err(Refusal::InvalidProgram);

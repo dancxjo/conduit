@@ -38,11 +38,12 @@ fn sequence_arithmetic_preserves_variable_cardinality_constraints() {
     )
     .unwrap();
     assert_eq!(computed.native_types, literal.native_types);
-    assert!(check_syntax_document(
-        &parse_syntax_document("type Tier = sequence U8 in 3 + 2..=1 + 1\n"),
-        &StartupCatalog::new()
-    )
-    .is_err());
+    let reversed = "type Tier = sequence U8 in 3 + 2..=1 + 1\n";
+    let error = check_syntax_document(&parse_syntax_document(reversed), &StartupCatalog::new())
+        .unwrap_err();
+    assert_eq!(&reversed[error.span.start..error.span.end], "1 + 1");
+    assert!(error.message.contains("maximum is 2 items"));
+    assert!(error.message.contains("use at least 5"));
 }
 
 #[test]
@@ -74,5 +75,24 @@ fn unsupported_integer_operations_and_excessive_work_refuse() {
     ] {
         let parsed = parse_syntax_document(&format!("type Value = collection U8 = {expression}\n"));
         assert!(!parsed.diagnostics.is_empty(), "{expression:?}");
+    }
+}
+
+#[test]
+fn specialized_extent_reports_evaluated_count_and_exact_allowed_range() {
+    for (argument, actual) in [(0, 0), (1025, 1025)] {
+        let source = format!(
+            "type Vector<N: U16> = collection U8 = N\ntype Specimen = Vector<{argument}>\n"
+        );
+        let error = check_syntax_document(&parse_syntax_document(&source), &StartupCatalog::new())
+            .unwrap_err();
+        assert_eq!(&source[error.span.start..error.span.end], "N");
+        assert!(error
+            .message
+            .contains(&format!("evaluates to {actual} items")));
+        assert!(error.message.contains(&format!(
+            "1..={}",
+            conduit_core::MAXIMUM_STRUCTURED_COLLECTION_ITEMS
+        )));
     }
 }

@@ -191,6 +191,7 @@ fn closed_type_import_reports_original_owner_source() {
         boundary: "checked Source",
         source_document_id: "consumer",
         expansions: Vec::new(),
+        checked_fores: Vec::new(),
         native_types: Vec::new(),
         type_families: Vec::new(),
         imports,
@@ -204,4 +205,30 @@ fn closed_type_import_reports_original_owner_source() {
             .source_document_id()
             .as_str()
     ));
+}
+
+#[test]
+fn checked_fore_reports_exact_value_kind_source_and_explicit_byte_bound() {
+    let source = "type Vector<N: U16> = collection U8 = N\ntype Samples = Vector<3>\nplot demo (\n    >> samples: Samples <= 512B\n    result: Samples <= 512B >>\n) = (.)\n";
+    let path = std::env::temp_dir().join(format!(
+        "conduit-fore-expansion-{}.conduit",
+        std::process::id()
+    ));
+    std::fs::write(&path, source).unwrap();
+    let human = run(&path, false).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&run(&path, true).unwrap()).unwrap();
+    std::fs::remove_file(path).unwrap();
+
+    let fore = &json["checked_fores"][0];
+    assert_eq!(fore["plot"], "demo");
+    let port = &fore["ports"][0];
+    assert_eq!(port["name"], "samples");
+    assert_eq!(port["direction"], "input");
+    assert_eq!(port["temporal"], "value");
+    assert_eq!(port["checked_maximum_bytes"], 512);
+    assert_eq!(port["authored_maximum_bytes"], 512);
+    assert_eq!(port["source_span"]["line"], 4);
+    assert_eq!(port["value_kind"], fore["ports"][1]["value_kind"]);
+    assert!(human.contains("Checked Fore of `demo`"));
+    assert!(human.contains("checked maximum 512 bytes"));
 }

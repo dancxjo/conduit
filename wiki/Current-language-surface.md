@@ -374,7 +374,58 @@ scanner.combined >> accumulators
 - `select` calls a Boolean predicate and emits the retained original item through `selected` when true
 - `fold` and `scan` require two value inputs, `accumulator` and `item`, and one `combined` output; the fixtures use exact `U64 <= 28B` ports and an `initial: U64` parameter
 - `fold` returns one value on normal close; `scan` exposes the closing-flow progression
-- `maximum-items` is a positive exact `u16` admission bound, not an unbounded iterator
+- `maximum-items` is a positive exact `u16` admission bound. It accepts a literal or a declared `U16` startup parameter. A specialization binds the parameter before expansion admits the activation, so each expanded activation has one exact capacity.
+
+For example, a Plot with a startup parameter `capacity: U16` can write
+`fold(initial, maximum-items = capacity) integer/add()`. Specialize that Plot
+with `capacity = 3` or `capacity = 64`. The admitted capacity bounds the number
+of items the activation accepts over the Play. The closing flow supplies the
+actual count, and a fixed collection Type separately owns its exact length.
+
+A catalog that installs an exact `flow/traverse` specialization can connect a
+collection Value to a closing Flow. The traversal validates the complete input
+against the selected collection Type and element envelope before emitting any
+element, then emits in collection order. The closing flow has one item per
+encoded element. The receiving activation still admits its own finite count.
+The [integer squared-norm example](../semantics/ai/finite_numeric_reductions.conduit)
+uses this conversion and an I64 fold over widened I32 samples. Arithmetic that
+exceeds the I64 range refuses through the checked expression Back.
+The [integer dot-product example](../semantics/ai/finite_integer_dot.conduit)
+uses that traversal on both vectors, then applies bounded exact zip and an I64
+fold. Both vectors share the exact collection Type. The zip waits for both
+inputs to close and refuses an unmatched value or an exhausted pair limit.
+Products and accumulation are checked I64 operations in arrival order.
+The I32 pair's exact zip envelope is 209 bytes. The hosted test admits both
+vectors into one sealed Plan and verifies the final Fold result at 3 and
+64 elements.
+The [cosine reduction](../semantics/ai/finite_float_cosine.conduit) widens
+finite F32 components exactly into F64 with `value/f64`. Each multiply and
+add rounds to F64, in input order. `math/sqrt-f64` accepts finite,
+nonnegative F64 and refuses inputs outside that domain. The cosine entry
+expects pairs from already validated, profile-compatible Embeddings.
+It emits a distinct zero-norm outcome before division. F64 arithmetic admits
+the full finite F32 component range for a positive U16 count. The result
+preserves the rounded quotient without clamping. The hosted test admits
+profile-compatible vectors into one sealed Plan with traversal, exact zip,
+Fold and finalization. The Fold consumes the F32 pair's exact 235-byte
+envelope. The test also rejects a mismatched semantic space before Play.
+The [standalone norm](../semantics/ai/finite_float_norm.conduit) folds a
+single F32 collection into its F64 Euclidean length. The
+[normalization Plot](../semantics/ai/finite_float_normalize.conduit) takes
+that result as one committed Current and makes a second traversal of the same
+collection. A finite sampler supplies the fixed norm once per element, bounded
+exact zip pairs it with that element, and an authored activation divides in F64.
+A zero norm stays a typed refusal. The result is a closing Flow with the same
+number of items as the input collection. `numeric/normalize-collection`
+composes both passes over one admitted vector. It publishes the Fold result
+through a closing singleton and a Current coalescer. The sampler waits for
+that norm before its first emission.
+Run `cargo xtask check numerical-collections` for these catalog examples and
+the selected native reference comparison. The normalization
+Plan retains separate queue bounds for traversal, sampling, pairing, and the
+activation child. The hosted test admits one vector into the sealed Plan and
+runs both passes in one scheduler. It verifies the exact ordered F64 outputs,
+retention until acknowledgment, and normal close.
 
 The predicate/combine declarations in the checking fixtures are contract
 fixtures, not complete useful algorithms. Their execution is proved separately
