@@ -12,10 +12,15 @@ use conduit_std_offers::{MICROPHONE_PCM_BLOCK_BYTES, MICROPHONE_PCM_BLOCK_FRAMES
 pub(in crate::installed_std) const RESUME: u8 = 0;
 pub(in crate::installed_std) const FINISH: u8 = 1;
 
+use std::time::{Duration, Instant};
+
 pub(in crate::installed_std) struct PcmCapture {
     stream: MicrophonePcmStream,
     pub(in crate::installed_std) pending: Option<HostCallRequest>,
     staged: Option<(HostCallRequest, PcmFrameHeader)>,
+    staged_at: Option<Instant>,
+    last_acknowledgment: Option<(Instant, Duration)>,
+    maximum_ack_wait: Duration,
 }
 
 impl PcmCapture {
@@ -39,6 +44,9 @@ impl PcmCapture {
             stream,
             pending: Some(request),
             staged: None,
+            staged_at: None,
+            last_acknowledgment: None,
+            maximum_ack_wait: Duration::ZERO,
         })
     }
 
@@ -56,6 +64,12 @@ impl PcmCapture {
         let header = self.staged_successor(request, start)?;
         if !self.stream.acknowledge(header) {
             return Err("microphone PCM continuation differs from the staged request".into());
+        }
+        if let Some(staged_at) = self.staged_at.take() {
+            let acknowledged_at = Instant::now();
+            let wait = acknowledged_at.saturating_duration_since(staged_at);
+            self.last_acknowledgment = Some((acknowledged_at, wait));
+            self.maximum_ack_wait = self.maximum_ack_wait.max(wait);
         }
         self.staged = None;
         self.pending = Some(request);
@@ -111,6 +125,7 @@ impl PcmCapture {
                     .map_err(|error| format!("store microphone PCM block: {error:?}"))?;
                 self.pending = None;
                 self.staged = Some((request, header));
+                self.staged_at = Some(Instant::now());
                 HostCallOutcome {
                     disposition: HostCallDisposition::Completed,
                     output: Some(
@@ -125,7 +140,21 @@ impl PcmCapture {
                 output: None,
                 failure: None,
             },
-            Err(error) => super::failure_outcome(error),
+            Err(error) => {
+                if matches!(error, MicrophoneFailure::CaptureDiscontinuity) {
+                    let last_wait = self.last_acknowledgment.map(|(_, wait)| wait.as_micros());
+                    let last_age = self
+                        .last_acknowledgment
+                        .map(|(time, _)| time.elapsed().as_micros());
+                    eprintln!(
+                        "conduit-proof capture-admission-discontinuity request={} \
+last_ack_wait_us={last_wait:?} last_ack_age_us={last_age:?} maximum_ack_wait_us={}",
+                        request.request.0,
+                        self.maximum_ack_wait.as_micros(),
+                    );
+                }
+                super::failure_outcome(error)
+            }
         };
         Ok(Some((request, outcome)))
     }

@@ -26,6 +26,8 @@ pub struct MicrophonePcmStream {
     staged: Option<PcmFrameHeader>,
     eof: bool,
     starts_after_gap: bool,
+    #[cfg(target_os = "linux")]
+    last_capture_poll: Option<std::time::Instant>,
 }
 
 impl AlsaMicrophoneAdapter {
@@ -153,6 +155,8 @@ impl AlsaMicrophoneAdapter {
             staged: None,
             eof: false,
             starts_after_gap: false,
+            #[cfg(target_os = "linux")]
+            last_capture_poll: None,
         })
     }
 }
@@ -203,11 +207,26 @@ impl MicrophonePcmStream {
         };
         let block_bytes = usize::from(self.block_frames) * usize::from(BYTES_PER_SAMPLE);
         if !self.eof {
+            #[cfg(target_os = "linux")]
+            let previous_poll = self.last_capture_poll.replace(std::time::Instant::now());
             let read_audio = self.staged.is_none() && capture.pipes.audio().len() < block_bytes;
             let status = capture
                 .pipes
                 .poll_capture_progress(&mut capture.child, read_audio)?;
-            provider_io::validate_capture_diagnostics(capture.pipes.diagnostics())?;
+            let diagnostics = provider_io::validate_capture_diagnostics(capture.pipes.diagnostics());
+            #[cfg(target_os = "linux")]
+            if matches!(diagnostics, Err(MicrophoneFailure::CaptureDiscontinuity)) {
+                eprintln!(
+                    "conduit-proof capture-discontinuity clock={} consumed_bytes={} buffered_bytes={} block_staged={} pipe_pending_and_capacity={:?} since_previous_poll_us={:?}",
+                    self.clock,
+                    self.consumed,
+                    capture.pipes.audio().len(),
+                    self.staged.is_some(),
+                    capture.pipes.audio_pipe_pressure(),
+                    previous_poll.map(|poll| poll.elapsed().as_micros()),
+                );
+            }
+            diagnostics?;
             if let Some(maximum) = capture.maximum_audio_bytes {
                 let total_bytes = self.consumed + capture.pipes.audio().len() as u64;
                 if total_bytes > maximum as u64 {

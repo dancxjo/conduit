@@ -20,6 +20,7 @@ impl Owner {
                 "member fragment preparation was not acknowledged: {refusal}"
             ));
         }
+        let resolution_started = std::time::Instant::now();
         let proposal = self
             .session
             .realization()
@@ -114,6 +115,11 @@ impl Owner {
             source,
             sink,
         };
+        eprintln!(
+            "conduit-proof cohort-cord ordinal={index} phase=resolve elapsed_us={}",
+            resolution_started.elapsed().as_micros()
+        );
+        let preparation_started = std::time::Instant::now();
         let remote_count = cohort.prepared.len();
         if source_index == remote_count || sink_index == remote_count {
             let remote_index = source_index.min(sink_index);
@@ -162,6 +168,10 @@ impl Owner {
                 .carrier
                 .receive_prepared_fragment_cord(&cord)?;
         }
+        eprintln!(
+            "conduit-proof cohort-cord ordinal={index} phase=prepare elapsed_us={}",
+            preparation_started.elapsed().as_micros()
+        );
         Ok(true)
     }
 }

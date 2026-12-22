@@ -192,6 +192,7 @@ impl Carrier {
                     .map_err(|_| "startup frame budget overflow")?,
             },
         };
+        let challenge_started = Instant::now();
         self.send_command(&Command::BeginResume {
             session: Box::new(session),
             challenge: Box::new(challenge),
@@ -204,6 +205,11 @@ impl Carrier {
         else {
             return Err("startup member did not issue its original challenge".into());
         };
+        eprintln!(
+            "conduit-proof cohort-auth phase=challenge elapsed_us={}",
+            challenge_started.elapsed().as_micros()
+        );
+        let proof_started = Instant::now();
         if session_id != self.session_id
             || challenge.member_offer_digest != self.offer_digest
             || challenge.transport_binding_sha256 != self.transport_binding
@@ -226,6 +232,11 @@ impl Carrier {
             crate::durable_host::current_time_millis()?,
         )
         .map_err(|_| "startup member original key proof failed")?;
+        eprintln!(
+            "conduit-proof cohort-auth phase=local-proof elapsed_us={}",
+            proof_started.elapsed().as_micros()
+        );
+        let resume_started = Instant::now();
         self.send_command(&Command::Resume {
             session_id,
             challenge,
@@ -236,6 +247,10 @@ impl Carrier {
                 session_id,
                 member_offer_digest,
             } if session_id == self.session_id && member_offer_digest == self.offer_digest => {
+                eprintln!(
+                    "conduit-proof cohort-auth phase=resume elapsed_us={}",
+                    resume_started.elapsed().as_micros()
+                );
                 startup_timing("member-authenticate", authentication_started);
                 Ok(())
             }

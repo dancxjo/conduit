@@ -139,6 +139,19 @@ impl CapturePipes {
         bytes.truncate(bytes.len() - length);
     }
 
+    #[cfg(target_os = "linux")]
+    pub(super) fn audio_pipe_pressure(&self) -> Option<(libc::c_int, libc::c_int)> {
+        use std::os::fd::AsRawFd;
+
+        let fd = self.output.as_raw_fd();
+        let mut pending: libc::c_int = 0;
+        // SAFETY: the owned pipe remains open and FIONREAD writes one c_int.
+        let status = unsafe { libc::ioctl(fd, libc::FIONREAD, &mut pending) };
+        // SAFETY: F_GETPIPE_SZ only queries this live descriptor.
+        let capacity = unsafe { libc::fcntl(fd, libc::F_GETPIPE_SZ) };
+        (status == 0 && pending >= 0 && capacity > 0).then_some((pending, capacity))
+    }
+
     pub(super) fn diagnostics(&self) -> &[u8] {
         &self.diagnostic.value.bytes
     }
