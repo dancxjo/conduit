@@ -67,7 +67,16 @@ pub(in crate::hosted_speech_recognition) struct Verification {
     digest: Sha256,
 }
 
+const CHUNK: usize = 64 * 1024;
+
 impl Verification {
+    // Reserve the final read, digest comparison and both live path checks
+    // for the ordinary launch poll, even when capture is much slower.
+    #[cfg(unix)]
+    pub(in crate::hosted_speech_recognition) fn at_final_read(&self) -> bool {
+        self.reading_model && self.model.initial.len - self.offset <= CHUNK as u64
+    }
+
     pub(in crate::hosted_speech_recognition) fn start(
         d: &WhisperDiscovery,
     ) -> Result<Self, WhisperFailure> {
@@ -97,7 +106,7 @@ impl Verification {
         } else {
             (&mut self.executable, &d.executable_sha256)
         };
-        let mut bytes = [0_u8; 64 * 1024];
+        let mut bytes = [0_u8; CHUNK];
         let count = source
             .file
             .read(&mut bytes)

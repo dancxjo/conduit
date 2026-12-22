@@ -7,8 +7,12 @@ use wav::write_wav;
 mod language;
 pub(crate) use language::{LaunchLanguage, PreparedLanguage};
 mod host;
+#[cfg(unix)]
+mod incoming;
 mod process;
 mod recognition_call;
+#[cfg(unix)]
+pub use incoming::IncomingClip;
 mod workspace;
 pub use crate::hosted_language::{
     language_request_literal, read_language_coverage, read_language_request, HostedLanguageRefusal,
@@ -245,10 +249,10 @@ impl WhisperSpeechAdapter {
         let progress = self.launch_recognition(
             core::iter::once(payload),
             payload.len(),
-            audio_sha256,
-            encoded.len() as u32,
+            (audio_sha256, encoded.len() as u32),
             language,
             cancelled(),
+            None,
         )?;
         self.wait_for_recognition(progress, cancelled)
     }
@@ -277,7 +281,17 @@ impl WhisperSpeechAdapter {
         &mut self,
         encoded: &[u8],
         language: LaunchLanguage<'_>,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<RecognitionProgress, WhisperFailure> {
+        self.begin_checked_clip(encoded, language, cancelled, None)
+    }
+
+    fn begin_checked_clip(
+        &mut self,
+        encoded: &[u8],
+        language: LaunchLanguage<'_>,
         mut cancelled: impl FnMut() -> bool,
+        check: Option<discovery::verification::Verification>,
     ) -> Result<RecognitionProgress, WhisperFailure> {
         self.begin_operation()?;
         if encoded.len() > self.limits.maximum_audio_bytes as usize {
@@ -302,10 +316,10 @@ impl WhisperSpeechAdapter {
         self.launch_recognition(
             clip.blocks.iter().map(|block| block.payload),
             payload_bytes,
-            audio_sha256,
-            encoded.len() as u32,
+            (audio_sha256, encoded.len() as u32),
             language,
             cancelled(),
+            check,
         )
     }
 
@@ -325,17 +339,20 @@ impl WhisperSpeechAdapter {
         &mut self,
         payload: impl Iterator<Item = &'audio [u8]> + Clone,
         payload_bytes: usize,
-        audio_sha256: [u8; 32],
-        audio_extent_bytes: u32,
+        (audio_sha256, audio_extent_bytes): ([u8; 32], u32),
         language: LaunchLanguage<'_>,
         cancelled: bool,
+        check: Option<discovery::verification::Verification>,
     ) -> Result<RecognitionProgress, WhisperFailure> {
         if cancelled {
             return Err(WhisperFailure::Cancelled);
         }
         // This trusted installed-provider profile verifies finite source bytes;
         // it does not claim hostile-code confinement of the operating system.
-        let check = discovery::verification::Verification::start(&self.discovery)?;
+        let check = match check {
+            Some(check) => check,
+            None => discovery::verification::Verification::start(&self.discovery)?,
+        };
         let private_language = language.resolve(&self.discovery)?;
         let files = workspace::CallFiles::create(&self.workspace)?;
         let argument = if payload.clone().flatten().all(|byte| *byte == 0) {
