@@ -91,6 +91,13 @@ impl Layout {
             Self::Pair | Self::Mixed => &["left", "right"],
         }
     }
+    pub(crate) fn output_names(self) -> &'static [&'static str] {
+        if self == Self::Window {
+            &["features"]
+        } else {
+            self.names()
+        }
+    }
     pub(crate) fn inputs(self) -> &'static [&'static CStr] {
         match self {
             Self::Scalar | Self::Expand | Self::Sequence => &[c"x"],

@@ -195,7 +195,7 @@ pub fn prepare_native_model_for_provider(
 
 impl ModelComputeAdapter for NativeCpuModelAdapter {
     fn output_residence(&self, port: &str) -> Option<&crate::hosted_model_work::OutputResidence> {
-        if self.retired || self.layout.names() != [port] {
+        if self.retired || self.layout.output_names() != [port] {
             return None;
         }
         let [shape] = self.shapes.as_ref() else {
@@ -226,7 +226,10 @@ impl ModelComputeAdapter for NativeCpuModelAdapter {
     ) -> Result<Option<conduit_data::NamedTensorBundle>, ModelComputeRefusal> {
         // The outer single template is valid only for fixed geometry.
         // Each variable output already has its own admitted canonical writer.
-        Ok((self.layout.output_rank() == 0).then(|| profile::output_template(self.layout, 1)))
+        Ok(
+            (self.layout.output_rank() == 0 || self.layout == Layout::Window)
+                .then(|| profile::output_template(self.layout, 1)),
+        )
     }
     fn execute(
         &mut self,
@@ -270,6 +273,7 @@ impl ModelComputeAdapter for NativeCpuModelAdapter {
             if input.name != *expected
                 || input.element != self.layout.elements()[index]
                 || input.dimensions().len() != self.layout.rank()
+                || (self.layout == Layout::Window && input.dimensions() != [width as u64, 1])
                 || input
                     .dimensions()
                     .first()
@@ -345,12 +349,20 @@ impl ModelComputeAdapter for NativeCpuModelAdapter {
             unreachable!()
         };
         let written = match native.take_values(pending.token, |value| {
-            value.len() == layout.payload_bytes(shape.width)
-                && layout.names().iter().enumerate().all(|(index, name)| {
-                    output
-                        .write(name, &value[layout.active_range(index, shape.width)])
-                        .is_ok()
-                })
+            value.len() == layout.payload_bytes(layout.output_width(shape.width))
+                && layout
+                    .output_names()
+                    .iter()
+                    .enumerate()
+                    .all(|(index, name)| {
+                        output
+                            .write(
+                                name,
+                                &value
+                                    [layout.active_range(index, layout.output_width(shape.width))],
+                            )
+                            .is_ok()
+                    })
         }) {
             Ok(Some(written)) => written,
             Ok(None) => return ModelComputeAdapterTerminal::Pending,
