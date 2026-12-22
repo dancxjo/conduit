@@ -568,3 +568,48 @@ a reply about tides in the same Play. Whisper took 320–331 ms. The three
 external drains covered 67,584, 60,416 and 90,112 bytes. Microphone
 forward/reverse scores were 0.543/0.152, 0.514/0.103 and 0.602/0.121.
 No USB PCM handle remained open and the two mixers were restored.
+
+### Mixed readings and conversation without a turn script in the owner
+
+Use the same owner test executable and bundle with the internal room
+observer. Choose exactly one mode.
+
+- `--authorize-dialogue-audio` uses the independent Forebrain speaker.
+  It asks the time before admission, addresses Pete for his full name,
+  asks why the sky is blue, asks the time again and asks why clouds are
+  white. After playback the audit requires perception only first, then
+  reading, Chat, reading and Chat. The observer checks the full name,
+  civil minute format and topic words. These checks do not grade the
+  explanation or verify each word acoustically.
+- `--authorize-dialogue-participant` is for a consenting person present
+  at the equipment. No synthetic prompts or expected route checks run.
+  Wait for the listening notice and start with an address. Allow the
+  speaker to finish before the next question. Four answered requests
+  end the trial. This mode does not run a second transcription, collect
+  reference audio, print reply clauses or enroll the speaker. Recognized
+  conversational input can reach the selected local model.
+
+Both use the same owner encounter. The selected Mask decides whether
+an observation stays perception only, reads the Face or submits to the
+resident Chat Fore. A perception-only result can reopen once per turn.
+The 65-second owner service budget includes listening and playback.
+An empty capture or an exhausted budget can end the trial early. The
+microphone ring is bounded and the observer is external lab equipment.
+The temporary owner is separate from the installed service.
+
+The first mixed run delivered four replies but failed the intended
+experience. The clock follow-up went to Chat and produced “One time is
+it.” The original completion check missed this. The synthetic mode now
+checks routing and content after delivery. No alternate clock wording
+or recognition substitution was added.
+
+The audited synthetic run passed in 152.32 seconds including restoration
+and Lull. After withholding the first observation, the Mask read “My name
+is Pete Oakesworth.” Chat explained Rayleigh scattering in four segments.
+The Mask then read “It is 9:10 AM.” and Chat explained scattering by
+cloud droplets and ice crystals in two segments. Recognition took
+310–336 ms. All eight forward scores exceeded their reversed controls.
+Estimated join offsets were 1.6, −0.3, 0.4 and 0.5 ms. The USB handle
+closed and both mixers returned to their original settings. The prior
+misroute remains evidence of variability. No human participant trial
+was performed in this check.
