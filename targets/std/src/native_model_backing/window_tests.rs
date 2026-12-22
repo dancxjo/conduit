@@ -84,8 +84,13 @@ fn selected_window_runs_in_the_sealed_worker() -> Result<(), NativeBackingRefusa
         Arc::new(model),
     )?;
     let mut prior = None;
-    for seed in [1, 2, 1] {
-        let bytes = synthetic_window(seed);
+    let planned = crate::hosted_microphone::tests::finite_remote::planned_window();
+    for (bytes, repeats_first) in [
+        (synthetic_window(1), false),
+        (synthetic_window(2), false),
+        (synthetic_window(1), true),
+        (planned, false),
+    ] {
         let start = Instant::now();
         let id = native.begin_values(&[&bytes])?;
         let output = loop {
@@ -104,7 +109,7 @@ fn selected_window_runs_in_the_sealed_worker() -> Result<(), NativeBackingRefusa
         );
         assert!(Layout::Window.valid_output(&output));
         if let Some(ref first) = prior {
-            assert_eq!(first == &output, seed == 1);
+            assert_eq!(first == &output, repeats_first);
         } else {
             prior = Some(output);
         }

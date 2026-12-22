@@ -471,4 +471,4 @@ mod host;
 
 #[cfg(test)]
 #[path = "hosted_microphone_tests.rs"]
-mod tests;
+pub(crate) mod tests;

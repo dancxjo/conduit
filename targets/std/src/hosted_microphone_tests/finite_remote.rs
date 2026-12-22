@@ -7,11 +7,19 @@ use std::collections::BTreeMap;
 
 #[test]
 fn finite_remote_microphone_stream_reaches_planned_speech_window_before_exit() {
+    planned_window();
+}
+
+pub(crate) fn planned_window() -> Vec<u8> {
     let _process = microphone_process();
     let (root, discovery) = parsed_fixture(
-        "#!/bin/sh\ndd if=/dev/zero bs=1280 count=1 status=none\nwhile [ ! -f \"$0.go\" ]; do sleep .01; done\ndd if=/dev/zero bs=1280 count=19 status=none\ndd if=/dev/zero bs=32 count=1 status=none\n",
+        "#!/bin/sh\ndd if=\"$0.pcm\" bs=1280 count=1 status=none\nwhile [ ! -f \"$0.go\" ]; do sleep .01; done\ndd if=\"$0.pcm\" bs=1280 skip=1 status=none\n",
         "planned-finite-pcm",
     );
+    let tone: Vec<_> = (0..12_816)
+        .flat_map(|i| ((8000.0 * (i as f64 * 0.13).sin()) as i16).to_le_bytes())
+        .collect();
+    fs::write(root.join("arecord.pcm"), &tone).unwrap();
     let selected = discovery.observations[0].clone();
     let adapter = discovery
         .initialize(
@@ -122,7 +130,6 @@ fn finite_remote_microphone_stream_reaches_planned_speech_window_before_exit() {
                 view.contract_id.as_str() == conduit_std_offers::SPEECH_WINDOW_CLOSE_OPERATION;
             if view.contract_id.as_str() == conduit_std_offers::SPEECH_WINDOW_PUSH_OPERATION {
                 let (header, payload) = PcmFrameHeader::decode_frame(view.input).unwrap();
-                assert!(payload.iter().all(|byte| *byte == 0));
                 first_header.get_or_insert(header);
                 pcm.extend_from_slice(payload);
                 blocks.push((
@@ -184,6 +191,7 @@ fn finite_remote_microphone_stream_reaches_planned_speech_window_before_exit() {
             (clock, i as u64 * 640, if i == 20 { 16 } else { 640 })
         );
     }
+    assert_eq!(pcm, tone);
     let (interval, mut clip) = sample_interval(first_header.unwrap(), &pcm);
     let bound = host
         .qualify_remote_microphone_interval(&remote, interval)
@@ -193,18 +201,21 @@ fn finite_remote_microphone_stream_reaches_planned_speech_window_before_exit() {
     let window = bound.project(&converter, &clip, 441, &mut tensor).unwrap();
     assert_eq!(window.source(), bound);
     assert_eq!((window.offset(), window.frames()), (441, 16_000));
-    assert!(tensor.iter().all(|&b| b == 0));
+    assert!(tensor.iter().any(|&b| b != 0));
+    let projected = tensor.clone();
     *clip.last_mut().unwrap() ^= 1;
     assert_eq!(
         bound.project(&converter, &clip, 441, &mut tensor),
         Err(WindowRefusal::DifferentClip)
     );
+    assert_eq!(tensor, projected);
     remote.retire_finite_microphone();
     assert!(host
         .qualify_remote_microphone_interval(&remote, interval)
         .is_none());
     host.release_remote_fragment(remote).unwrap();
     fs::remove_dir_all(root).unwrap();
+    projected
 }
 
 // Derive the recognition interval from the exact PCM delivered to the
