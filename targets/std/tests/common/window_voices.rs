@@ -3,6 +3,8 @@ use super::{
     controlled_action, host::hosted_microphone::FiniteCaptureSource, PreparedRecognitionWindow,
 };
 use std::io::Read;
+#[path = "window_support.rs"]
+mod support;
 
 fn unit(mut v: Vec<f64>) -> Vec<f64> {
     let norm = v.iter().map(|x| x * x).sum::<f64>().sqrt();
@@ -62,6 +64,7 @@ pub(super) fn compare(
         pooled.push(mean(&windows));
     }
     for (count, vectors) in [(1, single), (3, pooled)] {
+        support::compare(count, &vectors);
         let profiles = [0, 6, 12].map(|start| mean(&vectors[start..start + 3]));
         // Rotate the excluded voice. Only the first three sentences of
         // the two enrolled voices enter a given comparison.

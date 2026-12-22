@@ -32,6 +32,10 @@ use conduit_core::*;
 use conduit_data::*;
 use conduit_plot::rust_binding::{BoundedBytes, BoundedSequence, NativeRustBinding};
 use conduit_std_host::{hosted_native_model::prepare_native_model, ExternalForeInput};
+#[path = "common/gallery_expression.rs"]
+mod checked;
+#[path = "../../../plots/live-conversation/proof/familiarity.rs"]
+mod proof;
 #[path = "common/window_resource.rs"]
 mod window_resource;
 #[path = "common/window_voices.rs"]
