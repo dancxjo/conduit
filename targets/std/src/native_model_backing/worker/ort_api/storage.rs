@@ -1,6 +1,47 @@
 //! Reconcile each created tensor with its exact admitted slice before warmup.
 use super::{check, NativeBackingRefusal, OrtApi, OrtValue};
+use ort_sys::{ONNXTensorElementDataType as Element, OrtTensorTypeAndShapeInfo};
 use std::{ffi::c_void, ptr};
+
+fn check_shape(
+    expected: Element,
+    shape: &[i64],
+    actual: Element,
+    reported: &[i64],
+) -> Result<(), NativeBackingRefusal> {
+    if expected != actual || shape != reported || shape.iter().any(|&axis| axis <= 0) {
+        return Err(NativeBackingRefusal::BackingPreparation);
+    }
+    Ok(())
+}
+
+// SAFETY: info is a live descriptor owned by verify for the entire query.
+unsafe fn inspect_shape(
+    api: &OrtApi,
+    info: *const OrtTensorTypeAndShapeInfo,
+    expected: Element,
+    shape: &[i64],
+) -> Result<(), NativeBackingRefusal> {
+    let mut element = Element::ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
+    let mut rank = usize::MAX;
+    let mut dimensions = [0i64; conduit_data::MAXIMUM_TENSOR_RANK];
+    unsafe {
+        check(api, (api.GetTensorElementType)(info, &mut element))?;
+        check(api, (api.GetDimensionsCount)(info, &mut rank))?;
+    }
+    let axes = dimensions
+        .get_mut(..rank)
+        .ok_or(NativeBackingRefusal::BackingPreparation)?;
+    if !axes.is_empty() {
+        unsafe {
+            check(
+                api,
+                (api.GetDimensions)(info, axes.as_mut_ptr(), axes.len()),
+            )?;
+        }
+    }
+    check_shape(expected, shape, element, axes)
+}
 
 fn check_region(
     expected: *mut c_void,
@@ -15,12 +56,15 @@ fn check_region(
 }
 
 /// The value must be a live numeric tensor created by this API. Its backing
-/// page remains owned by the worker. Neither query transfers ownership.
+/// page remains owned by the worker. Query the concrete shape only during
+/// preparation and release the temporary ORT descriptor on every result.
 pub(super) unsafe fn verify(
     api: &OrtApi,
     value: *mut OrtValue,
     expected: *mut c_void,
     bytes: usize,
+    element: Element,
+    shape: &[i64],
 ) -> Result<(), NativeBackingRefusal> {
     if value.is_null() {
         return Err(NativeBackingRefusal::BackingPreparation);
@@ -31,12 +75,45 @@ pub(super) unsafe fn verify(
         check(api, (api.GetTensorMutableData)(value, &mut actual))?;
         check(api, (api.GetTensorSizeInBytes)(value, &mut reported))?;
     }
-    check_region(expected, bytes, actual, reported)
+    check_region(expected, bytes, actual, reported)?;
+    let mut info = ptr::null_mut();
+    unsafe {
+        check(api, (api.GetTensorTypeAndShape)(value, &mut info))?;
+    }
+    if info.is_null() {
+        return Err(NativeBackingRefusal::BackingPreparation);
+    }
+    let result = unsafe { inspect_shape(api, info, element, shape) };
+    unsafe { (api.ReleaseTensorTypeAndShapeInfo)(info) };
+    result
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn equal_byte_counts_do_not_establish_tensor_shape_or_type() {
+        use Element::*;
+        let float = ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT;
+        let int = ONNX_TENSOR_ELEMENT_DATA_TYPE_INT32;
+        assert_eq!(check_shape(float, &[], float, &[]), Ok(()));
+        assert_eq!(check_shape(float, &[16000, 1], float, &[16000, 1]), Ok(()));
+        for (shape, actual, reported) in [
+            (&[][..], float, &[1][..]),
+            (&[1], float, &[]),
+            (&[1, 256], float, &[256, 1]),
+            (&[16000, 1], float, &[16000]),
+            (&[1, 256], int, &[1, 256]),
+            (&[-1], float, &[-1]),
+            (&[0], float, &[0]),
+        ] {
+            assert_eq!(
+                check_shape(float, shape, actual, reported),
+                Err(NativeBackingRefusal::BackingPreparation)
+            );
+        }
+    }
 
     #[test]
     fn active_shape_must_use_its_exact_region_without_padding_or_relocation() {
