@@ -4,17 +4,16 @@ use conduit_core::{
 };
 use conduit_plot::PreparedPortableExpressionEvaluator;
 
-#[test]
-fn private_name_requires_current_distinct_supported_evidence() {
+fn display_policy() -> impl FnMut(&[(&str, u64)]) -> bool {
     let program = super::program(
         include_str!("../../../../plots/live-conversation/familiarity-display.conduit"),
         "familiarity-display",
     );
-    let StructuredInfoTypeShape::Record { fields, .. } = program.input_type.shape() else {
-        panic!("expected evidence record")
-    };
     let mut evaluator = PreparedPortableExpressionEvaluator::new(&program).unwrap();
-    let mut eligible = |changes: &[(&str, u64)]| {
+    move |changes| {
+        let StructuredInfoTypeShape::Record { fields, .. } = program.input_type.shape() else {
+            panic!("expected evidence record")
+        };
         let values = fields
             .iter()
             .map(|field| {
@@ -42,7 +41,12 @@ fn private_name_requires_current_distinct_supported_evidence() {
             .canonical_bytes()
             .unwrap();
         evaluator.evaluate(&bytes).unwrap() == [1]
-    };
+    }
+}
+
+#[test]
+fn private_name_requires_current_distinct_supported_evidence() {
+    let mut eligible = display_policy();
     assert!(eligible(&[]));
     for gate in [
         "private_view",
