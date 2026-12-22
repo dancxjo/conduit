@@ -83,7 +83,7 @@ impl Projection {
             })
             .collect();
         let state = rank(manifest.pages().len() as u64, &samples);
-        let eligible = display(&[
+        let evidence = [
             ("same_utterance", u64::from(window == self.interval)),
             ("gallery_generation", current),
             ("result_generation", read(&state, "generation")),
@@ -94,8 +94,28 @@ impl Projection {
             ("separation", read(&state, "separation")),
             ("minimum_separation", 1),
             ("comparison_complete", read(&state, "comparison_complete")),
-        ]);
-        assert_eq!(eligible, expected);
+        ];
+        let mut project = |changes: &[(&str, u64)], named: bool| {
+            let mut current = evidence.to_vec();
+            current.extend_from_slice(changes);
+            let eligible = display(&current);
+            assert_eq!(eligible, named, "changed evidence: {changes:?}");
+            self.check_view(eligible, named);
+        };
+        project(&[], expected);
+        if expected {
+            // Hold the search result, gallery generation and Chat row fixed.
+            // Withdrawal takes effect even before a replacement index exists.
+            project(&[("private_view", 0)], false);
+            project(&[("consent_current", 0)], false);
+            // Re-granting consent must not revive this same cached result.
+            project(&[("current_consent_revision", 2)], false);
+            // Independently, a correction invalidates the old chosen name.
+            project(&[("current_binding_revision", 2)], false);
+        }
+    }
+
+    fn check_view(&self, eligible: bool, expected: bool) {
         let view = prepare_private_human_face(
             &self.shared,
             &self.shared.identity,
@@ -106,6 +126,11 @@ impl Projection {
         .unwrap()
         .unwrap_or_else(|| self.shared.clone());
         assert_eq!(view.text, self.shared.text);
+        if expected {
+            assert_ne!(view.identity, self.shared.identity);
+        } else {
+            assert_eq!(view, self.shared);
+        }
         let rows = graphics::headings(view);
         assert_eq!(rows.iter().any(|s| s == "Alex"), expected);
         let position = rows.iter().position(|s| s == &self.text).unwrap();
