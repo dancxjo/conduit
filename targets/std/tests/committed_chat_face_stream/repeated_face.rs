@@ -19,6 +19,17 @@ fn microphone_intervals_reach_two_committed_spoken_replies() {
 }
 
 #[test]
+#[ignore = "requires four acoustic cues, Motherbrain capture, Whisper, Ollama and Ryan"]
+fn context_microphone_reaches_four_committed_spoken_replies() {
+    run_face(
+        false,
+        false,
+        "",
+        Some(room::Room::connect(room::Source::ContextTrial)),
+    );
+}
+
+#[test]
 #[ignore = "requires an opted-in participant at Motherbrain and the acoustic observer"]
 fn participant_microphone_reaches_committed_spoken_replies() {
     run_face(

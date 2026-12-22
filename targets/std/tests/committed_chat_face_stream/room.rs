@@ -13,6 +13,7 @@ use std::{
 #[derive(Clone, Copy)]
 pub(super) enum Source {
     Regression,
+    ContextTrial,
     Participant,
 }
 
@@ -37,6 +38,7 @@ impl Room {
     pub(super) fn turns(&self) -> u16 {
         match self.source {
             Source::Regression => 2,
+            Source::ContextTrial => 4,
             Source::Participant => {
                 let turns = std::env::var("CONDUIT_PROOF_ROOM_TURNS")
                     .unwrap()

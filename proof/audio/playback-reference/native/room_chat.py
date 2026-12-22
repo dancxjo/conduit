@@ -2,6 +2,7 @@
 Use only with the selected lab devices, an operator and a bounded test run.
 The external observer cannot certify a Conduit playback Show.
 """
+import argparse
 import array
 import atexit
 import collections
@@ -13,22 +14,33 @@ import re
 import socket
 import struct
 import subprocess as sp
-import sys
 import tempfile
 import threading
 import time
 import wave
 from pathlib import Path
 
-turns = 2
-if len(sys.argv) == 5 and sys.argv[1] == '--authorize-participant-audio' and sys.argv[4] in ('3', '4'):
-    turns = int(sys.argv.pop())
-if not __debug__ or len(sys.argv) != 4 or sys.argv[1] not in ('--authorize-room-audio', '--authorize-participant-audio'):
-    raise SystemExit('expected (--authorize-room-audio | --authorize-participant-audio) TEST_EXECUTABLE TONGUES_BUNDLE')
-participant = sys.argv[1] == '--authorize-participant-audio'
-test_name = 'participant_microphone_reaches_committed' if participant else 'microphone_intervals_reach_two'
+parser = argparse.ArgumentParser(description=__doc__)
+mode = parser.add_mutually_exclusive_group(required=True)
+mode.add_argument('--authorize-room-audio', action='store_true')
+mode.add_argument('--authorize-context-audio', action='store_true')
+mode.add_argument('--authorize-participant-audio', action='store_true')
+parser.add_argument('test_executable')
+parser.add_argument('bundle')
+parser.add_argument('turns', nargs='?', type=int, choices=(2, 3, 4))
+args = parser.parse_args()
+participant = args.authorize_participant_audio
+context_trial = args.authorize_context_audio
+if not __debug__ or (args.turns is not None and not participant):
+    parser.error('checks required and only participant mode accepts a turn count')
+turns = 4 if context_trial else (args.turns or 2)
+test_name = 'microphone_intervals_reach_two'
+if participant:
+    test_name = 'participant_microphone_reaches_committed'
+elif context_trial:
+    test_name = 'context_microphone_reaches_four'
 H = Path.home()
-root = Path(sys.argv[3]).resolve(strict=True)
+root = Path(args.bundle).resolve(strict=True)
 voice = H / '.local/share/conduit/pete-forebrain-ryan/en_US-ryan-medium.onnx'
 ssh = ['ssh', '-T', '-oBatchMode=yes', '-oConnectTimeout=5', 'motherbrain.local']
 
@@ -83,6 +95,11 @@ def play_reply(text):
     return total
 
 prompts = ['Hey Pete, what is your full name?', 'Why does ice float in water?']
+# Expected words are checked only on output. No cue text enters Chat.
+capitals = ('tokyo', 'paris', 'rome', 'berlin')
+if context_trial:
+    prompts = ['Hey Pete, tell me the capital of Japan.', 'And what about France?',
+               'What about Italy?', 'And Germany?']
 # Give quiet consonants enough level at the distant microphone. Limit
 # peaks on the independent cue speaker only. Do not alter Pete's output.
 def cue_pcm(question):
@@ -153,7 +170,7 @@ def check_return(turn, index, start, end):
     values = array.array('h', observed)
     scale = min(20, 28000 / max(1, max(map(abs, values))))
     transcript = audit(array.array('h', (int(v * scale) for v in values)).tobytes())
-    markers = ['pete', 'worth', 'ice', 'water', 'dense', 'density', 'float']
+    markers = capitals if context_trial else ['pete', 'worth', 'ice', 'water', 'dense', 'density', 'float']
     print('acoustic markers', turn, index, [w for w in markers if w in transcript], flush=True)
 
 
@@ -191,7 +208,7 @@ with ThreadPoolExecutor(max_workers=1) as diagnostics, tempfile.TemporaryDirecto
     server.listen()
     server.settimeout(55)
     env = dict(os.environ, CONDUIT_PROOF_ROOM_TURNS=str(turns), CONDUIT_PROOF_ROOM_SOCKET=path, CONDUIT_PROOF_WHISPER_DIR=str(recog), CONDUIT_PROOF_OLLAMA='http://127.0.0.1:11434', CONDUIT_PROOF_OLLAMA_MODEL='gemma3:latest', CONDUIT_PROOF_OLLAMA_MEMORY_MIB='6000')
-    with sp.Popen([sys.argv[2], '--ignored', test_name, '--nocapture', '--test-threads=1'], env=env) as test:
+    with sp.Popen([args.test_executable, '--ignored', test_name, '--nocapture', '--test-threads=1'], env=env) as test:
         try:
             server.settimeout(0.4)
             deadline = time.monotonic() + 45
@@ -205,6 +222,7 @@ with ThreadPoolExecutor(max_workers=1) as diagnostics, tempfile.TemporaryDirecto
                 raise RuntimeError('no connection')
             with c, c.makefile('rb') as f:
                 c.settimeout(55)
+                matched = set()
                 opened = 0
                 reopens = 0
                 replied = False
@@ -239,6 +257,8 @@ with ThreadPoolExecutor(max_workers=1) as diagnostics, tempfile.TemporaryDirecto
                     turn, index, size = struct.unpack('<III', h)
                     assert turn == opened and 0 < size <= 1024
                     text = read(f, size).decode()
+                    if context_trial and capitals[turn - 1] in re.findall('[a-z]+', text.lower()):
+                        matched.add(turn)
                     print('committed', turn, index, 'bytes', size, flush=True)
                     with lock:
                         output_start = count
@@ -257,6 +277,9 @@ with ThreadPoolExecutor(max_workers=1) as diagnostics, tempfile.TemporaryDirecto
                         print('acoustic observation busy', turn, index, flush=True)
             assert opened == turns and replied
             assert test.wait(timeout=5) == 0
+            if context_trial:
+                assert matched == set(range(1, turns + 1)), f'expected capital found on turns {sorted(matched)}'
+                print('All four committed replies contained their expected capital.', flush=True)
             for check in checks:
                 check.result(timeout=20)
         finally:
