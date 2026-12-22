@@ -20,7 +20,8 @@ uses the same scan contract. Its prediction uses transition probabilities
 of 0.1 from state 0 to state 1 and 0.8 from state 1 to itself. An observed Boolean
 selects likelihood ratios of 3:1 or 1:3. Missing evidence emits the prediction
 without normalization. Impossible evidence emits a latched zero-evidence
-result. An explicit reset supplies a new probability. The transition uses
+result. An explicit reset supplies a probability in `0..=1000`. A reset
+outside this range emits `invalid_input` until a valid reset. The transition uses
 integer permille and truncates after prediction and normalization. The
 largest unnormalized state weight is 3,000, so the normalized numerator fits
 in I32.
@@ -31,8 +32,8 @@ or filter histories. They exercise delayed inputs, observed queue pressure,
 held outputs, normal close, and allocation-free Play. Before the first input,
 the filter retains its exact Plan-bound Play identity and remains active without
 emitting a value or a terminal. Cancelling the Play while an output is held
-invalidates that output and subsequent input, and emits a cancellation Sign. The filter test compares
-one producer block with a partitioned delivery against an independent Q14
+invalidates that output and subsequent input, and emits a cancellation Sign.
+The filter test compares one producer block with a partitioned delivery against an independent Q14
 reference. Partitioning preserves the Source and Plan identities. Starting
 from a different initial history changes both identities on the same Host
 and Boot. The tests exercise a single Play lifetime and retain the checked

@@ -37,6 +37,9 @@ fn run(host: &HostAdvertisement, source: &str, prior: i32, gap: usize, hold: usi
         message(&ty, "missing", &[]),
         message(&ty, "impossible", &[]),
         message(&ty, "observed", &[0]),
+        message(&ty, "reset", &(-1_i32).to_le_bytes()),
+        message(&ty, "missing", &[]),
+        message(&ty, "reset", &1001_i32.to_le_bytes()),
         message(&ty, "reset", &500_i32.to_le_bytes()),
         message(&ty, "observed", &[0]),
     ];
@@ -51,6 +54,9 @@ fn run(host: &HostAdvertisement, source: &str, prior: i32, gap: usize, hold: usi
         ),
         message(&ty, "zero_evidence", &[]),
         message(&ty, "zero_evidence", &[]),
+        message(&ty, "invalid_input", &[]),
+        message(&ty, "invalid_input", &[]),
+        message(&ty, "invalid_input", &[]),
         message(&ty, "posterior", &500_i32.to_le_bytes()),
         message(&ty, "posterior", &214_i32.to_le_bytes()),
     ];
@@ -63,7 +69,13 @@ fn run(host: &HostAdvertisement, source: &str, prior: i32, gap: usize, hold: usi
 #[test]
 fn bounded_belief_scan_retains_prediction_and_recovers_by_explicit_reset() {
     let host = conduit_std_host::StdHost::new();
-    for (prior, gap, hold) in [(400, 0, 1), (400, 3, 4), (650, 3, 4)] {
+    for (prior, gap, hold) in [
+        (0, 0, 1),
+        (400, 0, 1),
+        (400, 3, 4),
+        (650, 3, 4),
+        (1000, 3, 4),
+    ] {
         run(host.advertisement(), SOURCE, prior, gap, hold);
     }
 }
