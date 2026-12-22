@@ -164,8 +164,8 @@ fn run_residents(
     }
     let mailbox = owner.host.body_conversation_context_source().unwrap();
     let mut prepared = Some(encounter::prepare(&owner, "Pete", &["Buddy", "Hey Pete"]));
-    let budget = if output.is_some() {
-        room::SERVICE_MILLIS
+    let budget = if let Some(lab) = &output {
+        lab.service_millis()
     } else {
         30_000
     };
@@ -277,7 +277,7 @@ fn run_residents(
                 continue;
             }
             awaiting_drain = false;
-            if lab.turn == lab.last {
+            if lab.final_reply() {
                 output = None;
             } else {
                 lab.turn += 1;
@@ -327,7 +327,19 @@ fn run_residents(
         std::thread::sleep(Duration::from_millis(5));
     }
     viewer.close();
-    assert!(started && answered, "{:?}", owner.last_execution);
+    if let Some(lab) = output
+        .as_ref()
+        .filter(|lab| matches!(lab.limit, room::Limit::Deadline(_)))
+    {
+        assert!(
+            started && worker.retained_clean_deadline(),
+            "{:?}",
+            owner.last_execution
+        );
+        dialogue.finish_deadline(lab);
+    } else {
+        assert!(started && answered, "{:?}", owner.last_execution);
+    }
     assert!(owner.session.realization().is_none());
     assert!(owner.runtime_chat.is_none() && owner.runtime_patchbay.is_none());
     assert_eq!(
@@ -428,8 +440,20 @@ fn send_recognition(
     );
     let advanced = owner.local_face_snapshot().unwrap().revision;
     assert_ne!(advanced, face.revision);
+    assert!(matches!(
+        encounter.route(&owner.session, &mut reader(), observation()),
+        Err(host::body_execution::spoken_encounter::EncounterRefusal::StaleObservation)
+    ));
+    // A new sequence still cannot authorize an obsolete Show.
     let OwnerSpokenRoute::Chat(stale) = encounter
-        .route(&owner.session, &mut reader(), observation())
+        .route(
+            &owner.session,
+            &mut reader(),
+            SpokenObservation {
+                sequence: sequence + 1,
+                ..observation()
+            },
+        )
         .unwrap()
     else {
         panic!("expected original route")

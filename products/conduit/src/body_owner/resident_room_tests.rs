@@ -12,7 +12,11 @@ use std::{
 mod capture;
 use capture::{drain, Listen, RoomInput};
 
-pub(super) const SERVICE_MILLIS: u64 = 65_000;
+#[derive(Clone, Copy)]
+pub(super) enum Limit {
+    Replies(u64),
+    Deadline(u64),
+}
 
 pub(super) struct Output {
     packets: SyncSender<Option<(ChatReplyPosition, String)>>,
@@ -20,19 +24,30 @@ pub(super) struct Output {
     opening: SyncSender<bool>,
     pub(super) dialogue: bool,
     pub(super) turn: u64,
-    pub(super) last: u64,
+    pub(super) limit: Limit,
 }
 
 impl Output {
+    pub(super) fn service_millis(&self) -> u64 {
+        match self.limit {
+            Limit::Replies(_) => 65_000,
+            Limit::Deadline(millis) => millis,
+        }
+    }
+
+    pub(super) fn final_reply(&self) -> bool {
+        matches!(self.limit, Limit::Replies(last) if self.turn == last)
+    }
+
     pub(super) fn opening_result(&self, admitted: bool) {
         self.opening.try_send(admitted).unwrap();
     }
 
     pub(super) fn expected(&self) -> &str {
-        match (self.last, self.turn) {
-            (4, 3) => "Explain rain in three sentences.",
-            (4, 4) => "What about snow?",
-            (3, 3) => "What are you doing right now?",
+        match (self.limit, self.turn) {
+            (Limit::Replies(4), 3) => "Explain rain in three sentences.",
+            (Limit::Replies(4), 4) => "What about snow?",
+            (Limit::Replies(3), 3) => "What are you doing right now?",
             _ => panic!("unexpected spoken question"),
         }
     }
@@ -60,22 +75,35 @@ impl Output {
 #[test]
 #[ignore = "requires explicitly selected acoustic observer, Motherbrain USB, Whisper, Ryan and Ollama"]
 fn microphone_questions_share_one_resumed_owner_wake() {
-    run_room(3, false);
+    run_room(Limit::Replies(3), false);
 }
 
 #[test]
 #[ignore = "requires the resident streaming acoustic observer and selected equipment"]
 fn resident_stream_accepts_another_spoken_turn_after_drain() {
-    run_room(4, false);
+    run_room(Limit::Replies(4), false);
 }
 
 #[test]
 #[ignore = "requires explicit room consent and the selected acoustic observer"]
 fn resident_dialogue_routes_each_microphone_turn() {
-    run_room(4, true);
+    run_room(Limit::Replies(4), true);
 }
 
-fn run_room(last: u64, dialogue: bool) {
+#[test]
+#[ignore = "requires explicit room consent for two encounters in one resident Wake"]
+fn resident_dialogue_renews_after_expiry() {
+    run_room(Limit::Deadline(125_000), true);
+}
+
+#[test]
+#[ignore = "requires a consenting participant and an explicitly selected fifteen-minute room session"]
+fn resident_dialogue_listens_until_service_deadline() {
+    assert!(std::env::var_os("CONDUIT_PROOF_ROOM_AUDIT").is_none());
+    run_room(Limit::Deadline(900_000), true);
+}
+
+fn run_room(limit: Limit, dialogue: bool) {
     // The resident acoustic rig selects a larger decoder thread budget.
     // Keep the full audio context and the same declared English provider.
     let adapter = super::whisper::equipment::whisper_adapter_with_threads(8);
@@ -96,14 +124,18 @@ fn run_room(last: u64, dialogue: bool) {
         complete,
         dialogue,
         turn: if dialogue { 1 } else { 3 },
-        last,
+        limit,
     };
+    let service_millis = lab.service_millis();
     std::thread::scope(|scope| {
         // The owner releases this guard on return or unwind. An idle
         // listener then stops on the next packet without waiting for speech.
         let (_listening, stopped) = sync_channel::<()>(0);
         scope.spawn(move || {
-            for turn in 1..=last {
+            for turn in 1_u64.. {
+                if matches!(limit, Limit::Replies(last) if turn > last) {
+                    return;
+                }
                 let mut reopen = false;
                 loop {
                     let Ok(sequence) = start.recv() else { return };
@@ -115,11 +147,13 @@ fn run_room(last: u64, dialogue: bool) {
                     };
                     // Silence is not a turn. Keep the same detector, onset
                     // history and clock for the entire remaining service.
-                    let Some(capture) =
-                        input.interval(&mut stream, listen, reopen, SERVICE_MILLIS / 100, || {
-                            matches!(stopped.try_recv(), Err(TryRecvError::Disconnected))
-                        })
-                    else {
+                    let Some(capture) = input.interval(
+                        &mut stream,
+                        listen,
+                        reopen,
+                        service_millis / 100 + 20,
+                        || matches!(stopped.try_recv(), Err(TryRecvError::Disconnected)),
+                    ) else {
                         return;
                     };
                     if ready.send(capture).is_err() {
