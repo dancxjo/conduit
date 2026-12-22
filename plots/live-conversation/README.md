@@ -281,6 +281,32 @@ for the probe inputs, not a worker admission profile or worst-case bounds.
 The observed abort also requires a supervisor terminal distinct from
 successful output or graceful refusal.
 
+### Committed text through the frozen Ryan worker
+
+The opt-in Forebrain test `installed_tongues_commit_to_frozen_waveforms`
+feeds split text deltas through one streaming committer. The projection
+companion in `proof/audio/playback-reference/native/tongues_projection.rs`
+uses `speaking` and `tongues-tts` (default features disabled) from Tongues
+`b03702798db5a5e7d174278ac2fc1233f171b02e`. It requires the English
+lexicon. The parent supplies the verified voice configuration and checks
+ordered replies. Only the isolated worker runs the graph. This fixture
+covers four short clauses with at most 80 IDs each. Reserving 64 MiB of
+scratch before freezing allowed the longer clauses to finish under the
+same private memory ceiling. This observation establishes no general bound
+for arbitrary text.
+
+With the dictionary alone, Tongues omitted the unknown surname and still
+produced a finite waveform. The companion now refuses unknown or guessed
+pronunciations. The fixture uses the existing pronunciation table to render
+“Oakesworth” as “Oaks worth” for projection only. The committed spelling
+stays intact. Whisper Tiny English transcribed the in-memory digital output
+as “My name is Pete Oaksworth. I am listening. We are having a conversation.
+What would you like to know?” Separate recognition of each clause agreed.
+This is synthetic evidence. Live Mask selection, room playback and capture,
+and continuing conversation require separate proof.
+
+### Installed owner checks
+
 The standing Victus owner reported Pete Oakesworth in Lulled state with no
 current realization. A non-adopting `body propose-workset` check against
 that installed executable rejected this branch's `resident-chat-turns`
