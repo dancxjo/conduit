@@ -333,16 +333,18 @@ impl ExternalForeOutputAdapter for Replies<'_> {
         assert_eq!(face.basis.body_id.as_ref(), Some(&self.context.body_id));
         assert_eq!(face.basis.wake_id.as_ref(), Some(&self.context.wake_id));
         if self.current.is_none() {
-            use conduit_std_host::spoken_face_mask::{ReaderCommand, SpokenFaceSession};
-            let show = face_fixture::available_mask_show(&face);
-            let mut reader = SpokenFaceSession::new(face.clone(), show.clone()).unwrap();
-            reader
-                .command(&face, &show, ReaderCommand::ReadBodyName, 0)
-                .unwrap();
-            assert_eq!(
-                reader.next_segment().unwrap().unwrap().segment.text,
-                "My name is Pete Oakesworth."
-            );
+            if self.room.is_none() {
+                use conduit_std_host::spoken_face_mask::{ReaderCommand, SpokenFaceSession};
+                let show = face_fixture::available_mask_show(&face);
+                let mut reader = SpokenFaceSession::new(face.clone(), show.clone()).unwrap();
+                reader
+                    .command(&face, &show, ReaderCommand::ReadBodyName, 0)
+                    .unwrap();
+                assert_eq!(
+                    reader.next_segment().unwrap().unwrap().segment.text,
+                    "My name is Pete Oakesworth."
+                );
+            }
             let mut capture = self.first_capture.take();
             loop {
                 self.started = Instant::now();

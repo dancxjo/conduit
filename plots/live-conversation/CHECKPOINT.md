@@ -269,3 +269,37 @@ playback. Estimated gaps were 65 and 191 ms, then 140 and 178 ms with
 concurrent initial player setup. All segments drained in order and each
 forward return exceeded its reversed control. These are individual runs,
 not a latency guarantee. The external player still reopens per segment.
+
+### Physical input through the checked encounter
+
+The physical fixture now prepares the encounter and follow-up expressions
+from this directory. It binds the deadline to the committed Fore's Play ID.
+The spoken Mask applies the selected encounter policy to the qualified
+recognition event. Only successful Chat admission renews the clock.
+The fixture still selects the given name and alias explicitly and uses
+a fixture Show. Its initial participant prefilter can request another
+capture but cannot admit a turn. The scripted cue checks additionally
+require omission of the name on follow-ups to prove that path.
+
+In the four-turn room regression the committed replies contained all
+four expected capitals. Only Tokyo was recognizable in the independent
+microphone transcript. A controlled Mask test retained the punctuation
+in “Hey, Pete, tell me about Mars.”, refused a follow-up before admission,
+accepted it at 29 seconds and refused it at 30 seconds. Ordinary text
+matching remains exact. Spoken matching also permits a comma immediately
+before the configured space in a multiword address.
+
+The physical fixture still uses a local Chat input queue. A resident
+owner must supply lifecycle, current contribution and Show evidence for
+its own dispatch. This run did not establish those prerequisites.
+
+The two-cue regression requires the first question to select the Mask's
+deterministic name reading on the current Face. The observer reserves
+turn zero for this text readout, checks the external player drain and
+opens the next listen. It does not fabricate a Show completion. The
+follow-up about ice enters Chat as its first user message. In a physical
+run the reading contained Pete Oakesworth and drained 64,512 PCM bytes.
+Whisper recovered the complete unaddressed question. Both generated
+segments drained with a 171 ms estimated buffer gap. The microphone
+correlated with the reading but returned no name keywords. Only the
+opening interval supports a deterministic reading in this fixture.
