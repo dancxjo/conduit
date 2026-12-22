@@ -189,6 +189,20 @@ fn visit_children(node: &ExpressionSyntax, checked: &mut CheckedExpression, fact
         ExpressionSyntax::Unary { operand, .. } => {
             analyze(operand, checked, facts);
         }
+        ExpressionSyntax::Match {
+            scrutinee, arms, ..
+        } => {
+            analyze(scrutinee, checked, facts);
+            for arm in arms {
+                analyze(&arm.body, checked, &Facts::default());
+            }
+        }
+        ExpressionSyntax::Binding {
+            initializer, body, ..
+        } => {
+            analyze(initializer, checked, facts);
+            analyze(body, checked, facts);
+        }
         ExpressionSyntax::Conditional {
             condition,
             when_true,

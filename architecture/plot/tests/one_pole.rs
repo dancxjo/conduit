@@ -190,21 +190,26 @@ fn fixed_pole_impulse_dc_and_nyquist_match_independent_response_profile() {
 fn invalid_operands_exhaustion_and_cancellation_refuse_without_hidden_growth() {
     let p = program();
     let mut e = PreparedPortableExpressionEvaluator::new(&p).unwrap();
-    for (x, y, a, n, tag) in [
-        (-32768, 0, 0, 1, "invalid_profile"),
-        (0, 32768, 0, 1, "invalid_profile"),
-        (0, 0, -1, 1, "invalid_profile"),
-        (0, 0, 16384, 1, "invalid_profile"),
-        (0, 0, 0, -1, "invalid_profile"),
-        (0, 0, 0, 65537, "invalid_profile"),
-        (0, 0, 0, 0, "budget_exhausted"),
+    for (x, y, a, n, cancelled, tag) in [
+        (-32768, 0, 0, 1, false, "invalid_profile"),
+        (0, 32768, 0, 1, false, "invalid_profile"),
+        (0, 0, -1, 1, false, "invalid_profile"),
+        (0, 0, 16384, 1, false, "invalid_profile"),
+        (0, 0, 0, -1, false, "invalid_profile"),
+        (0, 0, 0, 65537, false, "invalid_profile"),
+        (0, 0, 0, 0, false, "budget_exhausted"),
+        // Reaching the samples arm would overflow before the Q14 division.
+        (i32::MAX, i32::MIN, 16383, 1, false, "invalid_profile"),
+        // Profile validation wins over exhaustion and cancellation wins over both.
+        (i32::MAX, i32::MIN, 16383, 0, false, "invalid_profile"),
+        (i32::MAX, i32::MIN, 16383, 0, true, "cancelled"),
+        (0, 0, 0, 0, true, "cancelled"),
+        (0, 0, 0, 1, true, "cancelled"),
     ] {
-        let bytes = input(&p, x, y, a, n, false, false);
+        let bytes = input(&p, x, y, a, n, false, cancelled);
         assert_eq!(decode(e.evaluate(&bytes).unwrap()).0, tag);
         assert_eq!(e.evaluate(&bytes).unwrap(), p.evaluate(&bytes).unwrap());
     }
-    let cancel = input(&p, 0, 0, 0, 1, false, true);
-    assert_eq!(decode(e.evaluate(&cancel).unwrap()).0, "cancelled");
     let value = input(&p, 32767, -32767, 8192, 64, false, false);
     let expected = e.evaluate(&value).unwrap().to_vec();
     let capacity = e.output_capacity();
@@ -218,4 +223,64 @@ fn invalid_operands_exhaustion_and_cancellation_refuse_without_hidden_growth() {
     assert!(same);
     assert_eq!((count.allocations, count.reallocations), (0, 0));
     assert_eq!(e.output_capacity(), capacity);
+}
+
+#[test]
+fn checked_samples_arm_retains_one_weighted_sum_and_one_difference() {
+    use conduit_plot::{BinaryOperator, PortableExpressionNode, PortableExpressionOperation as Op};
+
+    fn work(node: &PortableExpressionNode, counts: &mut [usize; 4]) {
+        match &node.operation {
+            Op::Binding { initializer, body } => {
+                counts[0] += 1;
+                work(initializer, counts);
+                work(body, counts);
+            }
+            Op::Binary {
+                operator,
+                left,
+                right,
+                ..
+            } => {
+                match operator {
+                    BinaryOperator::Multiply => counts[1] += 1,
+                    BinaryOperator::Divide => counts[2] += 1,
+                    BinaryOperator::Subtract => counts[3] += 1,
+                    _ => (),
+                }
+                work(left, counts);
+                work(right, counts);
+            }
+            Op::Conditional {
+                condition,
+                when_true,
+                when_false,
+            } => {
+                work(condition, counts);
+                work(when_true, counts);
+                work(when_false, counts);
+            }
+            Op::Projection { value, .. }
+            | Op::Unary { operand: value, .. }
+            | Op::Variant { payload: value, .. }
+            | Op::ValueContract { value, .. } => work(value, counts),
+            Op::Record(fields) => {
+                for (_, field) in fields {
+                    work(field, counts);
+                }
+            }
+            Op::Input
+            | Op::Literal(_)
+            | Op::CanonicalLiteral(_)
+            | Op::Constant(_)
+            | Op::Local(_) => (),
+            other => panic!("unexpected one-pole operation {other:?}"),
+        }
+    }
+
+    let mut counts = [0; 4];
+    work(&program().root, &mut counts);
+    // Three bindings, two weighted products, one Q14 division, and the
+    // coefficient, high-pass difference and remaining-budget subtractions.
+    assert_eq!(counts, [3, 2, 1, 3]);
 }

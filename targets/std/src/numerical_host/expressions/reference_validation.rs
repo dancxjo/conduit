@@ -23,7 +23,17 @@ fn ty(value: &StructuredInfoType) -> Result<(), String> {
 fn node(value: &PortableExpressionNode) -> Result<(), String> {
     ty(&value.value_type)?;
     match &value.operation {
-        Op::Input | Op::Literal(_) | Op::CanonicalLiteral(_) | Op::Constant(_) => Ok(()),
+        Op::Match { scrutinee, arms } => {
+            node(scrutinee)?;
+            arms.iter().try_for_each(|(_, body)| node(body))
+        }
+        Op::Binding { initializer, body } => {
+            node(initializer)?;
+            node(body)
+        }
+        Op::Input | Op::Local(_) | Op::Literal(_) | Op::CanonicalLiteral(_) | Op::Constant(_) => {
+            Ok(())
+        }
         Op::ValueContract { value, .. }
         | Op::Projection { value, .. }
         | Op::Unary { operand: value, .. }

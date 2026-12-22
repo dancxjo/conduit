@@ -136,6 +136,22 @@ fn validate_node(
             validate_node(left, input_type, types, facts)?;
             validate_node(right, input_type, types, facts)?;
         }
+        Op::Match { scrutinee, arms } => {
+            validate_node(scrutinee, input_type, types, facts)?;
+            let selectors = crate::expression_program::matching::selectors(
+                &scrutinee.value_type,
+                &node.value_type,
+                arms,
+            )
+            .map_err(|_| refusal())?;
+            for ((_, body), selector) in arms.iter().zip(selectors) {
+                validate_node(body, selector.output_type(), types, &Default::default())?;
+            }
+        }
+        Op::Binding { initializer, body } => {
+            validate_node(initializer, input_type, types, facts)?;
+            validate_node(body, input_type, types, facts)?;
+        }
         Op::Conditional {
             condition,
             when_true,
@@ -165,7 +181,7 @@ fn validate_node(
             }
         }
         Op::Variant { payload, .. } => validate_node(payload, input_type, types, facts)?,
-        Op::Input | Op::Literal(_) | Op::CanonicalLiteral(_) | Op::Constant(_) => {}
+        Op::Input | Op::Local(_) | Op::Literal(_) | Op::CanonicalLiteral(_) | Op::Constant(_) => {}
     }
     Ok(())
 }

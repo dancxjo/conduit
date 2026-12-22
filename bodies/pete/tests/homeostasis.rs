@@ -187,10 +187,9 @@ fn authored_energy_result_updates_homeostasis_and_preserves_its_exact_observatio
     };
 
     let source = include_str!("../plots/energy-classification.conduit");
-    let changed = source.replace(
-        ".reserve.measured <= .critical_permille",
-        ".reserve.measured < .critical_permille",
-    );
+    let guard = ". <= critical ? EnergyClassification.critical";
+    assert_eq!(source.matches(guard).count(), 1);
+    let changed = source.replacen(guard, ". < critical ? EnergyClassification.critical", 1);
     let mut values = inputs();
     values.power.value.as_mut().unwrap().reserve_permille = 100;
     let policy = HomeostasisPolicy::default();

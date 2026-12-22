@@ -14,21 +14,12 @@ pub(super) struct PreparedEquality {
 
 pub(super) fn binary(
     operator: BinaryOperator,
-    proven: bool,
     output_kind: PrimitiveInfoKind,
     left: &PortableExpressionNode,
     right: &PortableExpressionNode,
     input_type: &StructuredInfoType,
     input: &PreparedInput,
 ) -> Result<PreparedOperation, Refusal> {
-    if leaf_kind(&left.value_type).is_ok() {
-        return Ok(PreparedOperation::Binary {
-            operator,
-            proven,
-            left: Box::new(prepare_node(left, input_type, input)?),
-            right: Box::new(prepare_node(right, input_type, input)?),
-        });
-    }
     if output_kind != PrimitiveInfoKind::Bool
         || left.value_type != right.value_type
         || !matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual)

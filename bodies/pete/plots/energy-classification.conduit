@@ -20,12 +20,18 @@ plot pete/classify-energy (
     >> observation: EnergyThresholds
     state: EnergyClassification >>
 ) = (
-    .critical_permille < 0 ||
-    .critical_permille > .low_permille ||
-    .low_permille > 1000 ? EnergyClassification.invalid_profile :
-    .reserve is absent ? EnergyClassification.unknown :
-    .reserve.measured < 0 || .reserve.measured > 1000 ? EnergyClassification.invalid_profile :
-    .reserve.measured <= .critical_permille ? EnergyClassification.critical :
-    .reserve.measured <= .low_permille ? EnergyClassification.low :
-    EnergyClassification.nominal
+    .critical_permille < 0 || .critical_permille > .low_permille || .low_permille > 1000
+        ? EnergyClassification.invalid_profile
+        : (
+            let critical = .critical_permille
+            let low = .low_permille
+            in (.reserve >> ? {
+                [EnergyReserve.absent] >> EnergyClassification.unknown
+                [EnergyReserve.measured] >> (
+                    . < 0 || . > 1000 ? EnergyClassification.invalid_profile :
+                    . <= critical ? EnergyClassification.critical :
+                    . <= low ? EnergyClassification.low : EnergyClassification.nominal
+                )
+            })
+        )
 )

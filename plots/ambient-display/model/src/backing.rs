@@ -64,7 +64,12 @@ fn nodes(values: &alloc::vec::Vec<Node>) -> Option<usize> {
 }
 fn node(value: &Node) -> Option<usize> {
     let owned = match &value.operation {
-        Op::Input => 0,
+        Op::Input | Op::Local(_) => 0,
+        Op::Match { scrutinee, arms } => arms.iter().try_fold(
+            boxed(scrutinee)?.checked_add(vector(arms)?)?,
+            |n, (tag, body)| n.checked_add(tag.capacity())?.checked_add(node(body)?),
+        )?,
+        Op::Binding { initializer, body } => boxed(initializer)?.checked_add(boxed(body)?)?,
         Op::Literal(value) => value.capacity(),
         Op::CanonicalLiteral(value) => value.capacity(),
         // The closed ambient law programs do not retain constructor results.

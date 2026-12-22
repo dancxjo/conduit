@@ -25,12 +25,15 @@ use conduit_std_host::{
 
 const SOURCE: &str = include_str!("../../../../bodies/pete/plots/energy-classification.conduit");
 
+fn changed_policy() -> String {
+    let guard = ". <= critical ? EnergyClassification.critical";
+    assert_eq!(SOURCE.matches(guard).count(), 1);
+    SOURCE.replacen(guard, ". < critical ? EnergyClassification.critical", 1)
+}
+
 #[test]
 fn installed_policy_changes_self_state_with_unchanged_host_and_exact_source_facts() {
-    let changed = SOURCE.replace(
-        ".reserve.measured <= .critical_permille",
-        ".reserve.measured < .critical_permille",
-    );
+    let changed = changed_policy();
     let mut host = StdHost::new_with_composition(
         StdHostConfig {
             host_id: "proof/pete-energy".into(),
@@ -181,10 +184,7 @@ fn assembly_plan() -> (conduit_plot::ExpandedAuthoringPlot, conduit_core::Plan) 
 #[test]
 fn projection_policy_and_assembly_run_in_one_plan() {
     let tail = include_str!("../../../../bodies/pete/plots/homeostasis.conduit");
-    let changed = SOURCE.replace(
-        ".reserve.measured <= .critical_permille",
-        ".reserve.measured < .critical_permille",
-    );
+    let changed = changed_policy();
     let observed = super::tests::inputs(100, 100, true, 400, false, true);
     let reference = super::tests::at(100);
     let mut startup = StartupCatalog::new();

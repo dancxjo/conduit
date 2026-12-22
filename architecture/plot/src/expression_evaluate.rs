@@ -61,7 +61,7 @@ impl PortableExpressionProgram {
             return Err(PortableExpressionEvaluationRefusal::InvalidInput);
         }
         validate_input(&self.input_type, input)?;
-        let output = evaluate_node(&self.root, input, &self.input_type)?;
+        let output = evaluate_node(&self.root, input, &self.input_type, &mut Vec::new())?;
         if output.value_type != self.output_type {
             return Err(PortableExpressionEvaluationRefusal::InvalidProgram);
         }
@@ -69,6 +69,7 @@ impl PortableExpressionProgram {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Value {
     pub(super) value_type: StructuredInfoType,
     pub(super) encoded: Vec<u8>,
@@ -78,6 +79,7 @@ fn evaluate_node(
     node: &PortableExpressionNode,
     input: &[u8],
     input_type: &StructuredInfoType,
+    locals: &mut Vec<Value>,
 ) -> Result<Value, PortableExpressionEvaluationRefusal> {
     let value = match &node.operation {
         PortableExpressionOperation::ValueContract {
@@ -90,7 +92,7 @@ fn evaluate_node(
                     .validate(input)
                     .map_err(PortableExpressionEvaluationRefusal::InputValueConstraint)?;
             }
-            let value = evaluate_node(value, input, input_type)?;
+            let value = evaluate_node(value, input, input_type, locals)?;
             if let Some(contract) = required_output {
                 contract
                     .validate(&value.encoded)
@@ -122,13 +124,13 @@ fn evaluate_node(
             }
         }
         PortableExpressionOperation::Projection { value, member } => projection(
-            evaluate_node(value, input, input_type)?,
+            evaluate_node(value, input, input_type, locals)?,
             member,
             &node.value_type,
         )?,
         PortableExpressionOperation::Unary { operator, operand } => unary(
             *operator,
-            evaluate_node(operand, input, input_type)?,
+            evaluate_node(operand, input, input_type, locals)?,
             &node.value_type,
         )?,
         PortableExpressionOperation::Binary {
@@ -139,39 +141,66 @@ fn evaluate_node(
         } => binary(
             *operator,
             *proven,
-            evaluate_node(left, input, input_type)?,
-            evaluate_node(right, input, input_type)?,
+            evaluate_node(left, input, input_type, locals)?,
+            evaluate_node(right, input, input_type, locals)?,
             &node.value_type,
         )?,
+        PortableExpressionOperation::Match { scrutinee, arms } => {
+            let selected =
+                structured::structured_value(evaluate_node(scrutinee, input, input_type, locals)?)?;
+            let StructuredInfoValueShape::Variant { tag, payload } = selected.shape() else {
+                return Err(PortableExpressionEvaluationRefusal::InvalidProgram);
+            };
+            let (_, body) = arms
+                .iter()
+                .find(|(case, _)| case == tag)
+                .ok_or(PortableExpressionEvaluationRefusal::InvalidProgram)?;
+            let payload = encoded_structured(payload.clone())?;
+            evaluate_node(body, &payload.encoded, &payload.value_type, locals)?
+        }
+        PortableExpressionOperation::Binding { initializer, body } => {
+            let initializer = evaluate_node(initializer, input, input_type, locals)?;
+            if locals.len() >= conduit_core::MAXIMUM_STRUCTURED_INFO_DEPTH {
+                return Err(PortableExpressionEvaluationRefusal::InvalidProgram);
+            }
+            locals.push(initializer);
+            let result = evaluate_node(body, input, input_type, locals);
+            locals.pop();
+            result?
+        }
+        PortableExpressionOperation::Local(index) => locals
+            .get(usize::from(*index))
+            .ok_or(PortableExpressionEvaluationRefusal::InvalidProgram)?
+            .clone(),
         PortableExpressionOperation::Conditional {
             condition,
             when_true,
             when_false,
         } => {
-            let condition = evaluate_node(condition, input, input_type)?;
+            let condition = evaluate_node(condition, input, input_type, locals)?;
             let selected = if decode_bool(&condition)? {
                 when_true
             } else {
                 when_false
             };
-            evaluate_node(selected, input, input_type)?
+            evaluate_node(selected, input, input_type, locals)?
         }
         PortableExpressionOperation::Tuple(values) => {
-            structured::tuple(values, node, input, input_type)?
+            structured::tuple(values, node, input, input_type, locals)?
         }
         PortableExpressionOperation::Record(fields) => {
-            structured::record(fields, node, input, input_type)?
+            structured::record(fields, node, input, input_type, locals)?
         }
         PortableExpressionOperation::Collection(values) => {
-            structured::collection(values, node, input, input_type)?
+            structured::collection(values, node, input, input_type, locals)?
         }
         PortableExpressionOperation::Variant { tag, payload } => {
-            structured::variant(tag, payload, node, input, input_type)?
+            structured::variant(tag, payload, node, input, input_type, locals)?
         }
         PortableExpressionOperation::SemanticCall { kind, arguments } => {
             let arguments = arguments
                 .iter()
-                .map(|argument| evaluate_node(argument, input, input_type))
+                .map(|argument| evaluate_node(argument, input, input_type, locals))
                 .collect::<Result<Vec<_>, _>>()?;
             intrinsic_call(kind, arguments, &node.value_type)?
         }

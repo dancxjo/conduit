@@ -364,6 +364,17 @@ pub(super) fn document_literals(
                 roots.push(left);
                 roots.push(right);
             }
+            ExpressionSyntax::Match {
+                scrutinee, arms, ..
+            } => {
+                roots.push(scrutinee);
+                roots.extend(arms.iter().map(|arm| &arm.body));
+            }
+            ExpressionSyntax::Binding {
+                initializer, body, ..
+            } => {
+                roots.extend([initializer.as_ref(), body.as_ref()]);
+            }
             ExpressionSyntax::Conditional {
                 condition,
                 when_true,

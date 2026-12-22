@@ -110,10 +110,10 @@ fn checked_energy_policy_handles_threshold_boundaries_and_refuses_invalid_profil
 #[test]
 fn changing_the_source_changes_the_policy_with_the_same_evaluator() {
     let original = program(SOURCE);
-    let revised = program(&SOURCE.replace(
-        ".reserve.measured <= .critical_permille",
-        ".reserve.measured < .critical_permille",
-    ));
+    let guard = ". <= critical ? EnergyClassification.critical";
+    assert_eq!(SOURCE.matches(guard).count(), 1);
+    let changed = SOURCE.replacen(guard, ". < critical ? EnergyClassification.critical", 1);
+    let revised = program(&changed);
     assert_eq!(original.input_type, revised.input_type);
     assert_eq!(original.output_type, revised.output_type);
     let sample = input(&original, Some(100), 100, 250);

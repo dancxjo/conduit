@@ -33,6 +33,17 @@ pub enum ExpressionSyntax {
         right: Box<ExpressionSyntax>,
         span: Span,
     },
+    Match {
+        scrutinee: Box<ExpressionSyntax>,
+        arms: Vec<ExpressionMatchArm>,
+        span: Span,
+    },
+    Binding {
+        name: SpannedText,
+        initializer: Box<ExpressionSyntax>,
+        body: Box<ExpressionSyntax>,
+        span: Span,
+    },
     Conditional {
         condition: Box<ExpressionSyntax>,
         when_true: Box<ExpressionSyntax>,
@@ -106,6 +117,8 @@ impl ExpressionSyntax {
             Self::Projection { span, .. }
             | Self::Unary { span, .. }
             | Self::Binary { span, .. }
+            | Self::Match { span, .. }
+            | Self::Binding { span, .. }
             | Self::Conditional { span, .. }
             | Self::Tuple { span, .. }
             | Self::Collection { span, .. }
@@ -137,4 +150,12 @@ pub struct TypedGlyphLiteralSyntax {
     pub case_insensitive: bool,
     pub anchored_start: bool,
     pub anchored_end: bool,
+}
+
+/// A qualified case and its result expression, where input denotes the payload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExpressionMatchArm {
+    pub owner: SpannedText,
+    pub case: SpannedText,
+    pub body: ExpressionSyntax,
 }

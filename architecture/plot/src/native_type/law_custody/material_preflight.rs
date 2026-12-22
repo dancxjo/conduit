@@ -154,6 +154,7 @@ fn node(
     let mut child = |value: &Node| node(value, depth + 1, nodes, budget);
     match &value.operation {
         Op::Input => Ok(()),
+        Op::Local(_) => budget.charge(2),
         Op::Literal(text) => budget.charge(text.len()),
         Op::CanonicalLiteral(bytes) => budget.charge(bytes.len()),
         Op::Constant(value) => budget.charge(
@@ -170,6 +171,20 @@ fn node(
         Op::Binary { left, right, .. } => {
             child(left)?;
             child(right)
+        }
+        Op::Match { scrutinee, arms } => {
+            child(scrutinee)?;
+            for (_, body) in arms {
+                child(body)?;
+            }
+            for (tag, _) in arms {
+                budget.charge(tag.len())?;
+            }
+            Ok(())
+        }
+        Op::Binding { initializer, body } => {
+            child(initializer)?;
+            child(body)
         }
         Op::Conditional {
             condition,
