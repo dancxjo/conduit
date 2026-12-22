@@ -233,3 +233,26 @@ Tokyo only. An empty marker list is inconclusive. Recognition took 297–331
 ms, first commit 222–274 ms after submission and first Ryan packet 25–45
 ms after handoff. These measurements exclude endpoint silence and do not
 establish audible latency, human intelligibility or a standing owner Wake.
+
+### Acoustic return and segment spacing
+
+Both synthetic room modes use NumPy and SciPy on Forebrain. The observer
+compares the exact bounded Ryan packets against the continuous microphone
+ring after playback. It resamples 22,050 Hz to 16 kHz and searches full
+overlaps for the strongest absolute cross-product. It reports a normalized
+score at that offset and a separately aligned reversed-reference control.
+Participant mode skips both this comparison and the diagnostic transcription.
+No score is a playback receipt, word recognition or an admission decision.
+
+For Tokyo, Paris, Rome and Berlin the forward scores were 0.724, 0.571,
+0.687 and 0.663, versus 0.240, 0.123, 0.495 and 0.406 reversed. The
+microphone recognizer identified Tokyo and Paris only. The listener
+reported a pronunciation issue with Rome. Check Tongues pronunciation
+separately before treating this as intelligible speech.
+
+The three ice-answer segments measured 0.528, 0.441 and 0.644 forward
+versus 0.121, 0.060 and 0.261 reversed. The estimated spacing between
+aligned PCM buffers was 518 and 328 ms. This excludes pauses within the
+rendered audio. Each segment currently waits for the preceding external
+player to drain before requesting synthesis. Overlap successor preparation
+while preserving ordered drain acknowledgments and bounded buffering.
