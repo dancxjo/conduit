@@ -52,6 +52,13 @@ plot familiarity-sample (
         .gallery_generation == .current_gallery_generation
     let attributable = .source_bound && .live_external_speaker &&
         .single_speaker && .playback_clear
+    let storage = (
+        !.history_complete ? FamiliaritySampleDecision.incomplete_history :
+        !.unseen_lineage || .first_frame < .free_first || .end_frame > .free_end ?
+            FamiliaritySampleDecision.repeated_evidence :
+        .retained_samples >= .sample_capacity ? FamiliaritySampleDecision.capacity_exhausted :
+        FamiliaritySampleDecision.eligible
+    )
     in !.local_enrollment_consent ? FamiliaritySampleDecision.consent_missing :
     !.sample_confirmed || !.participant_bound ? FamiliaritySampleDecision.confirmation_missing :
     !current ? FamiliaritySampleDecision.stale_evidence :
@@ -62,9 +69,5 @@ plot familiarity-sample (
     .usable_frames > .end_frame - .first_frame ? FamiliaritySampleDecision.invalid_extent :
     .minimum_usable_frames == 0 || .usable_frames < .minimum_usable_frames ?
         FamiliaritySampleDecision.insufficient_speech :
-    !.history_complete ? FamiliaritySampleDecision.incomplete_history :
-    !.unseen_lineage || .first_frame < .free_first || .end_frame > .free_end ?
-        FamiliaritySampleDecision.repeated_evidence :
-    .retained_samples >= .sample_capacity ? FamiliaritySampleDecision.capacity_exhausted :
-    FamiliaritySampleDecision.eligible
+    storage
 )
