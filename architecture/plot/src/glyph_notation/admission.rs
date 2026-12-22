@@ -364,6 +364,11 @@ pub(super) fn document_literals(
                 roots.push(left);
                 roots.push(right);
             }
+            ExpressionSyntax::Binding {
+                initializer, body, ..
+            } => {
+                roots.extend([initializer.as_ref(), body.as_ref()]);
+            }
             ExpressionSyntax::Conditional {
                 condition,
                 when_true,

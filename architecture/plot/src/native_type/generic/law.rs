@@ -82,6 +82,17 @@ fn rewrite(
             right: Box::new(rewrite(right, values, depth + 1, nodes)?),
             span: *span,
         },
+        Syntax::Binding {
+            name,
+            initializer,
+            body,
+            span,
+        } => Syntax::Binding {
+            name: name.clone(),
+            initializer: Box::new(rewrite(initializer, values, depth + 1, nodes)?),
+            body: Box::new(rewrite(body, values, depth + 1, nodes)?),
+            span: *span,
+        },
         Syntax::Conditional {
             condition,
             when_true,

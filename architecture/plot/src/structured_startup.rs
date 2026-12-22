@@ -352,6 +352,7 @@ pub(crate) fn check_startup_expression(
         | ExpressionSyntax::Projection { .. }
         | ExpressionSyntax::Unary { .. }
         | ExpressionSyntax::Binary { .. }
+        | ExpressionSyntax::Binding { .. }
         | ExpressionSyntax::Conditional { .. }
         | ExpressionSyntax::Tuple { .. }
         | ExpressionSyntax::SemanticCall { .. } => Err(SyntaxCheckDiagnostic {

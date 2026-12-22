@@ -306,6 +306,12 @@ fn visit_expression(
             visit_expression(left, visit)?;
             visit_expression(right, visit)?;
         }
+        ExpressionSyntax::Binding {
+            initializer, body, ..
+        } => {
+            visit_expression(initializer, visit)?;
+            visit_expression(body, visit)?;
+        }
         ExpressionSyntax::Conditional {
             condition,
             when_true,
@@ -440,6 +446,12 @@ fn rewrite_expression_syntax(
         ExpressionSyntax::Binary { left, right, .. } => {
             rewrite_expression_syntax(left, visible);
             rewrite_expression_syntax(right, visible);
+        }
+        ExpressionSyntax::Binding {
+            initializer, body, ..
+        } => {
+            rewrite_expression_syntax(initializer, visible);
+            rewrite_expression_syntax(body, visible);
         }
         ExpressionSyntax::Conditional {
             condition,

@@ -171,6 +171,9 @@ fn push_checked(
             push_checked(sink, left, checked)?;
             push_checked(sink, right, checked)?;
         }
+        ExpressionSyntax::Binding { .. } => {
+            return Err(PortableExpressionProgramRefusal::RuntimeBindingUnsupported);
+        }
         ExpressionSyntax::Conditional {
             condition,
             when_true,

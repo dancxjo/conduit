@@ -102,6 +102,37 @@ pub(super) fn substitute_immutable_values(
             )?),
             span: *span,
         },
+        ExpressionSyntax::Binding {
+            name,
+            initializer,
+            body,
+            span,
+        } => {
+            if source_plot
+                .local_values
+                .iter()
+                .any(|(visible, _)| visible == &name.text)
+                || source_plot
+                    .startup_parameters
+                    .iter()
+                    .any(|parameter| parameter.name == name.text)
+            {
+                return Err(CanonicalExpansionDiagnostic::new(
+                    "CND-FRM-046",
+                    format!("runtime binding '{}' shadows a visible name", name.text),
+                ));
+            }
+            ExpressionSyntax::Binding {
+                name: name.clone(),
+                initializer: Box::new(substitute_immutable_values(
+                    initializer,
+                    source_plot,
+                    environment,
+                )?),
+                body: Box::new(substitute_immutable_values(body, source_plot, environment)?),
+                span: *span,
+            }
+        }
         ExpressionSyntax::Conditional {
             condition,
             when_true,
@@ -228,6 +259,12 @@ fn immutable_names<'a>(expression: &'a ExpressionSyntax, names: &mut BTreeSet<&'
         ExpressionSyntax::Binary { left, right, .. } => {
             immutable_names(left, names);
             immutable_names(right, names);
+        }
+        ExpressionSyntax::Binding {
+            initializer, body, ..
+        } => {
+            immutable_names(initializer, names);
+            immutable_names(body, names);
         }
         ExpressionSyntax::Conditional {
             condition,

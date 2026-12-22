@@ -26,7 +26,7 @@ pub(super) fn expression_body_cord(
             span,
         ));
     }
-    bind_input(&mut expression.syntax, &inputs[0].name.text);
+    bind_input(&mut expression.syntax, &inputs[0].name.text)?;
     Ok(BackStatement::Cord(Cord {
         stages: vec![
             CordStage::Reference(inputs[0].name.clone()),
@@ -37,15 +37,30 @@ pub(super) fn expression_body_cord(
     }))
 }
 
-pub(crate) fn bind_input(expression: &mut E, name: &str) {
+pub(crate) fn bind_input(expression: &mut E, name: &str) -> Result<(), (PlotError, Span)> {
     match expression {
         E::Atomic(value) if value.text == name => *expression = E::Input(value.span),
         E::Projection { value, .. }
         | E::Unary { operand: value, .. }
-        | E::Variant { payload: value, .. } => bind_input(value, name),
+        | E::Variant { payload: value, .. } => bind_input(value, name)?,
         E::Binary { left, right, .. } => {
-            bind_input(left, name);
-            bind_input(right, name);
+            bind_input(left, name)?;
+            bind_input(right, name)?;
+        }
+        E::Binding {
+            name: binding,
+            initializer,
+            body,
+            ..
+        } => {
+            if binding.text == name {
+                return Err((
+                    PlotError::InvalidSyntax("runtime binding shadows the input port".into()),
+                    binding.span,
+                ));
+            }
+            bind_input(initializer, name)?;
+            bind_input(body, name)?;
         }
         E::Conditional {
             condition,
@@ -53,9 +68,9 @@ pub(crate) fn bind_input(expression: &mut E, name: &str) {
             when_false,
             ..
         } => {
-            bind_input(condition, name);
-            bind_input(when_true, name);
-            bind_input(when_false, name);
+            bind_input(condition, name)?;
+            bind_input(when_true, name)?;
+            bind_input(when_false, name)?;
         }
         E::Tuple { values, .. }
         | E::Collection { values, .. }
@@ -63,16 +78,17 @@ pub(crate) fn bind_input(expression: &mut E, name: &str) {
             arguments: values, ..
         } => {
             for value in values {
-                bind_input(value, name);
+                bind_input(value, name)?;
             }
         }
         E::Record { fields, .. } => {
             for field in fields {
-                bind_input(&mut field.value, name);
+                bind_input(&mut field.value, name)?;
             }
         }
         _ => {}
     }
+    Ok(())
 }
 
 impl<'a> Parser<'a> {

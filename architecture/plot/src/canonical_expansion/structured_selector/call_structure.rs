@@ -83,6 +83,17 @@ pub(super) fn isolate_nested_semantic_call(
                 right: Box::new(rewrite(right, call)?),
                 span: *span,
             },
+            ExpressionSyntax::Binding {
+                name,
+                initializer,
+                body,
+                span,
+            } => ExpressionSyntax::Binding {
+                name: name.clone(),
+                initializer: Box::new(rewrite(initializer, call)?),
+                body: Box::new(rewrite(body, call)?),
+                span: *span,
+            },
             ExpressionSyntax::Conditional {
                 condition,
                 when_true,
@@ -145,6 +156,9 @@ pub(super) fn contains_semantic_call(expression: &crate::ExpressionSyntax) -> bo
         crate::ExpressionSyntax::Binary { left, right, .. } => {
             contains_semantic_call(left) || contains_semantic_call(right)
         }
+        crate::ExpressionSyntax::Binding {
+            initializer, body, ..
+        } => contains_semantic_call(initializer) || contains_semantic_call(body),
         crate::ExpressionSyntax::Conditional {
             condition,
             when_true,

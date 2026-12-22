@@ -336,6 +336,17 @@ pub(crate) fn canonical_expression(expression: &crate::ExpressionSyntax) -> Stri
             push_field(&mut value, &canonical_expression(left));
             push_field(&mut value, &canonical_expression(right));
         }
+        ExpressionSyntax::Binding {
+            name,
+            initializer,
+            body,
+            ..
+        } => {
+            push_field(&mut value, "runtime-binding");
+            push_field(&mut value, &name.text);
+            push_field(&mut value, &canonical_expression(initializer));
+            push_field(&mut value, &canonical_expression(body));
+        }
         ExpressionSyntax::Conditional {
             condition,
             when_true,

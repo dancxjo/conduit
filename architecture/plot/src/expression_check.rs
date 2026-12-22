@@ -1,6 +1,7 @@
 //! Exact semantic typing for finite, one-input pure expressions.
 
 mod arithmetic;
+mod binding;
 mod collection;
 mod projection;
 mod record;
@@ -380,6 +381,12 @@ fn infer(
             right,
             span,
         } => binary(*operator, left, right, *span, expected, context, node_types),
+        ExpressionSyntax::Binding {
+            name,
+            initializer,
+            body,
+            ..
+        } => binding::infer_binding(name, initializer, body, expected, context, node_types),
         ExpressionSyntax::Conditional {
             condition,
             when_true,

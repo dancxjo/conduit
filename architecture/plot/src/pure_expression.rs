@@ -1,5 +1,6 @@
 //! Bounded parser for canonical pure Conduitese expressions.
 
+mod binding;
 mod call;
 mod notation;
 mod operator;
@@ -133,6 +134,8 @@ impl Parser<'_> {
         let start = self.offset;
         let mut value = if let Some(literal) = self.notation()? {
             literal
+        } else if self.keyword("let") {
+            self.binding(start, depth)?
         } else {
             match self.peek() {
                 Some('!') => {

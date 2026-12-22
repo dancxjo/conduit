@@ -92,6 +92,9 @@ pub(super) fn node(
             left: Box::new(node(left, checked)?),
             right: Box::new(node(right, checked)?),
         },
+        ExpressionSyntax::Binding { .. } => {
+            return Err(PortableExpressionProgramRefusal::RuntimeBindingUnsupported);
+        }
         ExpressionSyntax::Conditional {
             condition,
             when_true,

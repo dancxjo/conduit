@@ -84,6 +84,7 @@ pub enum PortableExpressionProjection {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PortableExpressionProgramRefusal {
+    RuntimeBindingUnsupported,
     MissingCheckedNodeType,
     InvalidTupleIndex,
     InvalidType(StructuredInfoRefusal),

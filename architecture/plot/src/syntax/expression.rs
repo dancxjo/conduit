@@ -33,6 +33,12 @@ pub enum ExpressionSyntax {
         right: Box<ExpressionSyntax>,
         span: Span,
     },
+    Binding {
+        name: SpannedText,
+        initializer: Box<ExpressionSyntax>,
+        body: Box<ExpressionSyntax>,
+        span: Span,
+    },
     Conditional {
         condition: Box<ExpressionSyntax>,
         when_true: Box<ExpressionSyntax>,
@@ -106,6 +112,7 @@ impl ExpressionSyntax {
             Self::Projection { span, .. }
             | Self::Unary { span, .. }
             | Self::Binary { span, .. }
+            | Self::Binding { span, .. }
             | Self::Conditional { span, .. }
             | Self::Tuple { span, .. }
             | Self::Collection { span, .. }

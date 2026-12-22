@@ -203,6 +203,12 @@ impl Budget {
                 self.law(left, depth + 1)?;
                 self.law(right, depth + 1)?;
             }
+            Law::Binding {
+                initializer, body, ..
+            } => {
+                self.law(initializer, depth + 1)?;
+                self.law(body, depth + 1)?;
+            }
             Law::Conditional {
                 condition,
                 when_true,

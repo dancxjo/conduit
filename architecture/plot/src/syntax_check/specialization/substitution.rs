@@ -129,6 +129,12 @@ fn expression_syntax(
             expression_syntax(left, type_substitutions, behavior_substitutions);
             expression_syntax(right, type_substitutions, behavior_substitutions);
         }
+        ExpressionSyntax::Binding {
+            initializer, body, ..
+        } => {
+            expression_syntax(initializer, type_substitutions, behavior_substitutions);
+            expression_syntax(body, type_substitutions, behavior_substitutions);
+        }
         ExpressionSyntax::Conditional {
             condition,
             when_true,
