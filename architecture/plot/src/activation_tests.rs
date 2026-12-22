@@ -459,3 +459,28 @@ fn fixed_collection_type_specializes_activation_extent_before_expansion() {
         assert!(refusal.span.end > refusal.span.start);
     }
 }
+
+#[test]
+fn text_map_uses_the_exact_collection_extent_with_existing_behavior_parameters() {
+    let source = format!(
+        "type TextBatch = collection Text = 3\n{}",
+        SOURCE
+            .replace(" item: type\n", " item: type\n batch: type\n")
+            .replace("maximum-items = 4", "maximum-items = extent(batch)")
+            .replace(
+                "item = Text, result",
+                "item = Text, batch = TextBatch, result"
+            )
+    );
+    let checked =
+        check_syntax_document(&parse_syntax_document(&source), &StartupCatalog::new()).unwrap();
+    let expanded = crate::expand_canonical_plot(&checked, "main", &ProfileCatalog::new()).unwrap();
+    expanded.validate_expansion().unwrap();
+    let [activation] = expanded.activations.as_slice() else {
+        panic!("one bounded text map");
+    };
+    assert_eq!(activation.mode.maximum_items(), Some(3));
+    assert_eq!(activation.input.value_kind.as_str(), "value/text");
+    assert_eq!(activation.output.value_kind.as_str(), "value/text");
+    assert_eq!(activation.selected_plot, "text/normalize");
+}
