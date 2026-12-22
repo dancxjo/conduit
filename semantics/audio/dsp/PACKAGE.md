@@ -191,3 +191,10 @@ strictly increasing and inside the block. The caller can discard a staged
 block and retain its committed state if evaluation refuses.
 `cargo xtask check dsp-instrument-timing` compares release-mode sealed Play
 with the prepared block candidate at 128, 240 and 256 frames.
+
+The demand transaction accepts contiguous `AudioRenderDemand` intervals
+on one clock, with a finite admitted frame budget. It stages PCM16 at 48 kHz
+and retains the committed cursor until the consumer accepts the block.
+Mono is preserved for a mono output and explicitly duplicated when preparing
+stereo left/right. Discard permits retry of the same interval. Cancellation
+clears the pending block and refuses later demands.

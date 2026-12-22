@@ -352,7 +352,8 @@ pub use audio_dsp_catalog::*;
 mod audio_dsp_frame_program;
 #[cfg(feature = "plot-catalog")]
 pub use audio_dsp_frame_program::{
-    DspBlockControl, PreparedDspFrameProgram, MAXIMUM_DSP_BLOCK_FRAMES,
+    DspBlockControl, DspPcmBlockRefusal, PreparedDspFrameProgram, PreparedDspPcmBlock,
+    MAXIMUM_DSP_BLOCK_FRAMES,
 };
 #[cfg(feature = "plot-catalog")]
 mod audio_dsp_package;
