@@ -83,7 +83,9 @@ fn foreign_source_forged_checks_and_invalid_expansion_refuse() {
     let startup = StartupCatalog::new();
     let profiles = ProfileCatalog::new();
     let verify = |evidence: &ArithmeticEvidence, source: &str, expected: &GearId| {
-        evidence.verify(source, "quotient", expected, &startup, &profiles)
+        evidence
+            .verify(source, "quotient", expected, &startup, &profiles)
+            .map(|_| ())
     };
     let mut forged = evidence.clone();
     forged.sites[0].disposition = ArithmeticDisposition::StaticallyEstablished;

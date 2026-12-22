@@ -10,8 +10,12 @@ The verifier takes Source and an independently selected Plot and Gear. It
 reruns the ordinary checker and expansion, then compares each claim against
 the resulting expression program. A receipt has no authority to change a
 program, waive any check or select a Back. The replay currently accepts the
-ordinary source-checker context supplied by the caller. Target-specific
-literal construction and independent Back qualification require their own
+ordinary source-checker context supplied by the caller. The verified receipt can be compared with a sealed Plan placement. It checks the
+exact expression configuration, Kind revision, semantic contract and Fore
+against the checked Gear. The caller supplies an independently expected
+placement, implementation, execution profile and artifact. A changed
+artifact needs a new qualification even if it is eligible for the same Kind.
+Target-specific literal construction and Back fidelity require their own
 evidence.
 
 The receipt scope permits a single pure expression Gear, at most 64 KiB of

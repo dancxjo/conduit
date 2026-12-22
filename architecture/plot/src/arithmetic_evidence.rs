@@ -3,12 +3,13 @@
 use crate::expression_definition::PURE_EXPRESSION_REVISION;
 use crate::{
     check_syntax_document, expand_canonical_plot_for_authoring, parse_syntax_document,
-    BinaryOperator, ExpandedCanonicalPlot, PortableExpressionNode, PortableExpressionOperation,
-    PortableExpressionProgram, ProfileCatalog, StartupCatalog,
+    BinaryOperator, CheckedGear, ExpandedCanonicalPlot, PortableExpressionNode,
+    PortableExpressionOperation, PortableExpressionProgram, ProfileCatalog, StartupCatalog,
 };
 use alloc::vec::Vec;
 use conduit_core::{
-    CheckedPlotId, ConfigurationValue, ExpandedPlotId, GearId, KindIdentity, SourceDocumentId,
+    verify_plan, ArtifactId, CheckedPlotId, ConfigurationValue, ExecutionProfileId, ExpandedPlotId,
+    GearId, ImplementationId, KindIdentity, PlacementId, Plan, SourceDocumentId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -50,6 +51,63 @@ pub struct ArithmeticEvidence {
     pub sites: Vec<ArithmeticSite>,
 }
 
+/// Expectations supplied by an owner that has independently qualified a Back.
+pub struct ArithmeticBackAnchor<'a> {
+    pub placement_id: &'a PlacementId,
+    pub implementation_id: &'a ImplementationId,
+    pub execution_profile_id: &'a ExecutionProfileId,
+    pub artifact_id: &'a ArtifactId,
+}
+
+#[derive(Debug)]
+pub struct VerifiedArithmeticEvidence {
+    evidence: ArithmeticEvidence,
+    gear: CheckedGear,
+}
+
+impl VerifiedArithmeticEvidence {
+    /// Check correspondence with a sealed placement and an independent Back
+    /// expectation. The source proof cannot qualify the Back implementation.
+    pub fn verify_placement(
+        &self,
+        plan: &Plan,
+        anchor: &ArithmeticBackAnchor<'_>,
+    ) -> Result<(), ArithmeticEvidenceRefusal> {
+        if plan.source_document_id != self.evidence.source_document_id
+            || plan.checked_plot_id != self.evidence.checked_plot_id
+            || plan.expanded_plot_id != self.evidence.expanded_plot_id
+            || !verify_plan(plan)
+        {
+            return Err(ArithmeticEvidenceRefusal::Plan);
+        }
+        let mut matches = plan
+            .fragments
+            .iter()
+            .flat_map(|fragment| &fragment.placements)
+            .filter(|gear| &gear.placement_id == anchor.placement_id);
+        let Some(selected) = matches.next() else {
+            return Err(ArithmeticEvidenceRefusal::Placement);
+        };
+        if matches.next().is_some()
+            || &selected.implementation_id != anchor.implementation_id
+            || &selected.execution_profile_id != anchor.execution_profile_id
+            || &selected.artifact_id != anchor.artifact_id
+            || selected.gear_id != self.gear.gear_id
+            || selected.kind_id != self.gear.kind_id
+            || selected.kind_contract_revision != self.gear.kind_contract_revision
+            || selected.configuration != self.gear.configuration
+            || selected.inputs != self.gear.inputs
+            || selected.outputs != self.gear.outputs
+            || selected.semantic_contract != self.gear.semantic_contract
+            || selected.terminal_transductions != self.gear.terminal_transductions
+            || !selected.host_calls.is_empty()
+        {
+            return Err(ArithmeticEvidenceRefusal::Placement);
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArithmeticEvidenceRefusal {
     Capacity,
@@ -58,6 +116,8 @@ pub enum ArithmeticEvidenceRefusal {
     Contract,
     Program,
     ClaimMismatch,
+    Plan,
+    Placement,
 }
 
 impl ArithmeticEvidence {
@@ -68,7 +128,7 @@ impl ArithmeticEvidence {
         expected_gear: &GearId,
         startup: &StartupCatalog,
         profiles: &ProfileCatalog,
-    ) -> Result<(), ArithmeticEvidenceRefusal> {
+    ) -> Result<VerifiedArithmeticEvidence, ArithmeticEvidenceRefusal> {
         if self.sites.len() > usize::from(MAXIMUM_NODES)
             || source.len() > crate::MAXIMUM_PLOT_SOURCE_BYTES
         {
@@ -85,49 +145,61 @@ impl ArithmeticEvidence {
             .map_err(|_| ArithmeticEvidenceRefusal::Source)?;
         let expanded = expand_canonical_plot_for_authoring(&checked, plot, profiles)
             .map_err(|_| ArithmeticEvidenceRefusal::Expansion)?;
-        if Self::from_expanded(&expanded.expanded, expected_gear)? != *self {
+        let (evidence, gear) = read_expanded(&expanded.expanded, expected_gear)?;
+        if evidence != *self {
             return Err(ArithmeticEvidenceRefusal::ClaimMismatch);
         }
-        Ok(())
+        Ok(VerifiedArithmeticEvidence {
+            evidence,
+            gear: gear.clone(),
+        })
     }
 
     pub fn from_expanded(
         expanded: &ExpandedCanonicalPlot,
         gear_id: &GearId,
     ) -> Result<Self, ArithmeticEvidenceRefusal> {
-        expanded
-            .validate_expansion()
-            .map_err(|_| ArithmeticEvidenceRefusal::Expansion)?;
-        let gear = expanded
-            .gears
-            .iter()
-            .find(|gear| &gear.gear_id == gear_id)
-            .filter(|gear| gear.kind_contract_revision.as_str() == PURE_EXPRESSION_REVISION)
-            .ok_or(ArithmeticEvidenceRefusal::Contract)?;
-        let program = gear
-            .configuration
-            .iter()
-            .find_map(|entry| match &entry.value {
-                ConfigurationValue::Text(program) if entry.key == "program" => Some(program),
-                _ => None,
-            })
-            .ok_or(ArithmeticEvidenceRefusal::Contract)?;
-        if program.len() > MAXIMUM_PROGRAM_HEX_BYTES {
-            return Err(ArithmeticEvidenceRefusal::Capacity);
-        }
-        let program = PortableExpressionProgram::from_canonical_hex(program)
-            .map_err(|_| ArithmeticEvidenceRefusal::Program)?;
-        let mut sites = Vec::new();
-        collect(&program.root, &mut 0, &mut sites)?;
-        Ok(Self {
-            source_document_id: expanded.source_document_id.clone(),
-            checked_plot_id: expanded.checked_plot_id.clone(),
-            expanded_plot_id: expanded.expanded_plot_id.clone(),
-            gear_id: gear_id.clone(),
-            kind_contract_revision: gear.kind_contract_revision.clone(),
-            sites,
-        })
+        read_expanded(expanded, gear_id).map(|(evidence, _)| evidence)
     }
+}
+
+fn read_expanded<'a>(
+    expanded: &'a ExpandedCanonicalPlot,
+    gear_id: &GearId,
+) -> Result<(ArithmeticEvidence, &'a CheckedGear), ArithmeticEvidenceRefusal> {
+    expanded
+        .validate_expansion()
+        .map_err(|_| ArithmeticEvidenceRefusal::Expansion)?;
+    let gear = expanded
+        .gears
+        .iter()
+        .find(|gear| &gear.gear_id == gear_id)
+        .filter(|gear| gear.kind_contract_revision.as_str() == PURE_EXPRESSION_REVISION)
+        .ok_or(ArithmeticEvidenceRefusal::Contract)?;
+    let program = gear
+        .configuration
+        .iter()
+        .find_map(|entry| match &entry.value {
+            ConfigurationValue::Text(program) if entry.key == "program" => Some(program),
+            _ => None,
+        })
+        .ok_or(ArithmeticEvidenceRefusal::Contract)?;
+    if program.len() > MAXIMUM_PROGRAM_HEX_BYTES {
+        return Err(ArithmeticEvidenceRefusal::Capacity);
+    }
+    let program = PortableExpressionProgram::from_canonical_hex(program)
+        .map_err(|_| ArithmeticEvidenceRefusal::Program)?;
+    let mut sites = Vec::new();
+    collect(&program.root, &mut 0, &mut sites)?;
+    let evidence = ArithmeticEvidence {
+        source_document_id: expanded.source_document_id.clone(),
+        checked_plot_id: expanded.checked_plot_id.clone(),
+        expanded_plot_id: expanded.expanded_plot_id.clone(),
+        gear_id: gear_id.clone(),
+        kind_contract_revision: gear.kind_contract_revision.clone(),
+        sites,
+    };
+    Ok((evidence, gear))
 }
 
 fn collect(

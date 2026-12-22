@@ -50,8 +50,8 @@ mod expression_prepared;
 mod expression_program;
 mod expression_program_decode;
 pub use arithmetic_evidence::{
-    ArithmeticDisposition, ArithmeticEvidence, ArithmeticEvidenceRefusal, ArithmeticOperation,
-    ArithmeticSite,
+    ArithmeticBackAnchor, ArithmeticDisposition, ArithmeticEvidence, ArithmeticEvidenceRefusal,
+    ArithmeticOperation, ArithmeticSite, VerifiedArithmeticEvidence,
 };
 mod expression_proof;
 mod expression_quantity;
