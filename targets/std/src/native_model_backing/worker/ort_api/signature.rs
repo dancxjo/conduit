@@ -24,8 +24,34 @@ pub(super) fn element(layout: Layout, output: bool, index: usize) -> ONNXTensorE
     }
 }
 
+// A signature describes the loaded graph only. It grants neither a
+// concrete tensor extent nor admission to the executable profile set.
+trait Signature: Copy {
+    fn inputs(self) -> &'static [&'static CStr];
+    fn outputs(self) -> &'static [&'static CStr];
+    fn port(self, output: bool, index: usize) -> (ONNXTensorElementDataType, &'static [Axis]);
+}
+impl Signature for Layout {
+    fn inputs(self) -> &'static [&'static CStr] {
+        Layout::inputs(self)
+    }
+    fn outputs(self) -> &'static [&'static CStr] {
+        Layout::outputs(self)
+    }
+    fn port(self, output: bool, index: usize) -> (ONNXTensorElementDataType, &'static [Axis]) {
+        let axes: &'static [Axis] = match (self, output) {
+            (Layout::Expand, true) => &[Axis::Fixed(Layout::EXPANDED as i64)],
+            (Layout::Sequence, _) => &[Axis::Named(c"sequence")],
+            (
+                Layout::Duplicate | Layout::Scalar | Layout::Pair | Layout::Mixed | Layout::Expand,
+                _,
+            ) => &[],
+        };
+        (element(self, output, index), axes)
+    }
+}
 fn check_counts(
-    layout: Layout,
+    layout: impl Signature,
     inputs: usize,
     outputs: usize,
     initializers: usize,
@@ -63,6 +89,14 @@ pub(super) unsafe fn verify(
     api: &OrtApi,
     session: *const OrtSession,
     layout: Layout,
+) -> Result<(), NativeBackingRefusal> {
+    unsafe { verify_ports(api, session, layout) }
+}
+
+unsafe fn verify_ports(
+    api: &OrtApi,
+    session: *const OrtSession,
+    layout: impl Signature,
 ) -> Result<(), NativeBackingRefusal> {
     if session.is_null() {
         return Err(NativeBackingRefusal::BackingPreparation);
@@ -112,8 +146,8 @@ pub(super) unsafe fn verify(
                 if info.is_null() {
                     return Err(NativeBackingRefusal::BackingPreparation);
                 }
-                let result =
-                    verify_tensor(api, info, element(layout, output, index), layout, output);
+                let (kind, axes) = layout.port(output, index);
+                let result = verify_tensor(api, info, kind, axes);
                 (api.ReleaseTypeInfo)(info);
                 result?;
             }
@@ -126,8 +160,7 @@ unsafe fn verify_tensor(
     api: &OrtApi,
     info: *const OrtTypeInfo,
     expected: ONNXTensorElementDataType,
-    layout: Layout,
-    output: bool,
+    axes: &[Axis],
 ) -> Result<(), NativeBackingRefusal> {
     let mut tensor = ptr::null();
     let mut element = ONNXTensorElementDataType::ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
@@ -140,13 +173,9 @@ unsafe fn verify_tensor(
         check(api, (api.GetTensorElementType)(tensor, &mut element))?;
         check(api, (api.GetDimensionsCount)(tensor, &mut rank))?;
     }
-    let axes: &[Axis] = match (layout, output) {
-        (Layout::Expand, true) => &[Axis::Fixed(Layout::EXPANDED as i64)],
-        (Layout::Sequence, _) => &[Axis::Named(c"sequence")],
-        (Layout::Duplicate | Layout::Scalar | Layout::Pair | Layout::Mixed | Layout::Expand, _) => {
-            return check_scalar(expected, element, rank)
-        }
-    };
+    if axes.is_empty() {
+        return check_scalar(expected, element, rank);
+    }
     if element != expected || rank != axes.len() || rank > conduit_data::MAXIMUM_TENSOR_RANK {
         return Err(NativeBackingRefusal::IdentityMismatch);
     }
@@ -287,3 +316,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "checkpoint_test.rs"]
+mod checkpoint_test;
