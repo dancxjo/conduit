@@ -67,12 +67,17 @@ fn planned_named_source_with_joins<P: I2cProvider>(
     let contract = I2cContract::prepare().unwrap();
     let (mut startup, mut profile) = contract.catalogs();
     crate::protocol_test_support::install_clock_result(&mut startup);
-    let (join_offer, joins) = if source.contains("flow/zip/finite") {
-        let (offer, joins) = join::install(&mut startup, &mut profile);
-        (Some(offer), joins)
-    } else {
-        (None, crate::flow_zip::FlowZipOperationFactory::default())
-    };
+    let (join_offer, joins) =
+        if source.contains("flow/zip/finite") || source.contains("flow/zip/exact") {
+            let (offer, joins) = join::install(
+                &mut startup,
+                &mut profile,
+                source.contains("flow/zip/exact"),
+            );
+            (Some(offer), joins)
+        } else {
+            (None, crate::flow_zip::FlowZipOperationFactory::default())
+        };
     let mut sampler_offer = None;
     if source.contains("current/sample") {
         let types = check_syntax_document(
@@ -203,7 +208,7 @@ fn planned_named_source_with_joins<P: I2cProvider>(
     let hosts = [host];
     let placements = default_expanded_placements(expanded, &hosts).unwrap();
     let empty = BTreeMap::new();
-    let queue_bytes = if source.contains("flow/zip/finite") {
+    let queue_bytes = if source.contains("flow/zip/finite") || source.contains("flow/zip/exact") {
         crate::flow_zip::MAXIMUM_PAIR_BYTES
     } else {
         I2C_MAXIMUM_BYTES
