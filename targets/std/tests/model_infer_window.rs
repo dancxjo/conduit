@@ -24,6 +24,8 @@ use host::hosted_microphone::{BoundPlaybackEcho, PreparedRecognitionWindow, Wind
 #[allow(dead_code)]
 #[path = "committed_chat_face_stream/controlled_action.rs"]
 mod controlled_action;
+#[path = "common/window_decision.rs"]
+mod window_decision;
 #[path = "common/window_playback.rs"]
 mod window_playback;
 use conduit_core::*;
@@ -61,7 +63,26 @@ fn window_through_ordinary_play() {
         },
     );
     let converter = PreparedRecognitionWindow::prepare().unwrap();
-    let mut playback_clear = window_playback::prepare();
+    let (mut playback_case, playback_program) = installed::case_for_source(
+        host::StdHostConfig {
+            host_id: "host/playback-policy".into(),
+            boot_id: "boot/playback-policy".into(),
+            offer_generation: OfferGeneration(1),
+        },
+        window_playback::SOURCE,
+        window_playback::ENTRY,
+        true,
+    );
+    let mut playback_clear = |bound: &BoundPlaybackEcho, accounted| {
+        let bytes = window_playback::input(&playback_program, bound, accounted);
+        let expected = playback_program.evaluate(&bytes).unwrap() == [1];
+        let input = [ExternalForeInput {
+            front_port_id: "evidence".into(),
+            track: ConnectionTrack::Payload,
+            bytes,
+        }];
+        window_decision::run(&mut playback_case, &input, "clear", expected)
+    };
     let mut prior = None;
     let mut vectors = Vec::new();
     let mut query_turn = None;
@@ -127,9 +148,8 @@ fn window_through_ordinary_play() {
         let interval = bound.interval();
         // This isolated tone source has no output device. A live owner
         // would need independent output coverage for the same interval.
-        if !playback_clear(&bound, true) {
-            continue;
-        }
+        assert!(!playback_clear(&bound, false));
+        let clear = playback_clear(&bound, true);
         let qualified = producer.qualify(interval).unwrap();
         if let Some((slot, session, expected)) = offer {
             if let Some(enrollment) = enrollment.as_mut() {
@@ -139,6 +159,7 @@ fn window_through_ordinary_play() {
                     active.qualify(interval) == Some(qualified),
                     qualified,
                     bound.summary(),
+                    clear,
                 );
                 assert_eq!(decision, expected);
                 if decision != "eligible" {
@@ -156,6 +177,9 @@ fn window_through_ordinary_play() {
             } else if expected != "eligible" {
                 continue;
             }
+        }
+        if !clear {
+            continue;
         }
         if index == 4 {
             assert!(active.qualify(interval).is_none());

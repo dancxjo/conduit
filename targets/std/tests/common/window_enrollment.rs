@@ -43,6 +43,7 @@ impl Enrollment {
         source_bound: bool,
         interval: QualifiedRecognitionInterval,
         summary: PlaybackEchoSummary,
+        playback_clear: bool,
     ) -> String {
         let StructuredInfoTypeShape::Record { fields, .. } = self.program.input_type.shape() else {
             panic!()
@@ -77,7 +78,7 @@ impl Enrollment {
                             .iter()
                             .flatten()
                             .any(|entry| *entry == Some(interval)),
-                        "playback_clear" => summary.playback_reference_frames == 0,
+                        "playback_clear" => playback_clear,
                         "source_bound" => source_bound,
                         "participant_bound" => participant_bound,
                         "sample_confirmed"
