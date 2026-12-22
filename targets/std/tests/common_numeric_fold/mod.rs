@@ -28,12 +28,18 @@ pub fn prepare_fold(
 ) -> BoundedFoldActivationHost {
     let activation = &authored.expanded.activations[0];
     let count = activation.mode.maximum_items().unwrap();
+    let initial = activation.initial_accumulator_bytes.as_deref().unwrap();
     let item = &activation.input_contract;
     let accumulator = activation.accumulator_contract.as_ref().unwrap();
     let connection_bytes = pair.offer().limits.max_queue_bytes;
     advertisement.capabilities.push(pair.offer().clone());
-    for gear in &combine.expanded.gears {
-        if gear.kind_id.as_str() == conduit_semantic_catalog::VALUE_PAIR_KIND {
+    for gear in combine
+        .expanded
+        .gears
+        .iter()
+        .chain(&authored.expanded.gears)
+    {
+        if gear.kind_contract_revision.as_str() != "conduitese/pure-expression-operation@1" {
             continue;
         }
         let ConfigurationValue::Text(encoded) = &gear.configuration[0].value else {
@@ -55,7 +61,7 @@ pub fn prepare_fold(
     let mut coordinator = conduit_semantic_catalog::flow_fold_semantic_contract(
         item,
         accumulator,
-        &0_i64.to_le_bytes(),
+        initial,
         None,
         count,
     )
@@ -65,7 +71,7 @@ pub fn prepare_fold(
     coordinator.semantic_laws = flow_fold_activation_contract(
         item,
         accumulator,
-        0_i64.to_le_bytes().to_vec(),
+        initial.to_vec(),
         None,
         port_id("item"),
         port_id("combined"),
@@ -184,7 +190,16 @@ pub fn run_producer(
     outputs.0
 }
 
-pub fn finish_fold(mut fold: BoundedFoldActivationHost, outputs: Vec<ExternalForeDelivery>) -> i64 {
+#[allow(dead_code)]
+pub fn finish_fold(fold: BoundedFoldActivationHost, outputs: Vec<ExternalForeDelivery>) -> i64 {
+    let value = finish_fold_value(fold, outputs);
+    i64::from_le_bytes(value.encoded.as_slice().try_into().unwrap())
+}
+
+pub fn finish_fold_value(
+    mut fold: BoundedFoldActivationHost,
+    outputs: Vec<ExternalForeDelivery>,
+) -> ValuePayload {
     for output in outputs {
         let item = ValuePayload {
             value_kind: output.value_kind.clone(),
@@ -197,7 +212,7 @@ pub fn finish_fold(mut fold: BoundedFoldActivationHost, outputs: Vec<ExternalFor
     fold.close_input().unwrap();
     let value = fold.final_value().unwrap().unwrap();
     assert!(fold.final_value().unwrap().is_none());
-    i64::from_le_bytes(value.encoded.as_slice().try_into().unwrap())
+    value
 }
 
 fn options(bytes: u32) -> PlanningOptions<'static> {

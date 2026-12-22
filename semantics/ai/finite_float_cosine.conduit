@@ -1,0 +1,88 @@
+with flow/zip/exact/paired as EmbeddingPair
+with data/pair/paired as CosineAccumulation
+
+type CosineTotals = {
+    dot: F64
+    left_squared: F64
+    right_squared: F64
+}
+type CosineResult =
+    score F64
+    | zero_norm
+    | invalid_norm
+
+# Widen finite F32 components before multiplying. Fold combines in closing
+# Flow order with one binary64 rounding per multiplication and addition.
+plot numeric/add-cosine-pair (
+    >> input: CosineAccumulation
+    totals: CosineTotals >>
+) = ({
+    dot: .0.dot + value/f64(.1.0) * value/f64(.1.1),
+    left_squared: .0.left_squared + value/f64(.1.0) * value/f64(.1.0),
+    right_squared: .0.right_squared + value/f64(.1.1) * value/f64(.1.1)
+})
+
+plot numeric/retain-cosine-totals (
+    >> input: CosineTotals <= 512B
+    totals: CosineTotals <= 512B >>
+) = (.)
+
+plot numeric/combine-cosine (
+    >> accumulator: CosineTotals <= 512B
+    >> item: EmbeddingPair <= 256B
+    combined: CosineTotals <= 512B >>
+) {
+    pair: data/pair()
+    add: numeric/add-cosine-pair()
+    retain: numeric/retain-cosine-totals()
+    accumulator >> pair.left
+    item >> pair.right
+    pair.paired >> add.input
+    add.totals >> retain.input
+    retain.totals >> combined
+}
+
+plot numeric/finish-cosine (
+    >> totals: CosineTotals <= 512B
+    result: CosineResult <= 512B >>
+) = (
+    .left_squared < 0x0000000000000000 || .right_squared < 0x0000000000000000 ?
+        CosineResult.invalid_norm :
+    .left_squared == 0x0000000000000000 || .right_squared == 0x0000000000000000 ?
+        CosineResult.zero_norm :
+    CosineResult.score(
+        .dot / (math/sqrt-f64(.left_squared) * math/sqrt-f64(.right_squared))
+    )
+)
+
+plot numeric/retain-cosine-result (
+    >> input: CosineResult <= 512B
+    result: CosineResult <= 512B >>
+) = (.)
+
+plot numeric/cosine-from (
+    initial: CosineTotals
+    capacity: U16
+    >> pairs: EmbeddingPair...| <= 256B
+    result: CosineResult <= 512B >>
+) {
+    sum: fold(initial, maximum-items = capacity) numeric/combine-cosine()
+    finish: numeric/finish-cosine()
+    retain: numeric/retain-cosine-result()
+    pairs >> sum.item
+    sum.combined >> finish.totals
+    finish.result >> retain.input
+    retain.result >> result
+}
+
+# The entry accepts the exact pair flow from checked, profile-compatible
+# embeddings. Pair generation and profile admission precede this computation.
+plot numeric/cosine (
+    capacity: U16
+    >> pairs: EmbeddingPair...| <= 256B
+    result: CosineResult <= 512B >>
+) {
+    reduction: numeric/cosine-from(initial = {dot: 0.0, left_squared: 0.0, right_squared: 0.0}, capacity = capacity)
+    pairs >> reduction.pairs
+    reduction.result >> result
+}

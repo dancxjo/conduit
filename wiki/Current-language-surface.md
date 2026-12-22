@@ -395,6 +395,14 @@ uses that traversal on both vectors, then applies bounded exact zip and an I64
 fold. Both vectors share the exact collection Type. The zip waits for both
 inputs to close and refuses an unmatched value or an exhausted pair limit.
 Products and accumulation are checked I64 operations in arrival order.
+The [cosine reduction](../semantics/ai/finite_float_cosine.conduit) widens
+finite F32 components exactly into F64 with `value/f64`. Each multiply and
+add rounds to F64, in input order. `math/sqrt-f64` accepts finite,
+nonnegative F64 and refuses inputs outside that domain. The cosine entry
+expects pairs from already validated, profile-compatible Embeddings.
+It emits a distinct zero-norm outcome before division. F64 arithmetic admits
+the full finite F32 component range for a positive U16 count. The result
+preserves the rounded quotient without clamping.
 
 The predicate/combine declarations in the checking fixtures are contract
 fixtures, not complete useful algorithms. Their execution is proved separately
