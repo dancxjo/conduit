@@ -3,7 +3,7 @@ use super::*;
 use conduit_std_host as host;
 #[path = "controlled_action.rs"]
 pub(super) mod controlled;
-#[path = "whisper.rs"]
+#[path = "room_whisper.rs"]
 pub(super) mod whisper;
 
 pub(super) fn submit_question(
