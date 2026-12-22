@@ -6,8 +6,9 @@ use conduit_composite::{
 use conduit_core::*;
 use conduit_planner::{
     checked_connection_value_bytes, default_expanded_placements,
-    plan_expanded_authoring_with_activations, plan_expanded_authoring_with_connection_limits,
-    ConnectionQueueLimits, ForeBoundaryKey, PlanningOptions,
+    plan_expanded_authoring_with_activations_and_connection_limits,
+    plan_expanded_authoring_with_connection_limits, ConnectionEndpoints, ConnectionQueueLimits,
+    ForeBoundaryKey, PlanningOptions,
 };
 use conduit_plot::{
     CanonicalBackCatalog, CheckedSyntaxDocument, ExpandedAuthoringPlot, PortableExpressionProgram,
@@ -136,7 +137,7 @@ fn prepare_activation(
     );
     let hosts = [advertisement];
     let placements = default_expanded_placements(&authored.expanded, &hosts).unwrap();
-    let plan = plan_expanded_authoring_with_activations(
+    let plan = plan_expanded_authoring_with_activations_and_connection_limits(
         checked,
         authored,
         profiles,
@@ -145,6 +146,7 @@ fn prepare_activation(
         &placements,
         &["conduit.base/local@1".into()],
         options(connection_bytes),
+        &connection_limits(authored, connection_bytes),
         &boundaries(authored),
     )
     .unwrap();
@@ -180,49 +182,13 @@ pub fn run_producer(
     let mut host = StdHost::from_advertisement(advertisement.clone()).unwrap();
     let hosts = [advertisement];
     let placements = default_expanded_placements(&authored.expanded, &hosts).unwrap();
-    let connections = authored
-        .expanded
-        .connections
-        .iter()
-        .map(|edge| {
-            let gear = |id: &GearId| {
-                authored
-                    .expanded
-                    .gears
-                    .iter()
-                    .find(|gear| &gear.gear_id == id)
-                    .unwrap()
-                    .checked_front()
-            };
-            let bytes = checked_connection_value_bytes(
-                &gear(&edge.source_gear_id),
-                &edge.source_port_id,
-                &gear(&edge.sink_gear_id),
-                &edge.sink_port_id,
-                edge.track,
-            )
-            .unwrap_or(connection_bytes);
-            (
-                (
-                    edge.source_gear_id.clone(),
-                    edge.source_port_id.clone(),
-                    edge.sink_gear_id.clone(),
-                    edge.sink_port_id.clone(),
-                ),
-                ConnectionQueueLimits {
-                    item_capacity: 1,
-                    byte_capacity: bytes.max(1),
-                },
-            )
-        })
-        .collect();
     let plan = plan_expanded_authoring_with_connection_limits(
         authored,
         &hosts,
         &placements,
         &["conduit.base/local@1".into()],
         options(connection_bytes),
-        &connections,
+        &connection_limits(authored, connection_bytes),
         &boundaries(authored),
     )
     .unwrap();
@@ -275,6 +241,48 @@ fn options(bytes: u32) -> PlanningOptions<'static> {
         protected_resource_grants: &[],
         line_offers: &[],
     }
+}
+
+fn connection_limits(
+    authored: &ExpandedAuthoringPlot,
+    connection_bytes: u32,
+) -> BTreeMap<ConnectionEndpoints, ConnectionQueueLimits> {
+    authored
+        .expanded
+        .connections
+        .iter()
+        .map(|edge| {
+            let gear = |id: &GearId| {
+                authored
+                    .expanded
+                    .gears
+                    .iter()
+                    .find(|gear| &gear.gear_id == id)
+                    .unwrap()
+                    .checked_front()
+            };
+            let bytes = checked_connection_value_bytes(
+                &gear(&edge.source_gear_id),
+                &edge.source_port_id,
+                &gear(&edge.sink_gear_id),
+                &edge.sink_port_id,
+                edge.track,
+            )
+            .unwrap_or(connection_bytes);
+            (
+                (
+                    edge.source_gear_id.clone(),
+                    edge.source_port_id.clone(),
+                    edge.sink_gear_id.clone(),
+                    edge.sink_port_id.clone(),
+                ),
+                ConnectionQueueLimits {
+                    item_capacity: 1,
+                    byte_capacity: bytes.max(1),
+                },
+            )
+        })
+        .collect()
 }
 
 fn boundaries(

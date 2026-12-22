@@ -184,9 +184,6 @@ fn normalization_specializes_the_collection_and_reuses_the_same_norm() {
             plot normalize-fixture (\n >> vector: Vector <= 1024B\n >> norm: $NormResult <= 256B\n results: NormalizedComponent...| <= 256B >>\n) {{\n\
             normalize: numeric/normalize(samples = Vector, capacity = {count})\n\
             vector >> normalize.vector\n norm >> normalize.norm\n normalize.results >> results\n}}\n\
-            plot map-fixture (\n >> pairs: NormalizePair...| <= 512B\n results: NormalizedComponent...| <= 256B >>\n) {{\n\
-            map: activate(maximum-items = {count}) numeric/normalize-component()\n\
-            pairs >> map.pair\n map.result >> results\n}}\n\n\
             plot pairs-fixture (\n >> vector: Vector <= 1024B\n >> norm: $NormResult <= 256B\n pairs: NormalizePair...| <= {pair_bytes}B >>\n) {{\n\
             traverse: flow/traverse()\n sample: current/sample/finite()\n zip: flow/zip/exact()\n\
             vector >> traverse.collection\n norm >> sample.current\n traverse.values >> sample.trigger\n\
@@ -200,7 +197,6 @@ fn normalization_specializes_the_collection_and_reuses_the_same_norm() {
             Some(count)
         );
         let pairs = expand("pairs-fixture");
-        let map = expand("map-fixture");
         let divide = expand("numeric/normalize-component");
         let values = (0..count)
             .map(|i| (f32::from(i) - 15.0) * 0.5)
@@ -239,7 +235,7 @@ fn normalization_specializes_the_collection_and_reuses_the_same_norm() {
         let mut each = common_numeric_fold::prepare_each(
             &checked,
             &profiles,
-            &map,
+            &normalized,
             &divide,
             advertisement,
             connection_bytes,

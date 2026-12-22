@@ -411,6 +411,10 @@ collection. A finite sampler supplies the fixed norm once per element, bounded
 exact zip pairs it with that element, and an authored activation divides in F64.
 A zero norm stays a typed refusal. The result is a closing Flow with the same
 number of items as the input collection.
+The `hosts-std` unit lane exercises these catalog examples. The normalization
+Plan retains separate queue bounds for traversal, sampling, pairing, and the
+activation child. The test feeds the installed producer's ordered pairs to
+the prepared child pool selected by that Plan.
 
 The predicate/combine declarations in the checking fixtures are contract
 fixtures, not complete useful algorithms. Their execution is proved separately

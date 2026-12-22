@@ -27,7 +27,7 @@ pub fn plan_expanded_canonical_with_activations(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn attach_activations(
+pub(super) fn attach_activations(
     document: &CheckedSyntaxDocument,
     plot: &ExpandedCanonicalPlot,
     catalog: &ProfileCatalog,
