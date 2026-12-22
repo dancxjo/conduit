@@ -61,7 +61,7 @@ elif context_trial:
 if not participant:
     import sys
     sys.dont_write_bytecode = True
-    from room_return import compare_return
+    from room_return import compare_return, response_frames
 H = Path.home()
 root = Path(args.bundle).resolve(strict=True)
 voice = H / '.local/share/conduit/pete-forebrain-ryan/en_US-ryan-medium.onnx'
@@ -277,7 +277,7 @@ def next_packet(cursor):
     clip = array.array('h', (min(32767, max(-32768, x * 4)) for x in samples))
     return struct.pack('<Q', cursor * 1600) + clip.tobytes()
 
-def resident_reply(c, f, turn, size, overlapping, diagnostics, checks):
+def resident_reply(c, f, turn, size, overlapping, diagnostics, checks, listen_start, cursor):
     sizes = []
     clauses = []
 
@@ -313,6 +313,14 @@ def resident_reply(c, f, turn, size, overlapping, diagnostics, checks):
 
     with lock:
         start = count
+        # Keep at most five seconds from this listen for the independent
+        # synthetic comparison. Never wait for analysis before playback.
+        prompt = None
+        if args.authorize_dialogue_audio:
+            first = max(listen_start, cursor - 50)
+            offset = count - len(recent)
+            if offset <= first < cursor <= count:
+                prompt = b''.join(list(recent)[first - offset:cursor - offset])
     total, reference = play_reply(audio())
     assert sum(sizes) == total and sizes
     with lock:
@@ -324,13 +332,13 @@ def resident_reply(c, f, turn, size, overlapping, diagnostics, checks):
     while checks and checks[0].done():
         checks.popleft().result()
     if len(checks) < 2:
-        checks.append(diagnostics.submit(check_segments, turn, start, end, reference, sizes))
+        checks.append(diagnostics.submit(check_segments, turn, start, end, reference, sizes, prompt, cursor))
     else:
         print('acoustic observation busy', turn, flush=True)
     return ''.join(clauses)
 
 
-def check_segments(turn, start, end, reference, sizes):
+def check_segments(turn, start, end, reference, sizes, prompt, input_end):
     # Search near each nominal onset, allowing for player startup. Compare
     # independent microphone alignments without transcribing a whole turn.
     with lock:
@@ -352,6 +360,17 @@ def check_segments(turn, start, end, reference, sizes):
             continue
         forward, reverse, lag = result
         onset = begin + lag
+        if index == 0 and args.authorize_dialogue_audio:
+            # The synthetic trial has one preceding unaddressed cue.
+            timing = response_frames(cues[turn], prompt, reference[:length], result,
+                                     (start - input_end) * 1600)
+            if timing is None:
+                print('response timing unavailable', turn, flush=True)
+            else:
+                tail, response = timing
+                print('estimated acoustic response ms', turn, round((tail + response) / 16, 1),
+                      'through last input packet', round(tail / 16, 1),
+                      'after packet', round(response / 16, 1), flush=True)
         print('room return', turn, index, 'forward', round(forward, 3),
               'reverse', round(reverse, 3), flush=True)
         if previous_end is not None:
@@ -442,6 +461,7 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                             reopens = 0
                         with lock:
                             cursor = count
+                            listen_start = count
                         if participant:
                             print('Listening for', 'follow-up' if opened > 1 and not reopen else 'address', flush=True)
                         elif resident:
@@ -488,7 +508,7 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                     assert 0 < size <= 1024
                     if dialogue or (resident and turn >= 3):
                         assert index == 0 and not replied and active is None
-                        rendered = resident_reply(c, f, turn, size, overlapping, diagnostics, checks)
+                        rendered = resident_reply(c, f, turn, size, overlapping, diagnostics, checks, listen_start, cursor)
                         if args.authorize_dialogue_audio:
                             replies[turn] = rendered
                         replied = True
