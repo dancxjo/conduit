@@ -6,7 +6,17 @@
 type FamiliarityDisplayEvidence = {
     private_view: Boolean
     consent_current: Boolean
+    # The owner advances the gallery-wide consent revision on withdrawal
+    # before rebuilding the index. A later grant cannot revive a cached hit.
+    result_consent_revision: Count
+    current_consent_revision: Count
     confirmed_binding: Boolean
+    # Slots are local to the selected gallery. A correction invalidates the
+    # cached name even if the winning slot and acoustic scores did not change.
+    winner_slot: Count
+    binding_slot: Count
+    binding_revision: Count
+    current_binding_revision: Count
     same_utterance: Boolean
     single_external_speaker: Boolean
     quality_passed: Boolean
@@ -24,6 +34,9 @@ plot familiarity-display (
     eligible: Boolean >>
 ) = (
     .private_view && .consent_current && .confirmed_binding &&
+    .result_consent_revision == .current_consent_revision &&
+    .winner_slot == .binding_slot &&
+    .binding_revision == .current_binding_revision &&
     .same_utterance && .single_external_speaker && .quality_passed &&
     .compatible_calibration && .comparison_complete &&
     .result_generation == .gallery_generation &&
