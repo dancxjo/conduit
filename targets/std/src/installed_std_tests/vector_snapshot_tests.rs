@@ -284,10 +284,10 @@ fn fetching_a_hit_requires_the_searched_version_and_a_current_read() {
         fetch(&changed, &read),
         Err(SnapshotRefusal::SourceMismatch)
     ));
-    changed = hit.clone();
-    changed.index_generation += 1;
+    let mut stale_hit = hit.clone();
+    stale_hit.index_generation += 1;
     assert!(matches!(
-        fetch(&changed, &read),
+        fetch(&stale_hit, &read),
         Err(SnapshotRefusal::WrongGeneration)
     ));
     let different = ExactVectorSnapshot::prepare(&contract, &candidates()[..2]).unwrap();
