@@ -100,11 +100,17 @@ fn window_through_ordinary_play() {
             Some((1, "intro/second", "uncertain_source")),
         ),
         (2, 2, active, Some((1, "intro/second", "eligible"))),
-        (1, 3, active, Some((0, "intro/first", "capacity_exhausted"))),
-        (1, 3, active, None),
-        (1, 3, replacement, None),
-        (2, 4, active, None),
-        (3, 5, active, None),
+        (4, 3, active, Some((1, "intro/second", "eligible"))),
+        (
+            2,
+            4,
+            active,
+            Some((1, "intro/second", "capacity_exhausted")),
+        ),
+        (1, 4, active, None),
+        (1, 4, replacement, None),
+        (2, 5, active, None),
+        (3, 6, active, None),
     ] {
         let index = vectors.len();
         let raw = tone(seed);
@@ -143,7 +149,7 @@ fn window_through_ordinary_play() {
                 continue;
             }
         }
-        if index == 3 {
+        if index == 4 {
             assert!(active.qualify(interval).is_none());
         }
         let (window, observation) = allocation::probe::observe(|| {
@@ -210,11 +216,11 @@ fn window_through_ordinary_play() {
             .0
             .iter()
             .all(|v| f32::from_le_bytes(*v).is_finite()));
-        if index == 2 {
+        if index == 3 {
             query_turn = Some(turn);
-        } else if index == 4 {
-            second_turn = Some(turn);
         } else if index == 5 {
+            second_turn = Some(turn);
+        } else if index == 6 {
             unknown_turn = Some(turn);
         }
         vectors.push((
@@ -245,9 +251,14 @@ fn window_through_ordinary_play() {
 }
 
 fn tone(seed: i32) -> Vec<i16> {
+    let frequency = if seed == 4 {
+        881.0
+    } else {
+        440.0 * f64::from(seed)
+    };
     (0..16000)
         .map(|i| {
-            (8192.0 * (std::f64::consts::TAU * 440.0 * f64::from(seed * i) / 16000.0).sin()).round()
+            (8192.0 * (std::f64::consts::TAU * frequency * f64::from(i) / 16000.0).sin()).round()
                 as i16
         })
         .collect()

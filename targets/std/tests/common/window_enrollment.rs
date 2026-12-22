@@ -12,7 +12,7 @@ mod installed;
 pub struct Enrollment {
     case: installed::Case,
     program: conduit_plot::PortableExpressionProgram,
-    accepted: [Option<QualifiedRecognitionInterval>; 2],
+    accepted: [[Option<QualifiedRecognitionInterval>; 2]; 2],
     free_first: u64,
 }
 
@@ -31,7 +31,7 @@ impl Enrollment {
         Self {
             case,
             program,
-            accepted: [None; 2],
+            accepted: [[None; 2]; 2],
             free_first: 0,
         }
     }
@@ -65,8 +65,8 @@ impl Enrollment {
                     "minimum_usable_frames" => Some(16000),
                     "free_first" => Some(self.free_first),
                     "free_end" => Some(u64::MAX),
-                    "retained_samples" => Some(u64::from(self.accepted[slot].is_some())),
-                    "sample_capacity" => Some(1),
+                    "retained_samples" => Some(self.accepted[slot].iter().flatten().count() as u64),
+                    "sample_capacity" => Some(2),
                     _ => None,
                 };
                 let bytes = if let Some(n) = value {
@@ -74,7 +74,11 @@ impl Enrollment {
                 } else {
                     vec![u8::from(match field.name() {
                         "local_enrollment_consent" => consent,
-                        "unseen_lineage" => !self.accepted.contains(&Some(interval)),
+                        "unseen_lineage" => !self
+                            .accepted
+                            .iter()
+                            .flatten()
+                            .any(|entry| *entry == Some(interval)),
                         "playback_clear" => summary.playback_reference_frames == 0,
                         "source_bound" => source_bound,
                         "participant_bound" => participant_bound,
@@ -131,7 +135,10 @@ impl Enrollment {
             panic!()
         };
         if tag == "eligible" {
-            assert!(self.accepted[slot].replace(interval).is_none());
+            *self.accepted[slot]
+                .iter_mut()
+                .find(|item| item.is_none())
+                .unwrap() = Some(interval);
             self.free_first = end;
         }
         tag.into()

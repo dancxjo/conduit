@@ -24,8 +24,8 @@ use window_current::Current;
 pub(super) const PRODUCER: &str = "CONDUIT_TEST_TONE_PRODUCER_ROOT";
 pub(super) fn verify(
     introductions: Option<[String; 2]>,
-    [(foreign, a), (_, b), (window, repeat), (restarted, replay), (other_window, other_repeat), (unknown_window, unseen)]: [(QualifiedRecognitionInterval, Vec<f32>);
-        6],
+    [(foreign, a), (_, b), (_, alternate), (window, repeat), (restarted, replay), (other_window, other_repeat), (unknown_window, unseen)]: [(QualifiedRecognitionInterval, Vec<f32>);
+        7],
     active: FiniteCaptureSource,
     turn: &PlaybackEchoTurn<'_>,
     second: &PlaybackEchoTurn<'_>,
@@ -48,21 +48,21 @@ pub(super) fn verify(
         pool_id: ResourcePoolId::from("pool/tones"),
         class_id: ResourceClassId::from(VECTOR_INDEX_RESOURCE_CLASS),
         bounds: VectorIndexBounds {
-            maximum_items: 2,
+            maximum_items: 3,
             maximum_storage_bytes: 16384,
             maximum_query_work_units: MAXIMUM_VECTOR_INDEX_QUERY_WORK_UNITS,
-            maximum_results: 2,
+            maximum_results: 3,
             maximum_concurrent_queries: 1,
         },
     };
     let embed = |v| Embedding::from_values(profile.clone(), v).unwrap();
-    let prepare_records = |tones: [Vec<f32>; 2]| {
+    let prepare_records = |tones: Vec<(usize, Vec<f32>)>| {
         tones
             .into_iter()
             .enumerate()
-            .map(|(i, v)| ExactVectorSearchCandidate {
+            .map(|(i, (slot, v))| ExactVectorSearchCandidate {
                 record: VectorRecord {
-                    value: format!("slot/{i}"),
+                    value: format!("slot/{slot}"),
                     embedding: embed(v),
                     source_identity: format!("tone/{i}"),
                     resource_identity: format!("record/{i}"),
@@ -127,7 +127,7 @@ pub(super) fn verify(
     if producer.is_some() {
         std::fs::create_dir(&snapshots).unwrap();
         std::fs::create_dir(root.join("state")).unwrap();
-        let records = prepare_records([a, b]);
+        let records = prepare_records(vec![(0, a), (1, b), (1, alternate)]);
         let m = ExactVectorManifest::prepare(&c, &records).unwrap();
         for item in &records {
             publish(&ExactVectorSnapshot::prepare(&c, std::slice::from_ref(item)).unwrap());
@@ -144,12 +144,14 @@ pub(super) fn verify(
         let bytes = serde_json::to_vec(&initial).unwrap();
         super::gallery_current::commit(root, &Current::reference(&bytes), &bytes, None);
         let candidate = deletion(&m, "editor");
-        assert_eq!(candidate.pages().len(), 1);
-        publish(&candidate.pages()[0]);
-        // Exit after the successor page, before the manifest or KEEP change.
+        assert_eq!(candidate.pages().len(), 2);
+        for page in candidate.pages() {
+            publish(page);
+        }
+        // Exit after the successor pages, before the manifest or KEEP change.
         std::process::exit(STAGED);
     }
-    drop(b);
+    drop((b, alternate));
     let child = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
@@ -192,7 +194,7 @@ pub(super) fn verify(
     let query = SimilarityQuery {
         embedding: embed(repeat),
         metric: SimilarityMetric::CosineSimilarity,
-        top_k: 2,
+        top_k: 3,
         threshold: None,
         filters: MetadataFilters::from_values(vec![]).unwrap(),
         temporal_intent: None,
@@ -202,7 +204,7 @@ pub(super) fn verify(
         serde_json::to_vec(&query).unwrap(),
         c.bounds.maximum_results,
     );
-    assert_eq!(result.hits.len(), 2);
+    assert_eq!(result.hits.len(), 3);
     let best = &result.hits[0];
     assert_eq!(best.source_identity, "tone/0");
     assert!(best.score.value() > result.hits[1].score.value());
@@ -218,7 +220,7 @@ pub(super) fn verify(
         let mut tied_contract = c.clone();
         tied_contract.index_identity = "proof/ambiguous".into();
         let duplicate = query.embedding.values_f32();
-        let records = prepare_records([duplicate.clone(), duplicate]);
+        let records = prepare_records(vec![(0, duplicate.clone()), (1, duplicate)]);
         let tied = ExactVectorManifest::prepare(&tied_contract, &records).unwrap();
         for item in &records {
             publish(
@@ -278,13 +280,18 @@ pub(super) fn verify(
         serde_json::to_vec(&unseen_query).unwrap(),
         c.bounds.maximum_results,
     );
-    assert_eq!(unseen_result.hits.len(), 2);
+    assert_eq!(unseen_result.hits.len(), 3);
     let bins: Vec<_> = unseen_result
         .hits
         .iter()
         .map(|hit| ((f64::from(hit.score.value()) + 1.0) * 1_000_000.0).round() as u64)
         .collect();
-    assert!(bins[0] > bins[1] && bins[0] < 2_000_000);
+    let competitor = unseen_result
+        .hits
+        .iter()
+        .position(|hit| hit.value != unseen_result.hits[0].value)
+        .unwrap();
+    assert!(bins[0] > bins[competitor] && bins[0] < 2_000_000);
     assert_eq!(unknown_window, active.qualify(unknown.interval()).unwrap());
     assert!(stranger
         .check(
@@ -312,6 +319,10 @@ pub(super) fn verify(
         c.bounds.maximum_results,
     );
     assert_eq!(second_result.hits[0].source_identity, "tone/1");
+    assert_eq!(second_result.hits[1].source_identity, "tone/2");
+    assert_eq!(second_result.hits[2].source_identity, "tone/0");
+    assert_eq!(second_result.hits[0].value, second_result.hits[1].value);
+    assert_ne!(second_result.hits[0].value, second_result.hits[2].value);
     // The later result arrives first. Identical transcripts cannot select a row.
     let sam = later.check(&second_result, &m, c.generation, &owner, other_window, true);
     let alex = projection.check(&result, &m, c.generation, &owner, window, true);
@@ -446,8 +457,8 @@ pub(super) fn verify(
     let generation = candidate.proposed_mutation().generation;
     projection.check(&result, &m, generation, &recovered, window, false);
     projection.check(&hits, &updated, generation, &recovered, window, false);
-    assert_eq!(hits.hits.len(), 1);
-    assert_eq!(hits.hits[0].source_identity, "tone/1");
+    assert_eq!(hits.hits.len(), 2);
+    assert!(hits.hits.iter().all(|hit| hit.value == "slot/1"));
 }
 
 fn hex(bytes: &[u8]) -> String {
