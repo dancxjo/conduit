@@ -4,6 +4,9 @@ use crate::{StdHost, TimerAdapter};
 use conduit_core::*;
 use conduit_planner::resource_cost::*;
 
+pub(super) const MAXIMUM_VALIDITY_US: u64 = 1_000_000;
+pub(super) const MAXIMUM_SAMPLING_US: u64 = 500_000;
+
 #[derive(Debug, Clone, Copy)]
 pub struct ModelCostSamplingPolicy {
     pub validity_microseconds: u64,
@@ -27,8 +30,8 @@ impl ModelCostSampler {
         capability: &CapabilityId,
         policy: ModelCostSamplingPolicy,
     ) -> Result<Self, String> {
-        if !(1..=1_000_000).contains(&policy.validity_microseconds)
-            || !(1..=500_000).contains(&policy.maximum_sampling_microseconds)
+        if !(1..=MAXIMUM_VALIDITY_US).contains(&policy.validity_microseconds)
+            || !(1..=MAXIMUM_SAMPLING_US).contains(&policy.maximum_sampling_microseconds)
             || !(1_000..=1_000_000).contains(&policy.minimum_interval_microseconds)
             || !(1..=64).contains(&policy.maximum_attempts)
         {
@@ -86,11 +89,7 @@ impl<'a> LocalModelExecutionSample<'a> {
     pub fn execution_observation(
         &self,
     ) -> Result<CostExecutionObservation<'_>, CostEvidenceRefusal> {
-        let condition = match self.state.residency {
-            ModelResidencyState::NotResident => CostExecutionCondition::Cold,
-            ModelResidencyState::Unknown => CostExecutionCondition::Unknown,
-            ModelResidencyState::ResidentWithoutEpoch => CostExecutionCondition::ResidentObserved,
-        };
+        let condition = self.state.residency.condition();
         CostExecutionObservation::admit(&self.source, condition)
     }
 }
@@ -216,5 +215,15 @@ impl StdHost {
             resident_size,
             vram_size,
         })
+    }
+}
+
+impl ModelResidencyState {
+    pub(super) fn condition(self) -> CostExecutionCondition {
+        match self {
+            ModelResidencyState::NotResident => CostExecutionCondition::Cold,
+            ModelResidencyState::Unknown => CostExecutionCondition::Unknown,
+            ModelResidencyState::ResidentWithoutEpoch => CostExecutionCondition::ResidentObserved,
+        }
     }
 }
