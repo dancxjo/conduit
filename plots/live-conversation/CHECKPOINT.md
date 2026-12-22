@@ -184,8 +184,11 @@ Use only with a consenting speaker. This selects a separate ignored test,
 skips Forebrain cue generation, mixer access and reply transcription, and
 prints each listening window. Start with “Pete” or “Hey Pete” and a
 question. Wait for “Listening for follow-up” after the reply drains and
-ask a related question without the name. Each window allows up to eight
-seconds including endpoint silence. No enrollment occurs. Before the first Chat input,
+ask a related question without the name. The address window allows eight
+seconds. The follow-up capture can wait up to 30 seconds including
+endpoint silence. The checked follow-up policy still counts time from
+the previous admission, including playback and recognition. The 45-second
+Play watchdog remains in effect. No enrollment occurs. Before the first Chat input,
 silence or an unrelated utterance opens a fresh interval on the same
 microphone, up to three address windows total. No samples from the missed
 interval are resubmitted. Each follow-up still has one window. The scripted mode still requires the exact ice cue.
@@ -334,4 +337,25 @@ extended to the start, end or both edges of the supplied 100 ms blocks.
 All four recognized sequences agreed across all four cuts. This does not
 resolve earlier occasional misses. Optional lead-in is capped by both the
 start of this listen and remaining capacity in the 96,000-frame clip.
-An eight-second listening window does not admit eight seconds of speech.
+The input ring retains the latest six seconds, advancing by 160 samples
+before each detector decision. It discards expired samples without resetting
+the detector when a listen crosses eight seconds. The maximum utterance
+length stays unchanged.
+
+### Delayed follow-up regression
+
+The context trial now waits nine seconds after the first drain before
+playing the France cue. This is a stricter trial than the earlier four-turn
+run. It also decodes each synthetic cue directly before opening capture.
+The diagnostic resamples to 16 kHz and pads 600 ms before and 400 ms after.
+It never supplies Chat input, retries a cue or selects a preferred render.
+
+The first delayed trial recovered every word of the France and Italy
+questions. Their answers drained and the microphone transcription found
+Paris and Rome. The last question failed the opening-word check. A separate
+control played one render of “And Germany?” three times. Tiny English heard
+“In Germany” in the digital source and in all three room captures.
+The next integrated run decoded the France cue correctly before playback
+but failed its final word check in the room. These trials establish a
+successful delayed follow-up and a remaining recognition failure. They
+do not establish reliable four-turn conversation after a pause.
