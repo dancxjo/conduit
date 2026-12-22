@@ -184,14 +184,26 @@ impl PreparedPagedRevision {
             change,
         )?;
         records.sort_unstable_by(|a, b| a.record.source_identity.cmp(&b.record.source_identity));
-        let manifest = ExactVectorManifest::prepare(&state.contract, &records)?;
-        if state.members() != members(&state.contract, &records)? {
+        if records.len() > MAXIMUM_EXACT_PAGES {
+            return Err(SnapshotRefusal::Capacity);
+        }
+        let mut pages = Vec::with_capacity(records.len());
+        let mut descriptors = Vec::with_capacity(records.len());
+        for (record, expected) in records.iter().zip(state.members()) {
+            let (page, actual) = ExactVectorSnapshot::prepare_with_members(
+                &state.contract,
+                std::slice::from_ref(record),
+            )?;
+            if actual.as_slice() != std::slice::from_ref(expected) {
+                return Err(SnapshotRefusal::SourceMismatch);
+            }
+            descriptors.push((page.reference.lifetime.version, page.reference.extent.bytes));
+            pages.push(page);
+        }
+        if pages.len() != records.len() || pages.len() != state.members().len() {
             return Err(SnapshotRefusal::SourceMismatch);
         }
-        let pages = records
-            .iter()
-            .map(|item| ExactVectorSnapshot::prepare(&state.contract, std::slice::from_ref(item)))
-            .collect::<Result<Vec<_>, _>>()?;
+        let manifest = ExactVectorManifest::assemble(&state.contract, descriptors)?;
         Ok(Self {
             predecessor: current.clone(),
             manifest,

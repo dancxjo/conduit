@@ -73,7 +73,7 @@ impl ExactVectorManifest {
         Self::assemble(contract, pages)
     }
 
-    fn assemble(
+    pub(super) fn assemble(
         contract: &VectorIndexContract,
         pages: Vec<(ResourceVersionIdentity, u64)>,
     ) -> Result<Self, SnapshotRefusal> {

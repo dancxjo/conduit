@@ -50,12 +50,20 @@ is needed for longer trials. Overlapping windows share evidence.
 of the pinned encoder on synthetic tones. A separate producer publishes two
 immutable pages. The selected IMAGE residence Plot publishes their manifest
 and commits its reference through `keep ResourceRef? <= 1KiB for life`.
-The fixture retains the Body and exits the producer process. A replacement
-Boot runs the read-only Plot with no manifest input. Its recovered Current
+The producer then prepares an authorized deletion, writes the remaining
+page at the successor generation and exits before publishing its manifest.
+A replacement Boot runs the read-only Plot with no manifest input. Its recovered Current
 selects an independent snapshot read Play. Exact content, generation and
 profile checks precede opening both pages under fresh read grants. With
 query authority, an installed exact-search Play ranks the repeated tone
 first. A separate source read must return all 256 components unchanged.
+
+The owner reconciles the staged page under fresh write authority and
+publishes the new manifest through the same KEEP. Another Boot must recover
+only the remaining tone and reject the prior hit and generation. The
+fixture retains completed Wakes through the bounded biography archive,
+synchronizing and validating each segment before using the compacted Body.
+This is logical removal from the current index. Historical pages remain.
 No participant data enters this fixture.
 
 The harness supplies the retained Body, selects grants and connects Plays.
