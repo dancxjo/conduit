@@ -41,6 +41,22 @@ def active_span(rendered):
     return int(active[0]) * 160, min(len(samples), (int(active[-1]) + 1) * 160)
 
 
+def cue_scores(cue, captured):
+    """Compare thirds of one aligned active cue. Never search for each part separately."""
+    match = compare_return(cue, captured)
+    span = active_span(cue)
+    if match is None or span is None or match[0] <= match[1] or span[1] - span[0] < 3:
+        return None
+    source = resample_poly(np.frombuffer(cue, '<i2').astype(float), 320, 441)
+    room = np.frombuffer(captured, '<i2').astype(float)[match[2]:]
+    scores = []
+    for indices in np.array_split(np.arange(*span), 3):
+        a, b = source[indices], room[indices]
+        scale = np.sqrt((a @ a) * (b @ b))
+        scores.append(round(float(abs(a @ b) / scale), 3) if scale else 0.0)
+    return scores
+
+
 def response_frames(cue, captured, reply, reply_match, reply_start):
     """Estimate two intervals from the last supplied input packet boundary.
 
@@ -87,3 +103,12 @@ def verify_response_clock():
     assert response_frames(cue, captured, reply, match, -1) is None
     assert response_frames(cue, captured[:500], reply, match, 0) is None
     assert active_span(bytes(882)) is None
+
+    assert cue_scores(cue, captured) == [1.0, 1.0, 1.0]
+    assert cue_scores(cue, captured[:500]) is None
+    assert cue_scores(cue, bytes(len(captured))) is None
+    start, stop = active_span(cue)
+    clipped = bytearray(captured)
+    boundary = 2 * (113 + start + (stop - start + 2) // 3)
+    clipped[:boundary] = bytes(boundary)
+    assert cue_scores(cue, clipped) == [0.0, 1.0, 1.0]

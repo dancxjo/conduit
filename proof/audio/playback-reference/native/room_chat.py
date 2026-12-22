@@ -61,7 +61,7 @@ elif context_trial:
 if not participant:
     import sys
     sys.dont_write_bytecode = True
-    from room_return import compare_return, response_frames, verify_response_clock
+    from room_return import compare_return, cue_scores, response_frames, verify_response_clock
     if args.authorize_dialogue_audio:
         verify_response_clock()
 H = Path.home()
@@ -372,6 +372,7 @@ def check_segments(turn, start, end, reference, sizes, prompt, input_end):
         onset = begin + lag
         if index == 0 and args.authorize_dialogue_audio:
             # The synthetic trial has two preceding unaddressed cues.
+            print('aligned cue thirds', turn + 2, cue_scores(cues[turn + 1], prompt), flush=True)
             timing = response_frames(cues[turn + 1], prompt, reference[:length], result,
                                      (start - input_end) * 1600)
             if timing is None:
