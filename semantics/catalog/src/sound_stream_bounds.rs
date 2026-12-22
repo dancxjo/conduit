@@ -60,13 +60,17 @@ pub fn audio_convert_pcm_profile_contract() -> StandardKindContract {
         ),
     ];
     configuration.extend(stream_work_configuration(2_622, 3_000));
+    let pcm_flow = |name, direction| PortDescriptor {
+        temporal: PortTemporal::Flow { closes: true },
+        ..port(name, AUDIO_PCM_INFO_ID, direction)
+    };
     StandardKindContract {
         kind_id: kind_id(AUDIO_CONVERT_PCM_PROFILE_KIND),
         plain_name: "Convert PCM profile".to_string(),
         summary: "Convert bounded PCM blocks to one explicitly selected sample rate and channel layout."
             .to_string(),
-        inputs: vec![port("audio", AUDIO_PCM_INFO_ID, PortDirection::Input)],
-        outputs: vec![port("converted", AUDIO_PCM_INFO_ID, PortDirection::Output)],
+        inputs: vec![pcm_flow("audio", PortDirection::Input)],
+        outputs: vec![pcm_flow("converted", PortDirection::Output)],
         configuration,
         limits: audio_limits(),
         terminal_behavior: KindTerminalBehavior::CompletesWhenInputsClose,
