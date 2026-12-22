@@ -1,4 +1,4 @@
-//! Installed metadata proof only. No production graph admission or Run.
+//! Installed checkpoint proofs. No production graph admission.
 use super::*;
 use crate::native_model_backing::{profile::RUNTIME_SHA256, NativeCpuProfile};
 use sha2::{Digest, Sha256};
@@ -41,9 +41,7 @@ impl Signature for Checkpoint {
     }
 }
 
-#[test]
-#[ignore = "requires explicit installed Ryan checkpoint and CPU ORT library"]
-fn installed_checkpoint_checks_each_port_before_binding() {
+fn checkpoint(maximum_calls: u16) -> (NativeCpuProfile, Vec<u8>) {
     const SIZE: usize = 63_201_294;
     let mut graph = Vec::with_capacity(SIZE + 1);
     std::fs::File::open(std::env::var_os("CONDUIT_TEST_RYAN_GRAPH").unwrap())
@@ -63,9 +61,16 @@ fn installed_checkpoint_checks_each_port_before_binding() {
     let profile = NativeCpuProfile {
         runtime_library: std::env::var("CONDUIT_ORT_LIBRARY").unwrap(),
         runtime_sha256: RUNTIME_SHA256,
-        maximum_calls: 1,
+        maximum_calls,
     };
     profile.validate().unwrap();
+    (profile, graph)
+}
+
+#[test]
+#[ignore = "requires explicit installed Ryan checkpoint and CPU ORT library"]
+fn installed_checkpoint_checks_each_port_before_binding() {
+    let (profile, graph) = checkpoint(1);
     // SAFETY: this isolated test retains the pinned graph and live runtime
     // for every inspection and never publishes or executes the session.
     unsafe {
@@ -85,3 +90,6 @@ fn installed_checkpoint_checks_each_port_before_binding() {
         (api.ReleaseSession)(session);
     }
 }
+
+#[path = "bounded_run_test.rs"]
+mod bounded_run_test;

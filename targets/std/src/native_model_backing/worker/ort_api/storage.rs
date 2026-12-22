@@ -16,12 +16,11 @@ fn check_shape(
 }
 
 // SAFETY: info is a live descriptor owned by verify for the entire query.
-unsafe fn inspect_shape(
+unsafe fn inspect_shape<T>(
     api: &OrtApi,
     info: *const OrtTensorTypeAndShapeInfo,
-    expected: Element,
-    shape: &[i64],
-) -> Result<(), NativeBackingRefusal> {
+    inspect: impl FnOnce(Element, &[i64]) -> Result<T, NativeBackingRefusal>,
+) -> Result<T, NativeBackingRefusal> {
     let mut element = Element::ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
     let mut rank = usize::MAX;
     let mut dimensions = [0i64; conduit_data::MAXIMUM_TENSOR_RANK];
@@ -40,7 +39,7 @@ unsafe fn inspect_shape(
             )?;
         }
     }
-    check_shape(expected, shape, element, axes)
+    inspect(element, axes)
 }
 
 fn check_region(
@@ -76,6 +75,20 @@ pub(super) unsafe fn verify(
         check(api, (api.GetTensorSizeInBytes)(value, &mut reported))?;
     }
     check_region(expected, bytes, actual, reported)?;
+    unsafe {
+        with_shape(api, value, |actual, axes| {
+            check_shape(element, shape, actual, axes)
+        })
+    }
+}
+
+// SAFETY: value is a live numeric tensor. The callback cannot retain the
+// descriptor or borrow the local dimensions beyond this inspection.
+pub(super) unsafe fn with_shape<T>(
+    api: &OrtApi,
+    value: *mut OrtValue,
+    inspect: impl FnOnce(Element, &[i64]) -> Result<T, NativeBackingRefusal>,
+) -> Result<T, NativeBackingRefusal> {
     let mut info = ptr::null_mut();
     unsafe {
         check(api, (api.GetTensorTypeAndShape)(value, &mut info))?;
@@ -83,7 +96,7 @@ pub(super) unsafe fn verify(
     if info.is_null() {
         return Err(NativeBackingRefusal::BackingPreparation);
     }
-    let result = unsafe { inspect_shape(api, info, element, shape) };
+    let result = unsafe { inspect_shape(api, info, inspect) };
     unsafe { (api.ReleaseTensorTypeAndShapeInfo)(info) };
     result
 }
