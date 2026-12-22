@@ -242,6 +242,11 @@ fn normalization_specializes_the_collection_and_reuses_the_same_norm() {
         );
         let pairs = common_numeric_fold::run_producer(&pairs, offers, connection_bytes, &inputs);
         assert_eq!(pairs.len(), values.len());
+        let last = pairs.last().unwrap();
+        let extra = ValuePayload {
+            value_kind: last.value_kind.clone(),
+            encoded: last.bytes.to_vec(),
+        };
         let mut squares = 0.0;
         for (sequence, (pair, component)) in pairs.into_iter().zip(values).enumerate() {
             let item = ValuePayload {
@@ -279,6 +284,13 @@ fn normalization_specializes_the_collection_and_reuses_the_same_norm() {
             assert_eq!(normalized, f64::from(component) / reference_norm);
             squares += normalized.powi(2);
         }
+        assert_eq!(
+            each.activate(u64::from(count), &extra).unwrap(),
+            BoundedActivationAdmission::MaximumItemsExceeded {
+                sequence: u64::from(count),
+                maximum_items: count,
+            }
+        );
         each.close_input().unwrap();
         assert_eq!(each.step().unwrap(), &BoundedActivationState::Drained);
         assert!((squares - 1.0).abs() < 1e-14);
