@@ -110,6 +110,8 @@ unsafe fn verify_ports(
             api,
             (api.SessionGetOverridableInitializerCount)(session, &mut initializers),
         )?;
+        #[cfg(test)]
+        eprintln!("session inputs={inputs} outputs={outputs} initializers={initializers}");
         check_counts(layout, inputs, outputs, initializers)?;
         check(api, (api.GetAllocatorWithDefaultOptions)(&mut allocator))?;
     }
@@ -139,6 +141,11 @@ unsafe fn verify_ports(
                 if name.is_null() {
                     return Err(NativeBackingRefusal::BackingPreparation);
                 }
+                #[cfg(test)]
+                eprintln!(
+                    "output={output} port={index} name={:?}",
+                    CStr::from_ptr(name)
+                );
                 let checked_name = check_name(CStr::from_ptr(name), expected);
                 check(api, (api.AllocatorFree)(allocator, name.cast()))?;
                 checked_name?;
@@ -173,6 +180,8 @@ unsafe fn verify_tensor(
         check(api, (api.GetTensorElementType)(tensor, &mut element))?;
         check(api, (api.GetDimensionsCount)(tensor, &mut rank))?;
     }
+    #[cfg(test)]
+    eprintln!("kind={element:?} rank={rank}");
     if axes.is_empty() {
         return check_scalar(expected, element, rank);
     }
@@ -195,6 +204,8 @@ unsafe fn verify_tensor(
     }
     for ((axis, dimension), symbol) in axes.iter().zip(dimensions).zip(symbols) {
         let name = (!symbol.is_null()).then(|| unsafe { CStr::from_ptr(symbol) });
+        #[cfg(test)]
+        eprintln!("extent={dimension} symbol={name:?}");
         axis.verify(dimension, name)?;
     }
     Ok(())
