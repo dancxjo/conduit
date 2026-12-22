@@ -50,7 +50,19 @@ is needed for longer trials. Overlapping windows share evidence.
 ## Published synthetic pages and recovery (#7422, #3954)
 
 `cargo xtask check model-native-window` also runs two independent instances
-of the pinned encoder on synthetic tones. A separate producer publishes two
+of the pinned encoder on synthetic tones. Before projecting enrollment
+samples, an installed `familiarity-sample` Play checks each offer. The
+fixture supplies consent, confirmation, quality and single-speaker facts.
+Source qualification, capture frame bounds, playback reference coverage,
+accepted intervals and remaining capacity come from the controlled run.
+Declined offers, a repeated interval offered to the other slot, a
+replacement producer and a full slot must each get the corresponding
+refusal. Those offers skip window conversion and inference. Each still
+yields a committed user message from controlled recognition. The trial
+uses one ordered capture timeline and one sample per slot. It does not
+establish real speaker quality, liveness or participant consent.
+
+A separate producer publishes two
 immutable pages and their manifest. The selected IMAGE residence Plot
 publishes a bounded synthetic owner record and commits its reference through
 `keep ResourceRef? <= 1KiB for life`. One version covers the exact manifest
