@@ -359,28 +359,9 @@ impl<T> SimilarityHit<T> {
     }
 }
 
-pub fn canonical_hit_order<T>(
-    left: &SimilarityHit<T>,
-    right: &SimilarityHit<T>,
-) -> core::cmp::Ordering {
-    let score_order = match (left.score, right.score) {
-        (SimilarityScore::Similarity(left), SimilarityScore::Similarity(right)) => {
-            finite_f32(right).total_cmp(&finite_f32(left))
-        }
-        (SimilarityScore::SquaredDistance(left), SimilarityScore::SquaredDistance(right)) => {
-            finite_f32(left).total_cmp(&finite_f32(right))
-        }
-        (SimilarityScore::Similarity(_), SimilarityScore::SquaredDistance(_)) => {
-            core::cmp::Ordering::Less
-        }
-        (SimilarityScore::SquaredDistance(_), SimilarityScore::Similarity(_)) => {
-            core::cmp::Ordering::Greater
-        }
-    };
-    score_order
-        .then_with(|| left.source_identity.cmp(&right.source_identity))
-        .then_with(|| left.resource_identity.cmp(&right.resource_identity))
-}
+mod order;
+pub use order::canonical_hit_order;
+pub(crate) use order::RankedRecord;
 
 fn dot(left: &FiniteEmbedding, right: &FiniteEmbedding) -> Result<f32, VectorRefusal> {
     if left.dimensions() != right.dimensions() {
