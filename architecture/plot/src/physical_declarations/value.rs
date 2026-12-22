@@ -121,8 +121,38 @@ pub(crate) fn parse_value(
     }
     if let (Some(value), Some(expected)) = (&value, expected) {
         if crate::authored_quantity::bytes(value, expected).is_none() {
-            let choices=physical.units.iter().filter(|(_,unit)|physical.quantities.values().any(|role|role.family==unit.family() && matches!(expected.shape(), StructuredInfoTypeShape::Leaf(kind) if *kind==role.leaf_kind))).map(|(name,_)|name.as_str()).collect::<Vec<_>>().join(", ");
-            return Err(invalid(format!("physical value does not satisfy the declared quantity family and role; declared Units: {choices}")));
+            let expected_roles = physical
+                .quantities
+                .iter()
+                .filter(|(_, role)| {
+                    matches!(expected.shape(), StructuredInfoTypeShape::Leaf(kind)
+                        if *kind == role.leaf_kind)
+                })
+                .collect::<Vec<_>>();
+            let expected_names = expected_roles
+                .iter()
+                .map(|(name, _)| name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let choices = physical
+                .units
+                .iter()
+                .filter(|(_, unit)| {
+                    expected_roles
+                        .iter()
+                        .any(|(_, role)| role.family == unit.family())
+                })
+                .map(|(name, _)| name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let expected_role = if expected_names.is_empty() {
+                crate::authored_quantity::expected_role(expected).unwrap_or("checked Type")
+            } else {
+                &expected_names
+            };
+            return Err(invalid(format!(
+                "physical value '{text}' does not satisfy the declared family and role for '{expected_role}'; declared Units: {choices}"
+            )));
         }
     }
     Ok(value)

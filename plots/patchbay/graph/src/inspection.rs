@@ -174,17 +174,25 @@ impl PatchbayGraph {
             });
         }
         if let Some(cord) = self.cords.iter().find(|cord| cord.identity == identity) {
+            let mut exact_facts = vec![
+                format!("from {}", cord.source_port),
+                format!("to {}", cord.sink_port),
+                format!("Info {}", cord.value_kind.as_str()),
+                format!("temporal={:?}", cord.temporal),
+                "semantic parameters: none exposed by this Cord contract".into(),
+                "Line / transport choices belong to realization".into(),
+            ];
+            if let Some(source) = &cord.source_origin {
+                exact_facts.push(format!("source Plot {}", source.source_plot));
+                exact_facts.push(format!(
+                    "source line {} column {}",
+                    source.source_span.line, source.source_span.column
+                ));
+            }
             return Ok(PatchbayInspection {
                 subject_identity: identity.into(),
                 subject_kind: PatchbaySubjectKind::Cord,
-                exact_facts: vec![
-                    format!("from {}", cord.source_port),
-                    format!("to {}", cord.sink_port),
-                    format!("Info {}", cord.value_kind.as_str()),
-                    format!("temporal={:?}", cord.temporal),
-                    "semantic parameters: none exposed by this Cord contract".into(),
-                    "Line / transport choices belong to realization".into(),
-                ],
+                exact_facts,
             });
         }
         Err(PatchbayGraphError::UnknownSubject)
