@@ -668,3 +668,39 @@ fn pending_turn_survives_history_eviction_without_claiming_reconnection() {
         Ok(Some(ChatReplyState::Pending("turn/next")))
     );
 }
+
+#[test]
+fn surface_successor_replaces_only_currently_approved_labels() {
+    use conduit_chat::{committed_human_subject as row, prepare_chat_surface_successor as next};
+    let mut state = chat(8);
+    for (index, turn) in ["one", "two"].into_iter().enumerate() {
+        state.receive_committed_human(turn, b"Same words").unwrap();
+        state
+            .receive_reply_for_current_turn(segment(index as u64 + 1, 0, "Reply"))
+            .unwrap();
+        state.finish_body_reply_stream().unwrap();
+    }
+    let shared = state.face().unwrap();
+    let project =
+        |last, approvals: &[(&str, &str)]| next(&shared, &shared.identity, last, approvals);
+    let both = project(0, &[("one", "Alex"), ("two", "Sam")]).unwrap();
+    assert_eq!(both.revision, shared.revision + 1);
+    let corrected = project(both.revision + 2, &[("two", "Robin")]).unwrap();
+    assert_eq!(corrected.revision, both.revision + 3);
+    assert_eq!(row(&corrected, "one").unwrap().unwrap().name, "Human");
+    assert_eq!(row(&corrected, "two").unwrap().unwrap().name, "Robin");
+    assert_eq!(corrected.text, shared.text);
+    let cleared = project(corrected.revision, &[]).unwrap();
+    assert_eq!(
+        cleared,
+        project(corrected.revision, &[("absent", "Sam")]).unwrap()
+    );
+    assert_eq!(row(&cleared, "two").unwrap().unwrap().name, "Human");
+    assert_eq!(cleared.revision, corrected.revision + 1);
+    assert_eq!(state.face().unwrap(), shared);
+    assert!(next(&both, &both.identity, both.revision, &[]).is_err());
+    assert!(next(&shared, &both.identity, both.revision, &[]).is_err());
+    assert!(project(u64::MAX, &[]).is_err());
+    assert!(project(u64::MAX, &[("one", "Alex")]).is_err());
+    assert!(project(both.revision, &[("one", "Alex"), ("one", "Sam")]).is_err());
+}

@@ -95,9 +95,28 @@ impl InitializedNativeOutput for Display {
         Ok(())
     }
 }
-pub(super) fn replace(shared: &Face, private: &Face) {
+pub(super) fn replace(shared: &Face, private: &Face, approvals: &[(&str, &str)]) {
+    let [withdrawn, retained] = approvals else {
+        panic!("expected two approvals")
+    };
+    let partial = conduit_chat::prepare_chat_surface_successor(
+        shared,
+        &shared.identity,
+        private.revision,
+        &[*retained],
+    )
+    .unwrap();
+    let label = |turn| {
+        conduit_chat::committed_human_subject(&partial, turn)
+            .unwrap()
+            .unwrap()
+            .name
+            .as_str()
+    };
+    assert_eq!(label(withdrawn.0), "Human");
+    assert_eq!(label(retained.0), retained.1);
     for lose_output in [false, true] {
-        exercise(shared, private, lose_output);
+        exercise(shared, private, &partial, lose_output);
     }
 }
 pub(super) fn surface() -> (NativeFaceMask, Display) {
@@ -121,7 +140,7 @@ pub(super) fn surface() -> (NativeFaceMask, Display) {
     .unwrap();
     (mask, output)
 }
-fn exercise(shared: &Face, private: &Face, lose_output: bool) {
+fn exercise(shared: &Face, private: &Face, partial: &Face, lose_output: bool) {
     let (mut mask, mut output) = surface();
     let present = |mask: &mut NativeFaceMask, face: &Face, sequence, output: &mut Display| {
         let commits = output.commits;
@@ -136,9 +155,17 @@ fn exercise(shared: &Face, private: &Face, lose_output: bool) {
     let named = present(&mut mask, private, 2, &mut output);
     assert_ne!(first, named);
     assert!(clean != output.visible);
-    let replacement =
-        conduit_chat::prepare_shared_chat_successor(shared, &shared.identity, private.revision)
-            .unwrap();
+    let both = output.visible.clone();
+    let remaining = present(&mut mask, partial, 3, &mut output);
+    assert_ne!(remaining, named);
+    assert!(output.visible != both && output.visible != clean);
+    let replacement = conduit_chat::prepare_chat_surface_successor(
+        shared,
+        &shared.identity,
+        partial.revision,
+        &[],
+    )
+    .unwrap();
     let restored = if lose_output {
         use conduitos::{
             native_compositor::NativeCompositorError, native_face_mask::NativeFaceMaskError,
@@ -147,7 +174,7 @@ fn exercise(shared: &Face, private: &Face, lose_output: bool) {
         let commits = output.commits;
         output.lost = true;
         assert!(matches!(
-            mask.present_read_only(replacement.clone(), 3, 3, &mut output),
+            mask.present_read_only(replacement.clone(), 4, 4, &mut output),
             Err(NativeFaceMaskError::Compositor(
                 NativeCompositorError::Display(DisplayError::Lost)
             ))
@@ -165,9 +192,9 @@ fn exercise(shared: &Face, private: &Face, lose_output: bool) {
             replacement.revision,
         )
         .unwrap();
-        present(&mut mask, &fresh, 4, &mut output)
+        present(&mut mask, &fresh, 5, &mut output)
     } else {
-        present(&mut mask, &replacement, 3, &mut output)
+        present(&mut mask, &replacement, 4, &mut output)
     };
     assert_ne!(restored, named);
     assert!(clean == output.visible, "withdrawal left different pixels");
