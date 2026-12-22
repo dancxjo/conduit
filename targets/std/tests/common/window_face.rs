@@ -14,15 +14,20 @@ mod proof;
 #[path = "window_scanout.rs"]
 mod scanout;
 
-pub(super) struct Projection {
+pub(super) struct Projection<'a> {
+    owner: &'a super::Current,
     shared: conduit_face::Face,
     interval: QualifiedRecognitionInterval,
     turn: String,
     text: String,
 }
 
-impl Projection {
-    pub(super) fn new(turn: &PlaybackEchoTurn<'_>, active: FiniteCaptureSource) -> Self {
+impl<'a> Projection<'a> {
+    pub(super) fn new(
+        turn: &PlaybackEchoTurn<'_>,
+        active: FiniteCaptureSource,
+        owner: &'a super::Current,
+    ) -> Self {
         let event = conduit_tongues::decode_recognition_event(turn.user_event().unwrap()).unwrap();
         let message = conduit_tongues::committed_user_message(&event)
             .unwrap()
@@ -47,6 +52,7 @@ impl Projection {
             ..face.basis.clone()
         };
         Self {
+            owner,
             shared: face.with_basis(basis).unwrap(),
             interval: active.qualify(turn.interval()).unwrap(),
             turn: message.turn_identity,
@@ -97,7 +103,9 @@ impl Projection {
             ("gallery_generation", current),
             ("result_generation", read(&state, "generation")),
             ("winner_slot", read(&state, "winner")),
-            ("binding_slot", 0),
+            ("binding_slot", self.owner.binding.as_ref().unwrap().0),
+            ("result_consent_revision", self.owner.consent_revision),
+            ("binding_revision", self.owner.binding_revision),
             ("score", read(&state, "score")),
             ("minimum_score", 2_000_000),
             ("separation", read(&state, "separation")),
@@ -106,6 +114,14 @@ impl Projection {
         ];
         let mut project = |changes: &[(&str, u64)], named: bool| {
             let mut current = evidence.to_vec();
+            for pair in [
+                ("current_consent_revision", self.owner.consent_revision),
+                ("current_binding_revision", self.owner.binding_revision),
+            ] {
+                if !changes.iter().any(|(key, _)| *key == pair.0) {
+                    current.push(pair);
+                }
+            }
             current.extend_from_slice(changes);
             let eligible = display(&current);
             assert_eq!(eligible, named, "changed evidence: {changes:?}");
@@ -129,7 +145,7 @@ impl Projection {
             &self.shared,
             &self.shared.identity,
             &self.turn,
-            eligible.then_some("Alex"),
+            eligible.then(|| self.owner.binding.as_ref().unwrap().1.as_str()),
             self.shared.revision + 1,
         )
         .unwrap()

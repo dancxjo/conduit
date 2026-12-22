@@ -1,9 +1,9 @@
 //! Use the existing selected IMAGE residence Plot to keep only the current
-//! manifest reference. The fixture carries the Body across process loss.
+//! owner record reference. The fixture carries the Body across process loss.
 use conduit_body::{Body, BodyBiographyEvidence as History, BodyMembership, BodyPlanningSession};
 use conduit_core::*;
 use conduit_std_host::body_execution::BodyRunReport;
-use conduit_std_host::hosted_vector_search::snapshot::ExactVectorSnapshot;
+
 use std::{path::Path, sync::Arc};
 #[path = "../body_residence/allocation.rs"]
 pub(crate) mod allocation;
@@ -25,7 +25,8 @@ mod source;
 
 pub(super) fn commit(
     root: &Path,
-    manifest: &ExactVectorSnapshot,
+    reference: &BoundedResourceRef,
+    bytes: &[u8],
     prior: Option<(&BoundedResourceRef, History)>,
 ) {
     let (boot, sequence, expected, previous) = match prior {
@@ -35,7 +36,7 @@ pub(super) fn commit(
     let selected = Arc::new(residence::selected(
         &root.join("snapshots"),
         boot,
-        manifest.reference().clone(),
+        reference.clone(),
         false,
     ));
     let compiled = source::compile(Some(selected.reference()));
@@ -54,7 +55,7 @@ pub(super) fn commit(
         &session,
         &root.join("state"),
         Some(&selected),
-        &[execution::input(manifest.json_text())],
+        &[execution::input(bytes)],
         2,
         2,
         false,
@@ -73,7 +74,7 @@ pub(super) fn commit(
     );
     assert_eq!(
         run.output.values[1].bytes.as_ref(),
-        execution::expected(&compiled, Some(manifest.reference()))
+        execution::expected(&compiled, Some(reference))
     );
     std::fs::write(
         root.join("body.json"),

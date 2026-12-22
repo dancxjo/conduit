@@ -13,11 +13,14 @@ use host::{
 mod gallery_search;
 #[path = "snapshot_selection.rs"]
 mod selection;
+#[path = "window_current.rs"]
+mod window_current;
 #[path = "window_face.rs"]
 mod window_face;
 use host::hosted_microphone::{
     FiniteCaptureSource, PlaybackEchoTurn, QualifiedRecognitionInterval,
 };
+use window_current::Current;
 pub(super) fn verify(
     [(foreign, a), (_, b), (window, repeat), (restarted, replay)]: [(QualifiedRecognitionInterval, Vec<f32>);
         4],
@@ -125,7 +128,15 @@ pub(super) fn verify(
         for item in &records {
             publish(&ExactVectorSnapshot::prepare(&c, std::slice::from_ref(item)).unwrap());
         }
-        super::gallery_current::commit(root, m.root(), None);
+        publish(m.root());
+        let initial = Current {
+            manifest: m.root().reference().encode().unwrap(),
+            consent_revision: 5,
+            binding_revision: 3,
+            binding: Some((0, "Alex".into())),
+        };
+        let bytes = serde_json::to_vec(&initial).unwrap();
+        super::gallery_current::commit(root, &Current::reference(&bytes), &bytes, None);
         let candidate = deletion(&m, "editor");
         assert_eq!(candidate.pages().len(), 1);
         publish(&candidate.pages()[0]);
@@ -145,8 +156,11 @@ pub(super) fn verify(
         .status()
         .unwrap();
     assert_eq!(child.code(), Some(STAGED));
-    let (reference, json, body) = super::gallery_current::recover(root, 10);
-    let m = ExactVectorManifest::from_json_text(&c, &reference, &json).unwrap();
+    let (prior, json, body) = super::gallery_current::recover(root, 10);
+    let owner = Current::open(&prior, &json).unwrap();
+    let reference = BoundedResourceRef::decode(&owner.manifest).unwrap();
+    let (reader, gear) = storage(&reference, "manifest", false);
+    let m = ExactVectorManifest::read(&c, &reader, &gear).unwrap();
     let pages: Vec<_> = m
         .pages()
         .iter()
@@ -186,7 +200,7 @@ pub(super) fn verify(
     let (reader, p) = storage(r, "fetch", false);
     let record = ExactVectorSnapshot::fetch_source(&c, r, best, &reader, &p).unwrap();
     assert_eq!(record.embedding.values_f32(), query.embedding.values_f32());
-    let projection = window_face::Projection::new(turn, active);
+    let projection = window_face::Projection::new(turn, active, &owner);
     projection.check(&result, &m, c.generation, window, true);
     // Same tone at another offset, then the same offset on a new Boot.
     for (process, source, values) in [
@@ -213,16 +227,41 @@ pub(super) fn verify(
         let (writer, p) = storage(page.reference(), "reconcile", true);
         page.reconcile_publication(&writer, &p).unwrap();
     }
-    super::gallery_current::commit(root, candidate.manifest().root(), Some((&reference, body)));
-    let (current, bytes, _) = super::gallery_current::recover(root, 13);
+    let successor = candidate.manifest().root();
+    let (writer, gear) = storage(successor.reference(), "revision", true);
+    successor.publish(&writer, &gear).unwrap();
+    let withdrawn = Current {
+        manifest: successor.reference().encode().unwrap(),
+        consent_revision: 6,
+        binding_revision: 4,
+        binding: None,
+    };
+    let encoded = serde_json::to_vec(&withdrawn).unwrap();
+    super::gallery_current::commit(
+        root,
+        &Current::reference(&encoded),
+        &encoded,
+        Some((&prior, body)),
+    );
+    let (latest, bytes, _) = super::gallery_current::recover(root, 13);
+    assert!(Current::open(&latest, &json).is_none());
+    assert!(Current::open(&prior, &bytes).is_none());
+    let recovered = Current::open(&latest, &bytes).unwrap();
+    assert!(recovered.binding.is_none());
+    assert_eq!(
+        (recovered.consent_revision, recovered.binding_revision),
+        (6, 4)
+    );
+    let current = BoundedResourceRef::decode(&recovered.manifest).unwrap();
     assert_eq!(&current, candidate.manifest().root().reference());
     let mut next = c.clone();
     next.generation = candidate.proposed_mutation().generation;
     assert!(matches!(
-        ExactVectorManifest::from_json_text(&next, &reference, &json),
+        ExactVectorManifest::from_json_text(&next, &reference, m.root().json_text()),
         Err(SnapshotRefusal::WrongGeneration)
     ));
-    let updated = ExactVectorManifest::from_json_text(&next, &current, &bytes).unwrap();
+    let (reader, gear) = storage(&current, "manifest-revised", false);
+    let updated = ExactVectorManifest::read(&next, &reader, &gear).unwrap();
     let reads: Vec<_> = updated
         .pages()
         .iter()
