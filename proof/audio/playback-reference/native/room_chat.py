@@ -201,7 +201,8 @@ def check_return(turn, index, start, end, reference):
 
 
 def play_cue(i):
-    time.sleep(0.35)
+    # Cross the former eight-second cutoff on the first context follow-up.
+    time.sleep(9.0 if context_trial and i == 1 else 0.35)
     try:
         sp.run(mixer + ['--', '-9dB'], check=True, timeout=3)
         # Digital silence left the first ~200 ms at room-noise level on

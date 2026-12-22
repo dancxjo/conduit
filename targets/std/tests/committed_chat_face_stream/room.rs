@@ -126,12 +126,18 @@ impl Room {
         let mut endpoint = QueuedEnergyEndpoint::configured(settings);
         // The lab sends raw 100 ms microphone blocks. Only the Tongues
         // detector decides where speech starts and ends inside this listen.
-        let deadline = Instant::now() + Duration::from_secs(10);
+        // A transport bound only. The checked encounter still evaluates
+        // elapsed time since admission, including any intervening playback.
+        let blocks = match listen {
+            Listen::Address => 80,
+            Listen::FollowUp => 300,
+        };
+        let deadline = Instant::now() + Duration::from_millis(blocks * 100 + 2000);
         // Preserve the quiet vocative before the first sustained vowel.
         // Never borrow samples from a previous listen or from playback.
         let mut incoming = self.adapter.incoming_clip().unwrap();
-        let mut captured = Vec::with_capacity(80 * 1600);
-        for block in 0..80 {
+        let mut captured = ClipHistory::new();
+        for block in 0..blocks {
             if block > 0 {
                 stream.write_all(&[255; 12]).unwrap();
             }
@@ -154,15 +160,8 @@ impl Room {
                 start == self.end
             });
             self.end = start.checked_add(1600).unwrap();
-            captured.extend(
-                packet[8..]
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .copied()
-                    .map(i16::from_le_bytes),
-            );
             for (i, raw) in packet[8..].as_chunks::<320>().0.iter().enumerate() {
+                captured.push(raw);
                 let header = PcmFrameHeader::new(
                     PcmSampleRepresentation::Signed16LittleEndian,
                     16_000,
@@ -177,10 +176,9 @@ impl Room {
                 assert_eq!(endpoint.push(&frame), Ok(EndpointAdmission::Accepted));
                 if let Some(window) = endpoint.pending() {
                     assert_eq!(window.reason, EnergyEndpointReason::Silence);
-                    let base = self.end - captured.len() as u64;
                     let finish = window.start_frame + window.pcm.len() as u64 / 2;
-                    let first = clip_start(base, window.start_frame, finish);
-                    let samples = &captured[(first - base) as usize..(finish - base) as usize];
+                    assert_eq!(finish, start + (i as u64 + 1) * 160);
+                    let (first, samples) = captured.clip(window.start_frame, finish);
                     let clock = window.clock;
                     assert!(endpoint.acknowledge(clock, window.start_frame));
                     stream
@@ -196,6 +194,57 @@ impl Room {
         }
         None
     }
+}
+
+// Retain only the latest possible recognition clip. Advance one detector
+// frame at a time so the rest of a packet cannot evict the utterance onset.
+struct ClipHistory(std::collections::VecDeque<i16>);
+
+impl ClipHistory {
+    const LIMIT: usize = conduit_audio::MAXIMUM_PCM_CLIP_FRAMES as usize;
+
+    fn new() -> Self {
+        Self(std::collections::VecDeque::with_capacity(Self::LIMIT))
+    }
+
+    fn push(&mut self, raw: &[u8; 320]) {
+        let expired = (self.0.len() + 160).saturating_sub(Self::LIMIT);
+        self.0.drain(..expired);
+        self.0.extend(
+            raw.as_chunks::<2>()
+                .0
+                .iter()
+                .copied()
+                .map(i16::from_le_bytes),
+        );
+    }
+
+    fn clip(&mut self, onset: u64, finish: u64) -> (u64, &[i16]) {
+        let base = finish - self.0.len() as u64;
+        let first = clip_start(base, onset, finish);
+        (first, &self.0.make_contiguous()[(first - base) as usize..])
+    }
+}
+
+#[test]
+fn delayed_follow_up_retains_the_exact_clip_across_wrap() {
+    let mut history = ClipHistory::new();
+    let capacity = history.0.capacity();
+    for frame in 0..1_137_i16 {
+        history.push(&frame.to_le_bytes().repeat(160).try_into().unwrap());
+    }
+    assert_eq!(history.0.capacity(), capacity);
+    let finish = 1_137 * 160;
+    let (first, clip) = history.clip(finish - 96_000, finish);
+    assert_eq!(first, finish - 96_000);
+    assert_eq!(clip.len(), 96_000);
+    for (i, sample) in clip.iter().enumerate() {
+        assert_eq!(*sample, 537 + (i / 160) as i16);
+    }
+    let (first, clip) = history.clip(finish - 160, finish);
+    assert_eq!(first, finish - 160 - 9_600);
+    assert_eq!(clip[0], 1_076);
+    assert_eq!(clip.last(), Some(&1_136));
 }
 
 // The endpoint owns the entire utterance. Spend only spare clip capacity
