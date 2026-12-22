@@ -25,7 +25,7 @@ fn count(ty: &StructuredInfoType, n: u64) -> StructuredInfoValue {
     StructuredInfoValue::leaf(ty.clone(), encode_count(n).to_vec()).unwrap()
 }
 fn read(state: &StructuredInfoValue, key: &str) -> u64 {
-    let StructuredInfoValueShape::Record { fields, .. } = state.shape() else {
+    let StructuredInfoValueShape::Record(fields) = state.shape() else {
         panic!()
     };
     let StructuredInfoValueShape::Leaf(bytes) = fields
