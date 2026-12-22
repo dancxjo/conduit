@@ -20,6 +20,10 @@ use std::{
 mod codec;
 #[path = "carrier/fragments.rs"]
 mod fragments;
+pub(super) use fragments::DriveReply;
+#[cfg(test)]
+#[path = "carrier/drive_tests.rs"]
+mod drive_tests;
 
 pub(super) struct Carrier {
     line: SecureWebSocketClientLine,
@@ -162,8 +166,7 @@ impl Carrier {
                 initiator: owner.startup_member_peer(selection)?,
                 responder: session.owner.clone(),
                 nonce: [1; 32],
-                expires_at_millis: now
-                    .checked_add(30_000)
+                expires_at_millis: StartupOwnerChallenge::expires_for_issuance(now)
                     .ok_or("startup auth expiry overflow")?,
                 maximum_frames: u32::try_from(maximum_millis.div_ceil(25) + 16)
                     .map_err(|_| "startup frame budget overflow")?,
@@ -360,7 +363,7 @@ impl Carrier {
                                     _ => {
                                         return Err(
                                             "startup cancellation terminal reply differs".into()
-                                        )
+                                        );
                                     }
                                 }
                             }

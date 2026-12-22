@@ -4,10 +4,10 @@ use conduit_plot::{
     ProfileCatalog, StartupCatalog,
 };
 
-const SOURCE: &str = include_str!("../plots/homeostasis.conduit");
+const SOURCE: &str = conduit_pete::HOMEOSTASIS_PLOT_SOURCE;
 
 #[test]
-fn homeostasis_is_one_ordinary_checked_authority_free_plot() {
+fn homeostasis_composes_policy_and_exact_observation_assembly() {
     let mut startup = StartupCatalog::new();
     let mut profile = ProfileCatalog::new();
     conduit_semantic_catalog::install_experience_catalogs(&mut startup, &mut profile).unwrap();
@@ -17,32 +17,40 @@ fn homeostasis_is_one_ordinary_checked_authority_free_plot() {
     let checked = check_syntax_document(&parsed, &startup).unwrap();
     let authored =
         expand_canonical_plot_for_authoring(&checked, "pete-homeostasis", &profile).unwrap();
-    assert_eq!(authored.expanded.gears.len(), 1);
-    assert_eq!(
-        authored.expanded.gears[0].kind_id.as_str(),
-        conduit_pete::HOMEOSTASIS_REDUCE_KIND
-    );
-    assert_eq!(authored.expanded.gears[0].inputs.len(), 7);
-    assert!(authored.expanded.gears[0]
+    assert_eq!(authored.expanded.gears.len(), 3);
+    let assembly = authored
+        .expanded
+        .gears
+        .iter()
+        .find(|gear| gear.kind_id.as_str() == conduit_pete::HOMEOSTASIS_ASSEMBLY_KIND)
+        .unwrap();
+    let policy = authored
+        .expanded
+        .gears
+        .iter()
+        .find(|gear| {
+            gear.kind_id
+                .as_str()
+                .starts_with("conduitese/pure-expression/")
+        })
+        .unwrap();
+    assert_eq!(assembly.inputs.len(), 8);
+    assert_eq!(assembly.outputs.len(), 1);
+    assert_eq!(assembly.configuration.len(), 7);
+    assert!(assembly
         .inputs
         .iter()
         .any(|port| port.port_id.as_str() == "reduction_at"));
-    assert_eq!(authored.expanded.gears[0].outputs.len(), 1);
-    assert_eq!(authored.expanded.gears[0].configuration.len(), 7);
-    assert!(authored.expanded.gears[0]
-        .configuration
-        .iter()
-        .any(|entry| {
-            entry.key == "policy-revision"
-                && entry.value
-                    == ConfigurationValue::Text("conduit.pete/homeostasis-thresholds@1".into())
-        }));
-    assert!(authored.expanded.gears[0]
-        .configuration
-        .iter()
-        .any(|entry| {
-            entry.key == "energy-critical-permille" && entry.value == ConfigurationValue::U64(100)
-        }));
+    assert!(authored.expanded.connections.iter().any(|connection| {
+        connection.source_gear_id == policy.gear_id
+            && connection.sink_gear_id == assembly.gear_id
+            && connection.sink_port_id.as_str() == "energy"
+    }));
+    assert!(assembly.configuration.iter().any(|entry| {
+        entry.key == "policy-revision"
+            && entry.value
+                == ConfigurationValue::Text("conduit.pete/homeostasis-thresholds@1".into())
+    }));
     for forbidden in [
         "host/",
         "provider/",

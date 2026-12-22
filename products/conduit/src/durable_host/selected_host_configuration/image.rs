@@ -1,4 +1,6 @@
 //! Verify existing canonical Make artifacts and realize one selected IMAGE.
+#[path = "conversation.rs"]
+mod conversation;
 use super::*;
 use conduit_core::{BootId, OfferGeneration};
 use conduit_host_make::{verify_configuration_image, verify_image_binding, HostImage};
@@ -94,7 +96,48 @@ impl Selection {
     ) -> Result<StdHost, String> {
         let image = self.host_image.as_ref().ok_or("selected IMAGE is absent")?;
         let checked = self.checked()?;
+        let native = self.requires_scanout()?;
+        let recognizer = recognition::worker_selection(&checked, native)?;
+        let local_model = conversation::prepare_model(&checked, _installed)?;
+        if let Some(init) = recognizer {
+            let conversation =
+                conduit_std_host::ambient_home_observation::AmbientConversationEquipment {
+                    local_model,
+                    body: conversation::worker_context_body(image, _installed, &config.host_id)?,
+                };
+            return recognition::initialize_worker(config, image, &checked, init, conversation);
+        }
+        let microphone_selected = checked
+            .configuration()
+            .bases
+            .iter()
+            .any(|base| base.kind == "audio/microphone");
+        if microphone_selected && !native {
+            if local_model.is_some()
+                || checked.configuration().bases.iter().any(|base| {
+                    base.initialization.is_some()
+                        && !matches!(base.kind.as_str(), "audio/microphone" | "audio/speaker")
+                })
+            {
+                return Err(
+                    "selected microphone IMAGE requires its independent equipment scope".into(),
+                );
+            }
+            let speaker = self.prepare_playback(&config.boot_id, config.offer_generation)?;
+            return StdHost::from_selected_timer_and_finite_microphone_image(
+                config,
+                image,
+                &conduit_workspace_make::catalog(),
+                &checked,
+                speaker.as_ref(),
+            );
+        }
         let ambient_selected = super::ambient::selected(&checked);
+        if microphone_selected && ambient_selected {
+            return Err(
+                "selected local Ambient IMAGE cannot initialize microphone equipment".into(),
+            );
+        }
         #[cfg(target_os = "linux")]
         let ambient_cache = _installed
             .map(|(state_dir, installation)| {
@@ -132,12 +175,16 @@ impl Selection {
                     continue;
                 }
             }
+            if native && base.kind == "audio/microphone" {
+                continue;
+            }
             if base.initialization.is_some()
                 && !matches!(
                     base.kind.as_str(),
                     "audio/speaker"
                         | "display/scanout"
                         | "viewer/visual-preferences"
+                        | conduit_std_offers::installed_model::BASE
                         | conduit_std_offers::AMBIENT_HOME_SOURCE_BASE
                         | conduit_std_offers::QUANTITY_OBSERVATION_FACE_BASE
                         | conduit_std_offers::REPORTED_GENERATION_FACE_BASE
@@ -165,7 +212,11 @@ impl Selection {
             ) && base.initialization.is_some()
         });
         if quantity_selected {
-            if selected.is_some() || self.requires_scanout()? || ambient_selected {
+            if local_model.is_some()
+                || selected.is_some()
+                || self.requires_scanout()?
+                || ambient_selected
+            {
                 return Err("selected quantity projection does not support combined display, speaker or Ambient Bases".into());
             }
             #[cfg(target_os = "linux")]
@@ -192,6 +243,9 @@ impl Selection {
         }
         #[cfg(all(target_os = "linux", feature = "native-display"))]
         if let Some(output) = scanout {
+            if local_model.is_some() {
+                return Err("selected Ollama IMAGE requires the headless owner route".into());
+            }
             let parameters =
                 conduit_workspace_make::CheckedNativeMaskInitialization::from_configuration(
                     &checked,
@@ -304,6 +358,7 @@ impl Selection {
             } else {
                 None
             };
+            let context_body = conversation::context_body(image, _installed)?;
             return super::ambient::initialize(
                 config,
                 image,
@@ -314,10 +369,26 @@ impl Selection {
                     compiler,
                     cpu,
                     creche,
+                    conversation:
+                        conduit_std_host::ambient_home_observation::AmbientConversationEquipment {
+                            local_model,
+                            body: context_body,
+                        },
                 },
             );
         }
-        if let Some(selected) = selected {
+        if let Some(local_model) = local_model {
+            if selected.is_some() {
+                return Err("selected Ollama and speaker require the Ambient owner route".into());
+            }
+            StdHost::from_selected_timer_and_local_model_image(
+                config,
+                image,
+                &conduit_workspace_make::catalog(),
+                &checked,
+                local_model,
+            )
+        } else if let Some(selected) = selected {
             StdHost::from_selected_timer_and_playback_image(
                 config,
                 image,

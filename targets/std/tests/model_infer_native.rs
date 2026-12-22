@@ -9,10 +9,16 @@
 mod allocation;
 #[path = "common_model_infer/mod.rs"]
 mod common;
+#[path = "native_model_infer/expand.rs"]
+mod expand;
 #[path = "native_model_infer/fixture.rs"]
 mod fixture;
+#[path = "native_model_infer/input_generation.rs"]
+mod input_generation;
 #[path = "native_model_infer/planning_offer.rs"]
 mod planning_offer;
+#[path = "native_model_infer/sequence.rs"]
+mod sequence;
 use conduit_ai::{
     imported_back_admission::ImportedBackAdmissionReceipt,
     imported_model_descriptor::ImportedModelInspection, ModelComputeRuntimeIdentity,
@@ -20,7 +26,10 @@ use conduit_ai::{
 use conduit_core::{ConnectionTrack, ObservationKind, TerminalDisposition};
 use conduit_data::NamedTensorBundle;
 use conduit_plot::rust_binding::NativeRustBinding;
-use conduit_std_host::{hosted_native_model::prepare_native_model, ExternalForeInput};
+use conduit_std_host::{
+    hosted_native_model::{prepare_native_model, prepare_native_model_for_provider},
+    ExternalForeInput,
+};
 use sha2::{Digest, Sha256};
 #[test]
 #[ignore = "explicit installed runtime required; cargo xtask check model-native-inference"]
@@ -249,5 +258,203 @@ fn resource_reference_without_authority_leaves_native_call_capacity_untouched() 
     println!(
         "{}",
         serde_json::json!({"proof":"native-reference-without-authority","proof_class":"direct production prepared Host Call boundary","plan":plan.plan_id.as_str(),"back_profile":inspection.back_profile_identity,"tensor_read_authority":false,"reference_refused_without_output":true,"single_native_call_remained_available":true,"capacity_then_refused_without_output":true,"parent_host_boundary_allocation_calls":0,"parent_host_boundary_requested_bytes":0})
+    );
+}
+
+#[test]
+#[ignore = "explicit installed runtime required; cargo xtask check model-native-inference"]
+fn native_pair_swaps_distinct_named_inputs_in_one_ordinary_play() {
+    let mut runtime = None;
+    let (mut host, plan) = common::host_plan(
+        include_str!("fixtures/model-pair-f32.conduit"),
+        |signature| {
+            let model = || {
+                fixture::imported(
+                    signature.clone(),
+                    include_bytes!("fixtures/model-pair-f32.onnx"),
+                    "model/pair-swap@1",
+                    "bounded-pair-swap",
+                    "tensor/f32@1",
+                    &[("left", "a", "c"), ("right", "b", "d")],
+                )
+            };
+            // A missing executable distinguishes early refusal from worker launch.
+            assert!(matches!(
+                prepare_native_model_for_provider(
+                    model(),
+                    std::path::Path::new("/absent/worker"),
+                    fixture::profile(),
+                    fixture::grant(),
+                    "CUDAExecutionProvider",
+                ),
+                Err(
+                    conduit_std_host::hosted_native_model::NativeModelPrepareRefusal::Compute(
+                        conduit_ai::ModelComputeRefusal::ProviderUnavailable
+                    )
+                )
+            ));
+            let prepared = prepare_native_model_for_provider(
+                model(),
+                fixture::worker(),
+                fixture::profile(),
+                fixture::grant(),
+                "CPUExecutionProvider",
+            )
+            .unwrap();
+            assert_eq!(
+                prepared.runtime_identity().provider_name,
+                "CPUExecutionProvider"
+            );
+            runtime = Some(prepared.runtime_identity().clone());
+            Box::new(prepared)
+        },
+    );
+    let placement = &plan.fragments[0].placements[0];
+    let inspection = ImportedModelInspection::from_planned_gear(placement).unwrap();
+    assert_eq!(
+        inspection.back_profile_identity,
+        "std/ort-cpu-inline-pair-f32@1"
+    );
+    assert_eq!(inspection.inputs.len(), 2);
+    assert_eq!(inspection.outputs.len(), 2);
+    for (index, (name, input, output)) in [("left", "a", "c"), ("right", "b", "d")]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(inspection.inputs[index].semantic_port, name);
+        assert_eq!(inspection.outputs[index].semantic_port, name);
+        assert_eq!(inspection.inputs[index].graph_name, input);
+        assert_eq!(inspection.outputs[index].graph_name, output);
+    }
+    assert_eq!(placement.host_calls.len(), 1);
+    let bundle = |left: f32, right: f32| {
+        NamedTensorBundle::from_values(
+            [("left", left), ("right", right)]
+                .into_iter()
+                .map(|(name, value)| {
+                    let mut tensor = fixture::scalar(value.to_bits()).get()[0].clone();
+                    tensor.name = name.into();
+                    tensor
+                })
+                .collect(),
+        )
+        .unwrap()
+    };
+    verify_pair(
+        &mut host,
+        &plan,
+        runtime.unwrap(),
+        bundle(3.5, -17.25),
+        bundle(-17.25, 3.5),
+    );
+}
+
+#[test]
+#[ignore = "explicit installed runtime required; cargo xtask check model-native-inference"]
+fn native_mixed_integer_and_float_keep_exact_bits_through_one_play() {
+    use conduit_data::{tensor_content_digest, TensorBacking, TensorElement};
+    use conduit_plot::rust_binding::BoundedBytes;
+    let mut runtime = None;
+    let (mut host, plan) =
+        common::host_plan(include_str!("fixtures/model-mixed.conduit"), |signature| {
+            let model = fixture::imported(
+                signature,
+                include_bytes!("fixtures/model-mixed.onnx"),
+                "model/mixed-identity@1",
+                "bounded-mixed-pair",
+                "tensor/i64-f32@1",
+                &[("left", "a", "c"), ("right", "b", "d")],
+            );
+            let prepared = prepare_native_model(
+                model,
+                fixture::worker(),
+                fixture::profile(),
+                fixture::grant(),
+            )
+            .unwrap();
+            runtime = Some(prepared.runtime_identity().clone());
+            Box::new(prepared)
+        });
+    let runtime = runtime.unwrap();
+    assert_eq!(runtime.precision_profile, "tensor/i64-f32@1");
+    assert_eq!(runtime.provider_name, "CPUExecutionProvider");
+    let mut right = fixture::scalar(0x80000000).get()[0].clone();
+    right.name = "right".into();
+    let mut left = right.clone();
+    left.name = "left".into();
+    let integer = (i64::MIN + 37).to_le_bytes();
+    left.value.element = TensorElement::I64;
+    left.value.content_digest = tensor_content_digest(&integer);
+    left.value.backing = TensorBacking::Inline(BoundedBytes::new(&integer).unwrap());
+    let bundle = NamedTensorBundle::from_values(vec![left, right]).unwrap();
+    verify_pair(&mut host, &plan, runtime, bundle.clone(), bundle);
+}
+
+fn verify_pair(
+    host: &mut conduit_std_host::StdHost,
+    plan: &conduit_core::Plan,
+    runtime: ModelComputeRuntimeIdentity,
+    input: NamedTensorBundle,
+    expected: NamedTensorBundle,
+) {
+    let inspection =
+        ImportedModelInspection::from_planned_gear(&plan.fragments[0].placements[0]).unwrap();
+    let inputs = [ExternalForeInput {
+        front_port_id: "inputs".into(),
+        track: ConnectionTrack::Payload,
+        bytes: input.encode().unwrap(),
+    }];
+    let mut sink = allocation::Sink::new();
+    let mut probe = allocation::Probe::default();
+    let mut events = Vec::new();
+    let report = host.run_external_plot_to(
+        plan.fragments[0].clone(),
+        &inputs,
+        &mut sink,
+        &mut events,
+        &mut probe,
+    );
+    allocation::stop();
+    let report = report.unwrap();
+    assert_eq!(probe.phases, 2);
+    assert_eq!((probe.calls, probe.bytes), (0, 0));
+    assert_eq!(sink.calls, 1);
+    assert!(matches!(
+        report.observations.last().map(|v| &v.kind),
+        Some(ObservationKind::PlanTerminal {
+            disposition: TerminalDisposition::Completed
+        })
+    ));
+    let kernel = report.kernel.unwrap();
+    assert_eq!(kernel.active_play.plan_id, plan.plan_id);
+    assert_eq!(
+        kernel.value_allocation_capacity_before,
+        kernel.value_allocation_capacity_after
+    );
+    assert_eq!(
+        NamedTensorBundle::decode(&sink.bytes[..sink.length]).unwrap(),
+        expected
+    );
+
+    println!(
+        "{}",
+        serde_json::json!({
+            "proof": "native-pair-source-plan-play",
+            "source": plan.source_document_id.as_str(),
+            "plan": plan.plan_id.as_str(),
+            "play": kernel.active_play_id.as_str(),
+            "admission": inspection.admission_identity,
+            "graph": inspection.checkpoint.graph,
+            "sidecar": inspection.checkpoint.sidecar,
+            "back_profile": inspection.back_profile_identity,
+            "provider": runtime.provider_name,
+            "runtime_build": runtime.runtime_build_identity,
+            "worker_sha256": Sha256::digest(std::fs::read(fixture::worker()).unwrap()).as_slice(),
+            "input_sha256": Sha256::digest(&inputs[0].bytes).as_slice(),
+            "output_sha256": Sha256::digest(&sink.bytes[..sink.length]).as_slice(),
+            "parent_play_allocations": probe.calls,
+            "parent_play_requested_bytes": probe.bytes,
+            "terminal": "completed"
+        })
     );
 }

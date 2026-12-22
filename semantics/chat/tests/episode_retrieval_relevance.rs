@@ -148,6 +148,16 @@ fn a_changed_query_clears_prior_history_and_reports_actual_exclusions() {
 #[test]
 fn outcome_queries_rank_typed_provider_loss_and_preserve_native_attempt_provenance() {
     let mut f = fixture();
+    // Neither question supplies an answer. The outcome alone admits this
+    // episode, retaining the later item as provenance on the zero-score tie.
+    let questions = document(&["Was the earlier model provider lost?", "What happened?"]);
+    let other = document(&["Unrelated."]);
+    f.memory = memory_with_evidence(
+        &[(1, Some(&other)), (2, Some(&questions))],
+        "body/one",
+        "wake/one",
+    );
+    f.source = source(&f.memory);
     set_query(
         &mut f,
         "What was the earlier model provider outcome that was lost?",
@@ -165,6 +175,8 @@ fn outcome_queries_rank_typed_provider_loss_and_preserve_native_attempt_provenan
     assert_eq!(context.selected_episodes().collect::<Vec<_>>(), vec![2]);
     let fragment: serde_json::Value =
         serde_json::from_slice(context.selected_fragments().next().unwrap()).unwrap();
+    assert_eq!(fragment["original_items"], serde_json::json!([1]));
+    assert_eq!(context.relevance_omitted_items(), 1);
     assert_eq!(fragment["actual_outcome"]["disposition"], "provider_lost");
     assert_eq!(fragment["actual_outcome"]["source"], "host");
     let mut request =

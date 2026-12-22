@@ -82,6 +82,35 @@ pub struct PoolForecastPreparationAccount {
     /// Metric identity, revision, admitted maximum, actual owner-derived amount.
     pub work: Option<(ArtifactId, u64, u64, u64)>,
 }
+impl PoolForecastPreparationAccount {
+    /// Correlate the original prediction with its retained pool receipt.
+    /// Supporting evidence may narrow the observation window. This check
+    /// establishes neither current availability nor execution authority.
+    pub fn matches_pool_source(&self, s: &conduit_core::PoolCostSourceReceipt) -> bool {
+        let a = &self.source;
+        self.binding.realization == s.realization
+            && s.duration.source().unit() == Unit::resolve("s").expect("builtin Time Unit")
+            && s.duration.source().coordinate() == self.upper_seconds
+            && a.host_id == s.host
+            && a.boot_id == s.boot
+            && a.offer_generation == s.generation
+            && a.host_profile == s.host_profile
+            && a.capability_id == s.capability
+            && a.kind_id == s.kind
+            && a.kind_contract_revision == s.kind_contract
+            && a.implementation_id == s.implementation
+            && a.implementation_artifact == s.artifact
+            && a.execution_profile_id == s.execution_profile
+            && a.resource == s.resource
+            && a.sign_id == s.sign
+            && a.calibration_identity == *s.calibration.identity()
+            && a.calibration_revision == s.calibration.revision()
+            && a.window.observed().clock() == s.observed.clock()
+            && a.window.observed().ticks() <= s.observed.ticks()
+            && a.window.expires().ticks() >= s.expires.ticks()
+    }
+}
+
 pub struct PreparedPoolForecast<'a> {
     pub cost: PreparedPoolCost<'a>,
     pub account: PoolForecastPreparationAccount,

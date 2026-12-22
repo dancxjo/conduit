@@ -156,6 +156,7 @@ pub fn run(args: CheckArgs, opts: &GlobalOpts) -> Result<(), StepError> {
         CheckSuite::ParserScorerReproduce => run_suite(parser_scorer::REPRODUCE, &root, opts),
         CheckSuite::PeteCognition => run_suite(pete_cognition::STEPS, &root, opts),
         CheckSuite::PeteCognitionLive => run_suite(pete_cognition::LIVE, &root, opts),
+        CheckSuite::PeteCadenceSoak => run_suite(pete_cognition::CADENCE_SOAK, &root, opts),
         CheckSuite::PrintPool => run_suite(print_pool::STEPS, &root, opts),
         CheckSuite::DspSharedCompositions => run_suite(dsp_shared_compositions::STEPS, &root, opts),
         CheckSuite::SpeechIpa => run_suite(speech_ipa::STEPS, &root, opts),

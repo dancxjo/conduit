@@ -4,6 +4,7 @@ use conduit_core::{
 };
 
 pub const BODY_CHAT_PROMPT_STD_IMPLEMENTATION: &str = "std/body-chat-prompt@3";
+pub const BODY_CHAT_TURN_PROMPT_STD_IMPLEMENTATION: &str = "std/body-chat-turn-prompt@3";
 pub const BODY_CHAT_PROMPT_STD_PROFILE: &str = "std/body-chat-prompt-kernel@1";
 pub const BODY_CHAT_PROMPT_STD_ARTIFACT: &str = "conduit-std-host/body-chat-prompt@3";
 pub const BODY_CHAT_MESSAGE_OPERATION: &str = "conduit.host/body-chat-message@1";
@@ -16,7 +17,44 @@ pub const BODY_CONVERSATION_CONTEXT_STD_ARTIFACT: &str =
 pub const BODY_CONVERSATION_CONTEXT_OPERATION: &str = "conduit.host/body-conversation-context@2";
 
 pub fn body_chat_prompt_std_offer() -> CapabilityOffer {
-    let contract = conduit_chat::body_chat_prompt_semantic_contract();
+    prompt_offer(
+        conduit_chat::body_chat_prompt_semantic_contract(),
+        "body-chat-prompt",
+        BODY_CHAT_PROMPT_STD_IMPLEMENTATION,
+        BODY_CHAT_PROMPT_STD_ARTIFACT,
+        conduit_chat::BodyChatMessage::MAXIMUM_BYTES as u32,
+    )
+}
+
+#[cfg(feature = "speech")]
+pub fn body_chat_turn_prompt_std_offer() -> CapabilityOffer {
+    prompt_offer(
+        conduit_chat::body_chat_turn_prompt_semantic_contract(
+            conduit_tongues::CHAT_MESSAGE_VALUE_KIND,
+        ),
+        "body-chat-turn-prompt",
+        BODY_CHAT_TURN_PROMPT_STD_IMPLEMENTATION,
+        "conduit-std-host/body-chat-turn-prompt@3",
+        conduit_tongues::MAXIMUM_COMMITTED_USER_MESSAGE_BYTES as u32,
+    )
+}
+
+fn prompt_offer(
+    contract: conduit_core::Kind,
+    capability: &str,
+    implementation: &str,
+    artifact: &str,
+    maximum_message_bytes: u32,
+) -> CapabilityOffer {
+    let response_bytes = if contract
+        .outputs
+        .iter()
+        .any(|p| p.port_id.as_str() == "body-message")
+    {
+        conduit_chat::BodyChatMessage::MAXIMUM_BYTES as u32
+    } else {
+        0
+    };
     let target_kind = contract.kind_id.clone();
     let operation = |id, input, output| HostCallRequirement {
         contract_id: HostCallContractId::from(id),
@@ -28,25 +66,25 @@ pub fn body_chat_prompt_std_offer() -> CapabilityOffer {
     BackOfferBuilder::new(
         contract,
         Back {
-            capability_id: CapabilityId::from("body-chat-prompt"),
+            capability_id: CapabilityId::from(capability),
             execution_profile_id: ExecutionProfileId::from(BODY_CHAT_PROMPT_STD_PROFILE),
-            implementation_id: ImplementationId::from(BODY_CHAT_PROMPT_STD_IMPLEMENTATION),
-            artifact_id: ArtifactId::from(BODY_CHAT_PROMPT_STD_ARTIFACT),
+            implementation_id: ImplementationId::from(implementation),
+            artifact_id: ArtifactId::from(artifact),
             host_calls: vec![
                 operation(
+                    BODY_CHAT_CONTEXT_OPERATION,
+                    conduit_chat::MAXIMUM_BODY_CHAT_CONTEXT_BYTES as u32,
+                    0,
+                ),
+                operation(
                     BODY_CHAT_MESSAGE_OPERATION,
-                    conduit_chat::BodyChatMessage::MAXIMUM_BYTES as u32,
+                    maximum_message_bytes,
                     conduit_chat::MAXIMUM_BODY_CHAT_PROMPT_BYTES as u32,
                 ),
                 operation(
                     BODY_CHAT_RESPONSE_OPERATION,
                     conduit_chat::BodyChatMessage::MAXIMUM_BYTES as u32,
-                    conduit_chat::BodyChatMessage::MAXIMUM_BYTES as u32,
-                ),
-                operation(
-                    BODY_CHAT_CONTEXT_OPERATION,
-                    conduit_chat::MAXIMUM_BODY_CHAT_CONTEXT_BYTES as u32,
-                    0,
+                    response_bytes,
                 ),
             ],
             resource_requirements: vec![],

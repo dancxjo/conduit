@@ -212,16 +212,8 @@ fn human_leaf(identity: &str) -> String {
 /// Only the selected civil clock's local-time property supplies the minute.
 pub(super) fn civil_minute(face: &Face, clause: &FaceUtteranceClause) -> String {
     use chrono::{NaiveTime, Timelike};
-    let time = match &clause.provenance {
-        FaceUtteranceProvenance::Property(source) => face.properties.get(*source.index() as usize),
-        _ => None,
-    }
-    .and_then(|property| match &property.value {
-        FacePropertyValue::Text(value) if property.name == "local-time" => {
-            NaiveTime::parse_from_str(value, "%H:%M:%S").ok()
-        }
-        _ => None,
-    });
+    let time = property_text(face, clause, "local-time", None)
+        .and_then(|value| NaiveTime::parse_from_str(value, "%H:%M:%S").ok());
     match time {
         Some(time) => {
             let (pm, hour) = time.hour12();
@@ -232,5 +224,41 @@ pub(super) fn civil_minute(face: &Face, clause: &FaceUtteranceClause) -> String 
             )
         }
         None => "The current time is unavailable.".into(),
+    }
+}
+
+pub(super) fn body_name(face: &Face, clause: &FaceUtteranceClause) -> String {
+    let name = face.basis.body_id.as_ref().and_then(|body| {
+        let subject = format!("body/{}", body.as_str());
+        property_text(
+            face,
+            clause,
+            conduit_face::BODY_CANONICAL_NAME_PROPERTY,
+            Some(&subject),
+        )
+    });
+    match name {
+        Some(name) => format!("My name is {name}."),
+        None => "My name is unavailable.".into(),
+    }
+}
+
+fn property_text<'a>(
+    face: &'a Face,
+    clause: &FaceUtteranceClause,
+    property_name: &str,
+    subject: Option<&str>,
+) -> Option<&'a str> {
+    let FaceUtteranceProvenance::Property(source) = &clause.provenance else {
+        return None;
+    };
+    let property = face.properties.get(*source.index() as usize)?;
+    if property.name != property_name || subject.is_some_and(|subject| property.subject != subject)
+    {
+        return None;
+    }
+    match &property.value {
+        FacePropertyValue::Text(value) => Some(value),
+        _ => None,
     }
 }

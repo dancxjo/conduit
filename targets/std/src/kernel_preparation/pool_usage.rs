@@ -1,6 +1,7 @@
 //! Atomic accounting for existing resource pools and their topology groups.
 use conduit_core::{ComputePoolContract, ComputeTopologyGroupId, ResourceBinding, ResourceOffer};
 use conduit_core::{ResourceClassId, ResourcePoolId};
+use core::mem::size_of;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct GroupUsage {
@@ -20,11 +21,65 @@ pub(super) struct PoolUsage {
 }
 
 impl PoolUsage {
+    pub(super) fn local_clone_backing_bytes(&self) -> Option<usize> {
+        let Some(pool) = &self.compute else {
+            return self.tick_clone_backing_bytes();
+        };
+        if pool.architecture_base_kind != conduit_core::ArchitectureBaseKind::HostedOs
+            || pool.service_guarantee != conduit_core::ComputeServiceGuarantee::Shared
+            || pool.protected_preemption.is_some()
+            || !pool.topology_groups.is_empty()
+            || !self.groups.is_empty()
+        {
+            return None;
+        }
+        self.pool_id
+            .0
+            .len()
+            .checked_add(self.class_id.0.len())?
+            .checked_add(pool.architecture_base_id.0.len())
+    }
+
     pub(super) fn tick_clone_backing_bytes(&self) -> Option<usize> {
         if self.compute.is_some() || !self.groups.is_empty() {
             return None;
         }
         self.pool_id.0.len().checked_add(self.class_id.0.len())
+    }
+
+    /// Heap storage owned by the reservation staging clone, excluding Self.
+    pub(super) fn remote_clone_backing_bytes(&self) -> Option<usize> {
+        let mut bytes = self.pool_id.0.len().checked_add(self.class_id.0.len())?;
+        let Some(compute) = &self.compute else {
+            return Some(bytes);
+        };
+        bytes = bytes.checked_add(compute.architecture_base_id.as_str().len())?;
+        bytes = bytes.checked_add(
+            compute
+                .topology_groups
+                .len()
+                .checked_mul(size_of::<conduit_core::ComputeTopologyGroup>())?,
+        )?;
+        bytes = bytes.checked_add(self.groups.len().checked_mul(size_of::<GroupUsage>())?)?;
+        for group in &compute.topology_groups {
+            bytes = bytes.checked_add(group.group_id.as_str().len())?;
+            if let Some(id) = &group.numa_domain {
+                bytes = bytes.checked_add(id.as_str().len())?;
+            }
+            if let Some(id) = &group.cache_domain {
+                bytes = bytes.checked_add(id.as_str().len())?;
+            }
+            if let Some(id) = &group.performance_class {
+                bytes = bytes.checked_add(id.as_str().len())?;
+            }
+        }
+        for group in &self.groups {
+            bytes = bytes.checked_add(group.group_id.as_str().len())?;
+        }
+        if let Some(protected) = &compute.protected_preemption {
+            bytes = bytes.checked_add(protected.execution_profile_id.as_str().len())?;
+        }
+        Some(bytes)
     }
 
     pub(super) fn new(offer: &ResourceOffer) -> Result<Self, String> {

@@ -15,6 +15,7 @@ use conduit_core::{
 use conduit_kernel::scheduler::{HostCallRequest, SchedulerStatus};
 use core::ops::{Deref, DerefMut};
 
+mod finite_microphone;
 mod funded;
 mod funded_clock;
 
@@ -27,6 +28,7 @@ pub struct AdmittedRemoteFragment {
     clock_quality: Option<BodyTimeQuality>,
     last_clock_sample: Option<conduit_core::MonotonicInstant>,
     funded_clock: Option<funded_clock::FundedRemoteClock>,
+    finite_microphone: Option<Box<finite_microphone::RemoteFiniteMicrophone>>,
     _image_memory: Option<[crate::kernel_preparation::ImageMemoryLease; 2]>,
 }
 
@@ -236,6 +238,15 @@ impl StdHost {
                     .into(),
             );
         }
+        if fragment
+            .runtime
+            .host_request_view(request)?
+            .contract_id
+            .as_str()
+            == conduit_std_offers::FINITE_MICROPHONE_PCM_OPERATION
+        {
+            return self.stage_remote_finite_microphone(fragment, request, cancelled);
+        }
         fragment.runtime.complete_microphone_provider_host_call(
             request,
             self.microphone.as_mut(),
@@ -288,7 +299,7 @@ impl StdHost {
                 return Err(error);
             }
         };
-        let runtime = match InstalledRemoteFragment::prepare(
+        let mut runtime = match InstalledRemoteFragment::prepare(
             &advertisement,
             fragment,
             play.identity().play_sequence,
@@ -299,8 +310,21 @@ impl StdHost {
                 return Err(error);
             }
         };
+        let finite_microphone =
+            match self.prepare_remote_finite_microphone(fragment, play.identity()) {
+                Ok(prepared) => prepared,
+                Err(error) => {
+                    self.kernel_resources.release(reservation)?;
+                    return Err(error);
+                }
+            };
+        if let Err(error) = runtime.attach_member_inference(fragment, &mut self.model_work) {
+            self.kernel_resources.release(reservation)?;
+            return Err(error);
+        }
         Ok(AdmittedRemoteFragment {
             runtime,
+            finite_microphone,
             reservation: Some(reservation),
             identity: play.identity().clone(),
             offer_generation: advertisement.offer_generation,
@@ -344,11 +368,21 @@ impl StdHost {
         &mut self,
         fragment: &mut AdmittedRemoteFragment,
     ) -> Result<(), String> {
+        if !fragment.matches_current_host(self.advertisement()) {
+            return Err("remote fragment release requires the reserving Host incarnation".into());
+        }
+        fragment.retire_finite_microphone();
         let reservation = fragment
             .reservation
             .as_ref()
             .ok_or_else(|| "remote fragment reservation was already released".to_string())?;
         self.kernel_resources.release_borrowed(reservation)?;
+        fragment
+            .runtime
+            .cancel_member_model_stream(self.local_model.as_deref_mut());
+        fragment
+            .runtime
+            .release_member_inference(&mut self.model_work);
         fragment.reservation.take();
         Ok(())
     }

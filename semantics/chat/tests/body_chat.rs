@@ -54,6 +54,11 @@ fn prompt_uses_bounded_owned_history_and_current_body_truth() {
     let first = state.request(b"What are you doing?").unwrap();
     let prompt = String::from_utf8(first.encoded_request).unwrap();
     assert!(prompt.contains("Roseau"));
+    let object: serde_json::Value = serde_json::from_str(&prompt).unwrap();
+    assert_eq!(object["schema"], "conduit.body/chat-prompt-value@4");
+    let positions = ["body", "history", "current_message", "instruction"]
+        .map(|field| prompt.find(&format!("\"{field}\":")).unwrap());
+    assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
     assert!(prompt.contains("\"present_hosts\":1"));
     assert!(prompt.contains("\"active_plots\":1"));
     assert!(!prompt.contains("Latimer"));
@@ -212,6 +217,16 @@ fn prompt_keeps_owned_history_but_sends_only_the_recent_suffix_that_fits() {
 }
 
 #[test]
+fn prompt_keeps_escaped_and_multibyte_message_values() {
+    let encoded = serde_json::to_vec(&context()).unwrap();
+    let mut state = BodyChatPromptState::new(&encoded, 4).unwrap();
+    let message = "I said \"hello\".\nThe next word is café.";
+    let request = state.request(message.as_bytes()).unwrap();
+    let prompt: serde_json::Value = serde_json::from_slice(&request.encoded_request).unwrap();
+    assert_eq!(prompt["current_message"], message);
+}
+
+#[test]
 fn canonical_body_chat_is_an_ordinary_checked_plot() {
     let source = include_str!("../../../plots/body-chat/main.conduit");
     let mut startup = StartupCatalog::new();
@@ -222,6 +237,16 @@ fn canonical_body_chat_is_an_ordinary_checked_plot() {
     conduit_ai::install_model_text_catalog(&mut startup, &mut profile).unwrap();
     install_body_chat_catalog(&mut startup, &mut profile).unwrap();
     let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
+    let resident =
+        expand_canonical_plot_for_authoring(&checked, "resident-body-chat", &profile).unwrap();
+    let [resident_input] = resident.input_bindings.as_slice() else {
+        panic!("resident chat must offer exactly one interaction input");
+    };
+    let [resident_output] = resident.output_bindings.as_slice() else {
+        panic!("resident chat must expose exactly one Face");
+    };
+    assert_eq!(resident_input.front_port_id.as_str(), "chat-interaction");
+    assert_eq!(resident_output.front_port_id.as_str(), "chat-face");
     let authored = expand_canonical_plot_for_authoring(&checked, "body-chat", &profile).unwrap();
     assert_eq!(authored.input_bindings.len(), 1);
     assert_eq!(
@@ -249,5 +274,43 @@ fn canonical_body_chat_is_an_ordinary_checked_plot() {
         "dom",
     ] {
         assert!(!source.to_ascii_lowercase().contains(forbidden));
+    }
+}
+
+#[test]
+fn identical_wording_in_distinct_admitted_turns_yields_distinct_model_requests() {
+    let encoded = conduit_chat::encode_body_conversation_context(&context()).unwrap();
+    let mut first = BodyChatPromptState::new(&encoded, 4).unwrap();
+    let mut second = first.clone();
+    assert!(first.request_for_turn(b"What time is it?", "").is_err());
+    assert!(first.history().is_empty());
+
+    let first = first
+        .request_for_turn(b"What time is it?", "tongues/first/turn")
+        .unwrap();
+    let second = second
+        .request_for_turn(b"What time is it?", "tongues/second/turn")
+        .unwrap();
+    assert_ne!(first.request_identity, second.request_identity);
+    assert_eq!(first.model_context_sha256, second.model_context_sha256);
+    for (request, identity) in [
+        (first, "tongues/first/turn"),
+        (second, "tongues/second/turn"),
+    ] {
+        let prompt: serde_json::Value = serde_json::from_slice(&request.encoded_request).unwrap();
+        assert_eq!(prompt["source_turn_identity"], identity);
+        assert_eq!(prompt["request_identity"], request.request_identity);
+    }
+}
+
+#[test]
+fn both_prompt_contracts_admit_the_entire_context_cord() {
+    let context = conduit_chat::body_conversation_context_semantic_contract();
+    for prompt in [
+        conduit_chat::body_chat_prompt_semantic_contract(),
+        conduit_chat::body_chat_turn_prompt_semantic_contract("test/turn"),
+    ] {
+        assert!(prompt.limits.max_queue_bytes >= context.limits.max_queue_bytes);
+        assert!(prompt.limits.max_queue_bytes >= MAXIMUM_BODY_CHAT_PROMPT_BYTES as u32);
     }
 }

@@ -526,6 +526,15 @@ type GeneratedTextChunk = {
     text: Text <= 4096B not in [""]
 }
 
+type GeneratedTurnEvent =
+    chunk {
+        turn: U16 in 1..=4
+        delta: GeneratedTextChunk
+    }
+    | completed {
+        turn: U16 in 1..=4
+    }
+
 type GeneratedTextFlowEvidence = {
     chunks: U64 in 0..=4096
     generated_bytes: U64 in 0..=65536
@@ -1395,6 +1404,7 @@ type ModelTextRefusal =
 type LocalModelKindProfile =
     generate
     | stream_generate
+    | stream_generate_turns
     | generate_flow
     | classify_finite_labels
     | extract_validated_info

@@ -279,6 +279,9 @@ impl StdHost {
                 )
             })
             .transpose()?;
+        let microphone = crate::image_initialization::InitialMicrophone::stage_if_selected(
+            &config, image, catalog, checked, &memory,
+        )?;
         let width = parameters.scanout().width();
         let height = parameters.scanout().height();
         let (kernel, raster) = SelectedNativeMaskBase::required_bytes(width, height)?;
@@ -471,17 +474,14 @@ impl StdHost {
             image,
             catalog,
             crate::image_initialization::InitialBases {
-                body_residence: None,
-                compiler: None,
-                cpu: None,
-                creche: None,
-                quantity_face: None,
                 memory: Some(memory),
                 worker,
                 playback,
                 recognition,
+                microphone,
                 scanout: Some(Box::new(scanout)),
                 native_mask: Some(native),
+                ..crate::image_initialization::InitialBases::default()
             },
         )
     }

@@ -12,6 +12,31 @@ impl crate::StdHost {
     }
 
     pub fn attach_microphone(&mut self, adapter: AlsaMicrophoneAdapter) -> Result<(), String> {
+        let capability = adapter.offer();
+        self.attach_selected_microphone(adapter, capability)
+    }
+
+    /// Select the finite PCM Back for a remote member instead of whole-clip capture.
+    pub fn attach_remote_finite_microphone(
+        &mut self,
+        adapter: AlsaMicrophoneAdapter,
+    ) -> Result<(), String> {
+        let capability = match adapter.capture_format() {
+            super::AlsaMicrophoneFormat::ExactHardware => {
+                conduit_std_offers::finite_microphone_pcm_offer()
+            }
+            super::AlsaMicrophoneFormat::AlsaPlug => {
+                conduit_std_offers::converted_finite_microphone_pcm_offer()
+            }
+        };
+        self.attach_selected_microphone(adapter, capability)
+    }
+
+    fn attach_selected_microphone(
+        &mut self,
+        adapter: AlsaMicrophoneAdapter,
+        capability: conduit_core::CapabilityOffer,
+    ) -> Result<(), String> {
         self.kernel_resources.require_reference_reconfiguration()?;
         if !self.kernel_resources.is_idle() {
             return Err("microphone cannot replace active Host reservations".into());
@@ -30,10 +55,10 @@ impl crate::StdHost {
             conduit_std_offers::MICROPHONE_CAPTURE_RESOURCE_CLASS,
             1,
         );
-        let capability = adapter.offer();
         let observation = adapter.observation();
         let base_id = conduit_core::HostBaseId::from(observation.base_identity.clone());
         let mut registry = self.base_registry.clone();
+        let implementation = capability.implementation.implementation_id.as_str();
         registry
             .register(conduit_core::BaseProviderEntry {
                 base_id: base_id.clone(),
@@ -43,12 +68,10 @@ impl crate::StdHost {
                     observation.card_id,
                     observation.device,
                     adapter.executable_sha256(),
-                    adapter.implementation_id()
+                    implementation
                 )),
                 provider_generation: next_generation,
-                implementation_id: conduit_core::BaseImplementationId::from(
-                    adapter.implementation_id(),
-                ),
+                implementation_id: conduit_core::BaseImplementationId::from(implementation),
                 mechanism_family: conduit_core::HostBaseKindId::from("std.base/alsa-microphone@1"),
                 enforcement_class: conduit_core::BaseEnforcementClass::Cooperative,
                 lifecycle: conduit_core::BaseLifecycle::Ready,
@@ -79,25 +102,48 @@ impl crate::StdHost {
         &self,
         grant_id: &str,
     ) -> Result<conduit_core::AuthorityGrant, String> {
-        if self.microphone.is_none() {
-            return Err("std Host has no selected microphone resource".into());
-        }
+        let adapter = self
+            .microphone
+            .as_ref()
+            .ok_or("std Host has no selected microphone")?;
+        self.selected_microphone_grant(
+            grant_id,
+            adapter.implementation_id(),
+            conduit_std_offers::MICROPHONE_CLIP_OPERATION,
+        )
+    }
+
+    pub fn finite_microphone_authority_grant(
+        &self,
+        grant_id: &str,
+    ) -> Result<conduit_core::AuthorityGrant, String> {
+        let adapter = self
+            .microphone
+            .as_ref()
+            .ok_or("std Host has no selected microphone")?;
+        self.selected_microphone_grant(
+            grant_id,
+            adapter.finite_pcm_implementation_id(),
+            conduit_std_offers::FINITE_MICROPHONE_PCM_OPERATION,
+        )
+    }
+
+    fn selected_microphone_grant(
+        &self,
+        grant_id: &str,
+        implementation: &str,
+        operation: &str,
+    ) -> Result<conduit_core::AuthorityGrant, String> {
         let capability = self
             .advertisement
             .capabilities
             .iter()
-            .find(|offer| {
-                offer.implementation.implementation_id.as_str()
-                    == self
-                        .microphone
-                        .as_ref()
-                        .expect("selected microphone")
-                        .implementation_id()
-            })
+            .find(|offer| offer.implementation.implementation_id.as_str() == implementation)
             .ok_or_else(|| "selected microphone capability is not advertised".to_string())?;
         let requirement = capability
             .authority_requirements
-            .first()
+            .iter()
+            .find(|requirement| requirement.host_call_contract_id.as_str() == operation)
             .ok_or_else(|| "microphone capability has no authority contract".to_string())?;
         Ok(conduit_core::AuthorityGrant {
             grant_id: conduit_core::AuthorityGrantId::from(grant_id),

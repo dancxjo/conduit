@@ -1,5 +1,5 @@
 mod host_service;
-pub(crate) use host_service::HostServiceCommand;
+pub(crate) use host_service::{ConfigureOptions, HostServiceCommand};
 #[cfg(target_os = "linux")]
 mod notebook;
 #[cfg(target_os = "linux")]
@@ -308,22 +308,9 @@ pub(crate) struct InstalledTodoCheckpointOptions {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum BodyCommand {
-    /// Replace the reviewed legacy Ambient workset on its stopped, Lulled owner.
     #[cfg(target_os = "linux")]
-    MigrateAmbientWorkset {
-        #[arg(long)]
-        state_dir: PathBuf,
-        #[arg(long)]
-        expected_body: String,
-        #[arg(long)]
-        expected_workload_revision: u64,
-        /// Admit reviewed Patchbay alongside the already retained Ambient Home.
-        #[arg(long)]
-        add_patchbay: bool,
-        /// Verify private IMAGE preparation without changing the resident workset.
-        #[arg(long)]
-        prepare_only: bool,
-    },
+    #[command(flatten)]
+    Workset(crate::durable_host::workset_review::WorksetCommand),
     /// Archive the oldest execution receipts of a stopped installed Host.
     #[cfg(target_os = "linux")]
     ArchiveExecution {
@@ -455,8 +442,8 @@ pub(crate) enum BodyCommand {
         /// Authorize the selected speaker to play the retained Startup Chime on this Wake.
         #[arg(long, conflicts_with_all = ["todo_new_list", "startup_member", "renewals"])]
         authorize_startup_chime: bool,
-        /// Additional finite local Plays to start after clean deadline stops on this Boot.
-        #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u16).range(0..=96), conflicts_with_all = ["todo_new_list", "startup_member"])]
+        /// Additional finite Plays after confirmed deadline release on this Boot.
+        #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u16).range(0..=96), conflicts_with = "todo_new_list")]
         renewals: u16,
     },
     /// Request that the current service-owned Body Play stop and lull.

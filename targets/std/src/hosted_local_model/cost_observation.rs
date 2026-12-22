@@ -133,6 +133,17 @@ impl StdHost {
         {
             return Err("model sampling offer differs from initialized provider profile".into());
         }
+        // Several pools may share a resource class. Only the exact pool
+        // published for this initialized model can support its forecast.
+        let expected = super::memory_offer(&adapter.offer().limits);
+        let mut resources = host
+            .resources
+            .iter()
+            .filter(|r| r.pool_id == expected.pool_id);
+        let resource = resources
+            .next()
+            .filter(|r| **r == expected && resources.next().is_none())
+            .ok_or("model sampling requires the exact initialized memory pool")?;
         let started = timer
             .monotonic_observation(&host.host_id, &host.boot_id)
             .ok_or("sampling clock is unavailable")?;
@@ -181,12 +192,9 @@ impl StdHost {
         }
         let window = CostObservationWindow::admit(started, expires)
             .map_err(|e| format!("sampling window: {e:?}"))?;
-        let resource = host
-            .resources
-            .iter()
-            .find(|resource| resource.class_id.as_str() == conduit_ai::LOCAL_MODEL_MEMORY_RESOURCE);
-        let source = CostEvidenceSource::bind(host, offer, resource, sign, calibration, window)
-            .map_err(|e| format!("sampling source: {e:?}"))?;
+        let source =
+            CostEvidenceSource::bind(host, offer, Some(resource), sign, calibration, window)
+                .map_err(|e| format!("sampling source: {e:?}"))?;
         let size = |bytes: Option<u64>| {
             bytes
                 .map(|bytes| {

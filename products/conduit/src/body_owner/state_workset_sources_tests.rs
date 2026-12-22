@@ -4,6 +4,15 @@ use conduit_body::{Body, BodyMembership};
 const SOURCE: &str = "plot first {\n show: face/text(\"First\")\n \"one\" >> show\n}\nplot second {\n show: face/text(\"Second\")\n \"two\" >> show\n}.";
 
 fn fixture() -> (std::path::PathBuf, BodyBiographyEvidence, WorksetSources) {
+    fixture_with_sources(vec![
+        (SOURCE.into(), "first".into()),
+        (SOURCE.into(), "second".into()),
+    ])
+}
+
+fn fixture_with_sources(
+    sources: Vec<(String, String)>,
+) -> (std::path::PathBuf, BodyBiographyEvidence, WorksetSources) {
     let root = std::env::temp_dir().join(super::super::super::super::fresh_identity(
         "workset-source-journal",
         "test",
@@ -23,10 +32,6 @@ fn fixture() -> (std::path::PathBuf, BodyBiographyEvidence, WorksetSources) {
         selected_todo_checkpoint: None,
     };
     write_json_atomic(&root.join("installation.json"), &installation).unwrap();
-    let sources = vec![
-        (SOURCE.to_string(), "first".to_string()),
-        (SOURCE.to_string(), "second".to_string()),
-    ];
     let plots = sources.iter().map(|(text, entry)| {
         let plot = crate::plot_source::parse(text)
             .unwrap()
@@ -327,5 +332,30 @@ fn retained_complete_capture_expands_original_bytes_after_file_replacement() {
     assert_eq!(plots[1].plot.expanded.name, "second");
     assert!(super::super::super::retained_source::capture(&root).is_err());
     assert_eq!(load(&root).unwrap().unwrap(), biography);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn capture_matches_source_multiplicity_before_compiling_any_entry() {
+    let (root, biography, mut sources) = fixture_with_sources(vec![
+        (SOURCE.into(), "first".into()),
+        (SOURCE.into(), "second".into()),
+        (
+            include_str!("../../../../plots/hello/main.conduit").into(),
+            "hello".into(),
+        ),
+    ]);
+    sources.entries.reverse();
+    retain(&root, &biography, &sources).unwrap();
+    let inventory = captured(&root, &biography).unwrap().unwrap();
+    assert_eq!(inventory.expand(&biography).unwrap().len(), 3);
+
+    // Keep the count and every document individually recognizable, but
+    // substitute another copy of the shared Source for the greeting.
+    sources.entries[0].source = SOURCE.into();
+    write_json_atomic(&root.join(FILE), &sources).unwrap();
+    assert!(
+        matches!(captured(&root, &biography), Err(reason) if reason.contains("Source bytes differ"))
+    );
     fs::remove_dir_all(root).unwrap();
 }

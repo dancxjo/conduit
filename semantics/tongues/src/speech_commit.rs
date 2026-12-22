@@ -8,7 +8,7 @@ use conduit_core::{
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest, Sha256};
-use std::{string::String, vec, vec::Vec};
+use std::{io, string::String, vec, vec::Vec};
 
 use crate::{SpeakableSegment, SpeechCommitReason, SpeechCommitRefusal, SpeechRecognitionContract};
 
@@ -77,6 +77,23 @@ pub fn decode_speakable_segment(encoded: &[u8]) -> Result<SpeakableSegment, Spee
     Ok(segment)
 }
 
+/// Measure the canonical envelope without retaining a second copy of its bytes.
+struct SegmentByteBudget(usize);
+
+impl io::Write for SegmentByteBudget {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0 = self
+            .0
+            .checked_sub(bytes.len())
+            .ok_or(io::ErrorKind::WriteZero)?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SpeechCommitEvidence {
     pub stream_identity: String,
@@ -120,12 +137,7 @@ impl StreamingSpeechCommitter {
     }
 
     pub fn push(&mut self, delta: &str) -> Result<Vec<SpeakableSegment>, SpeechCommitRefusal> {
-        if self.closed {
-            return Err(SpeechCommitRefusal::AlreadyClosed);
-        }
-        if delta.is_empty() {
-            return Err(SpeechCommitRefusal::EmptyDelta);
-        }
+        self.check_delta(delta)?;
         if self
             .segmenter
             .pending_text()
@@ -137,6 +149,37 @@ impl StreamingSpeechCommitter {
         }
         let segments = self.segmenter.push(delta);
         self.wrap(segments, SpeechCommitReason::TonguesBoundary)
+    }
+
+    /// A selected model may supply several complete clauses in one chunk.
+    /// Only the uncommitted remainder must fit the pending-text envelope.
+    pub fn push_generated_chunk(
+        &mut self,
+        delta: &str,
+    ) -> Result<Vec<SpeakableSegment>, SpeechCommitRefusal> {
+        self.check_delta(delta)?;
+        if delta.len() > conduit_ai::MAXIMUM_GENERATED_TEXT_CHUNK_BYTES {
+            return Err(SpeechCommitRefusal::PendingBoundExceeded);
+        }
+        // The temporary work is bounded by one checked model chunk plus the
+        // previous pending extent. Publish no prefix if the remainder refuses.
+        let segments = self.segmenter.push(delta);
+        if self.segmenter.pending_text().len() > MAXIMUM_PENDING_SPEECH_BYTES {
+            self.segmenter.cancel();
+            self.closed = true;
+            return Err(SpeechCommitRefusal::PendingBoundExceeded);
+        }
+        self.wrap(segments, SpeechCommitReason::TonguesBoundary)
+    }
+
+    fn check_delta(&self, delta: &str) -> Result<(), SpeechCommitRefusal> {
+        if self.closed {
+            return Err(SpeechCommitRefusal::AlreadyClosed);
+        }
+        if delta.is_empty() {
+            return Err(SpeechCommitRefusal::EmptyDelta);
+        }
+        Ok(())
     }
 
     pub fn close(&mut self) -> Result<Vec<SpeakableSegment>, SpeechCommitRefusal> {
@@ -200,18 +243,31 @@ impl StreamingSpeechCommitter {
             return Err(refusal);
         }
         let mut output = Vec::with_capacity(segments.len());
-        for text in segments {
-            self.committed_hasher.update(text.as_bytes());
-            self.committed_text_bytes += text.len();
-            output.push(SpeakableSegment {
+        for (offset, text) in segments.into_iter().enumerate() {
+            let segment = SpeakableSegment {
                 stream_identity: self.stream_identity.clone(),
-                sequence: self.sequence,
+                sequence: self.sequence.saturating_add(offset as u32),
                 text,
                 reason,
-            });
-            self.sequence = self.sequence.saturating_add(1);
-            self.committed_segments += 1;
+            };
+            if serde_json::to_writer(
+                SegmentByteBudget(MAXIMUM_ENCODED_SPEAKABLE_SEGMENT_BYTES),
+                &segment,
+            )
+            .is_err()
+            {
+                self.segmenter.cancel();
+                self.closed = true;
+                return Err(SpeechCommitRefusal::SegmentBoundExceeded);
+            }
+            output.push(segment);
         }
+        for segment in &output {
+            self.committed_hasher.update(segment.text.as_bytes());
+            self.committed_text_bytes += segment.text.len();
+        }
+        self.sequence = self.sequence.saturating_add(output.len() as u32);
+        self.committed_segments += output.len();
         Ok(output)
     }
 }
@@ -305,6 +361,39 @@ mod tests {
     }
 
     #[test]
+    fn generated_chunk_may_cross_the_pending_bound_when_clauses_commit() {
+        let sentence = "The Body can listen while the clock stays on the shared Face. ";
+        let text = sentence.repeat(18);
+        assert!(text.len() > MAXIMUM_PENDING_SPEECH_BYTES);
+        let mut commit = StreamingSpeechCommitter::new("answer/stream").unwrap();
+        let segments = commit.push_generated_chunk(&text).unwrap();
+        assert_eq!(segments.len(), 18);
+        assert_eq!(
+            segments
+                .iter()
+                .map(|segment| segment.text.as_str())
+                .collect::<String>(),
+            text
+        );
+        assert!(commit.pending_text().is_empty());
+    }
+
+    #[test]
+    fn generated_chunk_with_an_overlong_tail_commits_no_prefix() {
+        let text = format!(
+            "First sentence. {}",
+            "x".repeat(MAXIMUM_PENDING_SPEECH_BYTES + 1)
+        );
+        let mut commit = StreamingSpeechCommitter::new("answer/stream").unwrap();
+        assert_eq!(
+            commit.push_generated_chunk(&text),
+            Err(SpeechCommitRefusal::PendingBoundExceeded)
+        );
+        assert_eq!(commit.evidence(None, None, 0).segment_count, 0);
+        assert_eq!(commit.close(), Err(SpeechCommitRefusal::AlreadyClosed));
+    }
+
+    #[test]
     fn an_over_capacity_batch_does_not_commit_an_unreturned_prefix() {
         let mut commit = StreamingSpeechCommitter::new("answer/pressure").unwrap();
         let admitted = vec!["Previous sentence. ".into(); MAXIMUM_COMMITTED_SEGMENTS - 1];
@@ -325,6 +414,23 @@ mod tests {
             commit.push("Must not resume."),
             Err(SpeechCommitRefusal::AlreadyClosed)
         );
+    }
+
+    #[test]
+    fn json_expansion_cannot_commit_an_undeliverable_speech_batch() {
+        let mut commit = StreamingSpeechCommitter::new("answer/encoded-bound").unwrap();
+        let prior = commit.evidence(None, None, 0);
+        let escaped = "\0".repeat(400);
+        assert!(escaped.len() < MAXIMUM_SPEAKABLE_SEGMENT_BYTES);
+        assert_eq!(
+            commit.wrap(
+                vec!["This prefix fits.".into(), escaped],
+                SpeechCommitReason::TonguesBoundary,
+            ),
+            Err(SpeechCommitRefusal::SegmentBoundExceeded)
+        );
+        assert_eq!(commit.evidence(None, None, 0), prior);
+        assert_eq!(commit.close(), Err(SpeechCommitRefusal::AlreadyClosed));
     }
 
     #[test]

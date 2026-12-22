@@ -11,7 +11,7 @@ pub(crate) struct DurableHostRuntime {
             crate::durable_host::selected_host_configuration::body_residence::ResidenceSelection,
         >,
     >,
-    pub(super) body_renewal: Option<(u64, u16)>,
+    pub(super) body_renewal: Option<body_run::BodyRenewal>,
     pub(super) birth: Option<body_birth::ServiceBirth>,
     pub(super) birth_root: Option<PathBuf>,
     pub(super) remote_fragment: Option<AdmittedRemoteFragment>,

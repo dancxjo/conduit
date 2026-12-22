@@ -15,6 +15,15 @@ pub(super) static FACTORY: BackFactory = BackFactory {
     prepare,
 };
 
+pub(super) static TURN_FACTORY: BackFactory = BackFactory {
+    implementation_id: conduit_std_offers::GENERATED_SPEECH_COMMIT_TURNS_IMPLEMENTATION,
+    budget,
+    prepare,
+};
+
+mod turns;
+use turns::TurnCommit;
+
 pub(super) struct GeneratedSpeechCommitBack {
     maximum_input: u32,
     push_call: HostCallId,
@@ -35,7 +44,7 @@ impl<const PORTS: usize> StepBack<PORTS> for GeneratedSpeechCommitBack {
             }
             match (outcome.disposition, outcome.output, outcome.failure) {
                 (HostCallDisposition::Completed, Some(output), None) => {
-                    if !io.output_ready(PortId(0)) {
+                    if !io.output_ready_for(PortId(0), output.value.byte_len) {
                         return StepOutcome::Await;
                     }
                     let Some(trigger) = self.trigger else {
@@ -167,6 +176,7 @@ pub(super) struct GeneratedSpeechCommitHost {
     committer: conduit_tongues::StreamingSpeechCommitter,
     queued: VecDeque<conduit_tongues::SpeakableSegment>,
     output: Vec<u8>,
+    turns: Option<TurnCommit>,
 }
 
 impl GeneratedSpeechCommitHost {
@@ -176,7 +186,17 @@ impl GeneratedSpeechCommitHost {
                 .map_err(|error| format!("prepare speech committer: {error:?}"))?,
             queued: VecDeque::with_capacity(conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS),
             output: Vec::with_capacity(conduit_tongues::SPEECH_COMMIT_QUEUE_BYTES as usize),
+            turns: None,
         })
+    }
+
+    pub(super) fn from_placement(placement: &PlannedGear) -> Result<Self, String> {
+        let identity = placement.gear_id.as_str();
+        let mut host = Self::new(identity)?;
+        if commits_turns(placement) {
+            host.turns = Some(TurnCommit::new(identity));
+        }
+        Ok(host)
     }
 
     pub(super) fn execute(
@@ -184,6 +204,22 @@ impl GeneratedSpeechCommitHost {
         contract: &str,
         input: &[u8],
     ) -> Result<Option<&[u8]>, String> {
+        if let Some(turns) = &mut self.turns {
+            match contract {
+                conduit_std_offers::GENERATED_SPEECH_PUSH_OPERATION => {
+                    turns.push(input, &mut self.committer, &mut self.queued)?
+                }
+                conduit_std_offers::GENERATED_SPEECH_DRAIN_OPERATION => {}
+                conduit_std_offers::GENERATED_SPEECH_CLOSE_OPERATION => turns.close()?,
+                _ => return Err("unknown generated turn commitment operation".into()),
+            }
+            self.output.clear();
+            return if turns.emit(self.queued.pop_front(), &mut self.output)? {
+                Ok(Some(&self.output))
+            } else {
+                Ok(None)
+            };
+        }
         match contract {
             conduit_std_offers::GENERATED_SPEECH_PUSH_OPERATION => {
                 let delta = std::str::from_utf8(input)
@@ -225,8 +261,11 @@ pub(super) fn prepare_hosts(
     fragment: &conduit_core::PlanFragment,
 ) -> Result<Vec<Option<GeneratedSpeechCommitHost>>, String> {
     let selected = |placement: &conduit_core::PlannedGear| {
-        placement.implementation_id.as_str()
-            == conduit_std_offers::GENERATED_SPEECH_COMMIT_IMPLEMENTATION
+        matches!(
+            placement.implementation_id.as_str(),
+            conduit_std_offers::GENERATED_SPEECH_COMMIT_IMPLEMENTATION
+                | conduit_std_offers::GENERATED_SPEECH_COMMIT_TURNS_IMPLEMENTATION
+        )
     };
     if !fragment.placements.iter().any(selected) {
         return Ok(Vec::new());
@@ -236,7 +275,7 @@ pub(super) fn prepare_hosts(
         .iter()
         .map(|placement| {
             if selected(placement) {
-                GeneratedSpeechCommitHost::new(placement.gear_id.as_str()).map(Some)
+                GeneratedSpeechCommitHost::from_placement(placement).map(Some)
             } else {
                 Ok(None)
             }
@@ -249,14 +288,31 @@ fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
     Ok(BackBudget {
         value_items: (conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS + 1) as u16,
         value_bytes: conduit_tongues::SPEECH_COMMIT_QUEUE_BYTES * 2,
-        host_requests: conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS * 3,
+        host_requests: if commits_turns(placement) {
+            (conduit_ai::MAXIMUM_GENERATED_TEXT_CHUNKS as usize
+                + conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS
+                + 2)
+                * usize::from(conduit_ai::MAXIMUM_GENERATED_TURNS)
+                + 1
+        } else {
+            conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS * 3
+        },
         sign_items: 64,
         maximum_value_bytes: conduit_tongues::SPEECH_COMMIT_QUEUE_BYTES,
     })
 }
 
+fn commits_turns(placement: &PlannedGear) -> bool {
+    placement.implementation_id.as_str()
+        == conduit_std_offers::GENERATED_SPEECH_COMMIT_TURNS_IMPLEMENTATION
+}
+
 fn validate(placement: &PlannedGear) -> Result<(), String> {
-    let offer = conduit_std_offers::generated_speech_commit_offer();
+    let offer = if commits_turns(placement) {
+        conduit_std_offers::generated_speech_commit_turns_offer()
+    } else {
+        conduit_std_offers::generated_speech_commit_offer()
+    };
     if placement.kind_id != offer.kind_id
         || placement.kind_contract_revision != offer.kind_contract_revision
         || placement.inputs != offer.inputs
@@ -318,6 +374,51 @@ mod tests {
 
     fn decode(encoded: &[u8]) -> conduit_tongues::SpeakableSegment {
         serde_json::from_slice(encoded).expect("decode segment")
+    }
+
+    #[test]
+    fn partial_segment_capacity_retains_completion_until_the_whole_event_fits() {
+        let trigger = ValueRef {
+            slot: 1,
+            generation: 1,
+            byte_len: 5,
+        };
+        let segment = ValueRef {
+            slot: 2,
+            generation: 1,
+            byte_len: 48,
+        };
+        let request = RequestId(3);
+        let completion = Some((
+            request,
+            conduit_kernel::HostCallOutcome {
+                disposition: HostCallDisposition::Completed,
+                output: Some(BoundedValueRef::new(segment, 64).unwrap()),
+                failure: None,
+            },
+        ));
+        let mut back = GeneratedSpeechCommitBack {
+            maximum_input: 1024,
+            push_call: HostCallId(2),
+            drain_call: HostCallId(1),
+            close_call: HostCallId(0),
+            pending: Some(request),
+            next_request: 4,
+            trigger: Some(trigger),
+            closing: false,
+            drain_after_emit: true,
+        };
+        let input = StepInputBytes::test_frame([None], None);
+        let mut short = StepIo::<1>::test_frame([None], [false], [Some(47)], completion, 8);
+        assert_eq!(back.step(&mut short, &input), StepOutcome::Await);
+        assert_eq!(back.pending, Some(request));
+        assert_eq!(back.next_request, 4);
+        assert_eq!(short.test_output(PortId(0)), None);
+        assert!(short.test_host_request().is_none());
+        let mut fits = StepIo::<1>::test_frame([None], [false], [Some(48)], completion, 8);
+        assert_eq!(back.step(&mut fits, &input), StepOutcome::Progress);
+        assert_eq!(fits.test_output(PortId(0)), Some(segment));
+        assert!(fits.test_host_request().is_some());
     }
 
     #[test]

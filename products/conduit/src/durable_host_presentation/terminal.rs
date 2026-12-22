@@ -109,6 +109,10 @@ pub(crate) fn run(
             report(output)?;
             continue;
         }
+        if matches!(command, "read settings" | "read face") {
+            // Evidence for a new request must come from its own completed Show.
+            last_spoken = None;
+        }
         if reentry_required && command != "evidence" {
             report_reentry_required(output)?;
             continue;

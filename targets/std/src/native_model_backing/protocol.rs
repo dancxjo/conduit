@@ -1,4 +1,5 @@
-//! Bounded preparation frames; execution uses fixed request/reply arrays.
+//! Bounded bootstrap frames and single-request inference replies.
+pub(super) mod reply;
 use super::{BackingLedger, NativeBackingGrant, NativeBackingRefusal, NativeCpuProfile};
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};

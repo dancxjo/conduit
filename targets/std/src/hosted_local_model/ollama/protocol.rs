@@ -132,17 +132,6 @@ pub(super) fn validate_endpoint(endpoint: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn bounded_command(
-    program: &str,
-    args: &[&str],
-    maximum: usize,
-) -> Result<String, String> {
-    let mut command = Command::new(program);
-    command.args(args);
-    let bytes = bounded_child(command, None, maximum)?;
-    String::from_utf8(bytes).map_err(|_| format!("{program} output is not UTF-8"))
-}
-
 pub(super) fn bounded_child(
     mut command: Command,
     input: Option<&[u8]>,

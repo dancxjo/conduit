@@ -31,6 +31,7 @@ pub struct BodyWorksetProposalInfoV1 {
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorksetProposalRefusal {
+    InvalidProposal,
     WrongBody,
     StaleWorkset,
     StaleSource,
@@ -46,6 +47,43 @@ pub enum WorksetProposalRefusal {
     Bytes,
 }
 pub const MAX_WORKSET_PROPOSAL_BYTES: usize = 32 * 1024;
+
+impl BodyWorksetProposalInfoV1 {
+    /// Recheck descriptive intent against the owner's current Body and an
+    /// independently prepared Source check. This conveys no effect authority.
+    pub fn verify_current(
+        &self,
+        current: &Body,
+        checked: Option<CheckedWorksetCandidate<'_>>,
+    ) -> Result<(), WorksetProposalRefusal> {
+        use WorksetProposalRefusal as E;
+        if self.schema_version != 1 {
+            return Err(E::InvalidProposal);
+        }
+        self.proposed_workset.validate().map_err(E::Workset)?;
+        let expected = propose_checked_workset(
+            current,
+            &self.expected_body_id,
+            self.expected_workload_revision,
+            self.proposed_workset.plots().to_vec(),
+            checked,
+        )?;
+        if let (Some(submitted), Some(prepared)) =
+            (&self.candidate_source, &expected.candidate_source)
+        {
+            if submitted.snapshot != prepared.snapshot {
+                return Err(E::StaleSource);
+            }
+            if submitted.context != prepared.context {
+                return Err(E::StaleContext);
+            }
+        }
+        if *self != expected {
+            return Err(E::InvalidProposal);
+        }
+        Ok(())
+    }
+}
 
 /// Pure formation permits a complete revision containing retained Plots and at
 /// most one new checked Source candidate. Removal needs no new Source. The

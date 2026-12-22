@@ -8,6 +8,13 @@ use serde::{Deserialize, Serialize};
 use crate::{LlmDeterminismProfile, LlmImplementationControl, LlmTerminalOutcome, LlmWorkBounds};
 
 pub const LLM_GENERATE_KIND: &str = "llm/generate";
+pub const LLM_STREAM_GENERATE_TURNS_KIND: &str = "llm/generate-turns";
+pub fn is_streaming_generation_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        LLM_STREAM_GENERATE_KIND | LLM_STREAM_GENERATE_TURNS_KIND
+    )
+}
 pub const LLM_STREAM_GENERATE_KIND: &str = "llm/generate-stream";
 pub const PROVIDER_LOSS_AS_RESULT_PARAMETER: &str = "provider-loss-as-result";
 pub const LLM_GENERATE_FLOW_KIND: &str = "llm/generate-flow";
@@ -25,7 +32,7 @@ pub const MAXIMUM_LLM_CONTEXT_ITEMS: u64 = 128;
 pub const MAXIMUM_LLM_OUTPUT_BYTES: u64 = 65_536;
 pub const MAXIMUM_LLM_WORK_UNITS: u64 = 1_000_000;
 pub const MAXIMUM_LLM_HISTORY_ITEMS: u64 = 64;
-pub const MAXIMUM_LLM_CATALOG_KINDS: usize = 11;
+pub const MAXIMUM_LLM_CATALOG_KINDS: usize = 12;
 
 pub const GENERATION_REQUEST_VALUE_KIND: &str = "llm/generation-request@1";
 pub const GENERATED_RESULT_VALUE_KIND: &str = "llm/generated-result@1";
@@ -119,7 +126,12 @@ impl LlmSemanticContract {
                 has_default: true,
             })
             .collect(),
-            shorthand: None,
+            // Use the same unique path as the expanded Gear and its Back.
+            // A pool compares the entire Fore, including this pair.
+            shorthand: match (self.inputs.as_slice(), self.outputs.as_slice()) {
+                ([input], [output]) => Some((input.port_id.clone(), output.port_id.clone())),
+                _ => None,
+            },
             kind_id: self.kind_id,
             kind_contract_revision: self.kind_contract_revision,
             inputs: self.inputs,
@@ -190,6 +202,7 @@ pub fn llm_semantic_catalog() -> [LlmSemanticContract; MAXIMUM_LLM_CATALOG_KINDS
         contract(LLM_JUDGE_KIND, JUDGMENT_REQUEST, JUDGMENT_RESULT),
         present_contract(),
         stream_contract(),
+        turn_stream_contract(),
     ]
 }
 
@@ -202,6 +215,15 @@ fn stream_contract() -> LlmSemanticContract {
     contract.kind_contract_revision = KindIdentity::from("conduit.llm/generate-stream@1");
     contract.outputs[0].temporal = PortTemporal::Flow { closes: true };
     contract.limits.max_queue_items = 8;
+    contract
+}
+
+fn turn_stream_contract() -> LlmSemanticContract {
+    let mut contract = stream_contract();
+    contract.kind_id = kind_id(LLM_STREAM_GENERATE_TURNS_KIND);
+    contract.kind_contract_revision = KindIdentity::from("conduit.llm/generate-turns@1");
+    contract.inputs[0].temporal = PortTemporal::Flow { closes: true };
+    contract.outputs[0].value_kind = kind_id(crate::GENERATED_TURN_EVENT_VALUE_KIND);
     contract
 }
 
@@ -323,8 +345,10 @@ pub fn install_llm_semantic_catalog(
             kind,
             startup_parameters,
         })?;
+        let kind = contract.into_capability_contract();
+        startup.insert_fore(kind.kind_id.as_str(), kind.checked_front())?;
         profile
-            .insert_kind(contract.into_capability_contract())
+            .insert_kind(kind)
             .map_err(|error| error.to_string())?;
     }
     fn parameter(name: &str, default: u64) -> StartupParameterSignature {

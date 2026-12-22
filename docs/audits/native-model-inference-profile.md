@@ -1,4 +1,4 @@
-# Native scalar named-inference Back (#5694)
+# Native named-inference Back (#5694, #5696)
 
 The optional std/Linux x86_64 glibc profile
 `std/ort-cpu-inline-scalar-f32@1` installs one admitted CPU model behind the
@@ -8,7 +8,7 @@ executable, the configured reviewed ORT library, and finite backing grants to
 `hosted_native_model::prepare_native_model`. The selected capability and native
 provider share the same immutable model owner and read custody.
 
-The exact profile supports the reviewed 77-byte scalar F32 ONNX Identity graph,
+The scalar F32 profile supports the reviewed 77-byte scalar F32 ONNX Identity graph,
 ORT 1.23.2 CPU sequential execution, one required input/output named `scalar`,
 and graph-local names `x`/`y`. All scalar IEEE-754 bit patterns are valid,
 including signed zeros, infinities, NaN signs/payloads and subnormals. Selected
@@ -16,7 +16,77 @@ Plan inspection retains the exact checkpoint, adapter/profile and admission
 identity. The retained admission checks the actual runtime, provider, precision
 and artifact against those selected Plan facts.
 
-I/O is already materialized in fixed inline scalar storage. The selected Back
+Before creating the fixed I/O tensors or warming the session, the worker
+checks the loaded ORT signature. Each profile requires its exact input and
+output counts and names, no overridable initializers and the exact element
+type, rank and dimension contract for every port. It releases the temporary names and type information during
+preparation. API 23 reports rank without a separate shape-presence flag, so
+the imported shape constraint and pinned graph digest remain essential.
+Four exact graph digests are admitted. Three require scalar shapes.
+
+Before warmup, the worker asks API 23 for the data pointer and logical
+byte length of each created input and output tensor. Both must match the
+assigned slice of the prefaulted page for that shape. For example, the
+one-element INT64 binding must report eight bytes even though the same
+page also holds a two-element binding. A null, relocated, truncated or
+padded binding fails preparation. These checks cover the caller-owned
+tensor regions. They do not measure ORT's internal working memory.
+
+## Paired scalar profile
+
+`std/ort-cpu-inline-pair-f32@1` binds the 115-byte
+`targets/std/tests/fixtures/model-pair-f32.onnx` graph. The two Identity nodes
+connect `b` to `c` and `a` to `d`. The checked source names the input and
+output ports `left` and `right`. The sidecar maps them to `a` and `b` on
+input and `c` and `d` on output. A positional echo fails the swap check.
+The two sides independently select the layout from the immutable graph.
+The Plan identifies the paired adapter, and the backing ledger distinguishes
+the paired worker from the single-port worker.
+
+The paired request has a one-byte opcode, four-byte sequence and eight payload
+bytes. The reply has the sequence and both outputs. Both results must match
+bit for bit before the parent acknowledges the request. The original
+single-port path still uses nine request bytes and eight reply bytes.
+The paired test emits a receipt with the Source, Plan, Play, graph, sidecar,
+admission, runtime build, worker digest and both encoded bundle digests after
+checking the terminal outcome and decoded values. The CPU offer returns
+`UnsupportedComputeClass` for an accelerator-only requirement. Selection from
+that offer alone returns `ProviderUnavailable`. Host preparation also accepts
+an exact execution provider through `prepare_native_model_for_provider`.
+The paired test requests `CUDAExecutionProvider` with an absent worker path
+and requires `ProviderUnavailable` before launch. It then requests
+`CPUExecutionProvider` for the same graph and runs the installed worker.
+These graphs do not establish CUDA execution or waveform capacity.
+
+## Mixed scalar profile
+
+`std/ort-cpu-inline-mixed@1` binds the 116-byte `model-mixed.onnx` graph.
+The two Identity nodes preserve an INT64 on `left` and a FLOAT on `right`.
+The packed payload is twelve bytes in each direction. The worker validates
+both types against the loaded session and binds each port to an aligned
+range on the prefaulted I/O page. The parent verifies all twelve reply
+bytes before acknowledgment. The ordinary Play checks an integer outside
+the exact range of binary64 and the sign bit of floating-point zero.
+This profile has no variable axes, token sequence or audio output.
+
+## Bounded sequence profile
+
+`std/ort-cpu-bounded-i64@1` binds the 94-byte `model-sequence.onnx` Identity
+graph. Both `x` and `y` must report a single symbolic axis named `sequence`.
+The checked signature admits one or two INT64 elements. Preparation binds
+and warms both shapes and reserves their canonical output writers. The
+worker reuses the same backing page across calls.
+
+The frame contains sixteen payload bytes and a one-byte width. Unused
+bytes must be zero. A mismatched width, nonzero padding or changed value
+prevents acknowledgment. Only the active elements enter the output bundle.
+The resident worker test alternates widths 1, 2, 1 and rejects 3. This
+proves a finite dynamic dimension on CPU. It does not cover arbitrary
+sequence lengths or data-dependent waveform output.
+
+## Storage and lifecycle
+
+I/O is already materialized in bounded inline storage. The selected Back
 profile explicitly names that realization. It requests only the model-inference
 Host Call and does not advertise a tensor-storage read authority. A tensor
 reference carries no implicit read permission; it receives a typed refusal
@@ -42,8 +112,9 @@ Completed Plays may retain the same already warmed, immutable preparation.
 Runtime/model/precision/provider/profile/admission identities remain fixed;
 this is not a cross-artifact cache. Normal owner retirement explicitly unloads
 native dependencies. Parent pending canonical input and two metadata readers
-are prepared before Play; native framing remains fixed9/8bytes with one-byte
-acknowledgement. The preparation pipe handshake has one30-second Host deadline,
+are prepared before Play; native request/reply sizes are fixed per profile. They are 9/8 bytes for
+scalar, 13/12 for paired, 17/16 for mixed and 22/21 for bounded sequence.
+All use a one-byte acknowledgment. Preparation has one 30-second Host deadline,
 including Bootstrap, Ready and final admission ACK. That bounds pipe waiting,
 not arbitrary filesystem/spawn/kernel stalls or native execution time.
 
@@ -61,8 +132,11 @@ CONDUIT_ORT_LIBRARY=/absolute/path/to/reviewed/libonnxruntime.so.1.23.2 \
   cargo +stable xtask check model-native-inference
 ```
 
-The entrance checks typed scalar eligibility, executes actual Source/Plan/Play
-for finite and IEEE-754 boundary payloads, and verifies parent storage behavior.
+The entrance runs the native backing tests, including graph identity,
+loaded signature, tensor region, ledger and transport checks. It also
+checks scalar eligibility, paired swap, mixed types and bounded
+sequence widths. It runs Source/Plan/Play for integer and IEEE-754 boundary
+payloads and verifies parent storage behavior.
 It also checks unsupported runtime/backing admission and an ungranted tensor
 reference against the production prepared Host Call owner. A single remaining
 native invocation must still succeed after reference refusal, then refuse on

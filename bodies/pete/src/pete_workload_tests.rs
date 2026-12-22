@@ -56,7 +56,7 @@ fn exact_plot_requirements_and_reused_non_pete_plots_are_inspectable() {
     ));
     assert!(requires(
         PeteWorkloadRole::AutobiographicalMemory,
-        "pete/memory-retain"
+        "pete/store-selected-memory"
     ));
     assert!(requires(
         PeteWorkloadRole::HistoricalIndex,
@@ -68,6 +68,19 @@ fn exact_plot_requirements_and_reused_non_pete_plots_are_inspectable() {
     ));
     assert!(requires(PeteWorkloadRole::Conversation, "llm/generate"));
     assert!(requires(
+        PeteWorkloadRole::Homeostasis,
+        "pete/assemble-homeostasis"
+    ));
+    let homeostasis = resident(&workload, PeteWorkloadRole::Homeostasis);
+    assert!(requires(
+        PeteWorkloadRole::Homeostasis,
+        "pete/project-homeostasis-power"
+    ));
+    assert!(homeostasis
+        .required_kinds
+        .iter()
+        .any(|kind| kind.as_str().starts_with("conduitese/pure-expression/")));
+    assert!(!requires(
         PeteWorkloadRole::Homeostasis,
         "pete/reduce-homeostasis"
     ));

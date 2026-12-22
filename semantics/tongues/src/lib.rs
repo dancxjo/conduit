@@ -17,8 +17,16 @@ pub use generated::{
     SpeechSignSynthesized, StreamingRecognitionRefusal,
 };
 
+mod endpoint_pcm;
+mod endpoint_settings;
+pub use endpoint_settings::*;
+mod energy_endpoint;
+pub use endpoint_pcm::*;
+pub use energy_endpoint::*;
+
 mod analysis;
 mod analysis_math;
+mod committed_turn_speech;
 mod contract;
 #[cfg(feature = "speech")]
 mod execution;
@@ -42,6 +50,7 @@ mod signs;
 #[cfg(feature = "speech")]
 mod specimen;
 mod speech_commit;
+pub use committed_turn_speech::*;
 mod speech_recognition;
 mod streaming_recognition;
 

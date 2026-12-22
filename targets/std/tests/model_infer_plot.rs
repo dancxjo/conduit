@@ -256,3 +256,84 @@ fn source_named_multi_io_is_numerical_and_independent_of_bundle_order() {
         .collect::<BTreeMap<_, _>>();
     assert_eq!(values, BTreeMap::from([("upper", 5.), ("lower", 1.)]));
 }
+
+#[test]
+fn prepared_generation_supplies_linear_features_and_releases_the_store() {
+    use conduit_data::{DataGenerationNamespace, PreparedTensorGenerationStore};
+    use conduit_std_host::hosted_model_infer::InputGenerationRefusal as R;
+    use std::sync::Arc;
+    let mut store = PreparedTensorGenerationStore::new(
+        DataGenerationNamespace::new("test/linear-input").unwrap(),
+        TensorElement::F32,
+        2,
+        12,
+        20,
+    )
+    .unwrap();
+    let mut features = input([2., 3.]);
+    let TensorBacking::Inline(bytes) = &features.backing else {
+        unreachable!()
+    };
+    let selected = store.stage(bytes.as_slice()).unwrap().publish().to_vec();
+    let oversized = store.stage(&[0; 12]).unwrap().publish().to_vec();
+    features.backing = TensorBacking::Resource(BoundedResourceRef::decode(&selected).unwrap());
+    let store = Arc::new(store);
+    let (mut host, plan) = host_plan(include_str!("fixtures/model-linear.conduit"), |signature| {
+        let prepare = || {
+            prepare_linear_model(
+                model(signature.clone()),
+                offer(),
+                runtime("linear"),
+                requirement(),
+            )
+            .unwrap()
+        };
+        assert!(matches!(
+            prepare().with_input_generation("output", store.clone(), &selected),
+            Err(R::UnknownTensorPort)
+        ));
+        assert!(matches!(
+            prepare().with_input_generation("input", store.clone(), &oversized),
+            Err(R::ByteBound)
+        ));
+        assert!(matches!(
+            prepare().with_input_generation("input", store.clone(), &[]),
+            Err(R::Storage(_))
+        ));
+        let bind = || {
+            prepare()
+                .with_input_generation("input", store.clone(), &selected)
+                .unwrap()
+        };
+        assert!(matches!(
+            bind().with_input_generation("input", store.clone(), &selected),
+            Err(R::AlreadyBound)
+        ));
+        Box::new(bind())
+    });
+    let weak = Arc::downgrade(&store);
+    drop(store);
+    let mut outputs = Outputs::default();
+    host.run_external_plot_to(
+        plan.fragments[0].clone(),
+        &[ExternalForeInput {
+            front_port_id: "inputs".into(),
+            track: ConnectionTrack::Payload,
+            bytes: bundle(features).encode().unwrap(),
+        }],
+        &mut outputs,
+        &mut Vec::new(),
+        &mut NoTimer,
+    )
+    .unwrap();
+    assert_eq!(outputs.0.len(), 1);
+    let TensorBacking::Inline(bytes) = &outputs.0[0].get()[0].value.backing else {
+        panic!("inline linear result")
+    };
+    assert_eq!(
+        bytes.as_slice(),
+        [5_f32.to_le_bytes(), 1_f32.to_le_bytes()].concat()
+    );
+    drop(host);
+    assert!(weak.upgrade().is_none());
+}

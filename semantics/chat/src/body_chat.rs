@@ -2,7 +2,6 @@
 
 #[cfg(feature = "plot-catalog")]
 use alloc::string::ToString;
-#[cfg(feature = "plot-catalog")]
 use alloc::vec;
 use alloc::{collections::VecDeque, format, string::String, vec::Vec};
 use conduit_core::CapabilityLimits;
@@ -21,6 +20,9 @@ use crate::{
 };
 
 pub const BODY_CHAT_PROMPT_KIND: &str = "body/chat-prompt";
+pub const BODY_CHAT_TURN_PROMPT_KIND: &str = "body/chat-turn-prompt";
+pub const MAXIMUM_BODY_CHAT_INSTRUCTION_BYTES: usize = 512;
+pub(crate) const DEFAULT_BODY_CHAT_INSTRUCTION: &str = "Answer as this body, briefly and only from the supplied current body truth and explicitly labeled conversation history. Never claim an action occurred merely because it was requested.";
 pub const BODY_CONVERSATION_CONTEXT_KIND: &str = "body/conversation-context";
 pub const BODY_CONVERSATION_CONTEXT_REVISION: &str = "conduit.body/conversation-context@2";
 pub const BODY_CHAT_PROMPT_REVISION: &str = "conduit.body/chat-prompt@3";
@@ -267,10 +269,24 @@ fn validate_context(
 struct Prompt<'a> {
     schema: &'static str,
     request_identity: &'a str,
-    instruction: &'static str,
-    current_message: &'a str,
-    history: &'a VecDeque<BodyChatHistoryItem>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_turn_identity: Option<&'a str>,
     body: &'a BodyConversationalSummary,
+    history: HistorySuffix<'a>,
+    current_message: &'a str,
+    // Keep the author's interpretation of the facts next to the current turn.
+    instruction: &'a str,
+}
+
+struct HistorySuffix<'a> {
+    history: &'a VecDeque<BodyChatHistoryItem>,
+    skip: usize,
+}
+
+impl Serialize for HistorySuffix<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.history.iter().skip(self.skip))
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -317,33 +333,87 @@ impl BodyChatPromptState {
         &mut self,
         message: &[u8],
     ) -> Result<BodyChatGenerationRequest, BodyChatRefusal> {
+        self.request_with_turn(message, None, DEFAULT_BODY_CHAT_INSTRUCTION)
+    }
+
+    pub fn request_for_turn(
+        &mut self,
+        message: &[u8],
+        identity: &str,
+    ) -> Result<BodyChatGenerationRequest, BodyChatRefusal> {
+        self.request_for_turn_with_instruction(message, identity, DEFAULT_BODY_CHAT_INSTRUCTION)
+    }
+
+    pub fn request_for_turn_with_instruction(
+        &mut self,
+        message: &[u8],
+        identity: &str,
+        instruction: &str,
+    ) -> Result<BodyChatGenerationRequest, BodyChatRefusal> {
+        if instruction.trim().is_empty() || instruction.len() > MAXIMUM_BODY_CHAT_INSTRUCTION_BYTES
+        {
+            return Err(BodyChatRefusal::PromptBoundExceeded);
+        }
+        if identity.is_empty() || identity.len() > 256 {
+            return Err(BodyChatRefusal::MalformedContext);
+        }
+        self.request_with_turn(message, Some(identity), instruction)
+    }
+
+    fn request_with_turn(
+        &mut self,
+        message: &[u8],
+        source_turn_identity: Option<&str>,
+        instruction: &str,
+    ) -> Result<BodyChatGenerationRequest, BodyChatRefusal> {
         let message = decode_message(message)?;
         let model_context_sha256 = self.model_context_sha256;
-        let mut recent_history = self.history.clone();
-        let (request_identity, encoded_request) = loop {
+        let mut encoded_request = vec![0; MAXIMUM_BODY_CHAT_PROMPT_BYTES];
+        let mut skip = 0;
+        let request_identity = loop {
             let mut digest = Sha256::new();
-            digest.update(b"conduit-body-chat-request-v1\0");
+            digest.update(b"conduit-body-chat-request-context-first-v1\0");
+            if let Some(identity) = source_turn_identity {
+                digest.update(b"admitted-turn\0");
+                digest.update((identity.len() as u64).to_le_bytes());
+                digest.update(identity.as_bytes());
+            }
+            if instruction != DEFAULT_BODY_CHAT_INSTRUCTION {
+                digest.update(b"authored-instruction\0");
+                digest.update((instruction.len() as u64).to_le_bytes());
+                digest.update(instruction.as_bytes());
+            }
             digest.update(model_context_sha256);
             digest.update(message.get().as_bytes());
-            for item in &recent_history {
+            for item in self.history.iter().skip(skip) {
                 digest.update(BodyChatRoleForm::encode(*item.role()));
                 digest.update(item.text().get().as_bytes());
             }
             let request_identity = format!("body-chat-request/{:x}", digest.finalize());
             let prompt = Prompt {
-                schema: "conduit.body/chat-prompt-value@2",
+                schema: "conduit.body/chat-prompt-value@4",
                 request_identity: &request_identity,
-                instruction: "Answer as this body, briefly and only from the supplied current body truth and explicitly labeled conversation history. Never claim an action occurred merely because it was requested.",
+                source_turn_identity,
+                instruction,
                 current_message: message.get(),
-                history: &recent_history,
+                history: HistorySuffix {
+                    history: &self.history,
+                    skip,
+                },
                 body: &self.model_context,
             };
-            let encoded = serde_json::to_vec(&prompt).map_err(|_| BodyChatRefusal::Encoding)?;
-            if encoded.len() <= MAXIMUM_BODY_CHAT_PROMPT_BYTES {
-                break (request_identity, encoded);
-            }
-            if recent_history.pop_front().is_none() {
-                return Err(BodyChatRefusal::PromptBoundExceeded);
+            match serde_json_core::to_slice(&prompt, &mut encoded_request) {
+                Ok(length) => {
+                    encoded_request.truncate(length);
+                    break request_identity;
+                }
+                Err(serde_json_core::ser::Error::BufferFull) if skip < self.history.len() => {
+                    skip += 1;
+                }
+                Err(serde_json_core::ser::Error::BufferFull) => {
+                    return Err(BodyChatRefusal::PromptBoundExceeded);
+                }
+                Err(_) => return Err(BodyChatRefusal::Encoding),
             }
         };
         self.push(
@@ -497,13 +567,73 @@ pub fn body_chat_prompt_limits() -> CapabilityLimits {
     CapabilityLimits {
         max_active_instances: 1,
         max_queue_items: MAXIMUM_BODY_CHAT_HISTORY_ITEMS as u16,
-        max_queue_bytes: MAXIMUM_BODY_CHAT_PROMPT_BYTES as u32,
+        // The shared queue ceiling must admit the larger context input.
+        max_queue_bytes: MAXIMUM_BODY_CHAT_CONTEXT_BYTES.max(MAXIMUM_BODY_CHAT_PROMPT_BYTES) as u32,
     }
 }
 
 #[cfg(feature = "plot-catalog")]
 pub fn body_chat_prompt_semantic_contract() -> Kind {
     semantic_contract(body_chat_prompt_definition(), body_chat_prompt_limits())
+}
+
+#[cfg(feature = "plot-catalog")]
+pub fn body_chat_turn_prompt_semantic_contract(turn_kind: &str) -> Kind {
+    let mut definition = body_chat_prompt_definition();
+    definition.kind_id = kind_id(BODY_CHAT_TURN_PROMPT_KIND);
+    definition.kind_contract_revision = KindIdentity::from("conduit.body/chat-turn-prompt@4");
+    definition.inputs[0].value_kind = kind_id(turn_kind);
+    definition.inputs[1].temporal = PortTemporal::Flow { closes: false };
+    definition.outputs[1].value_kind = kind_id(turn_kind);
+    // Committed reply rows already flow to the Face from the segmenter.
+    // History feedback is a state update, with no duplicate publication.
+    definition
+        .outputs
+        .retain(|port| port.port_id.as_str() != "body-message");
+    let mut contract = semantic_contract(definition, body_chat_prompt_limits());
+    let answer = conduit_core::CheckedValueContract::new(
+        kind_id(conduit_text::TEXT_VALUE_KIND),
+        BodyChatMessage::MAXIMUM_BYTES as u32,
+        vec![],
+    )
+    .expect("finite Body response");
+    contract
+        .semantic_laws
+        .push(conduit_core::KindSemanticLaw::ValueContracts(vec![
+            crate::committed_reply_catalog::context_input_bound(),
+            conduit_core::FrontValueContract {
+                location: conduit_core::FrontValueLocation::Input(port_id("response")),
+                contract: answer,
+            },
+            conduit_core::FrontValueContract {
+                location: conduit_core::FrontValueLocation::Output(port_id("request")),
+                contract: conduit_core::CheckedValueContract::new(
+                    kind_id(conduit_ai::GENERATION_REQUEST_VALUE_KIND),
+                    MAXIMUM_BODY_CHAT_PROMPT_BYTES as u32,
+                    vec![],
+                )
+                .expect("finite Body prompt"),
+            },
+        ]));
+    contract
+        .startup_parameters
+        .push(conduit_core::FrontStartupParameter {
+            name: "instruction".into(),
+            value_type: kind_id("value/text"),
+            has_default: true,
+        });
+    contract
+        .configuration
+        .push(conduit_core::KindConfigurationField {
+            key: "instruction".into(),
+            default_value: conduit_core::ConfigurationValue::Text(
+                DEFAULT_BODY_CHAT_INSTRUCTION.into(),
+            ),
+            rule: conduit_core::KindConfigurationRule::TextBytes {
+                maximum: MAXIMUM_BODY_CHAT_INSTRUCTION_BYTES as u32,
+            },
+        });
+    contract
 }
 
 #[cfg(feature = "plot-catalog")]

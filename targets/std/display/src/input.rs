@@ -178,7 +178,7 @@ impl Scanout<'_> {
                 keymod,
                 repeat: false,
                 ..
-            } if window_id == own_window => key(scancode, keymod, KeyTransition::Pressed).map(Some),
+            } if window_id == own_window => translate_key(scancode, keymod, KeyTransition::Pressed),
             Event::KeyUp {
                 window_id,
                 scancode,
@@ -186,7 +186,7 @@ impl Scanout<'_> {
                 repeat: false,
                 ..
             } if window_id == own_window => {
-                key(scancode, keymod, KeyTransition::Released).map(Some)
+                translate_key(scancode, keymod, KeyTransition::Released)
             }
             _ => Ok(None),
         }
@@ -196,6 +196,19 @@ impl Scanout<'_> {
         Err(NativeInputRefusal::Lost)
     }
 }
+fn translate_key(
+    scancode: Option<Scancode>,
+    modifiers: Mod,
+    transition: KeyTransition,
+) -> Result<Option<NativeInput>, NativeInputRefusal> {
+    // SDL also reports consumer usages outside the keyboard byte namespace.
+    // Those occurrences have no keyboard mapping and do not end the display.
+    if scancode.is_some_and(|value| u8::try_from(value as i32).is_err()) {
+        return Ok(None);
+    }
+    key(scancode, modifiers, transition).map(Some)
+}
+
 fn key(
     scancode: Option<Scancode>,
     modifiers: Mod,

@@ -9,6 +9,9 @@ use conduit_plot::{
     check_syntax_document, expand_canonical_plot_for_authoring, parse_syntax_document,
 };
 
+#[path = "external_fore_conformance/generated_speech.rs"]
+mod generated_speech;
+
 #[derive(Default)]
 struct Collector(Vec<ExternalForeDelivery>);
 
@@ -442,4 +445,8 @@ fn finite_sequence_uses_one_sealed_flow_and_delivers_in_order_under_capacity_one
         )
         .unwrap_err()
         .contains("one to 64"));
+    generated_speech::assert_prefix_before_model_input_closes(
+        host_with_commit(),
+        plan.fragments[0].clone(),
+    );
 }

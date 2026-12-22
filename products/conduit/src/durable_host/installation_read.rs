@@ -3,6 +3,7 @@ use super::{
     bounded_read, digest, membership, selected_speech, selected_todo, valid_digest, Installation,
     INSTALL_SCHEMA,
 };
+use sha2::{Digest, Sha256};
 use std::path::Path;
 
 pub(super) fn read_installation(path: &Path) -> Result<Installation, String> {
@@ -12,7 +13,18 @@ pub(super) fn read_installation(path: &Path) -> Result<Installation, String> {
 /// The running owner's control response supplies live biography truth.
 /// Offline status still verifies the exact retained biography before use.
 pub(super) fn read_installation_for_body_status(path: &Path) -> Result<Installation, String> {
-    read(path, false, false, false)
+    read(path, false, false, false, None)
+}
+
+pub(super) fn read_installation_for_member_drive(
+    path: &Path,
+    checked_image: &mut Option<[u8; 32]>,
+) -> Result<Installation, String> {
+    let installation = read(path, false, false, false, Some(checked_image))?;
+    if let Some(binding) = &installation.body_state {
+        read_checked_biography(binding)?;
+    }
+    Ok(installation)
 }
 
 pub(super) fn read_installation_for_equipment_change(
@@ -49,6 +61,7 @@ fn read_with_biography(
         explicit_reselection,
         explicit_todo_reselection,
         explicit_configuration_reselection,
+        None,
     )?;
     if let Some(binding) = &value.body_state {
         read_checked_biography(binding)?;
@@ -64,21 +77,30 @@ pub(super) fn read_checked_biography(binding: &super::BodyBinding) -> Result<Vec
     Ok(bytes)
 }
 
+pub(super) fn checked_biography(
+    binding: &super::BodyBinding,
+) -> Result<conduit_body::BodyBiographyEvidence, String> {
+    let biography_bytes = read_checked_biography(binding)?;
+    let biography: conduit_body::BodyBiographyEvidence =
+        serde_json::from_slice(&biography_bytes)
+            .map_err(|error| format!("retained body biography: {error}"))?;
+    biography
+        .validate()
+        .map_err(|error| format!("retained body biography refused: {error:?}"))?;
+    if biography.body_id.as_str() != binding.body_id {
+        return Err("retained body biography belongs to another body".into());
+    }
+    Ok(biography)
+}
+
 fn read(
     path: &Path,
     explicit_reselection: bool,
     explicit_todo_reselection: bool,
     explicit_configuration_reselection: bool,
+    checked_image: Option<&mut Option<[u8; 32]>>,
 ) -> Result<Installation, String> {
-    let bytes = bounded_read(path, 64 * 1024)?;
-    let value: Installation =
-        serde_json::from_slice(&bytes).map_err(|error| format!("installation state: {error}"))?;
-    if value.schema != INSTALL_SCHEMA
-        || value.host_id.is_empty()
-        || !valid_digest(&value.release_bundle_sha256)
-    {
-        return Err("installation state is invalid".into());
-    }
+    let (value, bytes) = read_envelope(path)?;
     if let Some(selection) = &value.selected_speech {
         if explicit_reselection {
             selection.validate_for_reselection()?;
@@ -96,7 +118,20 @@ fn read(
             selection.validate()?;
         }
     }
-    if !explicit_configuration_reselection {
+    // Reuse only deterministic equipment verification of the identical
+    // installed bytes. Residence and current membership still validate fresh.
+    let drive_image_digest: Option<[u8; 32]> = checked_image.as_ref().and_then(|_| {
+        value
+            .selected_host_configuration
+            .as_ref()
+            .filter(|selection| {
+                selection.host_image().is_some() && !selection.has_residence_source()
+            })
+            .map(|_| Sha256::digest(&bytes).into())
+    });
+    let image_already_checked =
+        drive_image_digest.is_some() && checked_image.as_deref() == Some(&drive_image_digest);
+    if !explicit_configuration_reselection && !image_already_checked {
         if let Some(selection) = &value.selected_host_configuration {
             selection.validate()?;
             if !explicit_reselection {
@@ -118,5 +153,41 @@ fn read(
         }
         membership::validate(binding, &value)?;
     }
+    if let Some(checked_image) = checked_image {
+        *checked_image = drive_image_digest;
+    }
     Ok(value)
+}
+
+fn read_envelope(path: &Path) -> Result<(Installation, Vec<u8>), String> {
+    let bytes = bounded_read(path, 64 * 1024)?;
+    let value: Installation =
+        serde_json::from_slice(&bytes).map_err(|error| format!("installation state: {error}"))?;
+    if value.schema != INSTALL_SCHEMA
+        || value.host_id.is_empty()
+        || !valid_digest(&value.release_bundle_sha256)
+    {
+        return Err("installation state is invalid".into());
+    }
+    Ok((value, bytes))
+}
+
+/// Historical review can outlive the equipment catalog that produced the
+/// installation. Return only the checked Body, never an installation that
+/// could be mistaken for a current validated Host or an admission.
+#[cfg(target_os = "linux")]
+pub(super) fn retained_body_for_review(directory: &Path) -> Result<conduit_body::Body, String> {
+    let root = directory.canonicalize().map_err(|e| e.to_string())?;
+    let (envelope, _) = read_envelope(&root.join("installation.json"))?;
+    if envelope.joined_body_state.is_some() {
+        return Err("workset review requires the original owner".into());
+    }
+    let binding = envelope
+        .body_state
+        .as_ref()
+        .ok_or("no retained owner Body")?;
+    if Path::new(&binding.biography_path) != root.join("body/biography.json") {
+        return Err("workset review requires the owner's retained biography".into());
+    }
+    Ok(checked_biography(binding)?.body)
 }

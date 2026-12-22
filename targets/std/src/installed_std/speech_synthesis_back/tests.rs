@@ -48,6 +48,47 @@ fn completion_step(
 }
 
 #[test]
+fn reply_completion_waits_until_the_entire_pcm_block_fits() {
+    let block_bytes = conduit_std_offers::SPEECH_PCM_BLOCK_BYTES;
+    let mut operation = SpeechSynthesisBack {
+        continuation: value(9, 1),
+        pending: Some(RequestId(0)),
+        next_request: 1,
+        emitted_blocks: 0,
+        maximum_blocks: 2,
+        streaming: true,
+        input_closed: false,
+        started: true,
+        finished: false,
+    };
+    let block = BoundedValueRef::new(value(2, block_bytes), block_bytes).unwrap();
+    let completion = Some((
+        RequestId(0),
+        HostCallOutcome {
+            disposition: HostCallDisposition::Completed,
+            output: Some(block),
+            failure: None,
+        },
+    ));
+    let input = StepInputBytes::test_frame([None], None);
+    let mut blocked = StepIo::test_frame([None], [false], [Some(block_bytes - 1)], completion, 8);
+    assert_eq!(operation.step(&mut blocked, &input), StepOutcome::Await);
+    assert_eq!(blocked.test_output(PortId(0)), None);
+    assert!(blocked.test_host_request().is_none());
+    assert_eq!(operation.pending, Some(RequestId(0)));
+    assert_eq!(operation.emitted_blocks, 0);
+
+    let mut ready = StepIo::test_frame([None], [false], [Some(block_bytes)], completion, 8);
+    assert_eq!(operation.step(&mut ready, &input), StepOutcome::Progress);
+    assert_eq!(ready.test_output(PortId(0)), Some(block.value));
+    assert_eq!(
+        ready.test_host_request().map(|request| request.0),
+        Some(RequestId(1))
+    );
+    assert_eq!(operation.emitted_blocks, 1);
+}
+
+#[test]
 fn operation_pulls_one_block_only_after_each_emit_commits() {
     let mut operation = SpeechSynthesisBack {
         continuation: value(9, 1),

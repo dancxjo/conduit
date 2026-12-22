@@ -78,11 +78,13 @@ pub(crate) fn canonical_default_bound(value_type: &str) -> Option<u64> {
     }
 }
 
-impl Parser<'_> {
+type ParsedFront<'a> = (PlotFront, Option<(Expression, super::SourceLine<'a>)>);
+
+impl<'a> Parser<'a> {
     pub(super) fn parse_front(
         &mut self,
         open: usize,
-    ) -> Result<(PlotFront, Option<Expression>), (PlotError, Span)> {
+    ) -> Result<ParsedFront<'a>, (PlotError, Span)> {
         let mut front = PlotFront::default();
         while self.index < self.lines.len() {
             let line = self.lines[self.index];
@@ -106,10 +108,13 @@ impl Parser<'_> {
                         self.line_span(line),
                     ));
                 }
-                let expression = self.expression_at(body, text, start)?;
+                let close = self.expression_lines(line, body)?;
+                let (statement, offset) = close.statement();
+                let expression =
+                    self.expression_at(&statement[text.len() - body.len()..], statement, offset)?;
                 front.span = Some(self.span(open, start + text.find(')').unwrap() + 1));
                 self.index += 1;
-                return Ok((front, Some(expression)));
+                return Ok((front, Some((expression, close))));
             }
             if text.is_empty() || text.starts_with('#') {
                 self.index += 1;

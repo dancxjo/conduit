@@ -196,6 +196,56 @@ mod microphone_fixture {
             .as_str()
             == conduit_std_offers::MICROPHONE_CLIP_IMPLEMENTATION));
         assert!(!state.join("fixture-arecord.capture").exists());
+        let base = &discovery.observations[0].base_identity;
+        let source = selected
+            .source
+            .replace(r#"kind: "clock/monotonic""#, r#"kind: "timer/monotonic""#);
+        let source = source.replace(
+            "  limits =",
+            &format!(
+                r#"  capability = {{kind: "media/capture-microphone-pcm", pinned_implementation: "std/alsa-microphone-pcm@1"}}
+  capability = {{kind: "time/tick", pinned_implementation: "std/kernel-time-tick@2"}}
+  capability = {{kind: "text/literal", pinned_implementation: "std/kernel-text-literal@1"}}
+  need = {{id: "timer/main", class: "conduit.resource/timer-slot@1", slots: 1, bytes: 512}}
+  need = {{id: "std/audio/alsa-input/{base}/card-ConduitFixture/device-0", class: "conduit.resource/audio-capture-alsa-hw@1", slots: 1, bytes: 96000}}
+  limits ="#,
+            ),
+        );
+        let checked = check(&source).unwrap();
+        let (_, image) = conduit_host_make::build_default_host_image(
+            checked.profile().clone(),
+            &conduit_workspace_make::catalog(),
+            &conduit_workspace_make::package_set(),
+            &conduit_host_make::BuildInputs {
+                source_identity: "fixture/installed-finite-microphone".into(),
+                toolchain_available: true,
+            },
+        )
+        .unwrap();
+        fs::write(&configuration_path, source).unwrap();
+        let image_path = state.join("image.json");
+        fs::write(&image_path, image).unwrap();
+        configure_with_image(&state, Some(&configuration_path), false, Some(&image_path)).unwrap();
+        let (_, runtime) =
+            super::super::super::runtime_preparation::prepare_runtime(&state).unwrap();
+        assert!(runtime
+            .truth()
+            .advertisement
+            .capabilities
+            .iter()
+            .any(|offer| {
+                offer.implementation.implementation_id.as_str()
+                    == conduit_std_offers::FINITE_MICROPHONE_PCM_IMPLEMENTATION
+            }));
+        assert!(!state.join("fixture-arecord.capture").exists());
+
+        assert!(runtime
+            .truth()
+            .advertisement
+            .capabilities
+            .iter()
+            .any(|offer| offer == &conduit_std_offers::text_literal_offer()));
+
         let duplicate_base = selected
             .source
             .lines()
@@ -279,4 +329,23 @@ fn checked_declaration_name_reaches_fresh_installed_offer_without_identity_chang
     assert_eq!(after.capabilities, before.capabilities);
     assert_eq!(after.resources, before.resources);
     assert_eq!(after.offer_generation.0, before.offer_generation.0 + 1);
+}
+
+#[test]
+fn checked_local_model_selection_requires_a_matching_image_before_boot() {
+    use conduit_std_offers::installed_model as model;
+    let source = SOURCE.replace(
+        "  limits =",
+        &format!(
+            "  base = {{kind: {:?}, implementation: {:?}, initialization: {{model_content_identity: \"reviewed/model@1\"}}}}\n  limits =",
+            model::BASE, model::LOCAL_MODEL_IMPLEMENTATION,
+        ),
+    );
+    let selected = Selection::from_source(&source, "std/x86_64/computer").unwrap();
+    assert_eq!(
+        selected.validate().unwrap_err(),
+        "selected local model requires its exact canonical --image"
+    );
+    let wrong = source.replace("model_content_identity:", "unreviewed_field:");
+    assert!(Selection::from_source(&wrong, "std/x86_64/computer").is_err());
 }

@@ -55,6 +55,7 @@ impl KernelResourceLedger {
         bindings: &[ResourceBinding],
     ) -> Result<KernelResourceReservation, String> {
         self.require_available()?;
+        self.require_current_advertisement(advertisement)?;
         if self.image_bounds.is_some() {
             return Err(
                 "selected IMAGE dynamic pool member lacks complete managed-memory accounting"
@@ -70,14 +71,13 @@ impl KernelResourceLedger {
             return Err("pool member resource binding width changed".into());
         }
         for requirement in &capability.resource_requirements {
-            let matches = bindings
+            let mut matches = bindings
                 .iter()
-                .filter(|binding| binding.class_id == requirement.class_id)
-                .collect::<Vec<_>>();
-            if matches.len() != 1 {
-                return Err("pool member resource requirement is not bound exactly once".into());
-            }
-            let binding = matches[0];
+                .filter(|binding| binding.class_id == requirement.class_id);
+            let binding = matches
+                .next()
+                .filter(|_| matches.next().is_none())
+                .ok_or("pool member resource requirement is not bound exactly once")?;
             let offer = advertisement
                 .resources
                 .iter()
@@ -92,25 +92,27 @@ impl KernelResourceLedger {
             }
         }
 
-        let mut staged = self.clone();
-        let (_, used) = staged
+        let (_, used) = self
             .instances
             .iter_mut()
             .find(|(id, _)| id == capability_id)
             .ok_or_else(|| {
                 "pool member capability is absent from the initialized ledger".to_string()
             })?;
-        *used = used
+        let next = used
             .checked_add(1)
             .filter(|total| *total <= capability.limits.max_active_instances)
             .ok_or_else(|| "pool member active-instance capacity is unavailable".to_string())?;
-        PoolUsage::reserve_all(&mut staged.pools, bindings)?;
-        *self = staged;
-        Ok(KernelResourceReservation {
+        // Prepare only the returned token. reserve_all checks every pool and
+        // topology group before mutation. No fallible work follows its commit.
+        let reservation = KernelResourceReservation {
             plan_id,
             bindings: bindings.to_vec(),
             instances: vec![(capability_id.clone(), 1)],
-        })
+        };
+        PoolUsage::reserve_all(&mut self.pools, bindings)?;
+        *used = next;
+        Ok(reservation)
     }
 
     pub(super) fn prepare_and_reserve_with_continuity(

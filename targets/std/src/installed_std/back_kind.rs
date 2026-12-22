@@ -15,6 +15,7 @@ use super::data_text_back::DataTextBack;
 use super::distance_frequency_back::DistanceFrequencyBack;
 use super::face_composition::{FaceCompositionBack, GraphicsFaceBack};
 use super::final_normalized_pattern_back::FinalNormalizedPatternBack;
+use super::finite_microphone_back::FiniteMicrophoneBack;
 use super::flow_first_back::FlowFirstBack;
 use super::flow_gate_back::FlowGateScalarBack;
 use super::flow_join_by_key_back::FlowJoinByKeyBack;
@@ -111,6 +112,7 @@ pub(super) enum InstalledBack {
     RecordedSpeech(super::recorded_speech_back::RecordedSpeechBack),
     WhisperSpeech(super::whisper_speech_back::WhisperSpeechBack),
     MicrophoneClip(MicrophoneClipBack),
+    FiniteMicrophone(FiniteMicrophoneBack),
     AddressDetect(super::address_detect_back::AddressDetectBack),
     RecognitionText(super::recognition_text_back::RecognitionTextBack),
     RecognizedTurnCommit(RecognizedTurnCommitBack),
@@ -138,7 +140,7 @@ pub(super) enum InstalledBack {
     CalendarProposal(CalendarProposalBack),
     CalendarProvider(CalendarProviderBack),
     AmbientHome(super::ambient_home_back::AmbientHomeBack),
-    QuantityObservationFace(super::face_contribution_back::FaceContributionBack),
+    FaceContribution(super::face_contribution_back::FaceContributionBack),
     ReportedGenerationFace(super::face_contribution_back::FaceContributionBack),
     TickFace(TickFaceBack),
     BoolFace(BoolFaceBack),
@@ -166,6 +168,7 @@ pub(super) enum InstalledBack {
     TodoCheckpoint(crate::todo_checkpoint_call::TodoCheckpointBack),
     TodoCheckpointRead(crate::todo_checkpoint_read_call::TodoCheckpointReadBack),
     FlowZip(FlowZipBack),
+    FlowMergeText(conduit_composite::FlowMergeFiniteBack),
     FlowCollect(Box<FlowCollectBack>),
     BodyScan(Box<BodyScanBack>),
     BodyEach(Box<conduit_composite::KernelEachBack>),
@@ -240,7 +243,9 @@ pub(super) enum InstalledBack {
     VisionDescribe(VisionDescribeBack),
     VisionExperience(VisionExperienceBack),
     ModelText(ModelTextBack),
+    CompletedTurnText(super::model_text_back::completed::Collector),
     GeneratedSpeechCommit(GeneratedSpeechCommitBack),
+    CommittedChatFace(super::committed_chat_face_back::CommittedChatFaceBack),
     Navigation(NavigationBack),
     VectorSearch(VectorSearchBack),
     ModelWork(ModelWorkBack),

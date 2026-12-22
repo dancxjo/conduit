@@ -3,7 +3,7 @@
 //! before episode 32 is a product prerequisite, not permission to shrink facts,
 //! drop retained frames, increase bounds, or fabricate a replay gap.
 use super::*;
-use conduit_chat::{EpisodeMemoryState, EpisodeRecall, EpisodeRecord};
+use conduit_chat::{EpisodeMemoryState, EpisodeRecord, EpisodeStoredRecall};
 use conduit_plot::rust_binding::BoundedSequence;
 use std::collections::BTreeSet;
 
@@ -116,10 +116,16 @@ fn thirty_two_retained_frames_preserve_checkpoints_and_expose_trace_horizon() {
         .iter()
         .map(|memory| *memory.episode())
         .collect();
-    assert_eq!(retained, vec![30, 31, 32]);
+    assert!(
+        retained.len() > conduit_chat::MAXIMUM_EPISODE_RECALL,
+        "full episodes must survive beyond the four-record model recall ceiling"
+    );
+    assert_eq!(retained.last(), Some(&FRAME_COUNT));
     let (completed, candidate, rejected_bytes) = rejected_suffixes.last().unwrap();
     assert_eq!(*completed, FRAME_COUNT);
-    assert_eq!(candidate, &[29, 30, 31, 32]);
+    let mut expected = vec![retained[0] - 1];
+    expected.extend_from_slice(&retained);
+    assert_eq!(candidate, &expected);
     assert!(*rejected_bytes > conduit_chat::MAXIMUM_EPISODE_CHECKPOINT_BYTES);
     for memory in state.memories().get() {
         let number = *memory.episode();
@@ -218,7 +224,7 @@ fn assert_maximal_checkpoint_suffix(
 ) -> Option<(Vec<u64>, usize)> {
     let kept = current.memories().get().as_slice();
     assert!(!kept.is_empty());
-    assert!(kept.len() <= conduit_chat::MAXIMUM_EPISODE_RECALL);
+    assert!(kept.len() <= conduit_chat::MAXIMUM_STORED_EPISODE_RECALL);
     assert_eq!(current.completed(), record.episode());
     let retained: Vec<_> = kept.iter().map(|memory| *memory.episode()).collect();
     let first = *current.completed() + 1 - kept.len() as u64;
@@ -234,21 +240,58 @@ fn assert_maximal_checkpoint_suffix(
     // Equality covers every field, including complete evidence, observation
     // and actual outcome. Previously evicted records cannot reappear.
     assert_eq!(survivors, &available[available.len() - survivors.len()..]);
-    if kept.len() == conduit_chat::MAXIMUM_EPISODE_RECALL || survivors.len() == available.len() {
+    let conduit_chat::EpisodeRetentionUpdate::Committed(update) = current.retention() else {
+        panic!("a live checkpoint must report its retention update");
+    };
+    let evicted: Vec<_> = update
+        .evicted_by_count()
+        .iter()
+        .chain(update.evicted_by_bytes().get().iter())
+        .copied()
+        .collect();
+    assert_eq!(
+        evicted,
+        available[..available.len() - survivors.len()]
+            .iter()
+            .map(|memory| *memory.episode())
+            .collect::<Vec<_>>()
+    );
+    assert!(*update.retained_current());
+    if kept.len() == conduit_chat::MAXIMUM_STORED_EPISODE_RECALL
+        || survivors.len() == available.len()
+    {
         return None;
     }
 
-    // One more older record remains within the four-entry ceiling. If this
+    // One more older record remains within the entry ceiling. If this
     // nearest rejected suffix is too large, every still-longer suffix is too.
     let excluded = &available[available.len() - survivors.len() - 1];
     assert_eq!(*excluded.episode() + 1, first);
     let memories =
         BoundedSequence::try_from_iter(std::iter::once(excluded).chain(kept.iter()).cloned())
             .unwrap();
+    let (last, earlier) = update
+        .evicted_by_bytes()
+        .get()
+        .as_slice()
+        .split_last()
+        .unwrap();
+    assert_eq!(last, excluded.episode());
+    let without_last = conduit_chat::EpisodeEvictedByBytes::new(
+        BoundedSequence::try_from_iter(earlier.iter().copied()).unwrap(),
+    )
+    .unwrap();
+    let counterfactual = conduit_chat::EpisodeRetentionUpdate::committed(
+        without_last,
+        *update.evicted_by_count(),
+        true,
+    )
+    .unwrap();
     let candidate = EpisodeMemoryState::new(
         *current.completed(),
-        EpisodeRecall::new(memories).unwrap(),
+        EpisodeStoredRecall::new(memories).unwrap(),
         current.owner().clone(),
+        counterfactual,
     )
     .unwrap();
     let identities = candidate

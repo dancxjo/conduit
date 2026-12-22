@@ -1,4 +1,4 @@
-//! Exact hosted ALSA microphone clip-source offer.
+//! Exact hosted ALSA microphone clip and finite PCM source offers.
 
 use conduit_core::{
     kind_id, resource_requirement, ArtifactId, AuthorityContractId, AuthorityRequirement, Back,
@@ -55,6 +55,67 @@ pub fn converted_microphone_clip_offer() -> CapabilityOffer {
     offer
 }
 
+pub const FINITE_MICROPHONE_PCM_IMPLEMENTATION: &str = "std/alsa-microphone-pcm@1";
+pub const CONVERTED_FINITE_MICROPHONE_PCM_IMPLEMENTATION: &str =
+    "std/alsa-plug-finite-microphone-pcm@1";
+pub const FINITE_MICROPHONE_PCM_OPERATION: &str = "conduit.host/pull-finite-microphone-pcm@1";
+/// Forty milliseconds at the selected 16 kHz mono format.
+pub const FINITE_MICROPHONE_PCM_BLOCK_FRAMES: u16 = 640;
+pub const FINITE_MICROPHONE_PCM_BLOCK_BYTES: u32 = conduit_audio::PCM_FRAME_HEADER_ENCODED_LEN
+    as u32
+    + 2 * FINITE_MICROPHONE_PCM_BLOCK_FRAMES as u32;
+
+pub fn finite_microphone_pcm_offer() -> CapabilityOffer {
+    finite_pcm_offer(
+        "audio-capture-alsa-microphone-pcm",
+        "std/alsa-microphone-pcm-s16le-16000-mono-p640@1",
+        FINITE_MICROPHONE_PCM_IMPLEMENTATION,
+        "conduit-std-host/alsa-microphone-pcm@1",
+    )
+}
+
+pub fn converted_finite_microphone_pcm_offer() -> CapabilityOffer {
+    finite_pcm_offer(
+        "audio-capture-alsa-plug-finite-microphone-pcm",
+        "std/alsa-plug-finite-microphone-pcm-s16le-16000-mono-p640@1",
+        CONVERTED_FINITE_MICROPHONE_PCM_IMPLEMENTATION,
+        "conduit-std-host/alsa-plug-finite-microphone-pcm@1",
+    )
+}
+
+fn finite_pcm_offer(
+    capability: &str,
+    profile: &str,
+    implementation: &str,
+    artifact: &str,
+) -> CapabilityOffer {
+    let operation = HostCallContractId::from(FINITE_MICROPHONE_PCM_OPERATION);
+    let pcm = kind_id(conduit_audio::AUDIO_PCM_INFO_ID);
+    BackOfferBuilder::new(
+        conduit_semantic_catalog::microphone_pcm_source_semantic_contract(),
+        Back {
+            capability_id: capability.into(),
+            execution_profile_id: profile.into(),
+            implementation_id: implementation.into(),
+            artifact_id: artifact.into(),
+            host_calls: vec![HostCallRequirement {
+                contract_id: operation.clone(),
+                target_kind: Some(pcm.clone()),
+                maximum_in_flight: 1,
+                maximum_input_bytes: 16,
+                maximum_output_bytes: FINITE_MICROPHONE_PCM_BLOCK_BYTES,
+            }],
+            resource_requirements: vec![resource_requirement(MICROPHONE_CAPTURE_RESOURCE_CLASS, 1)],
+            authority_requirements: vec![AuthorityRequirement {
+                contract_id: AuthorityContractId::from(MICROPHONE_CAPTURE_AUTHORITY),
+                host_call_contract_id: operation,
+                subject_kind: pcm,
+            }],
+        },
+    )
+    .build()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -70,6 +131,36 @@ mod tests {
         assert_eq!(
             offer.host_calls[0].maximum_output_bytes,
             conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32
+        );
+    }
+
+    #[test]
+    fn finite_pcm_offer_has_one_scoped_device_and_exact_flow_block_limit() {
+        let exact = finite_microphone_pcm_offer();
+        let converted = converted_finite_microphone_pcm_offer();
+        assert_ne!(exact.implementation, converted.implementation);
+        assert_eq!(
+            exact.resource_requirements,
+            microphone_clip_offer().resource_requirements
+        );
+        assert_eq!(exact.resource_requirements, converted.resource_requirements);
+        assert_eq!(
+            exact.authority_requirements,
+            converted.authority_requirements
+        );
+        let [pull] = exact.host_calls.as_slice() else {
+            panic!("expected one bounded pull operation");
+        };
+        assert_eq!(pull.contract_id.as_str(), FINITE_MICROPHONE_PCM_OPERATION);
+        assert_eq!(
+            pull.target_kind.as_ref().unwrap().as_str(),
+            conduit_audio::AUDIO_PCM_INFO_ID
+        );
+        assert_eq!(pull.maximum_output_bytes, FINITE_MICROPHONE_PCM_BLOCK_BYTES);
+        assert_eq!(exact.outputs[0].port_id.as_str(), "pcm");
+        assert_eq!(
+            exact.outputs[0].temporal,
+            conduit_core::PortTemporal::Flow { closes: true }
         );
     }
 }

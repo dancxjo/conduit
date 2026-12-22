@@ -15,7 +15,9 @@ pub(crate) fn sign_startup_member_challenge(
     challenge: &conduit_std_host::body_execution::StartupOwnerChallenge,
     now: u64,
 ) -> Result<[u8; 64], String> {
-    let owner = membership::selected_owner_pin(state_dir)?;
+    // Recheck the independent pin against the exact credential being signed.
+    // The signing boundary separately checks that credential against disk.
+    let owner = membership::selected_contact_for_credential(state_dir, credential)?.owner;
     challenge.validate(&owner, now)?;
     if challenge.body_id != credential.body_id
         || challenge.part_id != credential.part_id
@@ -63,4 +65,23 @@ pub(crate) fn current_joined_credential(
 ) -> Result<conduit_body::MembershipCredential, String> {
     let installation = read_installation(&state_dir.join("installation.json"))?;
     membership::load_joined_credential(state_dir, &installation)
+}
+
+pub(crate) fn current_joined_drive_custody(
+    state_dir: &Path,
+    checked_image: &mut Option<[u8; 32]>,
+) -> Result<
+    (
+        conduit_body::MembershipCredential,
+        conduit_body::FederationPeer,
+    ),
+    String,
+> {
+    let installation = installation_read::read_installation_for_member_drive(
+        &state_dir.join("installation.json"),
+        checked_image,
+    )?;
+    let credential = membership::load_joined_credential(state_dir, &installation)?;
+    let owner = membership::selected_contact_for_credential(state_dir, &credential)?.owner;
+    Ok((credential, owner))
 }

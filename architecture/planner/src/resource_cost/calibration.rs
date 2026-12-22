@@ -13,7 +13,16 @@ use conduit_core::{
 pub const MAXIMUM_COST_CALIBRATION_HISTORY: usize = 16;
 pub const MAXIMUM_COST_CALIBRATION_UPDATES: usize = 64;
 pub use conduit_core::CostExecutionCondition;
+/// The elapsed interval may cover one service call or all fulfillment stages.
+/// Equal durations do not make those two populations interchangeable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CostCalibrationScope {
+    Fulfillment,
+    Service,
+}
+
 pub struct CostCalibrationRecord<'a> {
+    scope: CostCalibrationScope,
     forecast: &'a CostedForecast<'a>,
     completion: &'a CostEvidenceSource<'a>,
     measurement: CostMeasuredDuration,
@@ -23,6 +32,44 @@ pub struct CostCalibrationRecord<'a> {
 }
 impl<'a> CostCalibrationRecord<'a> {
     pub fn admit(
+        forecast: &'a CostedForecast<'a>,
+        completion: &'a CostEvidenceSource<'a>,
+        dispatched: &MonotonicInstant,
+        condition: CostExecutionCondition,
+        work: &mut ExactNumericWork,
+    ) -> Result<Self, Refusal> {
+        Self::admit_scoped(
+            CostCalibrationScope::Fulfillment,
+            forecast,
+            completion,
+            dispatched,
+            condition,
+            work,
+        )
+    }
+    /// Compare an adapter interval only with the predicted service stage.
+    pub fn admit_service(
+        forecast: &'a CostedForecast<'a>,
+        completion: &'a CostEvidenceSource<'a>,
+        dispatched: &MonotonicInstant,
+        condition: CostExecutionCondition,
+        work: &mut ExactNumericWork,
+    ) -> Result<Self, Refusal> {
+        Self::admit_scoped(
+            CostCalibrationScope::Service,
+            forecast,
+            completion,
+            dispatched,
+            condition,
+            work,
+        )
+    }
+    pub const fn scope(&self) -> CostCalibrationScope {
+        self.scope
+    }
+
+    fn admit_scoped(
+        scope: CostCalibrationScope,
         forecast: &'a CostedForecast<'a>,
         completion: &'a CostEvidenceSource<'a>,
         dispatched: &MonotonicInstant,
@@ -47,17 +94,23 @@ impl<'a> CostCalibrationRecord<'a> {
         let measured = measurement.range();
         let lower = measured.lower();
         let upper = measured.upper();
-        let error_lower = time_quantity(
-            lower
-                .seconds()
-                .checked_subtract(forecast.upper_seconds(), work)?,
-        )?;
-        let error_upper = time_quantity(
-            upper
-                .seconds()
-                .checked_subtract(forecast.lower_seconds(), work)?,
-        )?;
+        let (predicted_lower, predicted_upper) = match scope {
+            CostCalibrationScope::Fulfillment => {
+                (forecast.lower_seconds(), forecast.upper_seconds())
+            }
+            CostCalibrationScope::Service => {
+                let range = forecast
+                    .forecast()
+                    .stages()
+                    .service
+                    .ok_or(Refusal::MissingForecastStage)?;
+                (range.lower().seconds(), range.upper().seconds())
+            }
+        };
+        let error_lower = time_quantity(lower.seconds().checked_subtract(predicted_upper, work)?)?;
+        let error_upper = time_quantity(upper.seconds().checked_subtract(predicted_lower, work)?)?;
         Ok(Self {
+            scope,
             forecast,
             completion,
             measurement,
@@ -241,6 +294,9 @@ impl<'a> BoundedCostCalibration<'a> {
             return Err(Refusal::DuplicateCompletion);
         }
         if let Some(previous) = self.latest {
+            if previous.scope != record.scope {
+                return Err(Refusal::CalibrationScopeChanged);
+            }
             matching_realization(previous.completion, record.completion)?;
             previous
                 .forecast
@@ -296,7 +352,7 @@ impl<'a> BoundedCostCalibration<'a> {
         Ok(())
     }
     /// The latest completed producer observation fences current use of the
-    /// derived estimate. This output is a total-duration estimate, not a rate
+    /// derived estimate. This output estimates duration in the recorded scope, not a rate
     /// and not a replacement for the explicit forecast stage accounting.
     pub fn estimate_at(
         &self,

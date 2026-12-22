@@ -170,25 +170,49 @@ fn fragment_member_planning_preserves_the_retained_workset_across_two_current_ho
     let line_candidates = BTreeMap::new();
     let fore_limits = BTreeMap::new();
     let bases = ["conduit.base/local@1".into()];
+    let cord_limits: Vec<_> = sources
+        .iter()
+        .map(|source| {
+            let [cord] = source.plot.expanded.connections.as_slice() else {
+                panic!("fixture must expose one exact Cord");
+            };
+            BTreeMap::from([(
+                (
+                    cord.source_gear_id.clone(),
+                    cord.source_port_id.clone(),
+                    cord.sink_gear_id.clone(),
+                    cord.sink_port_id.clone(),
+                ),
+                conduit_planner::ConnectionQueueLimits {
+                    item_capacity: 1,
+                    byte_capacity: conduit_text::MAX_TEXT_BYTES,
+                },
+            )])
+        })
+        .collect();
     let plots: Vec<_> = sources
         .iter()
         .zip(&choices)
-        .map(|(source, placements)| FragmentPlotSelection {
-            source: &source.source,
-            checked: &source.plot,
-            placements,
-            bases: &bases,
-            options: conduit_planner::PlanningOptions {
-                connection_bases: &connection_bases,
-                line_candidates: &line_candidates,
-                connection_item_capacity: conduit_core::DEFAULT_CONNECTION_ITEM_CAPACITY,
-                connection_byte_capacity: conduit_core::DEFAULT_CONNECTION_BYTE_CAPACITY,
-                authority_grants: &[],
-                protected_resource_grants: &[],
-                line_offers: &[],
+        .zip(&cord_limits)
+        .map(
+            |((source, placements), cord_limits)| FragmentPlotSelection {
+                source: &source.source,
+                checked: &source.plot,
+                placements,
+                bases: &bases,
+                options: conduit_planner::PlanningOptions {
+                    connection_bases: &connection_bases,
+                    line_candidates: &line_candidates,
+                    connection_item_capacity: conduit_core::DEFAULT_CONNECTION_ITEM_CAPACITY,
+                    connection_byte_capacity: conduit_core::DEFAULT_CONNECTION_BYTE_CAPACITY,
+                    authority_grants: &[],
+                    protected_resource_grants: &[],
+                    line_offers: &[],
+                },
+                fore_limits: &fore_limits,
+                cord_limits,
             },
-            fore_limits: &fore_limits,
-        })
+        )
         .collect();
     assert!(owner
         .plan_fragment_member_workset(&members, &plots[..1], None, 1000)
@@ -210,6 +234,18 @@ fn fragment_member_planning_preserves_the_retained_workset_across_two_current_ho
     assert_eq!(proposed.plan.workset, expected);
     assert_eq!(proposed.plan.body_time_requirement, Some(requirement));
     assert!(proposed.play.is_none());
+    for fragment in proposed
+        .plan
+        .plots
+        .iter()
+        .flat_map(|plot| &plot.plan.fragments)
+    {
+        let [cord] = fragment.connections.as_slice() else {
+            panic!("fixture must retain one exact Cord");
+        };
+        assert_eq!(cord.item_capacity, 1);
+        assert_eq!(cord.byte_capacity, conduit_text::MAX_TEXT_BYTES);
+    }
     assert_eq!(
         owner
             .prepare_fragment_member_cohort(&[&first, &first], 1000)
@@ -238,5 +274,49 @@ fn fragment_member_planning_preserves_the_retained_workset_across_two_current_ho
             .map(|member| &member.member.host_advertisement.host_id)
             .collect()
     );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn prepared_renewal_requires_distinct_routes_with_full_lease_coverage() {
+    let (root, mut owner) = super::super::service_workset_tests::fixture();
+    let now = crate::durable_host::current_time_millis().unwrap();
+    let mut a = selected_named(&mut owner, &root, "renewal-a");
+    let mut b = selected_named(&mut owner, &root, "renewal-b");
+    let make_route = |member: &StartupMemberSelection, nonce, expires_at_millis| {
+        let mut candidate = member.rendezvous.candidates[0].clone();
+        candidate.expires_at_millis = expires_at_millis;
+        RunningHostRendezvousDescriptor::new(vec![candidate], [nonce; 32], now).unwrap()
+    };
+    a.rendezvous = make_route(&a, 1, now + 60_000);
+    b.rendezvous = make_route(&b, 2, now + 60_000);
+    let next_a = make_route(&a, 3, now + 60_000);
+    let next_b = make_route(&b, 4, now + 60_000);
+    let expired_early = make_route(&b, 4, now + 11_000);
+    let repeated_session = make_route(&b, 1, now + 61_000);
+    let selection = |row: Vec<RunningHostRendezvousDescriptor>| {
+        serde_json::from_value::<StartupSelection>(serde_json::json!({
+            "schema": "conduit.body/startup-member-cohort@1",
+            "members": [&a, &b],
+            "plots": [{"checked_plot_id":"plot/checked","placements":[],"lines":[],
+                "queue_items":1,"queue_bytes":8}],
+            "renewal_rendezvous": [row],
+        }))
+        .unwrap()
+    };
+    let mut prepared = selection(vec![next_a.clone(), next_b]);
+    prepared.validate_renewals(1, 10_000).unwrap();
+    prepared.select_renewal_routes().unwrap();
+    prepared.validate_renewals(0, 10_000).unwrap();
+    assert!(prepared.select_renewal_routes().is_err());
+    assert!(selection(vec![next_a.clone(), expired_early])
+        .validate_renewals(1, 10_000)
+        .is_err());
+    assert!(selection(vec![next_a.clone(), repeated_session])
+        .validate_renewals(1, 10_000)
+        .is_err());
+    assert!(selection(vec![next_a])
+        .validate_renewals(1, 10_000)
+        .is_err());
     std::fs::remove_dir_all(root).unwrap();
 }

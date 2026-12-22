@@ -1,4 +1,4 @@
-//! Bounded ingress for a local fragment with a seed and one closing Flow.
+//! Bounded ingress for one local closing Flow and an optional admitted seed.
 use super::*;
 use conduit_core::{verify_plan_fragment, PlanFragment};
 
@@ -7,6 +7,35 @@ impl BodyLiveForeQueue {
         fragment: &PlanFragment,
         flow: &str,
         seed: crate::ExternalForeInput,
+        control: RunControl,
+        queue_slots: usize,
+        maximum_items: u16,
+    ) -> Result<Self, String> {
+        Self::prepare_local_flow_fragment(
+            fragment,
+            flow,
+            Some(seed),
+            control,
+            queue_slots,
+            maximum_items,
+        )
+    }
+
+    /// Admit one live Flow on a fragment whose only input is that Flow.
+    pub fn for_local_unseeded_flow_fragment(
+        fragment: &PlanFragment,
+        flow: &str,
+        control: RunControl,
+        queue_slots: usize,
+        maximum_items: u16,
+    ) -> Result<Self, String> {
+        Self::prepare_local_flow_fragment(fragment, flow, None, control, queue_slots, maximum_items)
+    }
+
+    fn prepare_local_flow_fragment(
+        fragment: &PlanFragment,
+        flow: &str,
+        seed: Option<crate::ExternalForeInput>,
         control: RunControl,
         queue_slots: usize,
         maximum_items: u16,
@@ -28,18 +57,8 @@ impl BodyLiveForeQueue {
             .iter()
             .find(|port| port.front_port_id.as_str() == flow)
             .ok_or("live Flow input is missing")?;
-        let seed_port = inputs
-            .iter()
-            .find(|port| port.front_port_id == seed.front_port_id)
-            .ok_or("seed Fore input is missing")?;
-        if inputs.len() != 2
-            || port.front_port_id == seed_port.front_port_id
+        if inputs.len() != 1 + usize::from(seed.is_some())
             || port.temporal != (PortTemporal::Flow { closes: true })
-            || !matches!(
-                seed_port.temporal,
-                PortTemporal::Value | PortTemporal::Flow { closes: true }
-            )
-            || seed.track != ConnectionTrack::Payload
             || inputs.iter().any(|port| {
                 port.track != ConnectionTrack::Payload
                     || port.selected_line.is_some()
@@ -48,29 +67,48 @@ impl BodyLiveForeQueue {
                     || port.byte_capacity > 131_072
             })
         {
-            return Err("live fragment requires one local closing Flow and one seed input".into());
+            return Err(
+                "live fragment requires one local closing Flow and an optional seed input".into(),
+            );
         }
-        if seed.bytes.len() > seed_port.byte_capacity as usize
-            || seed_port.value_contract.as_ref().map_or_else(
-                || {
-                    conduit_core::validate_primitive_info(
-                        seed_port.value_kind.as_str(),
-                        &seed.bytes,
+        let initial = seed
+            .map(|seed| {
+                let seed_port = inputs
+                    .iter()
+                    .find(|candidate| {
+                        candidate.front_port_id == seed.front_port_id
+                            && candidate.front_port_id != port.front_port_id
+                    })
+                    .ok_or("seed Fore input is missing")?;
+                if !matches!(
+                    seed_port.temporal,
+                    PortTemporal::Value | PortTemporal::Flow { closes: true }
+                ) || seed.track != ConnectionTrack::Payload
+                    || seed.bytes.len() > seed_port.byte_capacity as usize
+                    || seed_port.value_contract.as_ref().map_or_else(
+                        || {
+                            conduit_core::validate_primitive_info(
+                                seed_port.value_kind.as_str(),
+                                &seed.bytes,
+                            )
+                            .is_err()
+                        },
+                        |contract| contract.validate(&seed.bytes).is_err(),
                     )
-                    .is_err()
-                },
-                |contract| contract.validate(&seed.bytes).is_err(),
-            )
-        {
-            return Err("live fragment seed violates its sealed contract".into());
-        }
+                {
+                    return Err("live fragment seed violates its sealed contract");
+                }
+                Ok(((**seed_port).clone(), seed.bytes))
+            })
+            .transpose()?;
         Ok(Self {
             plan_id: fragment.plan_id.clone(),
             fragment_id: Some(fragment.fragment_id.clone()),
             port: (**port).clone(),
             maximum_items,
             control,
-            initial: Some(((**seed_port).clone(), seed.bytes)),
+            initial,
+            resident_chat: false,
             wait_timeout: None,
             state: Arc::new(Mutex::new(QueueState {
                 slots: (0..queue_slots)
@@ -83,11 +121,23 @@ impl BodyLiveForeQueue {
                 close_requested: false,
                 kernel_closed: false,
                 play_terminal: false,
-                play_started: false,
+                play: None,
                 started_at: None,
                 idle_stop: None,
             })),
         })
+    }
+
+    pub(crate) fn matches_committed_fragment(&self, scope: &crate::CommittedForeScope<'_>) -> bool {
+        self.plan_id == scope.fragment.plan_id
+            && self.fragment_id.as_ref() == Some(&scope.fragment.fragment_id)
+            && scope.fragment.fore_ports.contains(&self.port)
+            && self
+                .state
+                .lock()
+                .expect("live Fore queue lock poisoned")
+                .play
+                == Some(QueuePlayBinding::Fragment(scope.play.play_sequence))
     }
 
     pub(crate) fn matches_local_flow_fragment(
@@ -101,7 +151,128 @@ impl BodyLiveForeQueue {
             && self.port.temporal == (PortTemporal::Flow { closes: true })
             && self
                 .initial()
-                .is_some_and(|(seed, _)| fragment.fore_ports.contains(seed))
+                .is_none_or(|(seed, _)| fragment.fore_ports.contains(seed))
             && fragment.fore_ports.contains(&self.port)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ExternalForeDelivery, ExternalForeOutputAdapter, StdHost, ThreadTimer};
+    use conduit_core::{kind_id, port_id, CheckedValueContract};
+    use conduit_planner::{ConnectionQueueLimits, ForeBoundaryKey, PlanningOptions};
+    use conduit_plot::{ProfileCatalog, StartupCatalog};
+
+    #[test]
+    fn unseeded_fragment_accepts_one_live_flow_and_drains_it() {
+        let value = CheckedValueContract::new(kind_id("value/bytes"), 64, vec![]).unwrap();
+        let trigger = CheckedValueContract::new(kind_id("value/u64"), 8, vec![]).unwrap();
+        let mut startup = StartupCatalog::new();
+        let mut profiles = ProfileCatalog::new();
+        startup
+            .insert_value_kind_alias("Payload", value.value_kind.clone())
+            .unwrap();
+        conduit_semantic_catalog::install_flow_coalesce_finite_kind(
+            &value,
+            &mut startup,
+            &mut profiles,
+        )
+        .unwrap();
+        let source = conduit_plot::parse_syntax_document(
+            "plot one-flow (\n >> input: Payload...| <= 64B\n current: $Payload <= 64B >>\n) {\n latest: flow/coalesce-latest-finite\n input >> latest.in\n latest.out >> current\n}\n",
+        );
+        let checked = conduit_plot::check_syntax_document(&source, &startup).unwrap();
+        let authored =
+            conduit_plot::expand_canonical_plot_for_authoring(&checked, "one-flow", &profiles)
+                .unwrap();
+        let mut host = StdHost::new();
+        host.install_finite_current_sampling(&value, &trigger)
+            .unwrap();
+        let hosts = [host.advertisement().clone()];
+        let placements =
+            conduit_planner::default_expanded_placements(&authored.expanded, &hosts).unwrap();
+        let limits = [
+            (PortDirection::Input, "input"),
+            (PortDirection::Output, "current"),
+        ]
+        .into_iter()
+        .map(|(direction, name)| {
+            (
+                ForeBoundaryKey {
+                    direction,
+                    front_port_id: port_id(name),
+                    track: ConnectionTrack::Payload,
+                },
+                ConnectionQueueLimits {
+                    item_capacity: 1,
+                    byte_capacity: 64,
+                },
+            )
+        })
+        .collect();
+        let mut plan = conduit_planner::plan_expanded_authoring_with_options(
+            &authored,
+            &hosts,
+            &placements,
+            &["conduit.base/local@1".into()],
+            PlanningOptions {
+                connection_bases: &Default::default(),
+                line_candidates: &Default::default(),
+                connection_item_capacity: 1,
+                connection_byte_capacity: 64,
+                authority_grants: &[],
+                protected_resource_grants: &[],
+                line_offers: &[],
+            },
+            &limits,
+        )
+        .unwrap();
+
+        #[derive(Default)]
+        struct CurrentValues(Vec<Vec<u8>>);
+        impl ExternalForeOutputAdapter for CurrentValues {
+            fn deliver(&mut self, output: ExternalForeDelivery) -> Result<(), String> {
+                if output.track == ConnectionTrack::Payload {
+                    self.0.push(output.bytes.to_vec());
+                }
+                Ok(())
+            }
+        }
+
+        let fragment = plan.fragments.pop().unwrap();
+        let control = RunControl::default();
+        let queue = BodyLiveForeQueue::for_local_unseeded_flow_fragment(
+            &fragment,
+            "input",
+            control.clone(),
+            1,
+            2,
+        )
+        .unwrap();
+        assert!(!queue.matches_local_flow_fragment(&fragment, &RunControl::default()));
+        assert_eq!(
+            queue.submit(b"first").unwrap(),
+            BodyLiveForeAdmission::Accepted { sequence: 0 }
+        );
+        assert_eq!(
+            queue.submit(b"second").unwrap(),
+            BodyLiveForeAdmission::Full
+        );
+        queue.close().unwrap();
+
+        let mut output = CurrentValues::default();
+        host.run_external_plot_live_to(
+            fragment,
+            &queue,
+            &mut output,
+            &mut std::io::sink(),
+            &mut ThreadTimer,
+            &control,
+        )
+        .unwrap();
+        assert_eq!(output.0, [b"first".to_vec()]);
+        assert_eq!(queue.status().kernel_admitted, 1);
+        assert!(queue.status().play_terminal);
     }
 }

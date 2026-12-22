@@ -59,6 +59,7 @@ impl StdHost {
                 attach_live: false,
                 external_fore: Some(ExternalForeRun {
                     current_output_capacity: None,
+                    flow_output_capacity: None,
                     inputs,
                     output: output_adapter,
                     sequential: true,

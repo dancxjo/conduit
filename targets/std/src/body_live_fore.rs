@@ -12,6 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod chat_interaction;
 mod document;
 mod face_interaction;
 mod fragment;
@@ -49,6 +50,7 @@ pub struct BodyLiveForeQueue {
     maximum_items: u16,
     control: RunControl,
     initial: Option<(PlannedForePort, Vec<u8>)>,
+    resident_chat: bool,
     wait_timeout: Option<Duration>,
     state: Arc<Mutex<QueueState>>,
 }
@@ -63,10 +65,12 @@ struct QueueState {
     close_requested: bool,
     kernel_closed: bool,
     play_terminal: bool,
-    play_started: bool,
+    play: Option<QueuePlayBinding>,
     started_at: Option<Instant>,
     idle_stop: Option<crate::RunControlRequestId>,
 }
+
+use submission::QueuePlayBinding;
 
 impl BodyLiveForeQueue {
     /// Admit a queue for the exact sealed local Todo Flow before Play. Its
@@ -121,6 +125,7 @@ impl BodyLiveForeQueue {
             maximum_items,
             control,
             initial: None,
+            resident_chat: false,
             wait_timeout: None,
             state: Arc::new(Mutex::new(QueueState {
                 slots,
@@ -131,7 +136,7 @@ impl BodyLiveForeQueue {
                 close_requested: false,
                 kernel_closed: false,
                 play_terminal: false,
-                play_started: false,
+                play: None,
                 started_at: None,
                 idle_stop: None,
             })),
@@ -197,6 +202,7 @@ impl BodyLiveForeQueue {
             maximum_items,
             control,
             initial: None,
+            resident_chat: false,
             wait_timeout: None,
             state: Arc::new(Mutex::new(QueueState {
                 slots,
@@ -207,7 +213,7 @@ impl BodyLiveForeQueue {
                 close_requested: false,
                 kernel_closed: false,
                 play_terminal: false,
-                play_started: false,
+                play: None,
                 started_at: None,
                 idle_stop: None,
             })),
@@ -297,6 +303,7 @@ impl BodyLiveForeQueue {
             maximum_items: 1,
             control,
             initial: Some(((*current_port).clone(), current)),
+            resident_chat: false,
             wait_timeout: Some(wait_timeout),
             state: Arc::new(Mutex::new(QueueState {
                 slots,
@@ -307,7 +314,7 @@ impl BodyLiveForeQueue {
                 close_requested: false,
                 kernel_closed: false,
                 play_terminal: false,
-                play_started: false,
+                play: None,
                 started_at: None,
                 idle_stop: None,
             })),
@@ -336,7 +343,7 @@ impl BodyLiveForeQueue {
         loop {
             let observed = self.control.activity_generation();
             let state = self.state.lock().expect("live Fore queue lock poisoned");
-            if state.play_started {
+            if state.play.is_some() {
                 return Ok(());
             }
             if state.play_terminal || self.control.stop_requested() {
@@ -368,9 +375,35 @@ impl BodyLiveForeQueue {
         self.control.signal_activity();
     }
 
+    #[cfg(test)]
     pub(crate) fn mark_play_started(&self) {
+        self.mark_started(QueuePlayBinding::Test);
+    }
+
+    pub(crate) fn mark_body_play_started(
+        &self,
+        play: &conduit_body::BodyPlayIdentity,
+    ) -> Result<(), String> {
+        let identity = play
+            .active_play_id
+            .as_str()
+            .as_bytes()
+            .try_into()
+            .map_err(|_| "Body Play identity exceeds the prepared live Fore slot")?;
+        self.mark_started(QueuePlayBinding::Body {
+            identity,
+            accepted_chat: None,
+        });
+        Ok(())
+    }
+
+    pub(crate) fn mark_fragment_play_started(&self, play_sequence: u64) {
+        self.mark_started(QueuePlayBinding::Fragment(play_sequence));
+    }
+
+    fn mark_started(&self, play: QueuePlayBinding) {
         let mut state = self.state.lock().expect("live Fore queue lock poisoned");
-        state.play_started = true;
+        state.play = Some(play);
         state.started_at = Some(Instant::now());
         drop(state);
         self.control.signal_activity();
@@ -398,6 +431,12 @@ impl BodyLiveForeQueue {
         self.initial
             .as_ref()
             .map(|(port, bytes)| (port, bytes.as_slice()))
+    }
+
+    pub(crate) fn can_share_live_wait(&self, other: &Self) -> bool {
+        self.initial.is_none()
+            && self.wait_timeout.is_none()
+            && self.control.same_source(&other.control)
     }
 
     pub(crate) fn observed_generation(&self) -> u64 {
@@ -429,6 +468,8 @@ impl BodyLiveForeQueue {
             .ok_or("live Todo Fore accepted an absent value")?;
         state.free.push(index);
         state.kernel_admitted += 1;
+        drop(state);
+        self.control.signal_activity();
         Ok(())
     }
 

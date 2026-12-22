@@ -1,3 +1,14 @@
+# A resident encounter gives chat its own Body Fore names alongside other Plots.
+plot resident-body-chat (
+    >> chat-interaction: FaceInteraction...|
+    chat-face: Face...| >>
+) {
+    conversation: body-chat
+
+    chat-interaction >> conversation.interaction
+    conversation.face >> chat-face
+}
+
 # A human conversation with one body. Provider and Presenter choices remain Plan truth.
 plot body-chat (
     >> interaction: FaceInteraction...|

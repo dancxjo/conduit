@@ -19,7 +19,7 @@ pub(super) fn execute(
     Ok(adapter.capture_clip(cancelled))
 }
 
-pub(super) fn failure_outcome(error: MicrophoneFailure) -> HostCallOutcome {
+pub(crate) fn failure_outcome(error: MicrophoneFailure) -> HostCallOutcome {
     if error == MicrophoneFailure::Cancelled {
         HostCallOutcome {
             disposition: HostCallDisposition::Cancelled,
