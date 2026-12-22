@@ -4,6 +4,20 @@ The supported `cargo xtask prove local-model-pool` entrance retains deterministi
 Plan/Play and provider-loss evidence separately from an optional imported live
 receipt. Fixture execution does not establish a real two-machine session.
 
+## Mixed demand in the deterministic proof (#5228)
+
+The same entrance runs [paired dispatch](../../targets/std/tests/paired_model_dispatch.rs)
+with synthetic adapters and separate clock origins. A long and a short input
+occupy both slots. A third request is refused. The second worker finishes
+first, and each release must drop the occupied count by one. A subsequent
+larger demand selects from the same Plan. This last selection stops before
+execution. Controlled service curves test the policy, not provider speed.
+
+The ignored capture roles require an operator relay and two local model
+services. The relay carries fixture records outside production transport.
+Neither these roles nor the deterministic run mint an installed live receipt.
+The existing receipt import remains a separate check.
+
 ## Historical prerequisite observation: 16 October 2026
 
 This retained preflight records the environment on 16 October 2026; it does not
