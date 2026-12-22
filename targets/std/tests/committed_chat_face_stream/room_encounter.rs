@@ -23,7 +23,7 @@ fn expression(source: &str, name: &str) -> PortableExpressionProgram {
 }
 
 pub(super) struct Encounter {
-    names: AddressSet,
+    pub(super) names: AddressSet,
     policy: PreparedSpokenEncounter,
     prepared: Option<PreparedSpokenFollowUp>,
     active: Option<ActiveSpokenFollowUp>,

@@ -43,7 +43,7 @@ pub(super) fn submit_question(
                         verify_cue(&action.message().text, expected)?;
                         eprintln!("Complete renewal cue confirmed at ordinal {ordinal}");
                     } else if !matches!(capture.source, room::Source::Participant) {
-                        verify_room_address(&action.message().text, ordinal)?;
+                        verify_room_address(&action.message().text, ordinal, &encounter.names)?;
                     }
                     if matches!(capture.source, room::Source::Regression) {
                         if ordinal == 0 {
@@ -181,7 +181,10 @@ pub(super) fn verify_unaddressed_cue(capture: &controlled::PreparedTurn) {
     eprintln!("Complete unaddressed cue confirmed after expiry");
 }
 
-pub(super) fn has_address(capture: &controlled::PreparedTurn) -> bool {
+pub(super) fn has_address(
+    capture: &controlled::PreparedTurn,
+    names: &conduit_text::AddressSet,
+) -> bool {
     let turn = capture.qualified_turn();
     let Some(bytes) = turn.user_event() else {
         return false;
@@ -190,22 +193,27 @@ pub(super) fn has_address(capture: &controlled::PreparedTurn) -> bool {
     let message = conduit_tongues::committed_user_message(&event)
         .unwrap()
         .unwrap();
-    verify_room_address(&message.text, 0).is_ok()
+    verify_room_address(&message.text, 0, names).is_ok()
 }
 
 #[test]
 fn unrelated_intervals_do_not_authorize_the_next_question() {
+    let names = conduit_text::AddressSet::for_person("Sam", "Sam Green", &["Buddy"]).unwrap();
     for (index, (text, accepted)) in [
         ("Is anyone there?", false),
         ("Hey, Pete!", false),
         ("What time is it?", false),
-        ("Pete, are you there?", true),
+        ("Pete, are you there?", false),
+        ("Sam Green", false),
+        ("Sam, are you there?", true),
+        ("Sam Green, are you there?", true),
+        ("Buddy, are you there?", true),
     ]
     .into_iter()
     .enumerate()
     {
         assert_eq!(
-            has_address(&controlled::controlled_turn(text, index as u64)),
+            has_address(&controlled::controlled_turn(text, index as u64), &names),
             accepted
         );
     }
@@ -213,9 +221,11 @@ fn unrelated_intervals_do_not_authorize_the_next_question() {
 
 // This checks what the two lab cues demonstrated. It is not the resident
 // encounter policy, which may also accept an addressed second turn.
-fn verify_room_address(text: &str, sequence: u64) -> Result<(), String> {
-    let addresses =
-        conduit_text::AddressSet::new(&["Pete", "Hey Pete"]).map_err(|e| format!("{e:?}"))?;
+fn verify_room_address(
+    text: &str,
+    sequence: u64,
+    addresses: &conduit_text::AddressSet,
+) -> Result<(), String> {
     let addressed = addresses
         .detect_spoken_borrowed(text)
         .map_err(|e| format!("{e:?}"))?;
@@ -233,23 +243,27 @@ fn verify_room_address(text: &str, sequence: u64) -> Result<(), String> {
 
 #[test]
 fn room_requires_a_complete_first_address_and_independent_follow_up() {
+    let names = room_encounter::Encounter::prepare("Pete Oakesworth").names;
     for text in [
         "Pete, can you hear me?",
+        "Pete Oakesworth, can you hear me?",
         "Hey Pete, are you there?",
         "Hey, Pete, are you there?",
     ] {
-        assert!(verify_room_address(text, 0).is_ok());
-        assert!(verify_room_address(text, 1).is_err());
+        assert!(verify_room_address(text, 0, &names).is_ok());
+        assert!(verify_room_address(text, 1, &names).is_err());
     }
     for text in ["Peter, listen", "I saw Pete", "Pete", "Where are you?"] {
-        assert!(verify_room_address(text, 0).is_err());
+        assert!(verify_room_address(text, 0, &names).is_err());
     }
-    assert!(verify_room_address("Why?", 1).is_ok());
-    assert!(verify_room_address("", 1).is_err());
+    assert!(verify_room_address("Why?", 1, &names).is_ok());
+    assert!(verify_room_address("", 1, &names).is_err());
     for sequence in 1..u64::from(conduit_ai::MAXIMUM_GENERATED_TURNS) {
-        assert!(verify_room_address("Why?", sequence).is_ok());
+        assert!(verify_room_address("Why?", sequence, &names).is_ok());
     }
-    assert!(verify_room_address("Why?", conduit_ai::MAXIMUM_GENERATED_TURNS.into()).is_err());
+    assert!(
+        verify_room_address("Why?", conduit_ai::MAXIMUM_GENERATED_TURNS.into(), &names).is_err()
+    );
 }
 
 // Verify the independently spoken test cue. Never supply its words to the model.

@@ -84,16 +84,16 @@ impl Room {
             readings: 0,
         }
     }
-    pub(super) fn address(&mut self) -> Capture {
+    pub(super) fn address(&mut self, names: &conduit_text::AddressSet) -> Capture {
         if !matches!(self.source, Source::Participant | Source::Readdress) {
             return self
                 .interval(Listen::Address, false)
                 .expect("missing initial address");
         }
-        self.await_address(false)
+        self.await_address(false, names)
     }
 
-    fn await_address(&mut self, reopen: bool) -> Capture {
+    fn await_address(&mut self, reopen: bool, names: &conduit_text::AddressSet) -> Capture {
         for attempt in 0..if reopen { 2 } else { 3 } {
             let interval = self.interval(Listen::Address, reopen || attempt > 0);
             if matches!(self.source, Source::Readdress) && reopen && attempt == 0 {
@@ -101,7 +101,7 @@ impl Room {
                 super::recognized_input::verify_unaddressed_cue(&ambient.turn);
             }
             if let Some(capture) = interval {
-                if super::recognized_input::has_address(&capture.turn) {
+                if super::recognized_input::has_address(&capture.turn, names) {
                     return capture;
                 }
                 eprintln!("No qualified address. No Chat input submitted.");
@@ -123,7 +123,7 @@ impl Room {
         // refresh the encounter on silence or an unrelated utterance.
         if let Some(capture) = capture {
             if encounter.turn(play, Instant::now()).current_follow_up
-                || super::recognized_input::has_address(&capture.turn)
+                || super::recognized_input::has_address(&capture.turn, &encounter.names)
             {
                 return capture;
             }
@@ -132,7 +132,7 @@ impl Room {
             assert!(!encounter.turn(play, Instant::now()).current_follow_up);
         }
         eprintln!("No eligible follow-up. Waiting for a fresh address.");
-        self.await_address(true)
+        self.await_address(true, &encounter.names)
     }
 
     fn interval(&mut self, listen: Listen, reopen: bool) -> Option<Capture> {

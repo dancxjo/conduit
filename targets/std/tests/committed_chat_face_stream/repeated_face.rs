@@ -69,7 +69,13 @@ fn run_face(
     let mut room = room;
     let mut external = room.as_ref().map(|r| r.stream.try_clone().unwrap());
     let (drained, drains) = mpsc::sync_channel(segments);
-    let first_capture = room.as_mut().map(room::Room::address);
+    let mut context = common_episode_loop::context();
+    context.display_name = "Pete Oakesworth".into();
+    let encounter = acoustic.then(|| room_encounter::Encounter::prepare(&context.display_name));
+    let first_capture = room
+        .as_mut()
+        .zip(encounter.as_ref())
+        .map(|(room, encounter)| room.address(&encounter.names));
     let endpoint = std::env::var("CONDUIT_PROOF_OLLAMA").unwrap();
     let model = std::env::var("CONDUIT_PROOF_OLLAMA_MODEL").unwrap();
     let memory_mib = std::env::var("CONDUIT_PROOF_OLLAMA_MEMORY_MIB")
@@ -90,8 +96,6 @@ fn run_face(
         Box::new(adapter),
     )
     .unwrap();
-    let mut context = common_episode_loop::context();
-    context.display_name = "Pete Oakesworth".into();
     host.install_body_conversation_context(&context).unwrap();
 
     let (mut startup, mut profile) = publication_catalogs();
@@ -124,7 +128,7 @@ fn run_face(
     // Admit storage for every segment in the selected turn budget.
     let (speech, pending) = mpsc::sync_channel::<SpeechWork>(segments);
     let reader = Replies {
-        encounter: acoustic.then(|| room_encounter::Encounter::prepare(&context.display_name)),
+        encounter,
         context,
         ingress: &ingress,
         control: &control,
