@@ -68,10 +68,10 @@ fn run_face(
     room: Option<room::Room>,
 ) -> Vec<(ChatReplyPosition, String)> {
     let acoustic = room.is_some();
-    let (captured, mut external) = match room {
-        Some(room) => (Some(room.turns), Some(room.stream)),
-        None => (None, None),
-    };
+    let mut room = room;
+    let mut external = room.as_ref().map(|r| r.stream.try_clone().unwrap());
+    let (drained, drains) = mpsc::sync_channel(2 * conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS);
+    let first_capture = room.as_mut().map(room::Room::next);
     let endpoint = std::env::var("CONDUIT_PROOF_OLLAMA").unwrap();
     let model = std::env::var("CONDUIT_PROOF_OLLAMA_MODEL").unwrap();
     let memory_mib = std::env::var("CONDUIT_PROOF_OLLAMA_MEMORY_MIB")
@@ -138,7 +138,9 @@ fn run_face(
         follow_up: None,
         graphical_follow_up,
         first_question,
-        captured,
+        room,
+        drains,
+        first_capture,
         started: Instant::now(),
     };
     let (text, acknowledged) = std::thread::scope(|scope| {
@@ -165,6 +167,7 @@ fn run_face(
                     committed.duration_since(submitted).as_secs_f64() * 1000.0,
                     submitted.elapsed().as_secs_f64() * 1000.0
                 );
+                if acoustic { drained.try_send(position).map_err(|_|"drain channel unavailable")?; }
                 acknowledged.push((position, text));
             }
             Ok(acknowledged)
@@ -250,7 +253,9 @@ struct Replies<'a> {
     follow_up: Option<String>,
     graphical_follow_up: bool,
     first_question: &'a str,
-    captured: Option<[recognized_input::controlled::PreparedTurn; 2]>,
+    room: Option<room::Room>,
+    drains: mpsc::Receiver<ChatReplyPosition>,
+    first_capture: Option<recognized_input::controlled::PreparedTurn>,
     started: Instant,
 }
 
@@ -290,7 +295,7 @@ impl ExternalForeOutputAdapter for Replies<'_> {
                 self.ingress,
                 self.first_question,
                 0,
-                self.captured.as_ref().map(|turns| &turns[0]),
+                self.first_capture.as_ref(),
             )?);
             return Ok(());
         }
@@ -336,6 +341,24 @@ impl ExternalForeOutputAdapter for Replies<'_> {
             assert!(!self.text[self.closed].is_empty());
             self.closed += 1;
             if self.closed == 1 {
+                // This bounded fixture holds the current commit callback while
+                // the external observer drains. Never retain or replay its authority.
+                let next_capture = if let Some(room) = self.room.as_mut() {
+                    let deadline = Instant::now() + Duration::from_secs(20);
+                    loop {
+                        let left = deadline.saturating_duration_since(Instant::now());
+                        let position = self
+                            .drains
+                            .recv_timeout(left)
+                            .map_err(|_| "missing drain")?;
+                        if Some(position) == self.last {
+                            break;
+                        }
+                    }
+                    Some(room.next())
+                } else {
+                    None
+                };
                 self.started = Instant::now();
                 const QUESTION: &str = "Are you awake? Answer in one short sentence.";
                 let next = if self.graphical_follow_up {
@@ -347,7 +370,7 @@ impl ExternalForeOutputAdapter for Replies<'_> {
                         self.ingress,
                         QUESTION,
                         1,
-                        self.captured.as_ref().map(|turns| &turns[1]),
+                        next_capture.as_ref(),
                     )?
                 };
                 self.follow_up = Some(next);

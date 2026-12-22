@@ -11,7 +11,8 @@ use std::{
 };
 
 pub(super) struct Room {
-    pub turns: [PreparedTurn; 2],
+    adapter: conduit_std_host::hosted_speech_recognition::WhisperSpeechAdapter,
+    end: u64,
     pub stream: UnixStream,
 }
 impl Room {
@@ -21,27 +22,32 @@ impl Room {
         let timeout = Some(Duration::from_secs(25));
         stream.set_read_timeout(timeout).unwrap();
         stream.set_write_timeout(timeout).unwrap();
-        let mut adapter = whisper::whisper_adapter();
-        let mut end = 0;
-        let turns = std::array::from_fn(|_| {
-            let mut header = [0u8; 12];
-            stream.read_exact(&mut header).unwrap();
-            let start = u64::from_le_bytes(header[..8].try_into().unwrap());
-            let frames = u32::from_le_bytes(header[8..].try_into().unwrap()) as usize;
-            assert!(start >= end && (1600..=96000).contains(&frames));
-            end = start.checked_add(frames as u64).unwrap();
-            let mut pcm = vec![0; frames * 2];
-            stream.read_exact(&mut pcm).unwrap();
-            let samples: Vec<_> = pcm
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .copied()
-                .map(i16::from_le_bytes)
-                .collect();
-            whisper::whisper_turn(&mut adapter, &samples, start)
-        });
-        Self { turns, stream }
+        Self {
+            stream,
+            adapter: whisper::whisper_adapter(),
+            end: 0,
+        }
+    }
+    pub fn next(&mut self) -> PreparedTurn {
+        let stream = &mut self.stream;
+        // Open the next selected interval only after all prior audio drained.
+        stream.write_all(&[0; 12]).unwrap();
+        let mut header = [0u8; 12];
+        stream.read_exact(&mut header).unwrap();
+        let start = u64::from_le_bytes(header[..8].try_into().unwrap());
+        let frames = u32::from_le_bytes(header[8..].try_into().unwrap()) as usize;
+        assert!(start >= self.end && (1600..=96000).contains(&frames));
+        self.end = start.checked_add(frames as u64).unwrap();
+        let mut pcm = vec![0; frames * 2];
+        stream.read_exact(&mut pcm).unwrap();
+        let samples: Vec<_> = pcm
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .copied()
+            .map(i16::from_le_bytes)
+            .collect();
+        whisper::whisper_turn(&mut self.adapter, &samples, start)
     }
 }
 
