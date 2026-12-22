@@ -357,3 +357,25 @@ fn borrowed_mixed_ports_share_one_prepared_envelope_and_revoke_clears_both_frame
         Err(NativeBackingRefusal::Protocol)
     );
 }
+
+#[test]
+fn every_output_must_match_before_acknowledging_a_single_input() {
+    for second in [-0.0f32, 0.0f32] {
+        let mut exchange = Exchange::prepare(Layout::Duplicate).unwrap();
+        let value = (-0.0f32).to_le_bytes();
+        exchange.begin(7, &value).unwrap();
+        let mut sink = Vec::new();
+        let bytes = [7u32.to_le_bytes(), value, second.to_le_bytes()].concat();
+        let mut source = bytes.as_slice();
+        let result = exchange.poll(&mut sink, &mut source);
+        if second.is_sign_negative() {
+            assert_eq!(result, Ok(true));
+            assert_eq!(exchange.take(&mut sink).unwrap(), Some(&bytes[4..]));
+            assert_eq!(sink.last(), Some(&b'C'));
+        } else {
+            assert_eq!(result, Err(NativeBackingRefusal::InvalidOutput));
+            assert_eq!(exchange.take(&mut sink).unwrap(), None);
+            assert_eq!(sink.len(), 9);
+        }
+    }
+}

@@ -409,13 +409,14 @@ fn native_single_input_reaches_both_distinct_outputs() {
     let (mut host, plan) = common::host_plan(
         include_str!("fixtures/model-duplicate.conduit"),
         |signature| {
-            let model = fixture::imported(
+            let model = fixture::imported_ports(
                 signature,
                 include_bytes!("fixtures/model-duplicate.onnx"),
                 "model/duplicate@1",
                 "bounded-duplicate",
                 "tensor/f32@1",
-                &[("scalar", "a", ""), ("left", "", "c"), ("right", "", "d")],
+                &[("scalar", "a")],
+                &[("left", "c"), ("right", "d")],
             );
             let prepared = prepare_native_model(
                 model,

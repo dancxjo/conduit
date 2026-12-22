@@ -232,6 +232,13 @@ mod tests {
     #[test]
     fn exact_ports_exclude_extras_missing_bindings_and_overridable_initializers() {
         assert_eq!(check_counts(Layout::Scalar, 1, 1, 0), Ok(()));
+        assert_eq!(check_counts(Layout::Duplicate, 1, 2, 0), Ok(()));
+        for (inputs, outputs) in [(1, 1), (2, 2), (2, 1)] {
+            assert_eq!(
+                check_counts(Layout::Duplicate, inputs, outputs, 0),
+                Err(NativeBackingRefusal::IdentityMismatch)
+            );
+        }
         assert_eq!(check_counts(Layout::Pair, 2, 2, 0), Ok(()));
         assert_eq!(
             check_counts(Layout::Pair, 1, 1, 0),

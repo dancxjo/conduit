@@ -148,9 +148,8 @@ impl Exchange {
         }
         // A shorter successor must never expose the previous frame's tail.
         let value = match self.layout {
-            Layout::Expand => &self.reply[4..],
             Layout::Sequence => &self.reply[reply::BOUNDED_HEADER..self.received],
-            _ => self.layout.unpack(&self.reply[4..])?,
+            _ => &self.reply[4..self.received],
         };
         match input.write(b"C") {
             Ok(1) => {}

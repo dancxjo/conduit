@@ -46,6 +46,33 @@ pub fn imported(
     precision: &str,
     ports: &[(&str, &str, &str)],
 ) -> ImportedOnnxResource {
+    let inputs: Vec<_> = ports
+        .iter()
+        .map(|&(name, input, _)| (name, input))
+        .collect();
+    let outputs: Vec<_> = ports
+        .iter()
+        .map(|&(name, _, output)| (name, output))
+        .collect();
+    imported_ports(
+        signature,
+        graph,
+        architecture,
+        name,
+        precision,
+        &inputs,
+        &outputs,
+    )
+}
+pub fn imported_ports(
+    signature: ModelSignature,
+    graph: &'static [u8],
+    architecture: &str,
+    name: &str,
+    precision: &str,
+    inputs: &[(&str, &str)],
+    outputs: &[(&str, &str)],
+) -> ImportedOnnxResource {
     let bytes: Arc<[u8]> = Arc::from(graph);
     let reference = BoundedResourceRef {
         identity: ResourceSemanticIdentity::from_digest(model_content_digest(&bytes)),
@@ -84,18 +111,16 @@ pub fn imported(
         graph_sha256: Sha256::digest(&bytes).into(),
         graph_name: name.into(),
         signature_identity: artifact.signature_identity,
-        inputs: ports
+        inputs: inputs
             .iter()
-            .filter(|(_, input, _)| !input.is_empty())
-            .map(|&(semantic, input, _)| ImportedPortBinding {
+            .map(|&(semantic, input)| ImportedPortBinding {
                 semantic_port: semantic.into(),
                 graph_name: input.into(),
             })
             .collect(),
-        outputs: ports
+        outputs: outputs
             .iter()
-            .filter(|(_, _, output)| !output.is_empty())
-            .map(|&(semantic, _, output)| ImportedPortBinding {
+            .map(|&(semantic, output)| ImportedPortBinding {
                 semantic_port: semantic.into(),
                 graph_name: output.into(),
             })
