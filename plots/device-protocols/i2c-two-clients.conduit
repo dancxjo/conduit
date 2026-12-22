@@ -3,15 +3,32 @@ with machine/i2c/transact/request as I2cTransaction
 with machine/i2c/transact/result as I2cResult
 with flow/zip/exact/paired as I2cPair
 
-type Caller = { second: Boolean }
-type TaggedRequest = { caller: Caller, request: I2cTransaction }
-type RoutedResult = first I2cResult | second I2cResult
+type Caller = {
+    second: Boolean
+}
+type TaggedRequest = {
+    caller: Caller
+    request: I2cTransaction
+}
+type RoutedResult =
+    first I2cResult
+    | second I2cResult
 
-plot tag-first (request: I2cTransaction...| >> tagged: TaggedRequest...|) = ({ caller: { second: false }, request: . })
-plot tag-second (request: I2cTransaction...| >> tagged: TaggedRequest...|) = ({ caller: { second: true }, request: . })
-plot caller-of (tagged: TaggedRequest...| >> caller: Caller...|) = (.caller)
-plot request-of (tagged: TaggedRequest...| >> request: I2cTransaction...|) = (.request)
-plot route-result (pair: I2cPair...| >> routed: RoutedResult...|) = (.0.second ? second(.1) : first(.1))
+plot tag-first (
+    request: I2cTransaction...| >> tagged: TaggedRequest...|
+) = ({ caller: { second: false }, request: . })
+plot tag-second (
+    request: I2cTransaction...| >> tagged: TaggedRequest...|
+) = ({ caller: { second: true }, request: . })
+plot caller-of (
+    tagged: TaggedRequest...| >> caller: Caller...|
+) = (.caller)
+plot request-of (
+    tagged: TaggedRequest...| >> request: I2cTransaction...|
+) = (.request)
+plot route-result (
+    pair: I2cPair...| >> routed: RoutedResult...|
+) = (.0.second ? second(.1) : first(.1))
 
 plot two-client-i2c (
     >> first: I2cTransaction...|
