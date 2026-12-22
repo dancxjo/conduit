@@ -1,4 +1,6 @@
 //! Standalone source norm over an installed finite collection traversal.
+#[path = "common_numeric_fold/collection_play.rs"]
+mod collection_play;
 mod common_numeric_fold;
 
 use conduit_core::*;
@@ -298,6 +300,24 @@ fn normalization_specializes_the_collection_and_reuses_the_same_norm() {
         assert!(verify_plan(&composed_plan));
         assert_eq!(composed_plan.activations.len(), 2);
 
+        let mut normalized_count = 0;
+        collection_play::run(
+            composed_plan,
+            &composed.front,
+            pair,
+            inputs[1].bytes.clone(),
+            |sequence, bytes| {
+                assert_eq!(sequence, normalized_count as u64);
+                let result = StructuredInfoValue::from_canonical_bytes(bytes).unwrap();
+                assert_eq!(
+                    normalized_component(&result),
+                    f64::from(values[normalized_count]) / reference_norm
+                );
+                normalized_count += 1;
+            },
+        );
+        assert_eq!(normalized_count, values.len());
+
         let mut each = common_numeric_fold::prepare_each(
             &checked,
             &profiles,
@@ -336,17 +356,7 @@ fn normalization_specializes_the_collection_and_reuses_the_same_norm() {
             assert!((0..128).any(|_| {
                 each.step().unwrap() == &BoundedActivationState::Succeeded { sequence }
             }));
-            let StructuredInfoValueShape::Variant {
-                tag: "element",
-                payload,
-            } = result.shape()
-            else {
-                panic!("normalized element");
-            };
-            let StructuredInfoValueShape::Leaf(bytes) = payload.shape() else {
-                panic!("F64 element");
-            };
-            let normalized = f64::from_le_bytes(bytes.try_into().unwrap());
+            let normalized = normalized_component(&result);
             assert_eq!(normalized, f64::from(component) / reference_norm);
             squares += normalized.powi(2);
         }
@@ -361,4 +371,18 @@ fn normalization_specializes_the_collection_and_reuses_the_same_norm() {
         assert_eq!(each.step().unwrap(), &BoundedActivationState::Drained);
         assert!((squares - 1.0).abs() < 1e-14);
     }
+}
+
+fn normalized_component(result: &StructuredInfoValue) -> f64 {
+    let StructuredInfoValueShape::Variant {
+        tag: "element",
+        payload,
+    } = result.shape()
+    else {
+        panic!("normalized element");
+    };
+    let StructuredInfoValueShape::Leaf(bytes) = payload.shape() else {
+        panic!("F64 element");
+    };
+    f64::from_le_bytes(bytes.try_into().unwrap())
 }

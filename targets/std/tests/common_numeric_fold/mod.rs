@@ -167,7 +167,11 @@ pub fn plan_numeric_activations(
                 Back {
                     capability_id: format!("fixture/{}", owner.kind_id.as_str()).into(),
                     execution_profile_id: "fixture/numeric-activation@1".into(),
-                    implementation_id: "fixture/numeric-activation@1".into(),
+                    implementation_id: format!(
+                        "fixture/numeric-activation/{}",
+                        owner.kind_id.as_str()
+                    )
+                    .into(),
                     artifact_id: "fixture/numeric-activation@1".into(),
                     host_calls: vec![],
                     resource_requirements: vec![],

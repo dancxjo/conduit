@@ -160,6 +160,7 @@ mod flow_traverse_back;
 mod flow_zip_back;
 mod fore_sign_storage;
 mod json_snapshot_back;
+pub(crate) mod local_collection_operations;
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use json_snapshot_back::prepare_json_snapshot_for_allocation_test;
 mod durable_state_host;

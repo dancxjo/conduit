@@ -417,8 +417,9 @@ that norm before its first emission.
 Run `cargo xtask check numerical-collections` for these catalog examples and
 the selected native reference comparison. The normalization
 Plan retains separate queue bounds for traversal, sampling, pairing, and the
-activation child. The test feeds the installed producer's ordered pairs to
-the prepared child pool selected by that Plan.
+activation child. The hosted test admits one vector into the sealed Plan and
+runs both passes in one scheduler. It verifies the exact ordered F64 outputs,
+retention until acknowledgment, and normal close.
 
 The predicate/combine declarations in the checking fixtures are contract
 fixtures, not complete useful algorithms. Their execution is proved separately

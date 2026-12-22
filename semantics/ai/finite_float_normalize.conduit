@@ -5,8 +5,9 @@ type NormalizedComponent =
     | zero_norm
     | invalid_norm
 
+# 642B is the exact zip envelope for the 4B F32 and the 256B norm.
 plot numeric/divide-component (
-    >> pair: NormalizePair <= 512B
+    >> pair: NormalizePair <= 642B
     result: NormalizedComponent >>
 ) = (
     .1 is zero_norm ? NormalizedComponent.zero_norm :
@@ -21,7 +22,7 @@ plot numeric/retain-normalized-component (
 ) = (.)
 
 plot numeric/normalize-component (
-    >> pair: NormalizePair <= 512B
+    >> pair: NormalizePair <= 642B
     result: NormalizedComponent <= 256B >>
 ) {
     divide: numeric/divide-component()
