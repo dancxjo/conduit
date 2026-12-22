@@ -10,6 +10,8 @@ mod admission_test;
 mod ledger_test;
 #[path = "named_request_test.rs"]
 mod named_request;
+#[path = "projection_test.rs"]
+mod projection_test;
 use crate::native_model_backing::worker::linux;
 use std::os::fd::{AsFd, OwnedFd};
 use NativeBackingRefusal::InvalidOutput;
@@ -256,6 +258,16 @@ extern "C" fn child() {
 #[test]
 #[ignore = "requires installed Ryan graph and CPU runtime in a disposable Linux process"]
 fn installed_variable_results_under_worker_freeze() {
+    exercise(false)
+}
+
+#[test]
+#[ignore = "requires explicit projection-only Tongues fixture, pinned config, graph and runtime"]
+fn installed_tongues_commit_to_frozen_waveforms() {
+    exercise(true)
+}
+
+fn exercise(project: bool) {
     const CHILD: &str = "CONDUIT_TEST_BOUNDED_CPU_CHILD";
     if std::env::var_os(CHILD).is_some() {
         use crate::native_model_backing::worker::{enter_stack, guarded_stack};
@@ -300,7 +312,12 @@ fn installed_variable_results_under_worker_freeze() {
         .unwrap();
     protocol::send_bootstrap(&mut parent, &bootstrap, admitted.resource().bytes()).unwrap();
     let verify_mappings = ledger_test::verify(&mut parent, process.id(), bootstrap.grant);
-    result_custody_test::receive(parent, admitted.resource().signature(), verify_mappings);
+    result_custody_test::receive(
+        parent,
+        admitted.resource().signature(),
+        verify_mappings,
+        project,
+    );
     let status = process.wait().unwrap();
     assert_eq!(status.code(), Some(42), "{status}");
 }

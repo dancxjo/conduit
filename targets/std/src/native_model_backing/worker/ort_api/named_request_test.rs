@@ -6,6 +6,7 @@ use super::{
 use conduit_ai::PreparedModelTensorIo;
 use conduit_data::*;
 use conduit_plot::rust_binding::{BoundedBytes, BoundedSequence, NativeRustBinding};
+pub(super) const MAX_IDS: usize = 64;
 const CAPACITY: usize = 64 * 1024;
 const SCALES: [f32; 3] = [0.667, 1.0, 0.8];
 
@@ -40,7 +41,13 @@ pub(super) fn encode(frame: &mut [u8], sequence: u32, ids: &[i64]) {
     encode_parts(frame, sequence, ids, ids.len() as i64, SCALES);
 }
 
-fn encode_parts(frame: &mut [u8], sequence: u32, ids: &[i64], length: i64, scales: [f32; 3]) {
+pub(super) fn encode_parts(
+    frame: &mut [u8],
+    sequence: u32,
+    ids: &[i64],
+    length: i64,
+    scales: [f32; 3],
+) {
     use TensorAxisRole::{Batch, Feature};
     let values = NamedTensorBundle::from_values(vec![
         tensor(
@@ -117,7 +124,7 @@ impl Reader {
         let length = i64::from_le_bytes(get("length")?.try_into().map_err(|_| R::InvalidInput)?);
         let scales = get("scales")?;
         // Keep this proof within the tested short-input envelope.
-        if !(1..=super::LONG.len() as i64).contains(&length)
+        if !(1..=MAX_IDS as i64).contains(&length)
             || tokens.len() != length as usize * 8
             || scales != SCALES.map(f32::to_le_bytes).as_flattened()
         {

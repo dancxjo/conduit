@@ -68,6 +68,7 @@ pub(super) fn receive(
     mut pipe: UnixStream,
     signature: &ModelSignature,
     verify_mappings: impl Fn(),
+    project: bool,
 ) {
     use TensorAxisRole::{Batch, Channel, Feature, Time};
     let io = PreparedModelTensorIo::prepare(signature).unwrap();
@@ -95,10 +96,15 @@ pub(super) fn receive(
     let mut total = 0;
     let mut references = Vec::with_capacity(4);
     let mut request = super::named_request::frame();
+    let mut projector = project.then(super::projection_test::Projector::prepare);
     // The second sequence was never used during worker warmup.
     let unseen = &[1, 0, 35, 0, 120, 0, 62, 0, 88, 0, 24, 0, 17, 0, 10, 0, 2];
     for (sequence, ids) in (1u32..=4).zip([super::LONG, unseen, super::LONG, super::SHORT]) {
-        super::named_request::encode(&mut request, sequence, ids);
+        if let Some(projector) = &mut projector {
+            projector.request(sequence, &mut request);
+        } else {
+            super::named_request::encode(&mut request, sequence, ids);
+        }
         let mut sent = 0;
         while !crate::native_model_backing::protocol::request::poll(&mut pipe, &request, &mut sent)
             .unwrap()
