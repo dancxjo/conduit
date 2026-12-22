@@ -4,7 +4,49 @@ use super::{
     SpokenFaceSession,
 };
 
+/// Progress on one admitted human turn. Source closure is not an
+/// acknowledgement of speech synthesis, device playback or audibility.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpokenReplyProgress {
+    Waiting,
+    Segment(ChatReplyPosition),
+    SourceClosed,
+    Interrupted(ChatReplyPosition),
+}
+
 impl SpokenFaceSession {
+    /// Select at most one committed row. Poll again after consuming it or
+    /// refreshing the current Show. An interruption never retries passively.
+    pub fn poll_body_reply_for_turn(
+        &mut self,
+        face: &Face,
+        show: &MaskShow,
+        identity: &str,
+    ) -> Result<SpokenReplyProgress, SpokenFaceRefusal> {
+        self.check_current(face, show)?;
+        if self.reading.is_some() || self.pending.is_some() || self.pending_batch.is_some() {
+            return Err(SpokenFaceRefusal::SpeechPressure);
+        }
+        let closed = conduit_chat::closed_chat_reply_turn(face)
+            .map_err(|_| SpokenFaceRefusal::InvalidValue)?
+            == Some(identity);
+        let replies = conduit_chat::committed_chat_replies_for_turn(face, identity)
+            .map_err(|_| SpokenFaceRefusal::InvalidValue)?;
+        if let Some(ReplyCursor::Interrupted(position)) = self.reply_cursor {
+            if replies
+                .first()
+                .is_some_and(|row| *row.turn() == position.turn)
+            {
+                return Ok(SpokenReplyProgress::Interrupted(position));
+            }
+        }
+        Ok(match self.begin_eligible_reply(replies)? {
+            Some(position) => SpokenReplyProgress::Segment(position),
+            None if closed => SpokenReplyProgress::SourceClosed,
+            None => SpokenReplyProgress::Waiting,
+        })
+    }
+
     /// Begin the next eligible segment, skipping any interrupted turn.
     /// A later segment of the current reply cannot skip an unacknowledged index.
     pub fn begin_next_body_reply(

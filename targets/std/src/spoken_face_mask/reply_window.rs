@@ -2,6 +2,16 @@
 //! batch can receive a delivery receipt. A preview permits synthesis only.
 use super::*;
 
+/// A quiet poll is distinct from the end of the source. Stopped windows
+/// cannot dispatch again. Only delivery receipts describe acoustic effects.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpokenReplyDispatch {
+    Waiting,
+    Batch(SpokenBatch),
+    SourceClosed,
+    Stopped,
+}
+
 pub struct SpokenReplyWindow {
     reader: SpokenFaceSession,
     identity: String,
@@ -157,8 +167,22 @@ impl SpokenReplyWindow {
         face: &Face,
         show: &MaskShow,
     ) -> Result<Option<SpokenBatch>, SpokenFaceRefusal> {
+        Ok(match self.poll_dispatch(face, show)? {
+            SpokenReplyDispatch::Batch(batch) => Some(batch),
+            _ => None,
+        })
+    }
+
+    /// Return to listening only after the matching source closes and the
+    /// last pending batch has been acknowledged. A stop requires separate
+    /// cancellation handling, even if the source has already closed.
+    pub fn poll_dispatch(
+        &mut self,
+        face: &Face,
+        show: &MaskShow,
+    ) -> Result<SpokenReplyDispatch, SpokenFaceRefusal> {
         if self.stopped {
-            return Ok(None);
+            return Ok(SpokenReplyDispatch::Stopped);
         }
         if self.reader.pending_batch.is_some() {
             return Err(SpokenFaceRefusal::SpeechPressure);
@@ -169,12 +193,14 @@ impl SpokenReplyWindow {
                 self.reader.refresh_silently(face.clone(), show.clone())?;
             }
             self.preview = None;
-            if self
+            match self
                 .reader
-                .begin_next_body_reply_for_turn(face, show, &self.identity)?
-                .is_none()
+                .poll_body_reply_for_turn(face, show, &self.identity)?
             {
-                return Ok(None);
+                SpokenReplyProgress::Waiting => return Ok(SpokenReplyDispatch::Waiting),
+                SpokenReplyProgress::SourceClosed => return Ok(SpokenReplyDispatch::SourceClosed),
+                SpokenReplyProgress::Interrupted(_) => return Ok(SpokenReplyDispatch::Stopped),
+                SpokenReplyProgress::Segment(_) => {}
             }
         } else {
             if face.revision != self.reader.face().revision {
@@ -191,7 +217,9 @@ impl SpokenReplyWindow {
             self.preview = None;
         }
         self.reader
-            .next_batch_with_limits(conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS, self.maximum)
+            .next_batch_with_limits(conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS, self.maximum)?
+            .map(SpokenReplyDispatch::Batch)
+            .ok_or(SpokenFaceRefusal::ChatReplyOutOfOrder)
     }
 
     pub fn acknowledge(

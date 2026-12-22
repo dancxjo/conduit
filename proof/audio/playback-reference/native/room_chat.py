@@ -3,6 +3,7 @@ Use only with the selected lab devices, an operator and a bounded test run.
 The external observer cannot certify a Conduit playback Show.
 """
 import argparse
+import hashlib
 import array
 import atexit
 import collections
@@ -60,7 +61,9 @@ elif context_trial:
 if not participant:
     import sys
     sys.dont_write_bytecode = True
-    from room_return import compare_return
+    from room_return import compare_return, cue_scores, response_frames, verify_response_clock
+    if args.authorize_dialogue_audio:
+        verify_response_clock()
 H = Path.home()
 root = Path(args.bundle).resolve(strict=True)
 voice = H / '.local/share/conduit/pete-forebrain-ryan/en_US-ryan-medium.onnx'
@@ -133,6 +136,8 @@ if resident_stream:
 if dialogue:
     prompts = ['Hey Pete, what is your full name?', 'Why is the sky blue?',
                'What time is it?', 'What makes clouds white?']
+if args.authorize_dialogue_audio:
+    prompts.insert(0, 'What is your full name?')
 if resident:
     prompts.insert(0, 'What time is it?')
 # Give quiet consonants enough level at the distant microphone. Limit
@@ -143,6 +148,8 @@ def cue_pcm(question):
 
 cues = [] if participant else [cue_pcm(q) for q in prompts]
 print('cue frames', [len(c) // 2 for c in cues], flush=True)
+if args.authorize_dialogue_audio:
+    print('synthetic cue SHA256', [hashlib.sha256(c).hexdigest() for c in cues], flush=True)
 recog = H / '.local/share/conduit/pete-forebrain-recognition'
 
 def audit(pcm):
@@ -160,6 +167,11 @@ def audit(pcm):
     finally:
         os.close(fd)
 
+def phrase_digest(text):
+    words = re.findall(r'[A-Za-z0-9]+', text)
+    return hashlib.sha256(b''.join(w.lower().encode('ascii') + bytes(1) for w in words)).digest()
+
+digital = []
 # Decode the exact synthetic stimulus once before opening the microphone.
 # This comparison never selects, retries or supplies words to Chat.
 if not participant:
@@ -169,6 +181,7 @@ if not participant:
         direct = resample_poly(np.frombuffer(cue, '<i2').astype(float), 320, 441)
         padded = np.pad(direct, (9600, 6400))
         decoded = audit(np.clip(padded, -32768, 32767).astype('<i2').tobytes())
+        digital.append(phrase_digest(decoded))
         print('digital cue', ordinal, re.findall('[a-z]+', decoded), flush=True)
 
 mixer = ['amixer', '-q', '-c', 'sofhdadsp', 'sset', 'Speaker']
@@ -241,9 +254,25 @@ def check_return(turn, index, start, end, reference):
     print('acoustic markers', turn, index, [w for w in markers if w in transcript], flush=True)
 
 
+def inspect_unanswered(ordinal, first, last):
+    # A refusal has no playback to trigger check_segments. Keep the same
+    # five-second capture bound and never inspect a participant here.
+    with lock:
+        first = max(first, last - 50)
+        offset = count - len(recent)
+        if not offset <= first < last <= count:
+            print('unavailable cue window', ordinal + 1, flush=True)
+            return
+        captured = b''.join(list(recent)[first - offset:last - offset])
+    print('aligned cue thirds', ordinal + 1, cue_scores(cues[ordinal], captured), flush=True)
+
+
 def play_cue(i):
     # Cross the former eight-second cutoff on the first context follow-up.
-    time.sleep(9.0 if context_trial and i == 1 else 0.35)
+    # The synthetic dialogue also waits beyond the old eight-second
+    # address cutoff after two unaddressed observations.
+    delayed = (context_trial and i == 1) or (args.authorize_dialogue_audio and i == 2)
+    time.sleep(9.0 if delayed else 0.35)
     try:
         sp.run(mixer + ['--', '-9dB'], check=True, timeout=3)
         # Digital silence left the first ~200 ms at room-noise level on
@@ -267,7 +296,8 @@ def next_packet(cursor):
     clip = array.array('h', (min(32767, max(-32768, x * 4)) for x in samples))
     return struct.pack('<Q', cursor * 1600) + clip.tobytes()
 
-def resident_reply(c, f, turn, size, overlapping, diagnostics, checks):
+def resident_reply(c, f, turn, size, overlapping, diagnostics, checks, listen_start, cursor, last_sent):
+    first_header = time.monotonic()
     sizes = []
     clauses = []
 
@@ -288,6 +318,11 @@ def resident_reply(c, f, turn, size, overlapping, diagnostics, checks):
                     now = time.monotonic()
                     if first is None:
                         first = now
+                        if args.authorize_dialogue_audio:
+                            print('observer timing ms', turn, 'last input to reply header',
+                                  round((first_header - last_sent) * 1000),
+                                  'header to first Ryan packet', round((first - first_header) * 1000),
+                                  flush=True)
                     # Earliest possible end at nominal sample rate, independent
                     # of transport and device buffering. No playback claim.
                     margin = before / 44100 - (now - first)
@@ -303,6 +338,14 @@ def resident_reply(c, f, turn, size, overlapping, diagnostics, checks):
 
     with lock:
         start = count
+        # Keep at most five seconds from this listen for the independent
+        # synthetic comparison. Never wait for analysis before playback.
+        prompt = None
+        if args.authorize_dialogue_audio:
+            first = max(listen_start, cursor - 50)
+            offset = count - len(recent)
+            if offset <= first < cursor <= count:
+                prompt = b''.join(list(recent)[first - offset:cursor - offset])
     total, reference = play_reply(audio())
     assert sum(sizes) == total and sizes
     with lock:
@@ -314,13 +357,13 @@ def resident_reply(c, f, turn, size, overlapping, diagnostics, checks):
     while checks and checks[0].done():
         checks.popleft().result()
     if len(checks) < 2:
-        checks.append(diagnostics.submit(check_segments, turn, start, end, reference, sizes))
+        checks.append(diagnostics.submit(check_segments, turn, start, end, reference, sizes, prompt, cursor))
     else:
         print('acoustic observation busy', turn, flush=True)
     return ''.join(clauses)
 
 
-def check_segments(turn, start, end, reference, sizes):
+def check_segments(turn, start, end, reference, sizes, prompt, input_end):
     # Search near each nominal onset, allowing for player startup. Compare
     # independent microphone alignments without transcribing a whole turn.
     with lock:
@@ -342,6 +385,18 @@ def check_segments(turn, start, end, reference, sizes):
             continue
         forward, reverse, lag = result
         onset = begin + lag
+        if index == 0 and args.authorize_dialogue_audio:
+            # The synthetic trial has two preceding unaddressed cues.
+            print('aligned cue thirds', turn + 2, cue_scores(cues[turn + 1], prompt), flush=True)
+            timing = response_frames(cues[turn + 1], prompt, reference[:length], result,
+                                     (start - input_end) * 1600)
+            if timing is None:
+                print('response timing unavailable', turn, flush=True)
+            else:
+                tail, response = timing
+                print('estimated acoustic response ms', turn, round((tail + response) / 16, 1),
+                      'through last input packet', round(tail / 16, 1),
+                      'after packet', round(response / 16, 1), flush=True)
         print('room return', turn, index, 'forward', round(forward, 3),
               'reverse', round(reverse, 3), flush=True)
         if previous_end is not None:
@@ -383,7 +438,8 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
     env = dict(os.environ, CONDUIT_PROOF_ROOM_TURNS=str(turns), CONDUIT_PROOF_ROOM_SOCKET=path, CONDUIT_PROOF_WHISPER_DIR=str(recog), CONDUIT_PROOF_OLLAMA='http://127.0.0.1:11434', CONDUIT_PROOF_OLLAMA_MODEL='gemma3:latest', CONDUIT_PROOF_OLLAMA_MEMORY_MIB='6000')
     env.pop('CONDUIT_PROOF_ROOM_AUDIT', None)
     if args.authorize_dialogue_audio:
-        env['CONDUIT_PROOF_ROOM_AUDIT'] = '1'
+        audit_path = Path(td) / 'observed.bin'
+        env['CONDUIT_PROOF_ROOM_AUDIT'] = str(audit_path)
     with sp.Popen([args.test_executable, '--ignored', test_name, '--nocapture', '--test-threads=1'], env=env) as test:
         try:
             server.settimeout(0.4)
@@ -422,7 +478,10 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                             active.result(timeout=35)
                             active = None
                         if reopen:
-                            assert (participant or readdress or resident) and opened and not replied and reopens < 2
+                            assert (participant or readdress or resident) and opened and not replied
+                            if args.authorize_dialogue_audio:
+                                inspect_unanswered(ordinal, listen_start, cursor)
+                            assert args.authorize_dialogue_participant or reopens < 2
                             reopens += 1
                         else:
                             assert opened < turns and (opened == 0 or replied)
@@ -431,8 +490,18 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                             reopens = 0
                         with lock:
                             cursor = count
+                            listen_start = count
                         if participant:
                             print('Listening for', 'follow-up' if opened > 1 and not reopen else 'address', flush=True)
+                        elif args.authorize_dialogue_audio:
+                            # Exactly one presentation of each synthetic prompt.
+                            # Never resubmit an address after a failed recognition.
+                            if reopen:
+                                assert opened == 1 and reopens <= 2
+                                cue.result(timeout=5)
+                                renewal_checked = reopens == 2
+                            ordinal = reopens if opened == 1 else opened + 1
+                            cue = stimulus.submit(play_cue, ordinal)
                         elif resident:
                             if reopen:
                                 assert opened == 1 and reopens == 1
@@ -458,6 +527,7 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                     if reopen or h in (bytes(12), bytes([255]) * 12):
                         assert opened
                         c.sendall(next_packet(cursor))
+                        last_sent = time.monotonic()
                         cursor += 1
                         continue
                     if resident and not participant:
@@ -477,7 +547,7 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                     assert 0 < size <= 1024
                     if dialogue or (resident and turn >= 3):
                         assert index == 0 and not replied and active is None
-                        rendered = resident_reply(c, f, turn, size, overlapping, diagnostics, checks)
+                        rendered = resident_reply(c, f, turn, size, overlapping, diagnostics, checks, listen_start, cursor, last_sent)
                         if args.authorize_dialogue_audio:
                             replies[turn] = rendered
                         replied = True
@@ -509,11 +579,32 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                 if active is not None:
                     active.result(timeout=35)
             assert opened == turns and replied
-            assert test.wait(timeout=45 if resident else 5) == 0
+            status = test.wait(timeout=45 if resident else 5)
+            # A routing refusal after the last drain must not hide the
+            # independent microphone comparison or count as success.
+            if args.authorize_dialogue_audio and (status == 0 or audit_path.exists()):
+                observed = audit_path.read_bytes()
+                audit_path.unlink()
+                assert len(observed) == 32 * len(prompts) and len(digital) == len(prompts)
+                mismatches = []
+                for i, prompt in enumerate(prompts):
+                    actual = observed[i * 32:(i + 1) * 32]
+                    expected = phrase_digest(prompt)
+                    print('cue audit', i + 1, 'digital matches prompt', digital[i] == expected,
+                          'room matches prompt', actual == expected,
+                          'room matches digital', actual == digital[i], flush=True)
+                    if actual != expected:
+                        words = re.findall(r'[A-Za-z0-9]+', prompt)
+                        missing = [j + 1 for j in range(len(words))
+                                   if phrase_digest(' '.join(words[:j] + words[j + 1:])) == actual]
+                        print('cue', i + 1, 'matching single-word omission positions', missing, flush=True)
+                        mismatches.append(i + 1)
+            assert status == 0, f'owner trial exited with status {status}'
             if args.authorize_dialogue_audio:
                 assert replies[1] == 'My name is Pete Oakesworth.', replies[1]
                 assert re.fullmatch(r'It is (?:[1-9]|1[0-2]):[0-5][0-9] [AP]M[.]', replies[3]), replies[3]
                 assert 'sky' in replies[2].lower() and 'cloud' in replies[4].lower(), replies
+                assert not mismatches, f'committed microphone cue mismatch at {mismatches}'
             if resident_stream:
                 assert (3, 1) in overlapping and (3, 2) in overlapping, overlapping
             if readdress:

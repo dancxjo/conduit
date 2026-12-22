@@ -265,29 +265,8 @@ fn validate_context(
     Ok(())
 }
 
-#[derive(Serialize)]
-struct Prompt<'a> {
-    schema: &'static str,
-    request_identity: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    source_turn_identity: Option<&'a str>,
-    body: &'a BodyConversationalSummary,
-    history: HistorySuffix<'a>,
-    current_message: &'a str,
-    // Keep the author's interpretation of the facts next to the current turn.
-    instruction: &'a str,
-}
-
-struct HistorySuffix<'a> {
-    history: &'a VecDeque<BodyChatHistoryItem>,
-    skip: usize,
-}
-
-impl Serialize for HistorySuffix<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.history.iter().skip(self.skip))
-    }
-}
+mod projection;
+use projection::Prompt;
 
 #[derive(Clone, Debug)]
 pub struct BodyChatPromptState {
@@ -374,7 +353,7 @@ impl BodyChatPromptState {
             let mut digest = Sha256::new();
             digest.update(b"conduit-body-chat-request-context-first-v1\0");
             if let Some(identity) = source_turn_identity {
-                digest.update(b"admitted-turn\0");
+                digest.update(b"admitted-turn/current-exchange-v2\0");
                 digest.update((identity.len() as u64).to_le_bytes());
                 digest.update(identity.as_bytes());
             }
@@ -390,18 +369,14 @@ impl BodyChatPromptState {
                 digest.update(item.text().get().as_bytes());
             }
             let request_identity = format!("body-chat-request/{:x}", digest.finalize());
-            let prompt = Prompt {
-                schema: "conduit.body/chat-prompt-value@4",
-                request_identity: &request_identity,
+            let prompt = Prompt::new(
+                &request_identity,
                 source_turn_identity,
+                &self.model_context,
+                (&self.history, skip),
+                message.get(),
                 instruction,
-                current_message: message.get(),
-                history: HistorySuffix {
-                    history: &self.history,
-                    skip,
-                },
-                body: &self.model_context,
-            };
+            );
             match serde_json_core::to_slice(&prompt, &mut encoded_request) {
                 Ok(length) => {
                     encoded_request.truncate(length);
@@ -581,7 +556,7 @@ pub fn body_chat_prompt_semantic_contract() -> Kind {
 pub fn body_chat_turn_prompt_semantic_contract(turn_kind: &str) -> Kind {
     let mut definition = body_chat_prompt_definition();
     definition.kind_id = kind_id(BODY_CHAT_TURN_PROMPT_KIND);
-    definition.kind_contract_revision = KindIdentity::from("conduit.body/chat-turn-prompt@4");
+    definition.kind_contract_revision = KindIdentity::from("conduit.body/chat-turn-prompt@5");
     definition.inputs[0].value_kind = kind_id(turn_kind);
     definition.inputs[1].temporal = PortTemporal::Flow { closes: false };
     definition.outputs[1].value_kind = kind_id(turn_kind);

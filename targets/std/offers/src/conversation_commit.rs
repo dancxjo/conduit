@@ -19,8 +19,8 @@ pub const GENERATED_SPEECH_PUSH_OPERATION: &str = "conduit.host/generated-speech
 pub const GENERATED_SPEECH_DRAIN_OPERATION: &str = "conduit.host/generated-speech-drain@1";
 pub const GENERATED_SPEECH_CLOSE_OPERATION: &str = "conduit.host/generated-speech-close@1";
 
-pub const COMMITTED_CHAT_TURNS_FACE_IMPLEMENTATION: &str = "std/committed-chat-turns-face@1";
-pub const COMMITTED_CHAT_FACE_IMPLEMENTATION: &str = "std/committed-chat-face@2";
+pub const COMMITTED_CHAT_TURNS_FACE_IMPLEMENTATION: &str = "std/committed-chat-turns-face@2";
+pub const COMMITTED_CHAT_FACE_IMPLEMENTATION: &str = "std/committed-chat-face@3";
 
 /// Resident conversation Backs that require no independently selected equipment.
 pub fn resident_chat_processing_offers() -> [CapabilityOffer; 4] {
@@ -56,9 +56,9 @@ pub fn committed_chat_face_offer() -> CapabilityOffer {
             conduit_tongues::CHAT_MESSAGE_VALUE_KIND,
             conduit_tongues::SPEAKABLE_TEXT_VALUE_KIND,
         ),
-        "std-committed-chat-face-v2",
+        "std-committed-chat-face-v3",
         COMMITTED_CHAT_FACE_IMPLEMENTATION,
-        "conduit-std-host/committed-chat-face@2",
+        "conduit-std-host/committed-chat-face@3",
     )
 }
 
@@ -68,9 +68,9 @@ pub fn committed_chat_turns_face_offer() -> CapabilityOffer {
             conduit_tongues::CHAT_MESSAGE_VALUE_KIND,
             conduit_tongues::COMMITTED_TURN_SPEECH_VALUE_KIND,
         ),
-        "std-committed-chat-turns-face-v1",
+        "std-committed-chat-turns-face-v2",
         COMMITTED_CHAT_TURNS_FACE_IMPLEMENTATION,
-        "conduit-std-host/committed-chat-turns-face@1",
+        "conduit-std-host/committed-chat-turns-face@2",
     )
 }
 
@@ -84,7 +84,7 @@ fn chat_face_offer(
         kind,
         Back {
             capability_id: CapabilityId::from(capability),
-            execution_profile_id: ExecutionProfileId::from("std/committed-chat-face-kernel@2"),
+            execution_profile_id: ExecutionProfileId::from("std/committed-chat-face-kernel@3"),
             implementation_id: ImplementationId::from(implementation),
             artifact_id: ArtifactId::from(artifact),
             host_calls: vec![],

@@ -12,6 +12,8 @@ use std::{
 mod capture;
 use capture::{drain, Listen, RoomInput};
 
+pub(super) const SERVICE_MILLIS: u64 = 65_000;
+
 pub(super) struct Output {
     packets: SyncSender<Option<(ChatReplyPosition, String)>>,
     complete: Receiver<()>,
@@ -74,7 +76,10 @@ fn resident_dialogue_routes_each_microphone_turn() {
 }
 
 fn run_room(last: u64, dialogue: bool) {
-    let mut input = RoomInput::new(super::whisper::whisper_adapter());
+    // The resident acoustic rig selects a larger decoder thread budget.
+    // Keep the full audio context and the same declared English provider.
+    let adapter = super::whisper::equipment::whisper_adapter_with_threads(8);
+    let mut input = RoomInput::new(adapter);
     let mut stream =
         UnixStream::connect(std::env::var_os("CONDUIT_PROOF_ROOM_SOCKET").unwrap()).unwrap();
     let timeout = Some(Duration::from_secs(35));
@@ -94,6 +99,9 @@ fn run_room(last: u64, dialogue: bool) {
         last,
     };
     std::thread::scope(|scope| {
+        // The owner releases this guard on return or unwind. An idle
+        // listener then stops on the next packet without waiting for speech.
+        let (_listening, stopped) = sync_channel::<()>(0);
         scope.spawn(move || {
             for turn in 1..=last {
                 let mut reopen = false;
@@ -105,10 +113,18 @@ fn run_room(last: u64, dialogue: bool) {
                     } else {
                         Listen::FollowUp
                     };
-                    let capture = input
-                        .interval(&mut stream, listen, reopen)
-                        .expect("missing room question");
-                    ready.send(capture).unwrap();
+                    // Silence is not a turn. Keep the same detector, onset
+                    // history and clock for the entire remaining service.
+                    let Some(capture) =
+                        input.interval(&mut stream, listen, reopen, SERVICE_MILLIS / 100, || {
+                            matches!(stopped.try_recv(), Err(TryRecvError::Disconnected))
+                        })
+                    else {
+                        return;
+                    };
+                    if ready.send(capture).is_err() {
+                        return;
+                    }
                     if turn != 1 && !dialogue {
                         break;
                     }
@@ -118,7 +134,11 @@ fn run_room(last: u64, dialogue: bool) {
                     if admitted {
                         break;
                     }
-                    assert!(!reopen, "no address in either opening interval");
+                    // The service budget bounds dialogue. Perception alone
+                    // consumes neither a reply slot nor the pending address.
+                    if !dialogue {
+                        assert!(!reopen, "missing scripted address");
+                    }
                     reopen = true;
                 }
                 if !play_turn(&mut stream, &output, turn, dialogue).unwrap() {

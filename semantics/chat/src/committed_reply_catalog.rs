@@ -4,7 +4,7 @@ use conduit_core::{kind_id, CapabilityLimits, Kind, PortDescriptor, PortDirectio
 
 pub const COMMITTED_CHAT_FACE_KIND: &str = "chat/committed-reply-face";
 pub const COMMITTED_CHAT_TURNS_FACE_KIND: &str = "chat/committed-turns-face";
-pub const COMMITTED_CHAT_FACE_REVISION: &str = "conduit.chat/committed-reply-face@2";
+pub const COMMITTED_CHAT_FACE_REVISION: &str = "conduit.chat/committed-reply-face@3";
 pub const MAXIMUM_COMMITTED_CHAT_FACE_BYTES: u32 = 131_072;
 
 pub fn committed_chat_face_contract(human_turn_kind: &str, committed_text_kind: &str) -> Kind {
@@ -62,7 +62,7 @@ pub(crate) fn context_input_bound() -> conduit_core::FrontValueContract {
 pub fn committed_chat_turns_face_contract(human_turn_kind: &str, speech_event_kind: &str) -> Kind {
     let mut kind = committed_chat_face_contract(human_turn_kind, speech_event_kind);
     kind.kind_id = kind_id(COMMITTED_CHAT_TURNS_FACE_KIND);
-    kind.kind_contract_revision = "conduit.chat/committed-turns-face@2".into();
+    kind.kind_contract_revision = "conduit.chat/committed-turns-face@3".into();
     kind.semantic_laws
         .push(conduit_core::KindSemanticLaw::ValueContracts(vec![
             context_input_bound(),

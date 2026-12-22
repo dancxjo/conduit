@@ -575,9 +575,10 @@ Use the same owner test executable and bundle with the internal room
 observer. Choose exactly one mode.
 
 - `--authorize-dialogue-audio` uses the independent Forebrain speaker.
-  It asks the time before admission, addresses Pete for his full name,
+  It asks the time and full name without an address, waits nine seconds after the
+  next listen opens, addresses Pete for his full name,
   asks why the sky is blue, asks the time again and asks why clouds are
-  white. After playback the audit requires perception only first, then
+  white. After playback the audit requires two perception-only inputs, then
   reading, Chat, reading and Chat. The observer checks the full name,
   civil minute format and topic words. These checks do not grade the
   explanation or verify each word acoustically.
@@ -591,10 +592,15 @@ observer. Choose exactly one mode.
 
 Both use the same owner encounter. The selected Mask decides whether
 an observation stays perception only, reads the Face or submits to the
-resident Chat Fore. A perception-only result can reopen once per turn.
+resident Chat Fore. Participant listening reopens after each perception-only
+result within the service budget. The synthetic sequence sends each
+prompt once and fails on an unexpected reopening.
 The 65-second owner service budget includes listening and playback.
-An empty capture or an exhausted budget can end the trial early. The
-microphone ring is bounded and the observer is external lab equipment.
+While waiting for a resident turn, the listener keeps the detector and
+bounded clip history across quiet periods. It checks owner shutdown
+between packets. This does not extend the semantic follow-up window.
+Exhausting the service budget without completing the dialogue still
+fails the trial. The observer is external lab equipment.
 The temporary owner is separate from the installed service.
 
 The first mixed run delivered four replies but failed the intended
@@ -613,3 +619,119 @@ Estimated join offsets were 1.6, −0.3, 0.4 and 0.5 ms. The USB handle
 closed and both mixers returned to their original settings. The prior
 misroute remains evidence of variability. No human participant trial
 was performed in this check.
+
+### Checking what entered the spoken encounter
+
+In the synthetic dialogue trial the independent observer now compares
+the intended English cue, its direct digital transcription and the
+committed microphone event. Six fixed SHA-256 digests leave the test
+owner only after the last drain through a fresh file in the private
+temporary directory. The observer removes the file before comparison.
+It compares ordered ASCII alphanumeric words, ignoring case and
+punctuation. A missing committed event cannot match. A mismatch fails
+the trial even if the reply passes its topic check. Matching single-word
+omission positions are one-based and describe text differences only.
+They cannot establish where an acoustic loss occurred. Participant mode
+receives no audit destination and produces no such evidence.
+
+In the first physical run with these comparisons all five direct
+transcriptions matched. The third microphone turn differed from both
+the cue and the direct transcription of “Why is the sky blue?” Pete
+answered “Because he’s a Smurf.” The four other microphone turns matched.
+The owner completed the expected routes in one Wake. The independent
+trial failed. Single-word omission diagnostics were added afterward.
+
+The resident rig selects eight decoder threads and full audio context.
+In the first delayed-address run, 147,520 microphone frames (9.22 s)
+separated the first clip end and the second clip start. All five committed
+inputs matched their prompts. The independent digital check misheard
+the second cue as “AP, what is your full name?” It never supplied words
+to the owner. The four replies covered Pete Oakesworth, Rayleigh
+scattering, the clock and cloud color. All eight acoustic comparisons
+exceeded their reversed controls. Median recognition was 260 ms.
+The trial ended in Lull after four replies. Continuous installed
+listening and recovery after unattended service shutdown remain open.
+
+### Response timing on the microphone clock
+
+After playback, the synthetic observer aligns the cue and first reply
+segment against Motherbrain's 16 kHz capture. The last five seconds of
+the current listen are the maximum cue search window. The observer
+excludes leading and trailing reference blocks below −30 dB relative to
+peak block energy. The 10 ms blocks approximate speech activity.
+An abrupt edge shifted the estimate by a block in a synthetic check.
+This is an acoustic estimate, with no claim of human audibility.
+Missing windows or a forward correlation no better than its reversed
+control leave the estimate unavailable. A known-lag preflight checks
+the calculation before the synthetic dialogue opens the microphone.
+
+Each row below compares two separate room trials in milliseconds. The
+split is the end of the last microphone packet supplied to the detector.
+The second interval includes recognition, routing, any generation,
+synthesis and speaker startup. It cannot isolate Ollama latency.
+
+| Question | Default total | Before split | After split | 120 ms buffer total | Before split | After split |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Name | 1929 | 1124 | 806 | 1506 | 728 | 778 |
+| Blue sky | 2679 | 376 | 2303 | 2395 | 343 | 2053 |
+| Clock | 1093 | 422 | 671 | 975 | 296 | 679 |
+| White clouds | 2068 | 343 | 1725 | 2122 | 358 | 1764 |
+
+Both trials matched all five committed inputs, including the delayed
+address. Both independent digital checks heard “Hey P” for “Hey Pete”.
+All eight segments per trial drained. The experimental 120 ms buffer
+with 30 ms periods gave weaker acoustic comparisons on several segments
+and inconsistent post-capture gains. The default player remains selected.
+These are single observations with fresh renders and varying clock text.
+
+### Reusing the resident viewer
+
+The observer prepares one viewing Host and one terminal Mask Plan before
+service. It validates the Host advertisement, closes any preceding
+no-input Play and presents each revision through a new Play and Show.
+This remains a terminal presentation with an external acoustic observer.
+The owner decision interval starts after recognition and ends after
+routing and any admission. It fell from 212–238 ms to 22–35 ms in these
+runs. It excludes time waiting for the Chat reply.
+
+One intermediate trial routed the clock to Chat and answered “One time
+is it.” Another detected a second perception-only interval before the
+scheduled address and stopped. The audit now writes its comparisons
+before asserting final routes. The current synthetic run deliberately
+tests two unaddressed inputs before the delayed address.
+
+All six committed inputs matched in the subsequent trial. The direct
+digital decoder differed on cues two and three. Both initial questions
+remained perception only. All eight reply segments drained and each
+forward correlation exceeded its reverse. Times below are rounded
+milliseconds. The first two columns are observer intervals. The final
+column uses independent microphone alignment.
+
+| Reply | Last packet sent to first reply header | Header to Ryan PCM | Acoustic response |
+| --- | ---: | ---: | ---: |
+| Name | 304 | 111 | 1247 |
+| Sky | 1497 | 271 | 2223 |
+| Time | 297 | 130 | 921 |
+| Clouds | 1228 | 286 | 1898 |
+
+From admission to the first committed Face readout, the two generated
+replies took 1212 and 932 ms. These intervals include model work, text
+commitment and presentation. They are not first-token measurements.
+
+### Following a committed reply
+
+The spoken Mask now polls an admitted turn on its current Face and Show.
+A quiet interval remains waiting. A closed source can still have unread
+rows. A pending speech batch keeps pressure until the matching receipt
+arrives. Cancellation and failure stop passive dispatch. Neither a
+closed text stream nor a consumed text row confirms speaker delivery.
+The resident text observer uses this shared decision and independently
+checks the consumed text against the final publication.
+
+In a controlled restored-owner run with Ollama, the two model replies
+closed correctly but the answer about current activity claimed the Body
+was summarizing the conversation. Three instruction-only variants
+instead continued the prior topic or echoed a previous answer. They
+were withdrawn. The controlled trial proves turn progression and
+closure, not factual grounding. The current scheduling summary alone
+does not establish which activity a person would recognize.

@@ -285,15 +285,19 @@ fn has_resident_chat_source(face: &Face, committed: &CommittedFaceContribution) 
     }
     let fragment = committed.fragment();
     // A previous Face can carry an identical Send action in the same
-    // Play. Bind it to the same closed reply as the current publication.
-    let closed = |property: &&conduit_face::FaceProperty| {
-        property.name == conduit_chat::CHAT_CLOSED_BODY_REPLY_TURN_PROPERTY
+    // Play. Bind it to the same reply phase and turn as the current publication.
+    let reply_state = |property: &&conduit_face::FaceProperty| {
+        matches!(
+            property.name.as_str(),
+            conduit_chat::CHAT_CLOSED_BODY_REPLY_TURN_PROPERTY
+                | conduit_chat::CHAT_PENDING_BODY_REPLY_TURN_PROPERTY
+        )
     };
     if !fragment
         .properties
         .iter()
-        .filter(closed)
-        .eq(face.properties.iter().filter(closed))
+        .filter(reply_state)
+        .eq(face.properties.iter().filter(reply_state))
     {
         return false;
     }

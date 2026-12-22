@@ -164,7 +164,12 @@ fn run_residents(
     }
     let mailbox = owner.host.body_conversation_context_source().unwrap();
     let mut prepared = Some(encounter::prepare(&owner, "Pete", &["Buddy", "Hey Pete"]));
-    let budget = if output.is_some() { 65_000 } else { 30_000 };
+    let budget = if output.is_some() {
+        room::SERVICE_MILLIS
+    } else {
+        30_000
+    };
+    let mut viewer = Viewer::prepare();
     let mut worker = owner.start_service_run(&root, budget, false, 0).unwrap();
     let until = Instant::now() + Duration::from_millis(budget + 10_000);
     let mut encounter = None;
@@ -212,7 +217,7 @@ fn run_residents(
                     )
                 };
                 if let Some(input) = questions.poll(readings + 1, question) {
-                    let (mask, _execution) = present(&face);
+                    let mask = viewer.present(&face);
                     let current = encounter.get_or_insert_with(|| {
                         prepared.take().unwrap().bind(&owner.session).unwrap()
                     });
@@ -240,7 +245,13 @@ fn run_residents(
         if let Some(lab) = output.as_mut().filter(|lab| lab.dialogue) {
             if started
                 && !answered
-                && dialogue.progress(&mut owner, encounter.as_mut().unwrap(), &mut questions, lab)
+                && dialogue.progress(
+                    &mut owner,
+                    encounter.as_mut().unwrap(),
+                    &mut questions,
+                    lab,
+                    &mut viewer,
+                )
             {
                 answered = true;
                 worker.request_lull().unwrap();
@@ -249,7 +260,7 @@ fn run_residents(
             continue;
         }
         if let Some(turn) = expected_turn.as_mut() {
-            if let Some(reply) = turn.progress(&owner, output.as_ref()) {
+            if let Some(reply) = turn.progress(&owner, output.as_ref(), &mut viewer) {
                 assert!(!reply.trim().is_empty());
                 eprintln!("Closed Chat reply in resident Play: {reply:?}");
                 expected_turn = None;
@@ -298,16 +309,24 @@ fn run_residents(
                         .unwrap()
                         .current_follow_up
                 );
-                send_recognition(&mut owner, &face, &input, current, queue, cue)
+                send_recognition(&mut viewer, &mut owner, &face, &input, current, queue, cue)
             } else {
                 let face = owner.local_face_snapshot().unwrap();
-                send(&mut owner, &face, "How do tides work?", 1, queue)
+                send(
+                    &mut viewer,
+                    &mut owner,
+                    &face,
+                    "How do tides work?",
+                    1,
+                    queue,
+                )
             };
             submitted += 1;
             expected_turn = Some(reply::Readout::new(identity));
         }
         std::thread::sleep(Duration::from_millis(5));
     }
+    viewer.close();
     assert!(started && answered, "{:?}", owner.last_execution);
     assert!(owner.session.realization().is_none());
     assert!(owner.runtime_chat.is_none() && owner.runtime_patchbay.is_none());
@@ -319,6 +338,7 @@ fn run_residents(
 }
 
 fn send(
+    viewer: &mut Viewer,
     owner: &mut Owner,
     face: &conduit_face::Face,
     text: &str,
@@ -327,7 +347,7 @@ fn send(
 ) -> String {
     use conduit_face::{FaceInteraction, FaceInteractionArgument};
     use conduit_std_host::terminal_face_mask::TerminalMaskExecution;
-    let (mask, mut execution) = present(face);
+    let mask = viewer.present(face);
     let show = mask.show().unwrap();
     let action = face
         .actions
@@ -347,7 +367,7 @@ fn send(
         sequence,
     )
     .unwrap();
-    let interaction = execution.interact(interaction).unwrap().interaction;
+    let interaction = viewer.execution.interact(interaction).unwrap().interaction;
     let receipt = owner.apply_runtime_chat_action(show, &interaction).unwrap();
     assert_eq!(receipt["queue_sequence"], queue);
     assert!(owner.apply_runtime_chat_action(show, &interaction).is_err());
@@ -361,6 +381,7 @@ fn send(
 // Submit a spoken Chat turn through the same live Fore, preserving its
 // recognition identity all the way through the closed Body reply.
 fn send_recognition(
+    viewer: &mut Viewer,
     owner: &mut Owner,
     face: &conduit_face::Face,
     input: &PreparedTurn,
@@ -370,7 +391,7 @@ fn send_recognition(
     queue: u64,
     (sequence, expected): (u64, &str),
 ) -> String {
-    let (mask, _execution) = present(face);
+    let mask = viewer.present(face);
     let show = mask.show().unwrap();
 
     use host::body_execution::spoken_encounter::{OwnerSpokenRoute, SpokenObservation};
@@ -419,17 +440,37 @@ fn send_recognition(
     receipt["turn_identity"].as_str().unwrap().to_owned()
 }
 
-fn present(
-    face: &conduit_face::Face,
-) -> (
-    conduit_std_host::terminal_face_mask::TerminalFaceMask,
-    conduit_std_host::terminal_mask_execution::HostedTerminalMaskExecution,
-) {
-    use conduit_std_host::terminal_face_mask::TerminalFaceMask;
-    use conduit_std_host::terminal_mask_execution::HostedTerminalMaskExecution;
-    let viewer = StdHost::new();
-    let mut execution = HostedTerminalMaskExecution::new(viewer.advertisement()).unwrap();
-    let mut mask = TerminalFaceMask::prepare(face.clone(), 100, 40).unwrap();
-    mask.present(&mut execution, &mut Vec::new()).unwrap();
-    (mask, execution)
+use host::terminal_mask_execution::HostedTerminalMaskExecution;
+
+// One observer and one checked Mask Plan per run. Every revision still
+// runs a fresh presentation Play with its own acknowledged Show.
+struct Viewer {
+    execution: HostedTerminalMaskExecution,
+    host: StdHost,
+}
+
+impl Viewer {
+    fn prepare() -> Self {
+        let host = StdHost::new();
+        let execution = HostedTerminalMaskExecution::new(host.advertisement()).unwrap();
+        Self { execution, host }
+    }
+
+    fn close(&mut self) {
+        use host::terminal_face_mask::TerminalMaskExecution;
+        self.execution
+            .validate_current_host(self.host.advertisement())
+            .unwrap();
+        if self.execution.has_pending_play() {
+            self.execution.close_without_input().unwrap();
+        }
+    }
+
+    fn present(&mut self, face: &conduit_face::Face) -> host::terminal_face_mask::TerminalFaceMask {
+        self.close();
+        let mut mask =
+            host::terminal_face_mask::TerminalFaceMask::prepare(face.clone(), 100, 40).unwrap();
+        mask.present(&mut self.execution, &mut Vec::new()).unwrap();
+        mask
+    }
 }

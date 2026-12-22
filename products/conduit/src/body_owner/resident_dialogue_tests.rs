@@ -1,6 +1,6 @@
 //! Unscripted room progression. The spoken encounter owns routing. The
 //! observer only learns when to listen and which committed text to render.
-use super::{host, present, reply, room, Instant, Owner, Questions};
+use super::{host, reply, room, Instant, Owner, Questions, Viewer};
 use host::body_execution::{
     spoken_encounter::{OwnerEncounter, OwnerSpokenRoute, SpokenObservation},
     spoken_follow_up::ActiveSpokenFollowUp,
@@ -17,6 +17,7 @@ enum Route {
 pub(super) struct Dialogue {
     observation: u64,
     routes: [Option<Route>; 4],
+    observed: [[u8; 32]; 6],
     reply: Option<reply::Readout>,
     draining: bool,
 }
@@ -28,6 +29,7 @@ impl Dialogue {
         encounter: &mut OwnerEncounter<ActiveSpokenFollowUp>,
         questions: &mut Questions,
         lab: &mut room::Output,
+        viewer: &mut Viewer,
     ) -> bool {
         if self.draining {
             if !lab.drained() {
@@ -37,9 +39,14 @@ impl Dialogue {
             if lab.turn == lab.last {
                 // The independent stimulus audit is retrospective. No cue
                 // or expected route participates in dispatch or playback.
-                if std::env::var_os("CONDUIT_PROOF_ROOM_AUDIT").is_some() {
+                if let Some(path) = std::env::var_os("CONDUIT_PROOF_ROOM_AUDIT") {
+                    use std::io::Write;
                     use Route::{Chat, Reading};
-                    assert_eq!(self.observation, 5);
+                    std::fs::File::create_new(path)
+                        .unwrap()
+                        .write_all(self.observed.as_flattened())
+                        .unwrap();
+                    assert_eq!(self.observation, 6);
                     assert_eq!(self.routes, [Reading, Chat, Reading, Chat].map(Some));
                 }
                 return true;
@@ -47,7 +54,7 @@ impl Dialogue {
             lab.turn += 1;
         }
         if let Some(reply) = &mut self.reply {
-            if let Some(text) = reply.progress(owner, Some(lab)) {
+            if let Some(text) = reply.progress(owner, Some(lab), viewer) {
                 assert!(!text.trim().is_empty());
                 self.reply = None;
                 lab.finish();
@@ -58,9 +65,10 @@ impl Dialogue {
         let Some(input) = questions.poll_recorded(lab.turn) else {
             return false;
         };
+        let received = Instant::now();
         self.observation += 1;
         let face = owner.local_face_snapshot().unwrap();
-        let (mask, _execution) = present(&face);
+        let mask = viewer.present(&face);
         let show = mask.show().unwrap();
         let mut reader = SpokenFaceSession::new(face.clone(), show.clone()).unwrap();
         let turn = input.qualified_turn();
@@ -77,6 +85,17 @@ impl Dialogue {
                 },
             )
             .unwrap();
+        if std::env::var_os("CONDUIT_PROOF_ROOM_AUDIT").is_some() {
+            if let Some(slot) = self.observed.get_mut((self.observation - 1) as usize) {
+                if let Some(bytes) = turn.user_event() {
+                    let event = conduit_tongues::decode_recognition_event(bytes).unwrap();
+                    if let Some(message) = conduit_tongues::committed_user_message(&event).unwrap()
+                    {
+                        *slot = phrase_digest(&message.text);
+                    }
+                }
+            }
+        }
         match route {
             OwnerSpokenRoute::PerceptionOnly => {
                 assert!(reader.take_text_readout().unwrap().is_none());
@@ -108,6 +127,33 @@ impl Dialogue {
                 eprintln!("Resident Chat {}", lab.turn);
             }
         }
+        eprintln!(
+            "Recognized input to owner decision {:?}",
+            received.elapsed()
+        );
         false
     }
+}
+
+// Only synthetic English cues are compared. Preserve token boundaries so
+// "makes snow" cannot match "makes no" after punctuation is discarded.
+fn phrase_digest(text: &str) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    for word in text
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+    {
+        digest.update(word.to_ascii_lowercase());
+        digest.update([0]);
+    }
+    digest.finalize().into()
+}
+
+#[test]
+fn cue_comparison_ignores_case_and_punctuation_but_preserves_words() {
+    assert_eq!(phrase_digest("Hey, Pete!"), phrase_digest(" hey PETE "));
+    assert_ne!(phrase_digest("makes snow"), phrase_digest("makes no"));
+    assert_ne!(phrase_digest("a part"), phrase_digest("apart"));
+    assert_ne!(phrase_digest("why ice"), phrase_digest("ice"));
 }

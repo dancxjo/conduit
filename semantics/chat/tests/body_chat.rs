@@ -56,6 +56,7 @@ fn prompt_uses_bounded_owned_history_and_current_body_truth() {
     assert!(prompt.contains("Roseau"));
     let object: serde_json::Value = serde_json::from_str(&prompt).unwrap();
     assert_eq!(object["schema"], "conduit.body/chat-prompt-value@4");
+    assert!(object.get("current_activity").is_none());
     let positions = ["body", "history", "current_message", "instruction"]
         .map(|field| prompt.find(&format!("\"{field}\":")).unwrap());
     assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
@@ -298,6 +299,17 @@ fn identical_wording_in_distinct_admitted_turns_yields_distinct_model_requests()
         (second, "tongues/second/turn"),
     ] {
         let prompt: serde_json::Value = serde_json::from_slice(&request.encoded_request).unwrap();
+        assert_eq!(prompt["schema"], "conduit.body/chat-prompt-value@5");
+        assert_eq!(prompt["current_activity"], "answering_current_message");
+        let raw = std::str::from_utf8(&request.encoded_request).unwrap();
+        let positions = [
+            "history",
+            "instruction",
+            "current_activity",
+            "current_message",
+        ]
+        .map(|field| raw.find(&format!("\"{field}\":")).unwrap());
+        assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
         assert_eq!(prompt["source_turn_identity"], identity);
         assert_eq!(prompt["request_identity"], request.request_identity);
     }
@@ -313,4 +325,22 @@ fn both_prompt_contracts_admit_the_entire_context_cord() {
         assert!(prompt.limits.max_queue_bytes >= context.limits.max_queue_bytes);
         assert!(prompt.limits.max_queue_bytes >= MAXIMUM_BODY_CHAT_PROMPT_BYTES as u32);
     }
+}
+
+#[test]
+fn current_exchange_does_not_reuse_the_previous_topic_as_activity() {
+    let encoded = conduit_chat::encode_body_conversation_context(&context()).unwrap();
+    let mut state = BodyChatPromptState::new(&encoded, 4).unwrap();
+    state.request_for_turn(b"Explain tides.", "turn/1").unwrap();
+    state.record_response(b"The Moon attracts water.").unwrap();
+    let request = state
+        .request_for_turn(b"What are you doing?", "turn/2")
+        .unwrap();
+    let prompt: serde_json::Value = serde_json::from_slice(&request.encoded_request).unwrap();
+    assert_eq!(prompt["current_activity"], "answering_current_message");
+    assert_eq!(prompt["source_turn_identity"], "turn/2");
+    assert_eq!(prompt["current_message"], "What are you doing?");
+    assert_eq!(prompt["history"].as_array().unwrap().len(), 2);
+    assert!(prompt["history"].to_string().contains("tides"));
+    assert!(request.encoded_request.len() <= conduit_chat::MAXIMUM_BODY_CHAT_PROMPT_BYTES);
 }

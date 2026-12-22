@@ -29,6 +29,8 @@ impl RoomInput {
         stream: &mut UnixStream,
         listen: Listen,
         reopen: bool,
+        maximum_blocks: u64,
+        cancelled: impl Fn() -> bool,
     ) -> Option<controlled::PreparedTurn> {
         // Open the next selected interval only after all prior audio drained.
         stream
@@ -58,16 +60,15 @@ impl RoomInput {
         // detector decides where speech starts and ends inside this listen.
         // A transport bound only. The checked encounter still evaluates
         // elapsed time since admission, including any intervening playback.
-        let blocks = match listen {
-            Listen::Address => 80,
-            Listen::FollowUp => 300,
-        };
-        let deadline = Instant::now() + Duration::from_millis(blocks * 100 + 2000);
+        let deadline = Instant::now() + Duration::from_millis(maximum_blocks * 100 + 2000);
         // Preserve the quiet vocative before the first sustained vowel.
         // Never borrow samples from a previous listen or from playback.
         let mut incoming = self.adapter.incoming_clip().unwrap();
         let mut captured = ClipHistory::new();
-        for block in 0..blocks {
+        for block in 0..maximum_blocks {
+            if cancelled() {
+                return None;
+            }
             if block > 0 {
                 stream.write_all(&[255; 12]).unwrap();
             }
@@ -81,7 +82,9 @@ impl RoomInput {
             let mut packet = [0u8; 8 + 3200];
             let left = deadline.saturating_duration_since(Instant::now());
             assert!(!left.is_zero(), "room capture deadline");
-            stream.set_read_timeout(Some(left)).unwrap();
+            stream
+                .set_read_timeout(Some(left.min(Duration::from_secs(3))))
+                .unwrap();
             stream.read_exact(&mut packet).unwrap();
             let start = u64::from_le_bytes(packet[..8].try_into().unwrap());
             assert!(if block == 0 {
