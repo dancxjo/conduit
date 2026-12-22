@@ -1,7 +1,5 @@
 //! Feed sample commands into an initialized scan around the exact Q14 equation.
 use conduit_core::*;
-#[path = "common_acoustic_timed/boundary.rs"]
-mod boundary;
 mod common_source_recurrence;
 #[path = "common_acoustic_timed/partition_kernel.rs"]
 mod kernel;
@@ -193,7 +191,7 @@ fn cancelling_scan_play_invalidates_held_output() {
     };
     let fragment = &fixture.plan.fragments[0];
     let expected = bind_active_play(&fragment.plan_id, &fragment.host_id, &fragment.boot_id, 0);
-    let mut play = boundary::prepare(
+    let mut play = kernel::boundary::prepare(
         fixture.plan,
         &fixture.front,
         &fixture.registry,
