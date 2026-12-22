@@ -61,6 +61,12 @@ fn private_name_requires_current_distinct_supported_evidence() {
         assert!(!eligible(&[(gate, 0), ("score", 100)]), "{gate}");
     }
     for change in [
+        ("result_consent_revision", 2),
+        ("current_consent_revision", 2),
+        ("winner_slot", 0),
+        ("binding_slot", 0),
+        ("binding_revision", 2),
+        ("current_binding_revision", 2),
         ("result_generation", 6),
         ("gallery_generation", 8),
         ("score", 79),
@@ -70,6 +76,24 @@ fn private_name_requires_current_distinct_supported_evidence() {
     ] {
         assert!(!eligible(&[change]), "{change:?}");
     }
+    // No gallery rewrite between withdrawal, regrant and correction.
+    let project = |consent, result, current, binding, latest| {
+        [
+            ("consent_current", consent),
+            ("result_consent_revision", result),
+            ("current_consent_revision", current),
+            ("binding_revision", binding),
+            ("current_binding_revision", latest),
+            ("winner_slot", 0),
+            ("binding_slot", 0),
+            ("score", 100),
+        ]
+    };
+    assert!(eligible(&project(1, 5, 5, 3, 3)));
+    assert!(!eligible(&project(0, 5, 6, 3, 3)));
+    assert!(!eligible(&project(1, 5, 7, 3, 3)));
+    assert!(!eligible(&project(1, 7, 7, 3, 4)));
+    assert!(eligible(&project(1, 7, 7, 4, 4)));
     assert!(!eligible(&[("separation", 0), ("minimum_separation", 0)]));
     assert!(eligible(&[("score", 79), ("minimum_score", 79)]));
 }
