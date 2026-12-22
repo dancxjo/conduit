@@ -27,6 +27,8 @@ mode = parser.add_mutually_exclusive_group(required=True)
 mode.add_argument('--authorize-dialogue-audio', action='store_true')
 mode.add_argument('--authorize-renewal-audio', action='store_true')
 mode.add_argument('--authorize-dialogue-participant', action='store_true')
+mode.add_argument('--authorize-listening-participant', action='store_true',
+                  help='consenting participant, up to 15 minutes of resident service')
 mode.add_argument('--authorize-resident-stream-audio', action='store_true')
 mode.add_argument('--authorize-resident-audio', action='store_true')
 mode.add_argument('--authorize-room-audio', action='store_true')
@@ -38,11 +40,12 @@ parser.add_argument('bundle')
 parser.add_argument('turns', nargs='?', type=int, choices=(2, 3, 4))
 args = parser.parse_args()
 resident_stream = args.authorize_resident_stream_audio
+listening = args.authorize_listening_participant
 renewal = args.authorize_renewal_audio
 synthetic_dialogue = args.authorize_dialogue_audio or renewal
-dialogue = synthetic_dialogue or args.authorize_dialogue_participant
+dialogue = synthetic_dialogue or args.authorize_dialogue_participant or listening
 resident = args.authorize_resident_audio or resident_stream or dialogue
-participant = args.authorize_participant_audio or args.authorize_dialogue_participant
+participant = args.authorize_participant_audio or args.authorize_dialogue_participant or listening
 readdress = args.authorize_readdress_audio
 context_trial = args.authorize_context_audio
 if not __debug__ or (args.turns is not None and not args.authorize_participant_audio):
@@ -52,6 +55,8 @@ test_name = 'microphone_intervals_reach_two'
 if renewal:
     turns = 6
     test_name = 'resident_dialogue_renews_after_expiry'
+elif listening:
+    test_name = 'resident_dialogue_listens_until_service_deadline'
 elif dialogue:
     test_name = 'resident_dialogue_routes_each_microphone_turn'
 elif resident_stream:
@@ -209,7 +214,7 @@ lock = threading.Condition()
 
 def start_capture():
     # Owner workset preparation and fresh Boot recovery need no room audio.
-    seconds = 145 if renewal else 85
+    seconds = 920 if listening else 145 if renewal else 85
     cap = sp.Popen(ssh[:1] + ['-M'] + ssh[1:] + [f'timeout {seconds + 5} arecord -q --fatal-errors -D plughw:Device,0 -t raw -f S16_LE -r16000 -c1 -d{seconds}'], stdout=sp.PIPE)
 
     def stop():
@@ -343,7 +348,7 @@ def resident_reply(c, f, turn, size, overlapping, diagnostics, checks, listen_st
                     # Earliest possible end at nominal sample rate, independent
                     # of transport and device buffering. No playback claim.
                     margin = before / 44100 - (now - first)
-                    if margin > 0:
+                    if margin > 0 and not participant:
                         overlapping.add((turn, index))
                     print('Ryan segment', turn, index, 'lead ms', round(margin * 1000), flush=True)
                 total += len(packet)
@@ -454,6 +459,8 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
     server.settimeout(55)
     env = dict(os.environ, CONDUIT_PROOF_ROOM_TURNS=str(turns), CONDUIT_PROOF_ROOM_SOCKET=path, CONDUIT_PROOF_WHISPER_DIR=str(recog), CONDUIT_PROOF_OLLAMA='http://127.0.0.1:11434', CONDUIT_PROOF_OLLAMA_MODEL='gemma3:latest', CONDUIT_PROOF_OLLAMA_MEMORY_MIB='6000')
     env.pop('CONDUIT_PROOF_ROOM_AUDIT', None)
+    if listening or renewal:
+        env.pop('CONDUIT_PROOF_ROOM_TURNS', None)
     if synthetic_dialogue:
         audit_path = Path(td) / 'observed.bin'
         env['CONDUIT_PROOF_ROOM_AUDIT'] = str(audit_path)
@@ -497,12 +504,12 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                             active = None
                         if reopen:
                             assert (participant or readdress or resident) and opened and not replied
-                            if synthetic_dialogue:
+                            if synthetic_dialogue and opened <= turns:
                                 inspect_unanswered(ordinal, listen_start, cursor)
-                            assert args.authorize_dialogue_participant or reopens < 2
+                            assert listening or args.authorize_dialogue_participant or reopens < 2
                             reopens += 1
                         else:
-                            assert opened < turns and (opened == 0 or replied)
+                            assert (listening or opened < turns + int(renewal)) and (opened == 0 or replied)
                             replied = False
                             opened += 1
                             reopens = 0
@@ -511,6 +518,11 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                             listen_start = count
                         if participant:
                             print('Listening for', 'follow-up' if opened > 1 and not reopen else 'address', flush=True)
+                        elif renewal and opened > turns:
+                            assert not reopen, 'unexpected observation after final drain'
+                            renewal_checked = False
+                            quiet_start = time.monotonic()
+                            print('Microphone reopened after final drain', flush=True)
                         elif synthetic_dialogue:
                             # Exactly one presentation of each synthetic prompt.
                             # Never resubmit an address after a failed recognition.
@@ -596,7 +608,13 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                     replied = True
                 if active is not None:
                     active.result(timeout=35)
-            assert opened == turns and replied
+            if renewal:
+                assert opened == turns + 1 and not replied
+                print('Final open listen seconds', round(time.monotonic() - quiet_start, 2), flush=True)
+            elif listening:
+                assert opened > 0
+            else:
+                assert opened == turns and replied
             status = test.wait(timeout=45 if resident else 5)
             # A routing refusal after the last drain must not hide the
             # independent microphone comparison or count as success.
