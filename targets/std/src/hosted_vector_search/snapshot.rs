@@ -13,6 +13,9 @@ use conduit_core::{
 };
 use serde::{Deserialize, Serialize};
 
+mod revision;
+pub use revision::{ExactVectorChange, PreparedVectorRevision, PublishedVectorRevision};
+
 const LIMIT: usize = conduit_std_offers::JSON_SNAPSHOT_MAXIMUM_BYTES as usize;
 type Candidate = ExactVectorSearchCandidate<String>;
 
