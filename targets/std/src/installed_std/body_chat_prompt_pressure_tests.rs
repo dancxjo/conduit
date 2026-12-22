@@ -158,3 +158,74 @@ fn response_waits_for_completion_and_sufficient_byte_credit() {
         assert_eq!(io.test_output(PortId(2)), (bytes == 12).then_some(reply));
     }
 }
+
+#[test]
+fn committed_history_acknowledgement_needs_no_output_and_releases_next_turn() {
+    let mut back = pending_back(None);
+    back.committed_turn = true;
+    let input = StepInputBytes::test_frame([None; 3], None);
+    let completion = Some((
+        RequestId(3),
+        conduit_kernel::HostCallOutcome {
+            disposition: HostCallDisposition::Completed,
+            output: None,
+            failure: None,
+        },
+    ));
+    let human = ValueRef {
+        slot: 2,
+        generation: 1,
+        byte_len: 9,
+    };
+    let mut ack = StepIo::test_frame(
+        [Some(human), None, None],
+        [false; 3],
+        [None; 3],
+        completion,
+        8,
+    );
+    assert_eq!(back.step(&mut ack, &input), StepOutcome::Progress);
+    assert!(back.pending.is_none());
+    assert!(!ack.test_consumed(PortId(0)));
+    for port in 0..3 {
+        assert_eq!(ack.test_output(PortId(port)), None);
+    }
+    let mut next = StepIo::test_frame([Some(human), None, None], [false; 3], [None; 3], None, 8);
+    assert_eq!(back.step(&mut next, &input), StepOutcome::Progress);
+    assert_eq!(next.test_host_request().unwrap().1, INPUT_HOST_CALLS[0]);
+}
+
+#[test]
+fn prompt_completion_shape_is_specific_to_port_and_variant() {
+    let input = StepInputBytes::test_frame([None; 3], None);
+    let value = ValueRef {
+        slot: 2,
+        generation: 1,
+        byte_len: 9,
+    };
+    for (committed, port, unexpected_output) in [
+        (false, 1, false),
+        (true, 0, false),
+        (false, 0, false),
+        (true, 1, true),
+        (true, 2, true),
+        (false, 2, true),
+    ] {
+        let mut back = pending_back((port == 0).then_some(value));
+        back.committed_turn = committed;
+        back.pending = Some((RequestId(3), port));
+        let completion = Some((
+            RequestId(3),
+            conduit_kernel::HostCallOutcome {
+                disposition: HostCallDisposition::Completed,
+                output: unexpected_output.then(|| BoundedValueRef::new(value, 9).unwrap()),
+                failure: None,
+            },
+        ));
+        let mut io = StepIo::test_frame([None; 3], [false; 3], [Some(64); 3], completion, 8);
+        assert_eq!(
+            back.step(&mut io, &input),
+            step_fail(FailureCode::HostCallFailed, 3)
+        );
+    }
+}
