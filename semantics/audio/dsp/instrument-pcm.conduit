@@ -35,6 +35,11 @@ plot instrument-prior-state (
     .0
 )
 
+plot instrument-control-stage (
+    >> control: PeriodicInstrumentFrameControl...| <= 32768B
+    stage: SharedExcitationStage...| <= 32768B >>
+) = (SharedExcitationStage.instrument_control(.))
+
 plot instrument-frame-retain (
     >> value: SharedExcitationStage <= 32768B
     result: SharedExcitationStage <= 32768B >>
@@ -72,10 +77,12 @@ plot periodic-instrument-pcm (
     >> controls: PeriodicInstrumentFrameControl...| <= 32768B
     pcm: PcmFrames...| <= 541B >>
 ) {
+    tag: instrument-control-stage()
     frames: scan(initial, maximum-items = 64) instrument-frame-step()
     project: instrument-sample()
     blocks: audio/block-pcm16(block-frames = block_frames, maximum-frames = 64, clock-id = clock_id, start-frame = start_frame)
-    controls >> (SharedExcitationStage.instrument_control(.)) >> frames.item
+    controls >> tag.control
+    tag.stage >> frames.item
     frames.combined >> project.state
     project.sample >> blocks.samples
     blocks.pcm >> pcm

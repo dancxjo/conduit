@@ -9,6 +9,10 @@ use conduit_plot::{
     PortableExpressionProgram, PreparedPortableExpressionEvaluator,
 };
 
+mod controls;
+pub use controls::DspBlockControl;
+use controls::PreparedDspControl;
+
 const MAXIMUM_FRAME_EXPRESSIONS: usize = 32;
 pub const MAXIMUM_DSP_BLOCK_FRAMES: usize = crate::PCM16_BLOCK_MAXIMUM_FRAMES as usize;
 const EXPRESSION_REVISION: &str = "conduitese/pure-expression-operation@1";
@@ -19,6 +23,7 @@ pub struct PreparedDspFrameProgram {
     expanded_plot_id: ExpandedPlotId,
     stages: Vec<PreparedPortableExpressionEvaluator>,
     sample_projection: PreparedPortableExpressionEvaluator,
+    control: PreparedDspControl,
     block_state: Vec<u8>,
 }
 
@@ -110,16 +115,7 @@ impl PreparedDspFrameProgram {
                 next_port = &cord.sink_port_id;
             }
         }
-        let projection = expand_canonical_plot_for_authoring(
-            &package.checked,
-            "instrument-sample",
-            &package.profiles,
-        )
-        .map_err(|error| format!("expand DSP sample projection: {error:?}"))?;
-        let [gear] = projection.expanded.gears.as_slice() else {
-            return Err("DSP sample projection requires one expression".into());
-        };
-        let program = checked_program(gear)?;
+        let program = single_program(package, "instrument-sample")?;
         if prior_output_type.as_ref() != Some(&program.input_type)
             || program.output_type
                 != StructuredInfoType::leaf(kind_id("value/i32"))
@@ -127,6 +123,7 @@ impl PreparedDspFrameProgram {
         {
             return Err("DSP sample projection differs from the frame output Type".into());
         }
+        let control = PreparedDspControl::prepare(package, &program.input_type)?;
         let sample_projection = PreparedPortableExpressionEvaluator::new(&program)
             .map_err(|error| format!("prepare DSP sample projection: {error:?}"))?;
         let state_capacity = stages
@@ -137,6 +134,7 @@ impl PreparedDspFrameProgram {
             expanded_plot_id: expanded.expanded_plot_id.clone(),
             stages,
             sample_projection,
+            control,
             block_state: Vec::with_capacity(state_capacity),
         })
     }
@@ -157,17 +155,42 @@ impl PreparedDspFrameProgram {
         state: &[u8],
         samples: &mut [i16],
     ) -> Result<&[u8], PortableExpressionEvaluationRefusal> {
+        self.render_controlled_block(state, &[], samples)
+    }
+
+    /// Apply each checked control before its addressed frame, preserving the
+    /// state produced by the preceding frame. Offsets are relative to this block.
+    pub fn render_controlled_block(
+        &mut self,
+        state: &[u8],
+        controls: &[DspBlockControl<'_>],
+        samples: &mut [i16],
+    ) -> Result<&[u8], PortableExpressionEvaluationRefusal> {
         use PortableExpressionEvaluationRefusal as Refusal;
         if samples.is_empty()
             || samples.len() > MAXIMUM_DSP_BLOCK_FRAMES
             || state.len() > self.block_state.capacity()
+            || controls.len() > samples.len()
+            || controls
+                .last()
+                .is_some_and(|last| last.offset >= samples.len())
+            || controls
+                .windows(2)
+                .any(|pair| pair[0].offset >= pair[1].offset)
         {
             return Err(Refusal::InvalidInput);
         }
         self.block_state.clear();
         self.block_state.extend_from_slice(state);
-        for sample in samples {
-            let next = evaluate_stages(&mut self.stages, &self.block_state)?;
+        let mut controls = controls.iter().peekable();
+        for (offset, sample) in samples.iter_mut().enumerate() {
+            let input = if let Some(control) = controls.next_if(|control| control.offset == offset)
+            {
+                self.control.apply(&self.block_state, control.encoded)?
+            } else {
+                &self.block_state
+            };
+            let next = evaluate_stages(&mut self.stages, input)?;
             let code = self.sample_projection.evaluate(next)?;
             let code = i32::from_le_bytes(code.try_into().map_err(|_| Refusal::InvalidProgram)?);
             *sample = i16::try_from(code).map_err(|_| Refusal::Arithmetic)?;
@@ -176,6 +199,18 @@ impl PreparedDspFrameProgram {
         }
         Ok(&self.block_state)
     }
+}
+
+fn single_program(
+    package: &DspSourcePackage,
+    name: &str,
+) -> Result<PortableExpressionProgram, String> {
+    let graph = expand_canonical_plot_for_authoring(&package.checked, name, &package.profiles)
+        .map_err(|error| format!("expand {name}: {error:?}"))?;
+    let [gear] = graph.expanded.gears.as_slice() else {
+        return Err(format!("{name} requires one checked expression"));
+    };
+    checked_program(gear)
 }
 
 fn checked_program(gear: &CheckedGear) -> Result<PortableExpressionProgram, String> {

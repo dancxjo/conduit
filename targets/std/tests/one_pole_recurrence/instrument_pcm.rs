@@ -5,9 +5,15 @@ use conduit_composite::{
 };
 use conduit_kernel::scheduler::RemoteIngressOutcome;
 use conduit_plot::*;
+use conduit_semantic_catalog::{DspBlockControl, PreparedDspFrameProgram};
 use std::time::{Duration, Instant};
 
-fn prepare() -> (common_source_recurrence::Fixture, StructuredInfoType) {
+fn prepare() -> (
+    common_source_recurrence::Fixture,
+    StructuredInfoType,
+    PreparedDspFrameProgram,
+    Vec<u8>,
+) {
     let package = conduit_semantic_catalog::prepare_dsp_source_package().unwrap();
     let stage = package
         .checked
@@ -87,7 +93,12 @@ fn prepare() -> (common_source_recurrence::Fixture, StructuredInfoType) {
         .find(|ty| ty.name == "PeriodicInstrumentFrameControl")
         .unwrap()
         .value_type;
-    (fixture, command.clone())
+    (
+        fixture,
+        command.clone(),
+        PreparedDspFrameProgram::prepare(&package).unwrap(),
+        encoded,
+    )
 }
 
 fn control(ty: &StructuredInfoType, feedback: Option<[i32; 2]>) -> Vec<u8> {
@@ -142,7 +153,7 @@ fn control(ty: &StructuredInfoType, feedback: Option<[i32; 2]>) -> Vec<u8> {
 
 #[test]
 fn packaged_instrument_renders_pcm_in_one_sealed_play() {
-    let (fixture, command) = prepare();
+    let (fixture, command, mut renderer, initial) = prepare();
     let mut host = kernel::boundary::prepare(
         fixture.plan,
         &fixture.front,
@@ -245,4 +256,58 @@ fn packaged_instrument_renders_pcm_in_one_sealed_play() {
             270, 180, 211, 203, 211, 210, 298, 193, 226, 211, 216, 414, 513, 693, 720
         ]
     );
+
+    let updates = [
+        DspBlockControl {
+            offset: 12,
+            encoded: &controls[1].encoded,
+        },
+        DspBlockControl {
+            offset: 30,
+            encoded: &controls[2].encoded,
+        },
+    ];
+    let mut rendered = [0_i16; 34];
+    let (result, allocation) = kernel::allocation_probe::observe(|| {
+        renderer.render_controlled_block(&initial, &updates, &mut rendered)
+    });
+    let final_state = result.unwrap().to_vec();
+    assert_eq!((allocation.allocations, allocation.reallocations), (0, 0));
+    assert_eq!(rendered.as_slice(), samples.as_slice());
+
+    let mut partitioned = [0_i16; 34];
+    let (first, second) = partitioned.split_at_mut(16);
+    let carried = renderer
+        .render_controlled_block(&initial, &updates[..1], first)
+        .unwrap()
+        .to_vec();
+    let second_update = DspBlockControl {
+        offset: 14,
+        ..updates[1]
+    };
+    assert_eq!(
+        renderer
+            .render_controlled_block(&carried, &[second_update], second)
+            .unwrap(),
+        final_state
+    );
+    assert_eq!(partitioned, rendered);
+    for invalid in [[updates[0], updates[0]], [updates[1], updates[0]]] {
+        assert_eq!(
+            renderer.render_controlled_block(&initial, &invalid, &mut partitioned),
+            Err(PortableExpressionEvaluationRefusal::InvalidInput)
+        );
+    }
+    assert_eq!(
+        renderer.render_controlled_block(
+            &initial,
+            &[DspBlockControl {
+                offset: 34,
+                ..updates[1]
+            }],
+            &mut partitioned
+        ),
+        Err(PortableExpressionEvaluationRefusal::InvalidInput)
+    );
+    assert_eq!(partitioned, rendered);
 }
