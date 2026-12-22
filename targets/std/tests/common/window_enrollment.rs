@@ -42,6 +42,7 @@ impl Enrollment {
         &mut self,
         slot: usize,
         consent: bool,
+        source_bound: bool,
         interval: QualifiedRecognitionInterval,
         summary: PlaybackEchoSummary,
     ) -> String {
@@ -75,10 +76,10 @@ impl Enrollment {
                         "local_enrollment_consent" => consent,
                         "unseen_lineage" => !self.accepted.contains(&Some(interval)),
                         "playback_clear" => summary.playback_reference_frames == 0,
+                        "source_bound" => source_bound,
                         "sample_confirmed"
                         | "participant_bound"
                         | "session_current"
-                        | "source_bound"
                         | "compatible_profile"
                         | "live_external_speaker"
                         | "single_speaker"

@@ -79,7 +79,9 @@ fn window_through_ordinary_play() {
         (3, 0, active, Some((0, false, "consent_missing"))),
         (1, 1, active, Some((0, true, "eligible"))),
         (1, 1, active, Some((1, true, "repeated_evidence"))),
+        (2, 2, replacement, Some((1, true, "uncertain_source"))),
         (2, 2, active, Some((1, true, "eligible"))),
+        (1, 3, active, Some((0, true, "capacity_exhausted"))),
         (1, 3, active, None),
         (1, 3, replacement, None),
         (2, 4, active, None),
@@ -97,10 +99,24 @@ fn window_through_ordinary_play() {
             .interval();
         let qualified = producer.qualify(interval).unwrap();
         if let Some((slot, consent, expected)) = offer {
-            let decision = enrollment.offer(slot, consent, qualified, turn.evidence.summary());
+            let decision = enrollment.offer(
+                slot,
+                consent,
+                active.qualify(interval) == Some(qualified),
+                qualified,
+                turn.evidence.summary(),
+            );
             assert_eq!(decision, expected);
             if decision != "eligible" {
-                assert!(turn.qualified_turn().user_event().is_some());
+                let event = conduit_tongues::decode_recognition_event(
+                    turn.qualified_turn().user_event().unwrap(),
+                )
+                .unwrap();
+                let message = conduit_tongues::committed_user_message(&event)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(message.text, "controlled");
+                assert!(!message.turn_identity.is_empty());
                 continue;
             }
         }
