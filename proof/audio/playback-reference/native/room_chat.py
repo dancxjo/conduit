@@ -38,7 +38,9 @@ if not __debug__ or (args.turns is not None and not participant):
     parser.error('checks required and only participant mode accepts a turn count')
 turns = 4 if context_trial else 3 if readdress else (args.turns or 2)
 test_name = 'microphone_intervals_reach_two'
-if participant or readdress:
+if readdress:
+    test_name = 'expired_microphone_encounter_accepts_a_fresh_address'
+elif participant:
     test_name = 'participant_microphone_reaches_committed'
 elif context_trial:
     test_name = 'context_microphone_reaches_four'

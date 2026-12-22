@@ -14,6 +14,7 @@ use std::{
 pub(super) enum Source {
     Regression,
     ContextTrial,
+    Readdress,
     Participant,
 }
 
@@ -57,6 +58,7 @@ impl Room {
         match self.source {
             Source::Regression => 2,
             Source::ContextTrial => 4,
+            Source::Readdress => 3,
             Source::Participant => {
                 let turns = std::env::var("CONDUIT_PROOF_ROOM_TURNS")
                     .unwrap()
@@ -83,7 +85,7 @@ impl Room {
         }
     }
     pub(super) fn address(&mut self) -> Capture {
-        if !matches!(self.source, Source::Participant) {
+        if !matches!(self.source, Source::Participant | Source::Readdress) {
             return self
                 .interval(Listen::Address, false)
                 .expect("missing initial address");
@@ -109,7 +111,7 @@ impl Room {
         play: &conduit_core::ActivePlayId,
     ) -> Capture {
         let capture = self.interval(Listen::FollowUp, false);
-        if !matches!(self.source, Source::Participant) {
+        if !matches!(self.source, Source::Participant | Source::Readdress) {
             return capture.expect("missing scripted follow-up");
         }
         // Recheck after recognition. A listen can straddle expiry. Never
@@ -361,4 +363,28 @@ fn drain_requires_exact_order_and_whole_bounded_pcm_samples() {
     write.write_all(&[0; 11]).unwrap();
     drop(write);
     assert!(drain(&mut read, position).is_err());
+}
+
+#[test]
+#[ignore = "requires two selected microphone intervals, Whisper, Ollama and an external acoustic observer"]
+fn microphone_intervals_reach_two_committed_spoken_replies() {
+    run_face(false, false, "", Some(Room::connect(Source::Regression)));
+}
+
+#[test]
+#[ignore = "requires four acoustic cues, Motherbrain capture, Whisper, Ollama and Ryan"]
+fn context_microphone_reaches_four_committed_spoken_replies() {
+    run_face(false, false, "", Some(Room::connect(Source::ContextTrial)));
+}
+
+#[test]
+#[ignore = "requires an opted-in participant at Motherbrain and the acoustic observer"]
+fn participant_microphone_reaches_committed_spoken_replies() {
+    run_face(false, false, "", Some(Room::connect(Source::Participant)));
+}
+
+#[test]
+#[ignore = "requires the acoustic observer and a quiet follow-up interval"]
+fn expired_microphone_encounter_accepts_a_fresh_address() {
+    run_face(false, false, "", Some(Room::connect(Source::Readdress)));
 }

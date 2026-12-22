@@ -33,7 +33,16 @@ pub(super) fn submit_question(
                 .map_err(|e| format!("{e:?}"))?;
             match route {
                 SpokenRecognitionInteraction::Chat(action) => {
-                    if !matches!(capture.source, room::Source::Participant) {
+                    if matches!(capture.source, room::Source::Readdress) {
+                        let expected = match ordinal {
+                            0 => "hey pete tell me the capital of japan",
+                            1 => "hey pete tell me the capital of france",
+                            2 => "what about italy",
+                            _ => return Err("unexpected renewal turn".into()),
+                        };
+                        verify_cue(&action.message().text, expected)?;
+                        eprintln!("Complete renewal cue confirmed at ordinal {ordinal}");
+                    } else if !matches!(capture.source, room::Source::Participant) {
                         verify_room_address(&action.message().text, ordinal)?;
                     }
                     if matches!(capture.source, room::Source::Regression) {

@@ -10,39 +10,6 @@ mod room;
 mod room_encounter;
 
 #[test]
-#[ignore = "requires two selected microphone intervals, Whisper, Ollama and an external acoustic observer"]
-fn microphone_intervals_reach_two_committed_spoken_replies() {
-    run_face(
-        false,
-        false,
-        "",
-        Some(room::Room::connect(room::Source::Regression)),
-    );
-}
-
-#[test]
-#[ignore = "requires four acoustic cues, Motherbrain capture, Whisper, Ollama and Ryan"]
-fn context_microphone_reaches_four_committed_spoken_replies() {
-    run_face(
-        false,
-        false,
-        "",
-        Some(room::Room::connect(room::Source::ContextTrial)),
-    );
-}
-
-#[test]
-#[ignore = "requires an opted-in participant at Motherbrain and the acoustic observer"]
-fn participant_microphone_reaches_committed_spoken_replies() {
-    run_face(
-        false,
-        false,
-        "",
-        Some(room::Room::connect(room::Source::Participant)),
-    );
-}
-
-#[test]
 #[ignore = "requires an installed Ollama model and selected eSpeak installation"]
 fn live_mask_acknowledges_two_replies_in_one_wake() {
     run_repeated_face(false, false, NAME_QUESTION);
