@@ -211,30 +211,13 @@ fn invalid_json_occupied_generation_and_precancellation_preserve_committed_catal
     )
     .is_err());
     let after_occupied = stored_files(&root.0);
-    // The immutable publication protocol retains its staged candidate after a
-    // failed non-replacing link. Root reconciles it; it is not a committed record.
-    for (path, bytes) in &before {
-        assert!(
-            after_occupied
-                .get(path)
-                .is_some_and(|actual| actual == bytes),
-            "occupied publication changed committed file {path:?}"
-        );
-    }
-    let published = before
-        .keys()
-        .find(|path| path.starts_with("snapshots"))
-        .unwrap();
-    let candidate = Path::new("snapshots").join(format!(
-        ".pending-{}",
-        published.file_name().unwrap().to_str().unwrap()
-    ));
-    assert_eq!(after_occupied.len(), before.len() + 1);
-    assert!(!before.contains_key(&candidate));
-    assert!(after_occupied
-        .get(&candidate)
-        .unwrap()
-        .ends_with(replacement.content().as_bytes()));
+    // The generation was already occupied before the attempt. Refusal must
+    // preserve every committed byte and leave no new staged candidate. A race
+    // at the non-replacing link is a separate recovery case.
+    assert!(
+        after_occupied == before,
+        "occupied generation changed committed or staged file custody"
+    );
     let (cancelled, _) =
         execution::execute(&root.0, "boot/cancelled", BODY, Some(json), true).unwrap();
     assert!(cancelled.is_empty());

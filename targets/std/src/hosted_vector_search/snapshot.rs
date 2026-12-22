@@ -13,6 +13,13 @@ use conduit_core::{
 };
 use serde::{Deserialize, Serialize};
 
+mod pages;
+pub use pages::{ExactVectorManifest, ExactVectorPageLookup, MAXIMUM_EXACT_PAGES};
+mod revision;
+pub use revision::{
+    ExactVectorChange, PreparedPagedRevision, PreparedVectorRevision, PublishedVectorRevision,
+};
+
 const LIMIT: usize = conduit_std_offers::JSON_SNAPSHOT_MAXIMUM_BYTES as usize;
 type Candidate = ExactVectorSearchCandidate<String>;
 
@@ -121,6 +128,14 @@ impl ExactVectorSnapshot {
             },
             &mut bytes,
         )?;
+        Ok((Self::from_encoded(contract, bytes, len)?, membership))
+    }
+
+    fn from_encoded(
+        contract: &VectorIndexContract,
+        bytes: [u8; LIMIT],
+        len: usize,
+    ) -> Result<Self, SnapshotRefusal> {
         if len as u64 > contract.bounds.maximum_storage_bytes {
             return Err(SnapshotRefusal::Capacity);
         }
@@ -142,11 +157,17 @@ impl ExactVectorSnapshot {
                 expires_at: None,
             },
         };
-        Ok((Self { bytes, reference }, membership))
+        Ok(Self { bytes, reference })
     }
 
     pub fn reference(&self) -> &BoundedResourceRef {
         &self.reference
+    }
+
+    /// Exact prepared JsonText input for a selected snapshot publication Gear.
+    /// Preparing bytes alone neither publishes a generation nor grants access.
+    pub fn json_text(&self) -> &[u8] {
+        &self.bytes[..self.reference.extent.bytes as usize]
     }
 
     pub fn publish(
