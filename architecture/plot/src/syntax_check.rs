@@ -27,7 +27,7 @@ mod specialization;
 mod structured_selector;
 use resolution::is_atomic_literal;
 pub(crate) use resolution::Resolver;
-use shared_pool::{check_pool_declarations, checked_pool};
+use shared_pool::check_pool_declarations;
 use specialization::specialize_named_type_parameters;
 
 pub(crate) fn is_local_plot_identity(name: &str) -> bool {
@@ -121,7 +121,11 @@ pub(crate) fn check_document(
     checked_plots.sort_by(|left, right| left.name.cmp(&right.name));
     let source_sugar_expansions = pending_source_sugar_expansions
         .into_iter()
-        .chain(plots.iter().filter_map(expression_body_expansion))
+        .chain(
+            plots
+                .iter()
+                .filter_map(|plot| expression_body_expansion(plot, &glyph_notation_scope)),
+        )
         .map(|expansion| SourceSugarExpansion {
             checked_plot_id: checked_plots
                 .iter()
@@ -722,7 +726,7 @@ fn check_plot(
         .collect::<BTreeSet<_>>();
     let mut locals = BTreeMap::new();
     let mut named_gears = BTreeSet::new();
-    let pool_names = check_pool_declarations(plot, &front_names, plot_fronts)?;
+    let (pool_names, pools) = check_pool_declarations(plot, &front_names, plot_fronts, catalog)?;
     for statement in &plot.back {
         match statement {
             BackStatement::LocalValue(local) => {
@@ -781,7 +785,6 @@ fn check_plot(
     let mut resolver = Resolver::new(locals, parameter_types, runtime_names, pool_names, catalog);
     let mut gears = Vec::new();
     let mut cords = Vec::new();
-    let mut pools = Vec::new();
     for statement in &plot.back {
         match statement {
             BackStatement::NamedGear(gear) => {
@@ -897,8 +900,7 @@ fn check_plot(
                 &mut resolver,
                 &mut gears,
             )?),
-            BackStatement::Pool(pool) => pools.push(checked_pool(pool, plot_fronts)),
-            BackStatement::LocalValue(_) => {}
+            BackStatement::Pool(_) | BackStatement::LocalValue(_) => {}
         }
     }
     let local_names = resolver.locals.keys().cloned().collect::<Vec<_>>();
@@ -912,7 +914,6 @@ fn check_plot(
     }
     gears.sort_by_key(canonical_gear);
     cords.sort_by_key(canonical_cord);
-    pools.sort_by(|left, right| left.name.cmp(&right.name));
     local_values.sort_by(|left, right| left.0.cmp(&right.0));
     let runtime_front = plot_fronts
         .get(&plot.name.text)

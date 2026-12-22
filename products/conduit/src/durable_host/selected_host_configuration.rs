@@ -15,6 +15,8 @@ use std::path::Path;
 
 #[path = "selected_host_configuration/ambient.rs"]
 mod ambient;
+#[path = "selected_host_configuration/construction.rs"]
+pub(super) mod construction;
 #[cfg(target_os = "linux")]
 #[path = "selected_host_configuration/environment_recording_history.rs"]
 mod environment_recording_history;

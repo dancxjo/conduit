@@ -51,6 +51,7 @@ pub struct LocalModelCompletedWork<'a> {
     started: MonotonicInstant,
     completed: MonotonicInstant,
     elapsed: MonotonicDuration,
+    first_chunk: Option<MonotonicDuration>,
     input_bytes: u32,
     output_bytes: u32,
     input_digest: [u8; 32],
@@ -73,6 +74,11 @@ impl<'a> LocalModelCompletedWork<'a> {
     pub const fn elapsed(&self) -> MonotonicDuration {
         self.elapsed
     }
+    /// Time from adapter start to the first admitted stream chunk. Neither
+    /// output delivery nor audible speech is implied. None means no such chunk.
+    pub const fn first_chunk_latency(&self) -> Option<MonotonicDuration> {
+        self.first_chunk
+    }
     pub const fn input_bytes(&self) -> u32 {
         self.input_bytes
     }
@@ -92,6 +98,7 @@ pub(super) struct MeasurementSlot {
     bounds: Option<(u32, u32)>,
     started: Option<u64>,
     completed: Option<u64>,
+    first_chunk: Option<u64>,
     input_bytes: u32,
     output_bytes: u32,
     input_digest: [u8; 32],
@@ -118,6 +125,7 @@ impl MeasurementSlot {
             bounds,
             started: None,
             completed: None,
+            first_chunk: None,
             input_bytes: 0,
             output_bytes: 0,
             input_digest: [0; 32],
@@ -149,6 +157,14 @@ impl MeasurementSlot {
             .is_none()
             .then_some((self.input_bytes, self.input_digest))
     }
+    pub(super) fn first_chunk_admitted(&mut self) {
+        if self.refusal.is_none() && self.first_chunk.is_none() {
+            self.first_chunk = ThreadTimer.monotonic_now_micros();
+            if self.first_chunk.is_none() {
+                self.refusal = Some(LocalModelMeasurementRefusal::ClockUnavailable);
+            }
+        }
+    }
     pub(super) fn finish(&mut self, terminal: LocalModelAdapterTerminal, bytes: usize) {
         self.completed = ThreadTimer.monotonic_now_micros();
         self.terminal = Some(terminal);
@@ -170,6 +186,7 @@ impl MeasurementSlot {
         Ok(LocalModelCompletedWork {
             selection,
             realization,
+            first_chunk: self.first_chunk_latency(&started, &completed)?,
             started,
             completed,
             elapsed,
@@ -178,6 +195,19 @@ impl MeasurementSlot {
             input_digest: self.input_digest,
             terminal,
         })
+    }
+    fn first_chunk_latency(
+        &self,
+        started: &MonotonicInstant,
+        completed: &MonotonicInstant,
+    ) -> Result<Option<MonotonicDuration>, LocalModelMeasurementRefusal> {
+        use LocalModelMeasurementRefusal::Clock;
+        let Some(ticks) = self.first_chunk else {
+            return Ok(None);
+        };
+        let first = MonotonicInstant::new(ticks, started.clock().clone()).map_err(Clock)?;
+        completed.elapsed_since(&first).map_err(Clock)?;
+        first.elapsed_since(started).map(Some).map_err(Clock)
     }
     fn prepare_times(
         &self,

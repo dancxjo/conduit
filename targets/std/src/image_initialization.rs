@@ -21,6 +21,8 @@ pub use cpu::SelectedCpuWorkspace;
 pub use creche::ImageCrecheSlot;
 pub(crate) use creche::PreparedImageCreche;
 mod finite_microphone;
+#[cfg(all(target_os = "linux", feature = "linux-display"))]
+pub(crate) use finite_microphone::InitialMicrophone;
 mod frame;
 pub(crate) use frame::bounded_image_preflight;
 use frame::image_frame;
@@ -99,6 +101,7 @@ impl StdHost {
                     | conduit_std_offers::SILENT_STARTUP_CHIME_IMPLEMENTATION
                     | conduit_std_offers::TEXT_LITERAL_IMPLEMENTATION
                     | conduit_std_offers::SPEECH_WINDOW_TO_CLIP_STD_IMPLEMENTATION
+                    | conduit_std_offers::SPEECH_ENDPOINT_STD_IMPLEMENTATION
                     | conduit_std_offers::SPEECH_RESULT_TO_EVENT_STREAM_STD_IMPLEMENTATION
                     | conduit_std_offers::RECOGNIZED_TURN_COMMIT_IMPLEMENTATION
             ) || projection_face.as_ref().is_some_and(|base| {
@@ -111,7 +114,12 @@ impl StdHost {
                 || (id == conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION
                     && initial.conversation_context.is_some())
                 || initial.supports_native_implementation(id)
-                || (has_playback && matches!(id, conduit_std_offers::STARTUP_CHIME_IMPLEMENTATION))
+                || (has_playback
+                    && matches!(
+                        id,
+                        conduit_std_offers::STARTUP_CHIME_IMPLEMENTATION
+                            | conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION
+                    ))
         };
         if !manifest.target.starts_with("std/")
             || manifest.implementations.is_empty()
@@ -316,6 +324,13 @@ impl StdHost {
             .any(|id| id == conduit_std_offers::SPEECH_WINDOW_TO_CLIP_STD_IMPLEMENTATION)
         {
             candidate_capabilities.push(conduit_std_offers::speech_window_to_clip_std_offer());
+        }
+        if manifest
+            .implementations
+            .iter()
+            .any(|id| id == conduit_std_offers::SPEECH_ENDPOINT_STD_IMPLEMENTATION)
+        {
+            candidate_capabilities.push(conduit_std_offers::speech_endpoint_std_offer());
         }
         if manifest
             .implementations

@@ -1,4 +1,6 @@
 //! Local body-wide execution through the installed std kernel.
+pub mod spoken_encounter;
+pub mod spoken_follow_up;
 use crate::{
     hosted_keyboard::HostedKeyboardAdapter, installed_std::body_kernel::BodyKernel,
     BodyLiveForeQueue, BodyLiveForeStatus, ExternalForeDelivery, ExternalForeInput, RunControl,

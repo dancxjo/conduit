@@ -58,7 +58,13 @@ impl MemberRun {
         let Authentication::Authenticated(authenticated) = &self.authentication else {
             return Err("startup original owner is not authenticated".into());
         };
-        authentication::validate_current(&self.session, authenticated, host.advertisement(), root)?;
+        authentication::validate_prepared_fragment(
+            &self.session,
+            authenticated,
+            host.advertisement(),
+            root,
+            self.checked_drive_image,
+        )?;
         if self.active_fragments.is_some() {
             return Err("member Cord requires the original uncommitted preparation".into());
         }
@@ -321,6 +327,10 @@ impl Selection {
         if source.ip() != self.source_ip || sink != self.sink {
             return Err("selected member TCP socket addresses differ from local selection".into());
         }
+        // Protected frames write their length and payload separately.
+        stream
+            .set_nodelay(true)
+            .map_err(|e| format!("configure selected member TCP frame delivery: {e}"))?;
         let remaining = deadline.saturating_duration_since(Instant::now());
         let remaining_millis = u32::try_from(remaining.as_millis())
             .map_err(|_| "member TCP handshake deadline invalid")?;

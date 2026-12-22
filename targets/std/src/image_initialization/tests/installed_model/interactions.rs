@@ -11,7 +11,12 @@ pub(super) struct Replies<'a> {
     pub(super) body: &'a conduit_body::Body,
     pub(super) wake: &'a std::sync::OnceLock<conduit_body::Wake>,
     pub(super) turns: [String; 2],
-    pub(super) previous: Option<(MaskShow, FaceInteraction)>,
+    pub(super) previous: Option<(
+        crate::body_execution::CommittedFaceContribution,
+        conduit_face::Face,
+        MaskShow,
+        FaceInteraction,
+    )>,
     pub(super) revision: u64,
 
     pub(super) ingress: &'a crate::BodyLiveForeQueue,
@@ -110,7 +115,16 @@ impl crate::body_execution::BodyFaceContributionObserver for Replies<'_> {
             .face;
             assert!(self.ingress.admits_resident_chat(&committed));
             let show = crate::spoken_face_mask::available_mask_show(&face);
-            if let Some((old_show, old_action)) = self.previous.take() {
+            if let Some((old, old_face, old_show, old_action)) = self.previous.take() {
+                assert!(!self.ingress.admits_resident_chat(&old));
+                assert!(self
+                    .ingress
+                    .submit_resident_chat_action(&old, &old_face, &old_show, &old_action)
+                    .is_err());
+                assert!(self
+                    .ingress
+                    .submit_resident_chat_action(&committed, &old_face, &old_show, &old_action)
+                    .is_err());
                 assert!(self
                     .ingress
                     .submit_resident_chat_action(&committed, &face, &old_show, &old_action)
@@ -140,6 +154,10 @@ impl crate::body_execution::BodyFaceContributionObserver for Replies<'_> {
                             .unwrap(),
                         crate::BodyLiveForeAdmission::Accepted { sequence: 1 }
                     );
+                    assert!(!self.ingress.admits_resident_chat(&committed));
+                    assert!(action
+                        .submit_to_resident_chat(&committed, &face, &show, self.ingress)
+                        .is_err());
                     self.submitted += 1;
                     return Ok(());
                 }
@@ -167,7 +185,12 @@ impl crate::body_execution::BodyFaceContributionObserver for Replies<'_> {
                     sequence: self.submitted.into()
                 }
             );
-            self.previous = Some((show, action));
+            assert!(!self.ingress.admits_resident_chat(&committed));
+            assert!(self
+                .ingress
+                .submit_resident_chat_action(&committed, &face, &show, &action)
+                .is_err());
+            self.previous = Some((committed, face, show, action));
             self.submitted += 1;
         }
         Ok(())

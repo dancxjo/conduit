@@ -3,6 +3,7 @@ use super::*;
 pub(super) const FACTORIES: &[&BackFactory] = &[
     &super::super::ambient_home_factory::FACTORY,
     &super::super::resident_chat_route::FACTORY,
+    &super::super::model_text_back::completed::FACTORY,
     &super::super::quantity_observation_factory::FACTORY,
     &super::super::reported_generation_factory::FACTORY,
     &super::super::reported_generation_factory::PAIR_FACTORY,
@@ -84,6 +85,7 @@ pub(super) const FACTORIES: &[&BackFactory] = &[
     &ADDRESS_DETECT_FACTORY,
     &RECOGNITION_TEXT_FACTORY,
     &RECOGNIZED_TURN_COMMIT_FACTORY,
+    &SPEECH_ENDPOINT_FACTORY,
     &SPEECH_WINDOW_FACTORY,
     &SPEECH_RESULT_STREAM_FACTORY,
     &KEYBOARD_INPUT_FACTORY,
@@ -149,6 +151,7 @@ pub(super) const FACTORIES: &[&BackFactory] = &[
     &FLOW_ZIP_FACTORY,
     &FLOW_COLLECT_FACTORY,
     &FLOW_JOIN_BY_KEY_FACTORY,
+    &FLOW_MERGE_TEXT_FACTORY,
     &FLOW_GATE_SCALAR_FACTORY,
     &FLOW_FIRST_FACTORY,
     &KEY_EVENT_TEE_FACTORY,

@@ -50,6 +50,7 @@ pub struct BodyLiveForeQueue {
     maximum_items: u16,
     control: RunControl,
     initial: Option<(PlannedForePort, Vec<u8>)>,
+    resident_chat: bool,
     wait_timeout: Option<Duration>,
     state: Arc<Mutex<QueueState>>,
 }
@@ -69,15 +70,7 @@ struct QueueState {
     idle_stop: Option<crate::RunControlRequestId>,
 }
 
-const BODY_PLAY_ID_BYTES: usize = "body-play/sha256:".len() + 64;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum QueuePlayBinding {
-    Body([u8; BODY_PLAY_ID_BYTES]),
-    Fragment(u64),
-    #[cfg(test)]
-    Test,
-}
+use submission::QueuePlayBinding;
 
 impl BodyLiveForeQueue {
     /// Admit a queue for the exact sealed local Todo Flow before Play. Its
@@ -132,6 +125,7 @@ impl BodyLiveForeQueue {
             maximum_items,
             control,
             initial: None,
+            resident_chat: false,
             wait_timeout: None,
             state: Arc::new(Mutex::new(QueueState {
                 slots,
@@ -208,6 +202,7 @@ impl BodyLiveForeQueue {
             maximum_items,
             control,
             initial: None,
+            resident_chat: false,
             wait_timeout: None,
             state: Arc::new(Mutex::new(QueueState {
                 slots,
@@ -308,6 +303,7 @@ impl BodyLiveForeQueue {
             maximum_items: 1,
             control,
             initial: Some(((*current_port).clone(), current)),
+            resident_chat: false,
             wait_timeout: Some(wait_timeout),
             state: Arc::new(Mutex::new(QueueState {
                 slots,
@@ -394,7 +390,10 @@ impl BodyLiveForeQueue {
             .as_bytes()
             .try_into()
             .map_err(|_| "Body Play identity exceeds the prepared live Fore slot")?;
-        self.mark_started(QueuePlayBinding::Body(identity));
+        self.mark_started(QueuePlayBinding::Body {
+            identity,
+            accepted_chat: None,
+        });
         Ok(())
     }
 

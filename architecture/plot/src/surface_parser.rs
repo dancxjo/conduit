@@ -110,8 +110,7 @@ impl<'a> Parser<'a> {
             self.index += 1;
             let (parsed_front, expression_body) = self.parse_front(open)?;
             front = parsed_front;
-            if let Some(expression) = expression_body {
-                let close = self.lines[self.index - 1];
+            if let Some((expression, close)) = expression_body {
                 let expression_body = crate::syntax::ExpressionBodySyntax {
                     expression: expression.clone(),
                     span: self.span(

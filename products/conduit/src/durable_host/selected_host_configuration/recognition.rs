@@ -7,6 +7,52 @@ use conduit_std_host::hosted_speech_recognition::{
 use serde::Deserialize;
 use std::{io::Read, path::PathBuf, time::Duration};
 
+pub(super) fn worker_selection(
+    checked: &conduit_host_make::CheckedHostConfiguration,
+    native: bool,
+) -> Result<Option<&BaseInitialization>, String> {
+    let bases = &checked.configuration().bases;
+    let mut recognizers = bases.iter().filter(|base| base.kind == "speech/recognizer");
+    let Some(base) = recognizers.next() else {
+        return Ok(None);
+    };
+    if native
+        || recognizers.next().is_some()
+        || bases.iter().any(|other| {
+            other.initialization.is_some()
+                && !matches!(
+                    other.kind.as_str(),
+                    "speech/recognizer" | conduit_std_offers::installed_model::BASE
+                )
+        })
+    {
+        return Err(
+            "selected recognition worker requires a headless recognizer and optional model".into(),
+        );
+    }
+    base.initialization
+        .as_ref()
+        .map(Some)
+        .ok_or_else(|| "selected recognizer lacks checked initialization".into())
+}
+
+pub(super) fn initialize_worker(
+    config: conduit_std_host::StdHostConfig,
+    image: &conduit_host_make::HostImage,
+    checked: &conduit_host_make::CheckedHostConfiguration,
+    initialization: &BaseInitialization,
+    conversation: conduit_std_host::ambient_home_observation::AmbientConversationEquipment,
+) -> Result<conduit_std_host::StdHost, String> {
+    conduit_std_host::StdHost::from_selected_recognition_worker_image(
+        config,
+        image,
+        &conduit_workspace_make::catalog(),
+        checked,
+        initialize(initialization)?,
+        conversation,
+    )
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Parameters {

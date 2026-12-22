@@ -25,13 +25,37 @@ pub(super) fn prepare_model(
     Ok(local_model)
 }
 
+fn selects_context(image: &HostImage) -> bool {
+    image.manifest.implementations.iter().any(|implementation| {
+        implementation == conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION
+    })
+}
+
+/// A joined worker binds an empty mailbox to its retained credential. It still
+/// needs the authenticated owner's Commit before it has a current snapshot.
+pub(super) fn worker_context_body(
+    image: &HostImage,
+    installed: Option<(&Path, &crate::durable_host::Installation)>,
+    host: &conduit_core::HostId,
+) -> Result<Option<conduit_body::BodyId>, String> {
+    if let Some((root, installation)) = installed {
+        if selects_context(image) && installation.joined_body_state.is_some() {
+            let credential =
+                crate::durable_host::membership::load_joined_credential(root, installation)?;
+            if installation.body_state.is_some() || &credential.host_id != host {
+                return Err("joined context requires the exact installed member Host".into());
+            }
+            return Ok(Some(credential.body_id));
+        }
+    }
+    context_body(image, installed)
+}
+
 pub(super) fn context_body(
     image: &HostImage,
     installed: Option<(&Path, &crate::durable_host::Installation)>,
 ) -> Result<Option<conduit_body::BodyId>, String> {
-    let context_body = if image.manifest.implementations.iter().any(|implementation| {
-        implementation == conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION
-    }) {
+    let context_body = if selects_context(image) {
         let binding = installed
             .and_then(|(_, installation)| installation.body_state.as_ref())
             .ok_or("checked Body conversation context requires the retained owner Body")?;

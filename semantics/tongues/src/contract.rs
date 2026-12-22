@@ -220,6 +220,14 @@ fn install_contract(
     } else {
         contract.into_semantic_capability_contract()
     };
+    install_speech_kind(startup, profile, kind)
+}
+
+pub(crate) fn install_speech_kind(
+    startup: &mut StartupCatalog,
+    profile: &mut ProfileCatalog,
+    kind: Kind,
+) -> Result<(), String> {
     startup.insert(KindSignature {
         kind: kind.kind_id.as_str().into(),
         startup_parameters: kind

@@ -359,3 +359,123 @@ fn capture_matches_source_multiplicity_before_compiling_any_entry() {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn review_rechecks_shared_document_entries_without_recovering_or_writing() {
+    let (root, biography, mut sources) = fixture();
+    sources.entries.reverse();
+    retain(&root, &biography, &sources).unwrap();
+    let pending = root.join("body/owner-transaction.json");
+    fs::write(&pending, b"pending owner transaction").unwrap();
+    let current = &biography.body.workset;
+    let plots = sources.expand(&biography).unwrap();
+    let keep = &plots[0].plot.expanded;
+    let remove = plots[1].plot.expanded.checked_plot_id.as_str();
+    let desired = BodyWorkset::from_plots([ResidentPlot::new(
+        keep.source_document_id.clone(),
+        keep.checked_plot_id.clone(),
+    )])
+    .unwrap();
+    let before = fs::read(root.join(FILE)).unwrap();
+    review_sources(&root, current, &desired, Some(remove), None).unwrap();
+    assert_eq!(fs::read(root.join(FILE)).unwrap(), before);
+    assert_eq!(fs::read(&pending).unwrap(), b"pending owner transaction");
+    let wrong = plots[0].plot.expanded.checked_plot_id.as_str();
+    assert!(review_sources(&root, current, &desired, Some(wrong), None).is_err());
+    sources.entries[0].entry = sources.entries[1].entry.clone();
+    write_json_atomic(&root.join(FILE), &sources).unwrap();
+    assert!(review_sources(&root, current, &desired, Some(remove), None).is_err());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn review_checks_actual_candidate_entry_and_aggregate_source_bytes() {
+    let (root, biography, sources) = fixture_with_sources(vec![(SOURCE.into(), "first".into())]);
+    retain(&root, &biography, &sources).unwrap();
+    let current = &biography.body.workset;
+    let candidate = crate::plot_source::parse(SOURCE)
+        .unwrap()
+        .expand_named_for_authoring("second")
+        .unwrap()
+        .expanded;
+    let desired =
+        BodyWorkset::from_plots(current.plots().iter().cloned().chain([ResidentPlot::new(
+            candidate.source_document_id,
+            candidate.checked_plot_id,
+        )]))
+        .unwrap();
+    let check = |entry: &str| {
+        review_sources(
+            &root,
+            current,
+            &desired,
+            None,
+            Some((SOURCE.into(), entry.into())),
+        )
+    };
+    check("second").unwrap();
+    assert!(check("first").is_err());
+    let oversized = " ".repeat(super::super::super::MAXIMUM_SOURCE as usize);
+    let excessive =
+        BodyWorkset::from_plots(current.plots().iter().cloned().chain([ResidentPlot::new(
+            canonical_source_document_id(&oversized),
+            "checked/oversized".into(),
+        )]))
+        .unwrap();
+    let refusal = review_sources(
+        &root,
+        current,
+        &excessive,
+        None,
+        Some((oversized, "second".into())),
+    )
+    .unwrap_err();
+    assert!(refusal.contains("Source bound exhausted"), "{refusal}");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn complete_source_review_command_keeps_biography_and_rejects_substituted_entry() {
+    use crate::cli::{BodyCommand, Cli, Command};
+    use clap::Parser;
+    let (root, biography, mut sources) = fixture();
+    retain(&root, &biography, &sources).unwrap();
+    let original = fs::read(root.join("body/biography.json")).unwrap();
+    let revision = biography.body.workload_revision.to_string();
+    let remove = biography.body.workset.plots()[0].checked_plot_id.as_str();
+    let run = || {
+        let cli = Cli::try_parse_from([
+            "conduit",
+            "body",
+            "propose-workset",
+            "--state-dir",
+            root.to_str().unwrap(),
+            "--expected-body",
+            biography.body_id.as_str(),
+            "--expected-workload-revision",
+            &revision,
+            "--remove-checked-plot",
+            remove,
+            "--check-complete-sources",
+        ])
+        .unwrap();
+        let Some(Command::Body {
+            command: Some(BodyCommand::Workset(command)),
+        }) = cli.command
+        else {
+            panic!()
+        };
+        command.run()
+    };
+    run().unwrap();
+    sources.entries[1].entry = "absent".into();
+    write_json_atomic(&root.join(FILE), &sources).unwrap();
+    assert!(run().is_err());
+    fs::remove_file(root.join(FILE)).unwrap();
+    assert!(run().unwrap_err().contains("inventory is missing"));
+    assert_eq!(
+        fs::read(root.join("body/biography.json")).unwrap(),
+        original
+    );
+    fs::remove_dir_all(root).unwrap();
+}

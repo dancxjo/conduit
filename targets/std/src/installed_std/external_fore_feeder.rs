@@ -456,15 +456,25 @@ pub(super) fn remote_sign_items_with_current_capacity(
     input_items: u16,
     current_output_capacity: Option<u16>,
 ) -> Result<u16, String> {
+    remote_sign_items_with_output_capacity(ports, input_items, current_output_capacity, None)
+}
+
+pub(super) fn remote_sign_items_with_output_capacity(
+    ports: &[LoweredForePort],
+    input_items: u16,
+    current_output_capacity: Option<u16>,
+    flow_output_capacity: Option<u16>,
+) -> Result<u16, String> {
     ports.iter().try_fold(0_u16, |total, port| {
         let events = match port.direction {
             PortDirection::Input => port.item_capacity.max(input_items).checked_add(1),
             PortDirection::Output => {
-                let lifetime = if port.temporal == conduit_core::PortTemporal::Current {
-                    current_output_capacity.unwrap_or(input_items)
-                } else {
-                    input_items
-                };
+                let lifetime = match port.temporal {
+                    conduit_core::PortTemporal::Current => current_output_capacity,
+                    conduit_core::PortTemporal::Flow { .. } => flow_output_capacity,
+                    conduit_core::PortTemporal::Value => None,
+                }
+                .unwrap_or(input_items);
                 port.item_capacity
                     .max(lifetime)
                     .checked_mul(3)

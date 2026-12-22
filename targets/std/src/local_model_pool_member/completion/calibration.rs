@@ -126,9 +126,14 @@ impl LocalModelCompletedWork<'_> {
         } else {
             CostExecutionCondition::Unknown
         };
-        let record =
-            CostCalibrationRecord::admit(forecast, completion, self.started(), condition, work)
-                .map_err(R::Evidence)?;
+        let record = CostCalibrationRecord::admit_service(
+            forecast,
+            completion,
+            self.started(),
+            condition,
+            work,
+        )
+        .map_err(R::Evidence)?;
         Ok(LocalModelPreparedCalibration {
             record,
             execution_at_start: execution_at_start

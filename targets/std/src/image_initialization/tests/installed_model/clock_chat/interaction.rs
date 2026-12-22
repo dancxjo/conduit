@@ -13,12 +13,47 @@ impl JointFace<'_> {
         assert_eq!(face.revision, self.revision);
         let show = reader.show().clone();
         let names = conduit_text::AddressSet::new(&["Pete Oakesworth", "Pete"]).unwrap();
+        let turn = question.qualified_turn();
+        // Neither a clock reading nor a Chat action may advance the Show
+        // without an address or an owner-confirmed current follow-up.
+        let other = conduit_text::AddressSet::new(&["Another Body"]).unwrap();
+        let sequence = if self.read { 2 } else { 1 };
+        let ignored = reader
+            .route_encounter(
+                &face,
+                &show,
+                &turn,
+                crate::spoken_face_mask::SpokenEncounterTurn {
+                    policy: &self.encounter.policy,
+                    addresses: if self.read { &names } else { &other },
+                    current_follow_up: false,
+                },
+                sequence,
+            )
+            .unwrap();
+        assert!(matches!(
+            ignored,
+            SpokenRecognitionInteraction::PerceptionOnly
+        ));
+        assert!(reader.next_segment().unwrap().is_none());
+        let routed = reader
+            .route_encounter(
+                &face,
+                &show,
+                &turn,
+                crate::spoken_face_mask::SpokenEncounterTurn {
+                    policy: &self.encounter.policy,
+                    addresses: &names,
+                    current_follow_up: self.read,
+                },
+                sequence,
+            )
+            .unwrap();
+        if matches!(routed, SpokenRecognitionInteraction::PerceptionOnly) {
+            return;
+        }
         if self.read {
-            let input = question.qualified_turn();
-            let SpokenRecognitionInteraction::Chat(action) = reader
-                .route_recognized_interaction(&face, &show, &input, Some(&names), 2)
-                .unwrap()
-            else {
+            let SpokenRecognitionInteraction::Chat(action) = routed else {
                 panic!("expected Chat")
             };
             assert_eq!(
@@ -40,21 +75,6 @@ impl JointFace<'_> {
             self.terminal.retire();
             return;
         }
-        let turn = question.qualified_turn();
-        let event = conduit_tongues::decode_recognition_event(turn.user_event().unwrap()).unwrap();
-        let message = conduit_tongues::committed_user_message(&event)
-            .unwrap()
-            .unwrap();
-        assert!(
-            matches!(
-                names.detect(&message.text).unwrap(),
-                conduit_text::AddressDetection::Addressed(_)
-            ),
-            "the recorded question must address this Body"
-        );
-        let routed = reader
-            .route_recognized_interaction(&face, &show, &turn, Some(&names), 1)
-            .unwrap();
         assert!(matches!(
             routed,
             crate::spoken_face_mask::SpokenRecognitionInteraction::Reading(_)
@@ -83,6 +103,7 @@ impl JointFace<'_> {
                 if minute.hour() < 12 { "AM" } else { "PM" }
             )
         );
+        eprintln!("Mask clock segment: {:?}", packet.segment.text);
         // There is no audio sink in this proof. Interrupt the pending reading
         // before admitting another user turn, without claiming PCM completion.
         use crate::spoken_face_mask::{

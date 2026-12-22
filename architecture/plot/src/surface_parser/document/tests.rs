@@ -186,3 +186,14 @@ fn multiline_glyph_payloads_preserve_bytes_spans_and_outer_statement_boundaries(
         assert_eq!(after.value.span.line, 6);
     }
 }
+
+#[test]
+fn expression_body_lines_distinguish_glyph_payload_from_layout() {
+    let startup = installed();
+    let source = "with fixture/glyph/notation as ph\nplot author (\n >> value: U8\n result: U8 >>\n) = (\n ph[π\n# ) } >> \"\nt͡ʃ]\n) # outside\nplot after {\n}\n";
+    let document = parsed(source, &startup);
+    assert_eq!(document.round_trip(), source);
+    assert_eq!(document.plots.len(), 2);
+    let body = document.plots[0].expression_body.as_ref().unwrap();
+    assert_eq!(body.expression.text, "(\n ph[π\n# ) } >> \"\nt͡ʃ]\n)");
+}

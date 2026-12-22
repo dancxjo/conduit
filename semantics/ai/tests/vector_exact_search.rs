@@ -389,3 +389,54 @@ fn score_values_remain_metric_values_not_probabilities() {
         SimilarityScore::from_squared_distance(2.0).unwrap()
     );
 }
+
+#[test]
+fn late_winners_displace_earlier_hits_before_any_payload_is_cloned() {
+    struct Payload(&'static str);
+    impl Clone for Payload {
+        fn clone(&self) -> Self {
+            assert!(matches!(self.0, "a" | "b"), "discarded payload copied");
+            Self(self.0)
+        }
+    }
+    let sources = ["d", "c", "b", "a", "e"];
+    let state = state(&sources);
+    let handle = state.handle("authority/exact-query").unwrap();
+    let candidates = sources.map(|source| {
+        let item = candidate(source, "shared", [1.0, 0.0, 0.0], 100);
+        ExactVectorSearchCandidate {
+            record: VectorRecord {
+                value: Payload(source),
+                embedding: item.record.embedding,
+                source_identity: item.record.source_identity,
+                resource_identity: item.record.resource_identity,
+                metadata: item.record.metadata,
+                temporal_provenance: item.record.temporal_provenance,
+            },
+            temporal_source: item.temporal_source,
+            boundary: item.boundary,
+            transition: item.transition,
+            validity: item.validity,
+        }
+    });
+    for metric in [
+        SimilarityMetric::CosineSimilarity,
+        SimilarityMetric::SquaredEuclideanDistance,
+        SimilarityMetric::DotProductSimilarity,
+    ] {
+        let result = exact_vector_search(
+            &state,
+            &handle,
+            &query(metric, 2),
+            &candidates,
+            admission(64, 2),
+            &binding(64),
+            true,
+        )
+        .unwrap();
+        assert_eq!(result.candidate_count, 5);
+        assert_eq!(result.hits.len(), 2);
+        assert_eq!((result.hits[0].rank, result.hits[0].value.0), (1, "a"));
+        assert_eq!((result.hits[1].rank, result.hits[1].value.0), (2, "b"));
+    }
+}

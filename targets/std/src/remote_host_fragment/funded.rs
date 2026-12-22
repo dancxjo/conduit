@@ -15,6 +15,11 @@ impl StdHost {
         scope: PreparedBodyFragment<'_>,
     ) -> Result<AdmittedRemoteFragment, String> {
         let fragment = scope.fragment();
+        if fragment.placements.iter().any(|p| {
+            p.implementation_id.as_str() == crate::hosted_model_infer::MODEL_INFER_IMPLEMENTATION
+        }) {
+            return Err("selected IMAGE member inference storage is not funded".into());
+        }
         if fragment.connections.iter().any(|cord| {
             cord.admitted_lines.iter().any(|line| {
                 line.contract.security != conduit_core::LineSecurity::AuthenticatedEncrypted
@@ -66,6 +71,17 @@ impl StdHost {
                 lowered,
                 play.identity().play_sequence,
                 retention,
+                match self.speech_recognition.as_ref() {
+                    Some(recognizer) => Some(recognizer.discovery()),
+                    None if fragment.placements.iter().any(|placement| {
+                        placement.implementation_id.as_str()
+                            == conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION
+                    }) =>
+                    {
+                        return Err("selected IMAGE recognition provider missing".into());
+                    }
+                    None => None,
+                },
             )?;
             let finite_microphone =
                 self.prepare_remote_finite_microphone(fragment, play.identity())?;

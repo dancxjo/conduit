@@ -128,13 +128,22 @@ impl StdHost {
                     .find(|pool| pool.pool_id == selection.pool_id)
             })
             .ok_or_else(|| "selected shared pool is absent from the plan".to_string())?;
+        // Capacity fallback still selects a worker for the same checked request.
+        // A missing cost never authorizes provider defaults for a different demand.
+        if pool.selection_policy
+            == conduit_core::SharedPoolSelectionPolicy::MinimumPredictedCompletionThenCapacity
+            && demand.is_none()
+            && bound.is_none()
+        {
+            return Err("cost-aware local-model selection requires a bound request".into());
+        }
         let realization = pool
             .realization_envelope
             .get(usize::from(selection.selected_realization.ok_or_else(
                 || "selected pool realization is absent".to_string(),
             )?))
             .ok_or_else(|| "selected pool realization is outside the plan".to_string())?;
-        let advertisement = self.advertisement().clone();
+        let advertisement = &self.advertisement;
         if realization.host_id != advertisement.host_id
             || realization.boot_id != advertisement.boot_id
             || realization.offer_generation != advertisement.offer_generation
@@ -247,7 +256,7 @@ impl StdHost {
         };
         let measurement = completion::MeasurementSlot::admit(&placement);
         let reservation = self.kernel_resources.reserve_pool_member(
-            &advertisement,
+            advertisement,
             plan.plan_id.clone(),
             &realization.capability_id,
             &realization.resources,

@@ -84,8 +84,10 @@ pub struct InstalledRemoteFragment {
     text_output_buffer: Vec<u8>,
     model_output_buffer: Vec<u8>,
     model_stream: streaming_model::StreamWork,
+    inference: Option<Box<super::model_work_pending::MemberInference>>,
     recognized_turn_commit_hosts:
         Vec<Option<super::recognized_turn_commit_back::RecognizedTurnCommitHost>>,
+    speech_endpoint_hosts: Vec<Option<super::speech_endpoint_back::SpeechEndpointHost>>,
     speech_window_hosts:
         Vec<Option<super::speech_recognition_adapter_back::SpeechWindowToClipHost>>,
     speech_result_stream_hosts:
@@ -134,7 +136,7 @@ impl InstalledRemoteFragment {
         }
         let lowered = lower_plan_fragment(fragment)
             .map_err(|error| format!("lower remote std fragment: {error:?}"))?;
-        Self::prepare_lowered(fragment, lowered, play_sequence, retention)
+        Self::prepare_lowered(fragment, lowered, play_sequence, retention, None)
     }
 
     pub(crate) fn prepare_lowered(
@@ -142,11 +144,17 @@ impl InstalledRemoteFragment {
         lowered: LoweredPlanFragment,
         play_sequence: u64,
         retention: RemoteSignRetention,
+        recognizer: Option<&crate::hosted_speech_recognition::WhisperDiscovery>,
     ) -> Result<Self, String> {
         super::finite_microphone_back::validate_fragment(fragment)?;
         validate_profile(&lowered)?;
-        let whisper_languages =
-            super::whisper_language::WhisperLanguages::prepare(fragment, &lowered.identity)?;
+        use super::whisper_language::WhisperLanguages;
+        let whisper_languages = match recognizer {
+            Some(discovery) => {
+                WhisperLanguages::prepare_selected(fragment, &lowered.identity, discovery)?
+            }
+            None => WhisperLanguages::prepare(fragment, &lowered.identity)?,
+        };
         let sessions = RemoteCordSessions::prepare(fragment, &lowered)?;
 
         let storage =
@@ -173,6 +181,7 @@ impl InstalledRemoteFragment {
         let scheduler = tables.install(drivers, values, signs)?;
         let recognized_turn_commit_hosts =
             super::recognized_turn_commit_back::prepare_hosts(fragment);
+        let speech_endpoint_hosts = super::speech_endpoint_back::prepare_hosts(fragment)?;
         let speech_window_hosts =
             super::speech_recognition_adapter_back::prepare_window_hosts(fragment);
         let speech_result_stream_hosts =
@@ -215,7 +224,9 @@ impl InstalledRemoteFragment {
             text_output_buffer: Vec::with_capacity(text_output_bytes),
             model_output_buffer: Vec::with_capacity(model_output_bytes),
             model_stream: streaming_model::StreamWork::default(),
+            inference: None,
             recognized_turn_commit_hosts,
+            speech_endpoint_hosts,
             speech_window_hosts,
             speech_result_stream_hosts,
             generated_speech_commit_hosts,
@@ -342,6 +353,33 @@ impl InstalledRemoteFragment {
                     },
                 )
                 .map_err(|error| format!("complete remote speech-window operation: {error:?}"))?;
+            return Ok(true);
+        }
+        if contract == conduit_std_offers::SPEECH_ENDPOINT_OPERATION {
+            let bytes = self
+                .speech_endpoint_hosts
+                .get_mut(usize::from(request.node.0))
+                .and_then(Option::as_mut)
+                .ok_or("remote speech endpoint has no admitted host")?
+                .execute(input)?;
+            let output = bytes
+                .map(|bytes| self.scheduler.store_host_value(bytes))
+                .transpose()
+                .map_err(|error| format!("store remote utterance clip: {error:?}"))?
+                .map(|value| BoundedValueRef::new(value, maximum_output_bytes))
+                .transpose()
+                .map_err(|error| format!("bound remote utterance clip: {error:?}"))?;
+            self.scheduler
+                .complete_host_call(
+                    request.node,
+                    request.request,
+                    HostCallOutcome {
+                        disposition: HostCallDisposition::Completed,
+                        output,
+                        failure: None,
+                    },
+                )
+                .map_err(|error| format!("complete remote speech endpoint: {error:?}"))?;
             return Ok(true);
         }
         if contract == conduit_std_offers::SPEECH_RESULT_TO_EVENT_OPERATION {
@@ -642,45 +680,6 @@ impl InstalledRemoteFragment {
         self.scheduler
             .close_remote_input_abnormal(endpoint, cord, terminal)
             .map_err(|error| format!("close remote std input abnormally: {error:?}"))
-    }
-    pub fn cancel(&mut self) -> Result<(), String> {
-        self.pending_body_context = None;
-        self.pending_whisper_clip = None;
-        for host in self.speech_window_hosts.iter_mut().flatten() {
-            host.cancel();
-        }
-        for host in self.speech_result_stream_hosts.iter_mut().flatten() {
-            host.cancel();
-        }
-        for host in self.generated_speech_commit_hosts.iter_mut().flatten() {
-            host.cancel();
-        }
-        self.model_output_buffer.clear();
-        self.text_output_buffer.clear();
-        self.scheduler
-            .cancel()
-            .map_err(|error| format!("cancel remote std fragment: {error:?}"))?;
-        self.deadlines.clear();
-        Ok(())
-    }
-
-    /// Records an exact admitted Line failure before cancelling kernel work.
-    /// A malformed zero code leaves both the session and kernel unchanged.
-    pub fn fail_remote_line(
-        &mut self,
-        endpoint: RemoteEndpointId,
-        code: u16,
-    ) -> Result<(), String> {
-        let session = self
-            .sessions
-            .get_mut(endpoint)
-            .ok_or_else(|| "remote Line failure names no admitted endpoint".to_string())?;
-        let binding = session.binding().clone();
-        session
-            .machine_mut()
-            .admit_outbound(binding.frame(SessionMessage::Failed { code }))
-            .map_err(|error| format!("record remote Line failure: {error:?}"))?;
-        self.cancel()
     }
     fn endpoint_cord(
         &self,

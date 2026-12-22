@@ -48,52 +48,13 @@ impl PreparedNamedTensorBundleOutput {
         let reader = PreparedNamedTensorBundleView::prepare().map_err(|_| R::Template)?;
         let bundle = reader.read(&encoded).map_err(|_| R::Template)?;
         let canonical = validate_canonical_structured_value(&encoded).map_err(|_| R::Template)?;
-        let offset = |bytes: &[u8]| -> Result<usize, NamedTensorOutputRefusal> {
-            let start = (bytes.as_ptr() as usize)
-                .checked_sub(encoded.as_ptr() as usize)
-                .ok_or(R::Template)?;
-            if start
-                .checked_add(bytes.len())
-                .is_none_or(|end| end > encoded.len())
-            {
-                return Err(R::Template);
-            }
-            Ok(start)
-        };
         let mut slots = Vec::with_capacity(bundle.values().len());
         for (index, tensor) in bundle.values().enumerate() {
             let TensorBackingView::Inline(payload) = tensor.backing else {
                 return Err(R::UnsupportedBacking);
             };
-            let start = offset(payload)?;
-            let value = canonical
-                .collection_index(index as u16)
-                .map_err(|_| R::Template)?
-                .ok_or(R::Template)?
-                .representation()
-                .map_err(|_| R::Template)?
-                .record_field("value")
-                .map_err(|_| R::Template)?
-                .ok_or(R::Template)?
-                .representation()
-                .map_err(|_| R::Template)?;
-            let digest_view = value
-                .record_field("content-digest")
-                .map_err(|_| R::Template)?
-                .ok_or(R::Template)?;
-            let mut digest = [0; 32];
-            for (index, slot) in digest.iter_mut().enumerate() {
-                let octet = digest_view
-                    .collection_index(index as u16)
-                    .map_err(|_| R::Template)?
-                    .ok_or(R::Template)?
-                    .primitive_representation_bytes("value/u8")
-                    .map_err(|_| R::Template)?;
-                if octet.len() != 1 {
-                    return Err(R::Template);
-                }
-                *slot = offset(octet)?;
-            }
+            let start = offset(&encoded, payload)?;
+            let digest = digest_offsets(&encoded, tensor_node(canonical, index)?)?;
             slots.push(OutputSlot {
                 name: tensor.name.into(),
                 element: tensor.element,
@@ -224,4 +185,61 @@ impl PreparedNamedTensorBundleOutput {
             .read(self.encoded()?)
             .map_err(|_| NamedTensorOutputRefusal::Encoding)
     }
+}
+
+mod resource;
+use conduit_core::ValidatedCanonicalStructuredValue as Node;
+pub use resource::PreparedTensorGenerationOutput;
+
+fn offset(encoded: &[u8], bytes: &[u8]) -> Result<usize, NamedTensorOutputRefusal> {
+    use NamedTensorOutputRefusal as R;
+    let start = (bytes.as_ptr() as usize)
+        .checked_sub(encoded.as_ptr() as usize)
+        .ok_or(R::Template)?;
+    if start
+        .checked_add(bytes.len())
+        .is_none_or(|end| end > encoded.len())
+    {
+        return Err(R::Template);
+    }
+    Ok(start)
+}
+fn tensor_node(canonical: Node<'_>, index: usize) -> Result<Node<'_>, NamedTensorOutputRefusal> {
+    use NamedTensorOutputRefusal as R;
+    let value = canonical
+        .collection_index(index as u16)
+        .map_err(|_| R::Template)?
+        .ok_or(R::Template)?
+        .representation()
+        .map_err(|_| R::Template)?
+        .record_field("value")
+        .map_err(|_| R::Template)?
+        .ok_or(R::Template)?
+        .representation()
+        .map_err(|_| R::Template)?;
+    Ok(value)
+}
+fn digest_offsets(
+    encoded: &[u8],
+    value: Node<'_>,
+) -> Result<[usize; 32], NamedTensorOutputRefusal> {
+    use NamedTensorOutputRefusal as R;
+    let digest_view = value
+        .record_field("content-digest")
+        .map_err(|_| R::Template)?
+        .ok_or(R::Template)?;
+    let mut digest = [0; 32];
+    for (index, slot) in digest.iter_mut().enumerate() {
+        let octet = digest_view
+            .collection_index(index as u16)
+            .map_err(|_| R::Template)?
+            .ok_or(R::Template)?
+            .primitive_representation_bytes("value/u8")
+            .map_err(|_| R::Template)?;
+        if octet.len() != 1 {
+            return Err(R::Template);
+        }
+        *slot = offset(encoded, octet)?;
+    }
+    Ok(digest)
 }

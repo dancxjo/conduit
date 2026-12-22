@@ -262,7 +262,12 @@ fn image_context_is_bound_to_the_retained_body_before_the_offer_is_published() {
         &config, &selected, &checked, &catalog,
     )
     .unwrap();
-    let context = crate::BodyConversationContextSource::prepare_for_image(&body, &memory).unwrap();
+    let prepare = crate::BodyConversationContextSource::prepare_selected;
+    assert!(prepare(&selected, None, &memory).is_err());
+    let plain = image(SOURCE);
+    assert!(prepare(&plain, Some(&body), &memory).is_err());
+    assert!(prepare(&plain, None, &memory).unwrap().is_none());
+    let context = prepare(&selected, Some(&body), &memory).unwrap().unwrap();
     let mut initialized = StdHost::from_selected_initial_bases(
         config.clone(),
         &selected,

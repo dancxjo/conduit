@@ -98,6 +98,7 @@ fn back_bytes(driver: &InstalledBack) -> Result<usize, String> {
         InstalledBack::LocalModel(back) => back
             .turn_storage_bytes()
             .ok_or_else(|| "IMAGE model driver has no bounded turn storage".into()),
+        InstalledBack::CompletedTurnText(_) => Ok(conduit_ai::MAXIMUM_GENERATED_TURN_TEXT_BYTES),
         InstalledBack::CommittedChatFace(_) => {
             Ok(super::super::committed_chat_face_back::funded_backing_bytes())
         }

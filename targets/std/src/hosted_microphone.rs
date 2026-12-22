@@ -17,7 +17,7 @@ pub use playback_projection::{
     BoundPlaybackEcho, ObservedPlaybackWindow, PlaybackEchoEvidence, PlaybackEchoEvidenceRefusal,
     PlaybackEchoSummary, PlaybackEchoTurn, PlaybackEchoTurnDisposition, PlaybackEchoTurnLimits,
     PlaybackEchoTurnRefusal, PlaybackProjectionEvidenceRefusal, PlaybackProjectionOutcome,
-    PreparedPlaybackProjection,
+    PreparedPlaybackProjection, RecognitionInterval,
 };
 use provider_discovery::capture_command;
 pub use recognition_projection::{
@@ -343,7 +343,10 @@ impl AlsaMicrophoneAdapter {
         );
         let samples = capture_frames(self.limits.capture_milliseconds).to_string();
         capture_command(&self.discovery.executable)
+            // Recovery may splice post-overrun PCM onto the same capture
+            // clock before the diagnostic pipe is drained. End this capture.
             .args([
+                "--fatal-errors",
                 "--device",
                 &device,
                 "--format",

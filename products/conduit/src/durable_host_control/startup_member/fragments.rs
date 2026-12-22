@@ -34,7 +34,16 @@ impl MemberRun {
             return Err("fragment preparation differs from authenticated Body Play".into());
         }
         let actual = host.advertisement();
-        authentication::validate_current(&self.session, authenticated, actual, root)?;
+        let mut verified_image = self.checked_drive_image;
+        let (credential, owner) =
+            crate::durable_host::current_joined_drive_custody(root, &mut verified_image)?;
+        authentication::validate_custody(
+            &self.session,
+            authenticated,
+            actual,
+            &credential,
+            &owner,
+        )?;
         let local_fragments = plan
             .plots
             .iter()
@@ -78,6 +87,7 @@ impl MemberRun {
         let receipt = Box::new(prepared.receipt().clone());
         self.scope = Some((wake, plan, global_play));
         self.fragments = Some(prepared);
+        self.checked_drive_image = verified_image;
         Ok(Reply::FragmentsPrepared { receipt })
     }
 
@@ -94,7 +104,13 @@ impl MemberRun {
         let Authentication::Authenticated(authenticated) = &self.authentication else {
             return Err("startup original owner is not authenticated".into());
         };
-        authentication::validate_current(&self.session, authenticated, host.advertisement(), root)?;
+        authentication::validate_prepared_fragment(
+            &self.session,
+            authenticated,
+            host.advertisement(),
+            root,
+            self.checked_drive_image,
+        )?;
         if self.active_fragments.is_some() {
             return Err("member Cord requires the original uncommitted preparation".into());
         }
@@ -137,7 +153,13 @@ impl MemberRun {
         let Authentication::Authenticated(authenticated) = &self.authentication else {
             return Err("startup original owner is not authenticated".into());
         };
-        authentication::validate_current(&self.session, authenticated, host.advertisement(), root)?;
+        authentication::validate_prepared_fragment(
+            &self.session,
+            authenticated,
+            host.advertisement(),
+            root,
+            self.checked_drive_image,
+        )?;
         if self.scope.is_none() || self.active_fragments.is_some() {
             return Err("member Cord readiness requires an uncommitted preparation".into());
         }
@@ -164,7 +186,13 @@ impl MemberRun {
         let Authentication::Authenticated(authenticated) = &self.authentication else {
             return Err("startup original owner is not authenticated".into());
         };
-        authentication::validate_current(&self.session, authenticated, host.advertisement(), root)?;
+        authentication::validate_prepared_fragment(
+            &self.session,
+            authenticated,
+            host.advertisement(),
+            root,
+            self.checked_drive_image,
+        )?;
         let committed = self.committed_startup(biography)?;
         let (_, plan, _) = self.scope.as_ref().ok_or("startup scope is absent")?;
         let prepared = self
@@ -175,8 +203,12 @@ impl MemberRun {
             return Err("startup commit differs from actual fragment preparation".into());
         }
         prepared.require_planned_cord_coverage()?;
-        self.active_fragments =
-            Some(host.commit_member_fragment_preparation(prepared, plan, &committed)?);
+        self.active_fragments = Some(host.commit_member_fragments_with_context(
+            prepared,
+            plan,
+            &committed,
+            Some(biography),
+        )?);
         self.scope.take();
         Ok(Reply::FragmentsCommitted { receipt })
     }
@@ -190,7 +222,13 @@ impl MemberRun {
         let Authentication::Authenticated(authenticated) = &self.authentication else {
             return Err("startup original owner is not authenticated".into());
         };
-        authentication::validate_current(&self.session, authenticated, host.advertisement(), root)?;
+        authentication::validate_prepared_fragment(
+            &self.session,
+            authenticated,
+            host.advertisement(),
+            root,
+            self.checked_drive_image,
+        )?;
         if self
             .fragments
             .as_ref()
@@ -261,7 +299,13 @@ impl MemberRun {
         let Authentication::Authenticated(authenticated) = &self.authentication else {
             return Err("startup original owner is not authenticated".into());
         };
-        authentication::validate_current(&self.session, authenticated, host.advertisement(), root)?;
+        authentication::validate_prepared_fragment(
+            &self.session,
+            authenticated,
+            host.advertisement(),
+            root,
+            self.checked_drive_image,
+        )?;
         if &authenticated.global_play != global_play {
             return Err("abort belongs to a different authenticated Body Play".into());
         }

@@ -581,14 +581,30 @@ pub fn body_chat_prompt_semantic_contract() -> Kind {
 pub fn body_chat_turn_prompt_semantic_contract(turn_kind: &str) -> Kind {
     let mut definition = body_chat_prompt_definition();
     definition.kind_id = kind_id(BODY_CHAT_TURN_PROMPT_KIND);
-    definition.kind_contract_revision = KindIdentity::from("conduit.body/chat-turn-prompt@3");
+    definition.kind_contract_revision = KindIdentity::from("conduit.body/chat-turn-prompt@4");
     definition.inputs[0].value_kind = kind_id(turn_kind);
+    definition.inputs[1].temporal = PortTemporal::Flow { closes: false };
     definition.outputs[1].value_kind = kind_id(turn_kind);
+    // Committed reply rows already flow to the Face from the segmenter.
+    // History feedback is a state update, with no duplicate publication.
+    definition
+        .outputs
+        .retain(|port| port.port_id.as_str() != "body-message");
     let mut contract = semantic_contract(definition, body_chat_prompt_limits());
+    let answer = conduit_core::CheckedValueContract::new(
+        kind_id(conduit_text::TEXT_VALUE_KIND),
+        BodyChatMessage::MAXIMUM_BYTES as u32,
+        vec![],
+    )
+    .expect("finite Body response");
     contract
         .semantic_laws
         .push(conduit_core::KindSemanticLaw::ValueContracts(vec![
             crate::committed_reply_catalog::context_input_bound(),
+            conduit_core::FrontValueContract {
+                location: conduit_core::FrontValueLocation::Input(port_id("response")),
+                contract: answer,
+            },
             conduit_core::FrontValueContract {
                 location: conduit_core::FrontValueLocation::Output(port_id("request")),
                 contract: conduit_core::CheckedValueContract::new(

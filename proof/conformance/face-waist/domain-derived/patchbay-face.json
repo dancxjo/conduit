@@ -1,5 +1,5 @@
 {
-  "identity": "221692693ac3a4a7458dab51f3c8f6d9a417d5e235f769614318e5c8f585c0cb",
+  "identity": "21d4295da3a7559c406e67d4b82b5b79cb3117596e8ab9c28ac0503cbadf6477",
   "revision": 1,
   "basis": {
     "body_id": "0b0de524d645eeae327aa9dd7db15af525dcc2411666cae9b28b52b4880b3868",
@@ -111,6 +111,11 @@
       "identity": "capability/patchbay-portable/host/patchbay-portable/boot/text-literal-v1",
       "role": "Capability",
       "name": "Capability text-literal-v1"
+    },
+    {
+      "identity": "capability/patchbay-portable/host/patchbay-portable/boot/std/flow-merge-text/256@1",
+      "role": "Capability",
+      "name": "Capability std/flow-merge-text/256@1"
     },
     {
       "identity": "capability/patchbay-portable/host/patchbay-portable/boot/text-upper-v1",
@@ -291,6 +296,11 @@
       "identity": "capability/browser/tab-3/browser/tab-3/boot/text-literal-v1",
       "role": "Capability",
       "name": "Capability text-literal-v1"
+    },
+    {
+      "identity": "capability/browser/tab-3/browser/tab-3/boot/std/flow-merge-text/256@1",
+      "role": "Capability",
+      "name": "Capability std/flow-merge-text/256@1"
     },
     {
       "identity": "capability/browser/tab-3/browser/tab-3/boot/text-upper-v1",
@@ -481,6 +491,11 @@
     },
     {
       "source": "host/patchbay-portable/host/boot/patchbay-portable/boot",
+      "target": "capability/patchbay-portable/host/patchbay-portable/boot/std/flow-merge-text/256@1",
+      "kind": "Contains"
+    },
+    {
+      "source": "host/patchbay-portable/host/boot/patchbay-portable/boot",
       "target": "capability/patchbay-portable/host/patchbay-portable/boot/text-upper-v1",
       "kind": "Contains"
     },
@@ -657,6 +672,11 @@
     {
       "source": "candidate/c88d2f4b2859659ecbde3b42daafc677932b52cedeecca768e77b83c3fa66deb",
       "target": "capability/browser/tab-3/browser/tab-3/boot/text-literal-v1",
+      "kind": "Contains"
+    },
+    {
+      "source": "candidate/c88d2f4b2859659ecbde3b42daafc677932b52cedeecca768e77b83c3fa66deb",
+      "target": "capability/browser/tab-3/browser/tab-3/boot/std/flow-merge-text/256@1",
       "kind": "Contains"
     },
     {
@@ -1886,7 +1906,7 @@
       "subject": "host/patchbay-portable/host/boot/patchbay-portable/boot",
       "name": "capability-count",
       "value": {
-        "Count": 19
+        "Count": 20
       }
     },
     {
@@ -1954,6 +1974,34 @@
     },
     {
       "subject": "capability/patchbay-portable/host/patchbay-portable/boot/text-literal-v1",
+      "name": "freshness",
+      "value": {
+        "Text": "Fresh"
+      }
+    },
+    {
+      "subject": "capability/patchbay-portable/host/patchbay-portable/boot/std/flow-merge-text/256@1",
+      "name": "capability-id",
+      "value": {
+        "Identity": "std/flow-merge-text/256@1"
+      }
+    },
+    {
+      "subject": "capability/patchbay-portable/host/patchbay-portable/boot/std/flow-merge-text/256@1",
+      "name": "kind-id",
+      "value": {
+        "Identity": "flow/merge/finite"
+      }
+    },
+    {
+      "subject": "capability/patchbay-portable/host/patchbay-portable/boot/std/flow-merge-text/256@1",
+      "name": "availability",
+      "value": {
+        "Text": "Available"
+      }
+    },
+    {
+      "subject": "capability/patchbay-portable/host/patchbay-portable/boot/std/flow-merge-text/256@1",
       "name": "freshness",
       "value": {
         "Text": "Fresh"
@@ -2705,7 +2753,7 @@
       "subject": "candidate/c88d2f4b2859659ecbde3b42daafc677932b52cedeecca768e77b83c3fa66deb",
       "name": "capability-count",
       "value": {
-        "Count": 19
+        "Count": 20
       }
     },
     {
@@ -2731,6 +2779,27 @@
     },
     {
       "subject": "capability/browser/tab-3/browser/tab-3/boot/text-literal-v1",
+      "name": "availability",
+      "value": {
+        "Text": "advertised"
+      }
+    },
+    {
+      "subject": "capability/browser/tab-3/browser/tab-3/boot/std/flow-merge-text/256@1",
+      "name": "capability-id",
+      "value": {
+        "Identity": "std/flow-merge-text/256@1"
+      }
+    },
+    {
+      "subject": "capability/browser/tab-3/browser/tab-3/boot/std/flow-merge-text/256@1",
+      "name": "kind-id",
+      "value": {
+        "Identity": "flow/merge/finite"
+      }
+    },
+    {
+      "subject": "capability/browser/tab-3/browser/tab-3/boot/std/flow-merge-text/256@1",
       "name": "availability",
       "value": {
         "Text": "advertised"

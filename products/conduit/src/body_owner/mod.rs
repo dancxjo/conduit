@@ -26,6 +26,7 @@ pub(crate) use controller::{CohortWorker, StartupSelection};
 use retained_source::checked as checked_retained_source;
 use serde::Deserialize;
 pub(crate) use state::require_execution_capacity_for;
+pub(super) use state::review_sources;
 use std::{
     io::{BufRead, Read, Write},
     path::Path,

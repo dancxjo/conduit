@@ -30,9 +30,18 @@ pub(super) fn hosted_fragment_fixture() -> Fixture {
     )
 }
 
+pub(super) fn context_fixture() -> Fixture {
+    fixture_with_host(|host| {
+        let mut ad = host.advertisement().clone();
+        ad.capabilities.push(conduit_std_offers::body_conversation_context_std_offer());
+        ad.capabilities.sort_by(|a,b| a.capability_id.cmp(&b.capability_id));
+        StdHost::from_advertisement(ad).unwrap()
+    }, "plot clock-demo (\n    body-context: $BodyConversationContext >>\n) {\n    context: body/conversation-context\n    context.context >> body-context\n}\n")
+}
+
 fn fixture_with_host(use_host: impl FnOnce(StdHost) -> StdHost, source: &str) -> Fixture {
     let mut joined = crate::durable_host::startup_joined_fixture();
-    let member = use_host(test_fixture::selected_host(
+    let mut member = use_host(test_fixture::selected_host(
         joined.receipt.credential.host_id.as_str(),
         joined.receipt.credential.boot_id.as_str(),
         false,
@@ -41,6 +50,15 @@ fn fixture_with_host(use_host: impl FnOnce(StdHost) -> StdHost, source: &str) ->
         .unwrap()
         .expand_named_for_authoring("clock-demo")
         .unwrap();
+    let context = member
+        .advertisement()
+        .capabilities
+        .contains(&conduit_std_offers::body_conversation_context_std_offer());
+    let bytes = if context {
+        conduit_chat::MAXIMUM_BODY_CHAT_CONTEXT_BYTES as _
+    } else {
+        conduit_time::TICK_ENCODED_LEN
+    };
     let hosts = std::slice::from_ref(member.advertisement());
     let placements =
         conduit_planner::default_expanded_placements(&expanded.expanded, hosts).unwrap();
@@ -56,7 +74,7 @@ fn fixture_with_host(use_host: impl FnOnce(StdHost) -> StdHost, source: &str) ->
                 },
                 conduit_planner::ConnectionQueueLimits {
                     item_capacity: 1,
-                    byte_capacity: conduit_time::TICK_ENCODED_LEN,
+                    byte_capacity: bytes,
                 },
             )
         })
@@ -72,7 +90,7 @@ fn fixture_with_host(use_host: impl FnOnce(StdHost) -> StdHost, source: &str) ->
             connection_bases: &Default::default(),
             line_candidates: &Default::default(),
             connection_item_capacity: 1,
-            connection_byte_capacity: conduit_time::TICK_ENCODED_LEN,
+            connection_byte_capacity: bytes,
             authority_grants: &[],
             protected_resource_grants: &[],
             line_offers: &[],
@@ -91,6 +109,11 @@ fn fixture_with_host(use_host: impl FnOnce(StdHost) -> StdHost, source: &str) ->
         "sign/product-born".into(),
     )
     .unwrap();
+    if context {
+        member
+            .prepare_body_conversation_context(&body.body_id)
+            .unwrap();
+    }
     joined.select_body(&body.body_id);
     crate::durable_host::complete_startup_joined_fixture(&joined).unwrap();
     let owner = test_fixture::selected_host("host/original-owner", "boot/original-owner", false);

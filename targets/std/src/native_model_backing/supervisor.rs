@@ -1,10 +1,10 @@
 //! Owns one prepared native reservation; replies become visible only after checks.
+use super::{layout::MAX_WIRE, Layout};
 use super::{
     protocol::{self, Bootstrap, Prepared},
     worker::{file_digest, Snapshot},
     BackingLedger, NativeBackingGrant, NativeBackingRefusal, NativeCpuProfile,
 };
-use super::{Layout, MAX_PORTS};
 use conduit_ai::imported_onnx::ImportedOnnxResource;
 use std::{
     io::{Read, Write},
@@ -55,6 +55,7 @@ impl PreparedNativeModel {
         if file_digest(Path::new(&profile.runtime_library))? != profile.runtime_sha256 {
             return Err(NativeBackingRefusal::IdentityMismatch);
         }
+        let exchange = Exchange::prepare(layout)?;
         let mut command = Command::new(executable);
         command
             .env_clear()
@@ -136,7 +137,7 @@ impl PreparedNativeModel {
             output: Some(output),
             transport,
             layout,
-            exchange: Exchange::new(layout),
+            exchange,
             current: None,
             last: None,
             ledger,
@@ -145,6 +146,10 @@ impl PreparedNativeModel {
             maximum,
             failed: false,
         })
+    }
+    /// Parent-owned receive storage lies outside the child mapping ledger.
+    pub(crate) fn reply_capacity(&self) -> u64 {
+        self.exchange.reply_capacity() as u64
     }
     pub fn ledger(&self) -> &BackingLedger {
         &self.ledger
@@ -174,20 +179,20 @@ impl PreparedNativeModel {
         if self.current.is_some() {
             return Err(NativeBackingRefusal::Capacity);
         }
-        let mut request = [0u8; 5 + MAX_PORTS * 4];
+        let mut request = [0u8; 5 + MAX_WIRE];
         request[0] = 2;
         request[1..5].copy_from_slice(&self.next.to_le_bytes());
         self.input
             .as_mut()
             .ok_or(NativeBackingRefusal::ProviderLost)?
-            .write_all(&request[..5 + self.layout.bytes()])
+            .write_all(&request[..5 + self.layout.wire_bytes()])
             .map_err(|_| NativeBackingRefusal::Io)?;
-        let mut reply = [0u8; 4 + MAX_PORTS * 4];
+        let mut reply = [0u8; 4 + MAX_WIRE];
         let result = self
             .output
             .as_mut()
             .ok_or(NativeBackingRefusal::ProviderLost)?
-            .read_exact(&mut reply[..4 + self.layout.bytes()]);
+            .read_exact(&mut reply[..4 + self.layout.wire_bytes()]);
         self.failed = true;
         let status = self.child.wait().map_err(|_| NativeBackingRefusal::Io)?;
         use std::os::unix::process::ExitStatusExt;
@@ -199,11 +204,11 @@ impl PreparedNativeModel {
     }
     /// Reserve the sole in-flight slot; poll performs at most one write/read.
     pub fn begin_f32(&mut self, value: f32) -> Result<NativeRequestId, NativeBackingRefusal> {
-        self.begin_values(&[value])
+        self.begin_values(&value.to_le_bytes())
     }
     pub(crate) fn begin_values(
         &mut self,
-        values: &[f32],
+        values: &[u8],
     ) -> Result<NativeRequestId, NativeBackingRefusal> {
         if self.failed {
             return Err(NativeBackingRefusal::ProviderLost);
@@ -240,19 +245,23 @@ impl PreparedNativeModel {
         if self.layout != Layout::Scalar {
             return Err(NativeBackingRefusal::InvalidInput);
         }
-        Ok(self.take_values(id)?.map(|v| v[0]))
+        self.take_values(id, |bytes| f32::from_le_bytes(bytes.try_into().unwrap()))
     }
-    pub(crate) fn take_values(
+    /// Consume the exact reply in place after ACK. The callback cannot
+    /// retain a borrow across another request or session retirement.
+    pub(crate) fn take_values<T>(
         &mut self,
         id: NativeRequestId,
-    ) -> Result<Option<[f32; MAX_PORTS]>, NativeBackingRefusal> {
+        consume: impl FnOnce(&[u8]) -> T,
+    ) -> Result<Option<T>, NativeBackingRefusal> {
         self.check(id)?;
         let result = self.exchange.take(
             self.input
                 .as_mut()
                 .ok_or(NativeBackingRefusal::ProviderLost)?,
         );
-        let result = self.checked(result)?;
+        let consumed = result.map(|value| value.map(consume));
+        let result = self.checked(consumed)?;
         if result.is_some() {
             self.current = None;
             self.last = Some(id);

@@ -243,16 +243,11 @@ impl crate::StdHost {
             .local_model
             .map(|adapter| InitialLocalModel::prepare(&config, image, checked, adapter))
             .transpose()?;
-        let selects_context = image.manifest.implementations.iter().any(|implementation| {
-            implementation == conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION
-        });
-        let conversation_context = match (selects_context, conversation.body.as_ref()) {
-            (true, Some(body)) => Some(crate::BodyConversationContextSource::prepare_for_image(
-                body, &memory,
-            )?),
-            (false, None) => None,
-            _ => return Err("checked IMAGE context requires its exact retained Body".into()),
-        };
+        let conversation_context = crate::BodyConversationContextSource::prepare_selected(
+            image,
+            conversation.body.as_ref(),
+            &memory,
+        )?;
         let worker = stage_ambient_worker(&config, image, checked, grant, prepare_deck, &memory)?;
         let creche = creche
             .map(|selected| selected.stage(&config, image, &memory))

@@ -154,6 +154,7 @@ mod face_construction_host;
 mod flow_coalesce_finite_back;
 mod flow_collect_back;
 mod flow_join_by_key_back;
+mod flow_merge_text_back;
 mod flow_zip_back;
 mod fore_sign_storage;
 mod json_snapshot_back;
@@ -185,7 +186,10 @@ mod recurrence_back;
 mod recurrence_codec;
 mod recurrence_encoding;
 mod remote_fragment_kernel;
+mod speech_endpoint_back;
 pub(crate) use remote_fragment_kernel::RemoteIngressDeliveryEvidence;
+#[cfg(test)]
+pub(crate) use speech_endpoint_back::run_pcm_endpoint;
 mod render_demand_back;
 mod rhythm_compare_back;
 pub(super) mod rhythm_compare_host;
@@ -349,6 +353,9 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
     let current_output_capacity = external_fore
         .as_ref()
         .and_then(|fore| fore.current_output_capacity);
+    let flow_output_capacity = external_fore
+        .as_ref()
+        .and_then(|fore| fore.flow_output_capacity);
     if let Some(capacity) = current_output_capacity {
         crate::host_execution::validate_current_output_capacity(capacity)?;
     }
@@ -542,10 +549,11 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
     let mut kernel_tables = kernel_preparation::KernelTables::prepare(&[&lowered])?;
     kernel_tables.bind_fusions(fragment, &lowered)?;
     let external_input_items = fore_inputs.input_items();
-    let remote_sign_items = external_fore_feeder::remote_sign_items_with_current_capacity(
+    let remote_sign_items = external_fore_feeder::remote_sign_items_with_output_capacity(
         &lowered.fore_ports,
         external_input_items,
         current_output_capacity,
+        flow_output_capacity,
     )?;
     sign_items = sign_items
         .checked_add(remote_sign_items)
@@ -605,10 +613,13 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
             &lowered.fore_ports,
             current_output_capacity.expect("selected finite Current history"),
         )
+    } else if let Some(capacity) = flow_output_capacity {
+        fore_outputs::PreparedForeOutputs::prepare_bounded_flow(&lowered.fore_ports, capacity)
     } else {
         fore_outputs::PreparedForeOutputs::prepare(&lowered.fore_ports)
     };
-    let report_capacity = if bounded_current {
+    let bounded_output = bounded_current || flow_output_capacity.is_some();
+    let report_capacity = if bounded_output {
         prepared_fore_outputs.report_capacity()
     } else {
         lowered
@@ -758,7 +769,7 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
     let mut house_prompt_hosts = house_prompt_back::prepare_hosts(fragment);
     let mut body_chat_prompt_hosts = body_chat_prompt_back::prepare_hosts(fragment);
     let mut recognized_turn_commit_hosts = recognized_turn_commit_back::prepare_hosts(fragment);
-    let mut speech_window_hosts = speech_recognition_adapter_back::prepare_window_hosts(fragment);
+    let mut speech_window_hosts = speech_endpoint_back::SpeechWindowHosts::prepare(fragment)?;
     let mut speech_result_stream_hosts =
         speech_recognition_adapter_back::prepare_result_hosts(fragment);
     let mut generated_speech_commit_hosts = generated_speech_commit_back::prepare_hosts(fragment)?;
@@ -992,7 +1003,7 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                 break;
             }
             while let Some((offer, committed)) = committed_fore.offer(&mut scheduler, planned)? {
-                if bounded_current && external_fore_deliveries.len() == report_capacity {
+                if bounded_output && external_fore_deliveries.len() == report_capacity {
                     return Err("durable Fore output exceeded its admitted finite history".into());
                 }
                 let borrowed = committed.bytes();
@@ -1000,6 +1011,11 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                     if bounded_current && planned.temporal == conduit_core::PortTemporal::Current {
                         let (report, adapter) = prepared_fore_outputs
                             .take_current(planned, offer.sequence, borrowed)
+                            .map_err(str::to_owned)?;
+                        (report, Some(adapter))
+                    } else if flow_output_capacity.is_some() {
+                        let (report, adapter) = prepared_fore_outputs
+                            .take_bounded_stream(planned, offer.sequence, borrowed)
                             .map_err(str::to_owned)?;
                         (report, Some(adapter))
                     } else if planned.temporal == conduit_core::PortTemporal::Value {
@@ -1124,6 +1140,9 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                 if let Some(adapter) = &mut vector_search {
                     adapter.cancel();
                 }
+            } else if speech_synthesis_host::is_operation(cancelled_operation.contract_id.as_str())
+            {
+                speech_synthesis_host::cancel(&mut speech_synthesis_hosts, cancellation);
             } else if cancelled_operation.contract_id.as_str() == conduit_ai::LOCAL_MODEL_OPERATION
             {
                 installed_local_model.cancel(cancellation);
@@ -1136,6 +1155,7 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                 deadlines.cancel(cancellation, &mut scheduler)?;
             }
         }
+        speech_synthesis_host::poll_hosts(&mut speech_synthesis_hosts, &mut scheduler, control)?;
         installed_local_model.poll(
             &mut scheduler,
             &fragment.placements,
@@ -2669,18 +2689,13 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                 contract.as_str(),
                 conduit_std_offers::SPEECH_WINDOW_PUSH_OPERATION
                     | conduit_std_offers::SPEECH_WINDOW_CLOSE_OPERATION
+                    | conduit_std_offers::SPEECH_ENDPOINT_OPERATION
             ) {
-                let host = speech_window_hosts
-                    .get_mut(usize::from(request.node.0))
-                    .and_then(Option::as_mut)
-                    .ok_or_else(|| "speech-window request has no admitted host".to_string())?;
-                let completion =
-                    if contract.as_str() == conduit_std_offers::SPEECH_WINDOW_PUSH_OPERATION {
-                        host.push(input)?;
-                        None
-                    } else {
-                        Some(host.close()?)
-                    };
+                let completion = speech_window_hosts.execute(
+                    contract.as_str(),
+                    usize::from(request.node.0),
+                    input,
+                )?;
                 let output = completion
                     .map(|encoded| scheduler.store_host_value(encoded))
                     .transpose()
@@ -2795,13 +2810,7 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                     )
                     .map_err(|error| format!("complete generated-speech commit: {error:?}"))?;
                 continue;
-            } else if matches!(
-                contract.as_str(),
-                conduit_std_offers::DETERMINISTIC_SPEECH_OPERATION
-                    | conduit_std_offers::ESPEAK_SPEECH_OPERATION
-                    | conduit_std_offers::ESPEAK_STREAM_OPERATION
-                    | conduit_std_offers::RYAN_STREAM_OPERATION
-            ) {
+            } else if speech_synthesis_host::is_operation(contract.as_str()) {
                 let host = speech_synthesis_hosts
                     .get_mut(usize::from(request.node.0))
                     .and_then(Option::as_mut)
@@ -3636,8 +3645,9 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                 if completed_midi_input {
                     continue;
                 }
-                let pending_playback = playback_requests.iter().any(Option::is_some);
-                let completed_deadline = if pending_playback
+                let pending_audio = playback_requests.iter().any(Option::is_some)
+                    || speech_synthesis_host::has_pending(&speech_synthesis_hosts);
+                let completed_deadline = if pending_audio
                     || installed_local_model.is_pending()
                     || installed_model_work.is_pending()
                     || native_call
@@ -3653,7 +3663,7 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                 }
                 if !deadlines.is_empty()
                     || pending_midi_input
-                    || pending_playback
+                    || pending_audio
                     || installed_local_model.is_pending()
                     || installed_model_work.is_pending()
                     || native_call

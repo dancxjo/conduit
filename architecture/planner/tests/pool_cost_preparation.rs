@@ -333,20 +333,17 @@ fn exercise_demand(demand_bytes: usize, expected_provider: usize) {
             PoolCostPreparationRefusal::Duration(_)
         ))
     ));
-    let costs = prepared.into_iter().map(|p| p.cost).collect::<Vec<_>>();
+    let (forecasts, costs): (Vec<_>, Vec<_>) =
+        prepared.into_iter().map(|p| (p.account, p.cost)).unzip();
     let calibration = [PoolCostCalibrationRevision::new(calibration_id.clone(), 1).unwrap()];
+    let changed = PoolCostCalibrationRevision::new(calibration_id.clone(), 2).unwrap();
+    assert!(matches!(
+        current[0].pool_evaluation(&changed),
+        Err(CostEvidenceRefusal::Scope(CostScopeChange::Calibration))
+    ));
     let execution = current
         .iter()
-        .map(|e| PoolCostExecutionEvaluation {
-            host: e.source().host(),
-            offer: e.source().offer(),
-            resource: e.source().resource(),
-            calibration: &calibration[0],
-            sign: e.source().sign(),
-            observed: e.source().window().observed(),
-            expires: e.source().window().expires(),
-            condition: e.condition(),
-        })
+        .map(|e| e.pool_evaluation(&calibration[0]).unwrap())
         .collect::<Vec<_>>();
     let evaluations = hosts[1..]
         .iter()
@@ -388,6 +385,24 @@ fn exercise_demand(demand_bytes: usize, expected_provider: usize) {
             &evaluations,
         )
         .unwrap();
+    for forecast in forecasts {
+        let receipt = selected
+            .account
+            .sources
+            .iter()
+            .find(|s| s.realization == forecast.binding.realization)
+            .unwrap();
+        assert!(forecast.matches_pool_source(receipt));
+        let mut altered = receipt.clone();
+        altered.supporting_signs.clear();
+        assert!(!forecast.matches_pool_source(&altered));
+        altered = receipt.clone();
+        altered.expected_execution = None;
+        assert!(!forecast.matches_pool_source(&altered));
+        altered = receipt.clone();
+        altered.observed = receipt.current_execution.as_ref().unwrap().observed.clone();
+        assert!(!forecast.matches_pool_source(&altered));
+    }
     let selected_index = members
         .iter()
         .position(|r| r.host_id == hosts[expected_provider + 1].host_id)

@@ -1,4 +1,6 @@
 //! Native Ollama evidence through a checked IMAGE and the funded Body kernel.
+mod prompt_evidence;
+mod recognition_worker;
 use super::*;
 use crate::hosted_local_model::{
     resource_offers, HostedLocalModelAdapter, LocalModelKindProfile, OllamaDiscovery,
@@ -25,17 +27,12 @@ fn model_source(offer: &conduit_ai::LocalModelOffer, equipment: &str) -> String 
         model::LOCAL_MODEL_IMPLEMENTATION,
     );
     for resource in resource_offers(&offer.limits) {
-        let scale = match resource.class_id.as_str() {
-            model::LOCAL_MODEL_MEMORY_RESOURCE => 1024 * 1024,
-            model::LOCAL_MODEL_QUEUE_KIB_RESOURCE => 1024,
-            _ => 1,
-        };
         declarations.push_str(&format!(
             "  need = {{id: {:?}, class: {:?}, slots: {}, bytes: {}}}\n",
             resource.pool_id.as_str(),
             resource.class_id.as_str(),
             resource.capacity_units,
-            u64::from(resource.capacity_units) * scale,
+            crate::hosted_local_model::resource_bytes(&resource),
         ));
     }
     SOURCE
@@ -66,7 +63,7 @@ fn checked_image_binds_only_the_exact_retained_streaming_model_and_pools() {
     let source = model_source(&offer, "");
     let resources = resource_offers(&offer.limits);
     let catalog = conduit_workspace_make::catalog();
-    let check = |source| {
+    let check = |source: &str| {
         check_host_configuration(
             parse_host_configuration_conduit(source).unwrap(),
             &catalog,
@@ -74,7 +71,7 @@ fn checked_image_binds_only_the_exact_retained_streaming_model_and_pools() {
         )
         .unwrap()
     };
-    let prepare = |source, adapter| {
+    let prepare = |source: &str, adapter| {
         StdHost::from_selected_timer_and_local_model_image(
             StdHostConfig {
                 host_id: "proof/model-image".into(),
@@ -98,6 +95,24 @@ fn checked_image_binds_only_the_exact_retained_streaming_model_and_pools() {
     assert!(resources
         .iter()
         .all(|pool| selected.advertisement().resources.contains(pool)));
+    for class in [
+        model::LOCAL_MODEL_MEMORY_RESOURCE,
+        model::LOCAL_MODEL_QUEUE_KIB_RESOURCE,
+    ] {
+        let mut short = parse_host_configuration_conduit(&source).unwrap();
+        let budget = short
+            .resources
+            .iter_mut()
+            .find(|b| b.class == class)
+            .unwrap();
+        budget.bytes -= 1;
+        let short = conduit_host_make::canonical_host_configuration_conduit(&short).unwrap();
+        let Err(error) = prepare(&short, discover()) else {
+            panic!("accepted an underfunded {class} pool");
+        };
+        assert!(error.contains("model resource pool differs"), "{error}");
+        assert!(error.contains(class), "{error}");
+    }
     assert!(prepare(&source.replace(identity, "wrong-model"), discover()).is_err());
 }
 
@@ -126,58 +141,43 @@ fn whisper_follow_up_retains_its_turn_in_one_funded_wake() {
     )));
 }
 
-fn whisper_adapter() -> crate::hosted_speech_recognition::WhisperSpeechAdapter {
-    use crate::hosted_speech_recognition::{
-        read_language_coverage, WhisperDiscovery, WhisperLimits,
-    };
-    let root = std::path::PathBuf::from(std::env::var_os("CONDUIT_PROOF_WHISPER_DIR").unwrap());
-    WhisperDiscovery::inspect(root.join("whisper-cli"), root.join("ggml-tiny.en.bin"))
-        .unwrap()
-        .declare_language_coverage(read_language_coverage(&root.join("coverage.bin")).unwrap())
-        .unwrap()
-        .initialize(WhisperLimits::clip_recognition(
-            4,
-            std::time::Duration::from_secs(10),
-        ))
-        .unwrap()
-}
-
-fn recorded_samples(input: &str) -> Vec<i16> {
-    let bytes = std::fs::read(std::env::var_os(input).unwrap()).unwrap();
-    assert!(bytes.len().is_multiple_of(2));
-    bytes
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .copied()
-        .map(i16::from_le_bytes)
-        .collect()
-}
-
-fn whisper_turn(
-    adapter: &mut crate::hosted_speech_recognition::WhisperSpeechAdapter,
-    samples: &[i16],
-    sequence: u64,
-) -> interactions::controlled::PreparedTurn {
-    let language = crate::hosted_language::tests::request("language/english");
-    // Prepare the recorded turn outside the observer. This measures the adapter
-    // separately and never waits for a child process in the Body scheduler.
-    interactions::controlled::prepare(samples, sequence, |clip| {
-        let start = std::time::Instant::now();
-        let result = adapter.recognize_clip(clip, &language, || false).unwrap();
-        eprintln!("Whisper clip recognized in {:?}", start.elapsed());
-        result
-    })
-}
+use crate as host;
+use interactions::controlled;
+#[path = "../../../tests/committed_chat_face_stream/whisper.rs"]
+mod whisper;
+use whisper::{recorded_samples, whisper_adapter, whisper_turn};
 
 fn run_chat_turns(recognized_follow_up: Option<interactions::controlled::PreparedTurn>) {
+    run_chat_source(recognized_follow_up, resident_chat(), true);
+}
+
+#[test]
+#[ignore = "requires the selected local Ollama model"]
+fn source_alone_selects_whether_completed_answers_enter_the_next_prompt() {
+    let mut disconnected = CHAT_SOURCE.to_owned();
+    for line in [
+        "    completed: llm/completed-turns-to-text\n",
+        "    model.result >> completed.events\n",
+        "    completed.text >> conversation.response\n",
+    ] {
+        assert_eq!(disconnected.matches(line).count(), 1);
+        disconnected = disconnected.replace(line, "");
+    }
+    run_chat_source(None, checked_chat(&disconnected), false);
+    run_chat_source(None, resident_chat(), true);
+}
+
+fn run_chat_source(
+    recognized_follow_up: Option<interactions::controlled::PreparedTurn>,
+    authoring: conduit_plot::ExpandedAuthoringPlot,
+    expects_answer_history: bool,
+) {
     use crate::body_execution::{BodyRunRequest, BodyStartedAcknowledgment};
     use conduit_body::{
         Body, BodyConversationContext, BodyPlan, BodyPlotPlan, HostPresenceClock,
         HostPresenceClockScale, HostPresenceTable, ResidentPlot,
     };
 
-    let authoring = resident_chat();
     let resident = ResidentPlot::new(
         authoring.expanded.source_document_id.clone(),
         authoring.expanded.checked_plot_id.clone(),
@@ -212,6 +212,7 @@ fn run_chat_turns(recognized_follow_up: Option<interactions::controlled::Prepare
     )
     .unwrap();
     let mut host = chat_host(&body.body_id);
+    let prompts = prompt_evidence::observe(&mut host);
     host.install_body_conversation_context(&context).unwrap();
     let plan = BodyPlan::seal(
         &wake,
@@ -235,6 +236,19 @@ fn run_chat_turns(recognized_follow_up: Option<interactions::controlled::Prepare
     let ingress =
         crate::BodyLiveForeQueue::for_resident_chat_plan(&plan.plots[0].plan, control.clone())
             .unwrap();
+    let raw =
+        conduit_tongues::encode_committed_user_message(&conduit_tongues::CommittedUserMessage {
+            turn_identity: "face-interaction/raw/turn".into(),
+            role: "user".into(),
+            source: conduit_tongues::FACE_ACTION_CHAT_SOURCE.into(),
+            text: "Unacknowledged input".into(),
+        })
+        .unwrap();
+    assert!(ingress
+        .submit(&raw)
+        .unwrap_err()
+        .contains("current Face publication"));
+    assert_eq!(ingress.status().queue_accepted, 0);
     let started_wake = std::sync::OnceLock::new();
     let mut observer = Replies {
         body: &body,
@@ -295,7 +309,7 @@ fn run_chat_turns(recognized_follow_up: Option<interactions::controlled::Prepare
                 Ok(BodyStartedAcknowledgment::LifecycleOnly)
             },
         );
-        finished.send(()).unwrap();
+        let _ = finished.send(()); // The deadline may already have fired.
         result
     })
     .unwrap();
@@ -308,6 +322,7 @@ fn run_chat_turns(recognized_follow_up: Option<interactions::controlled::Prepare
     );
     assert_eq!(observer.submitted, 2);
     assert_eq!(observer.closed, 2);
+    prompts.verify(expects_answer_history);
     assert!(
         observer.replies[0].contains("Pete Oakesworth"),
         "{:?}",
@@ -334,12 +349,19 @@ fn assert_activity_reply(reply: &str) {
     );
 }
 
+const CHAT_SOURCE: &str = include_str!("../../../../../plots/live-conversation/main.conduit");
+
 fn resident_chat() -> conduit_plot::ExpandedAuthoringPlot {
+    checked_chat(CHAT_SOURCE)
+}
+
+fn checked_chat(source: &str) -> conduit_plot::ExpandedAuthoringPlot {
     let mut startup = StartupCatalog::new();
     let mut profile = ProfileCatalog::new();
     conduit_text::install_text_catalogs(&mut startup, &mut profile).unwrap();
     conduit_face::install_mask_plot_value_aliases(&mut startup).unwrap();
     conduit_ai::install_llm_semantic_catalog(&mut startup, &mut profile).unwrap();
+    conduit_ai::install_model_text_catalog(&mut startup, &mut profile).unwrap();
     conduit_tongues::install_speech_recognition_catalog(&mut startup, &mut profile).unwrap();
     conduit_chat::install_committed_chat_face_catalog(
         &mut startup,
@@ -357,7 +379,6 @@ fn resident_chat() -> conduit_plot::ExpandedAuthoringPlot {
         conduit_tongues::COMMITTED_TURN_SPEECH_VALUE_KIND,
     )
     .unwrap();
-    let source = include_str!("../../../../../plots/live-conversation/main.conduit");
     let plot_source = |name: &str| {
         let (_, tail) = source.split_once(name).unwrap();
         let (body, _) = tail.split_once("\n}").unwrap();

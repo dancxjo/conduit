@@ -32,6 +32,28 @@ struct AddressDetectionValue {
 }
 
 impl AddressSet {
+    /// Prepare names for one encounter without guessing a given name from
+    /// display order. A single-name identity occupies only the primary slot.
+    /// Explicit aliases follow the primary and any distinct full name.
+    pub fn for_person(
+        given: &str,
+        full: &str,
+        aliases: &[&str],
+    ) -> Result<Self, AddressConfigurationError> {
+        let distinct = !given.eq_ignore_ascii_case(full);
+        let count = 1 + usize::from(distinct);
+        if aliases.len() > MAX_ADDRESS_NAMES - count {
+            return Err(AddressConfigurationError::TooManyNames);
+        }
+        let mut names = [""; MAX_ADDRESS_NAMES];
+        names[0] = given;
+        if distinct {
+            names[1] = full;
+        }
+        names[count..count + aliases.len()].copy_from_slice(aliases);
+        Self::new(&names[..count + aliases.len()])
+    }
+
     pub fn new(names: &[&str]) -> Result<Self, AddressConfigurationError> {
         if names.is_empty() {
             return Err(AddressConfigurationError::Empty);
@@ -74,6 +96,19 @@ impl AddressSet {
     }
 
     pub fn detect(&self, recognized: &str) -> Result<AddressDetection, AddressDetectionRefusal> {
+        let Some((index, utterance)) = self.detect_borrowed(recognized)? else {
+            return Ok(AddressDetection::NotAddressed);
+        };
+        Ok(AddressDetection::addressed(index, String::from(utterance))
+            .expect("address detection already checked native bounds"))
+    }
+
+    /// Match without copying the transcript. The returned index is the
+    /// configured address position and the slice is the remaining request.
+    pub fn detect_borrowed<'a>(
+        &self,
+        recognized: &'a str,
+    ) -> Result<Option<(u8, &'a str)>, AddressDetectionRefusal> {
         if recognized.len() > MAX_TEXT_BYTES as usize {
             return Err(AddressDetectionRefusal::RecognizedTextTooLarge);
         }
@@ -96,13 +131,12 @@ impl AddressSet {
                 longest = Some((index, consumed));
             }
         }
-        if let Some((index, consumed)) = longest {
-            let utterance =
-                String::from(candidate[consumed..].trim_start_matches(is_address_boundary));
-            return Ok(AddressDetection::addressed(index as u8, utterance)
-                .expect("address detection already checked native bounds"));
-        }
-        Ok(AddressDetection::NotAddressed)
+        Ok(longest.map(|(index, consumed)| {
+            (
+                index as u8,
+                candidate[consumed..].trim_start_matches(is_address_boundary),
+            )
+        }))
     }
 }
 

@@ -47,6 +47,37 @@ pub fn sample_ollama_runtime(
     state.runtime_version = Some(provider_version(endpoint, RUNTIME_SAMPLE_TIMEOUT)?);
     Ok(state)
 }
+// Pool observation must never inherit the generation request deadline.
+// The installed inventory is independent of current memory residency.
+pub(super) fn current_inventory_matches(
+    endpoint: &str,
+    name: &str,
+    digest: &str,
+    version: &str,
+) -> bool {
+    let present = read_only(
+        endpoint,
+        "/api/tags",
+        super::MAXIMUM_INVENTORY_BYTES,
+        RUNTIME_SAMPLE_TIMEOUT,
+    )
+    .ok()
+    .and_then(|bytes| serde_json::from_slice::<super::protocol::TagsResponse>(&bytes).ok())
+    .is_some_and(|inventory| {
+        inventory
+            .models
+            .iter()
+            .any(|candidate| model_names_match(&candidate.name, name) && candidate.digest == digest)
+    });
+    present
+        && version_profile_matches(
+            version,
+            provider_version(endpoint, RUNTIME_SAMPLE_TIMEOUT)
+                .ok()
+                .as_deref(),
+        )
+}
+
 pub(super) fn discover_provider_version(endpoint: &str) -> Result<String, String> {
     provider_version(endpoint, DISCOVERY_VERSION_TIMEOUT)
 }

@@ -31,3 +31,33 @@ pub(super) fn submit_question(
     );
     Ok(action.message().turn_identity.clone())
 }
+
+#[test]
+fn spoken_action_keeps_exact_capture_interval_without_publishing_audio() {
+    use conduit_chat::{ChatConnectionState, ChatFaceConfiguration, ChatFaceState};
+    let mut chat = ChatFaceState::new(ChatFaceConfiguration {
+        title: "Chat".into(),
+        history_label: "History".into(),
+        input_label: "Message".into(),
+        submit_label: "Send".into(),
+        status_label: "Connection".into(),
+        maximum_history_items: 16,
+        maximum_message_bytes: 256,
+    })
+    .unwrap();
+    chat.set_connection(ChatConnectionState::Connected).unwrap();
+    let face = chat.face().unwrap();
+    let show = face_fixture::available_mask_show(&face);
+    let first = controlled::controlled_turn("Hello", 1);
+    let action = first.action(&face, &show, 1).unwrap();
+    let interval = action.interval();
+    assert_eq!(interval, first.qualified_turn().interval());
+    assert_eq!(format!("{interval:?}"), "RecognitionInterval(..)");
+    let later = controlled::controlled_turn("Hello", 2);
+    assert_ne!(interval, later.qualified_turn().interval());
+    let changed = controlled::controlled_samples("Hello", 1, &[1001; 160]);
+    assert_ne!(interval, changed.qualified_turn().interval());
+    let other_words = controlled::controlled_turn("Hallo", 1);
+    assert_eq!(interval, other_words.qualified_turn().interval());
+    assert_eq!(action.message().text, "Hello");
+}

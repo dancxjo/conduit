@@ -33,8 +33,13 @@ pub struct PreparedMicrophonePcm {
 }
 
 impl AlsaMicrophoneAdapter {
-    pub(crate) fn finite_pcm_buffer_bytes(&self) -> usize {
+    fn pcm_window(&self, frames: u16) -> usize {
         raw_bytes_for_duration(self.limits.capture_milliseconds)
+            .min(usize::from(frames) * usize::from(CHANNELS) * usize::from(BYTES_PER_SAMPLE))
+    }
+
+    pub(crate) fn finite_pcm_buffer_bytes(&self) -> usize {
+        self.pcm_window(conduit_std_offers::FINITE_MICROPHONE_PCM_BLOCK_FRAMES)
             + MAXIMUM_DIAGNOSTIC_BYTES
             + self.discovery.executable_sha256.len()
             + self.selection.card_id.len()
@@ -54,7 +59,11 @@ impl AlsaMicrophoneAdapter {
             return Err(MicrophoneFailure::InvalidLimits);
         }
         Ok(PreparedMicrophonePcm {
-            buffers: self.prepare_capture_buffers()?,
+            buffers: provider_io::CaptureBuffers::prepare_window(
+                raw_bytes_for_duration(self.limits.capture_milliseconds),
+                MAXIMUM_DIAGNOSTIC_BYTES,
+                self.pcm_window(block_frames),
+            )?,
             format: self.format,
             executable_sha256: self.discovery.executable_sha256.clone(),
             selection: self.selection.clone(),
@@ -130,11 +139,11 @@ impl FiniteMicrophonePcm {
             {
                 return Err(MicrophoneFailure::InexactFormat);
             }
-            if let Some(status) = status {
-                if !status.success() {
-                    return Err(MicrophoneFailure::ProviderLost);
-                }
-                match pipes.audio().len() {
+            if pipes.failed_after_diagnostics() {
+                return Err(MicrophoneFailure::ProviderLost);
+            }
+            if status.is_some() {
+                match self.consumed_bytes + pipes.audio().len() {
                     0 => return Err(MicrophoneFailure::EmptyCapture),
                     bytes if bytes != self.expected_bytes => {
                         return Err(MicrophoneFailure::ShortCapture);
@@ -148,7 +157,7 @@ impl FiniteMicrophonePcm {
         }
         let width = usize::from(BYTES_PER_SAMPLE) * usize::from(CHANNELS);
         let block_bytes = usize::from(self.block_frames) * width;
-        let available = pipes.audio().len() - self.consumed_bytes;
+        let available = pipes.audio().len();
         if self.provider_done && available == 0 {
             self.pipes = None;
             return Ok(MicrophonePcmPoll::Complete);
@@ -174,8 +183,7 @@ impl FiniteMicrophonePcm {
     pub fn pending(&self) -> Option<(PcmFrameHeader, &[u8])> {
         let header = self.ready?;
         let bytes = self.pipes.as_ref()?.audio();
-        let end = self.consumed_bytes + header.payload_bytes() as usize;
-        Some((header, &bytes[self.consumed_bytes..end]))
+        Some((header, bytes))
     }
 
     /// Accept a block only after the planned consumer takes custody of it.
@@ -183,7 +191,11 @@ impl FiniteMicrophonePcm {
         if self.ready != Some(header) {
             return false;
         }
+        let Some(pipes) = self.pipes.as_mut() else {
+            return false;
+        };
         self.consumed_bytes += header.payload_bytes() as usize;
+        pipes.release_audio();
         self.ready = None;
         true
     }

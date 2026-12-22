@@ -20,6 +20,9 @@ const WARMUP_MAXIMUM_TOKENS: u64 = 8;
 mod discovery;
 mod generation_transport;
 mod generation_worker;
+#[cfg(all(test, unix))]
+#[path = "ollama/pool_health_tests.rs"]
+mod pool_health_tests;
 mod protocol;
 mod request;
 mod run_identity;
@@ -49,15 +52,12 @@ impl HostedLocalModelAdapter for OllamaLocalModelAdapter {
     }
 
     fn current_pool_health(&self) -> conduit_core::PoolRealizationHealth {
-        let current = curl_json(&self.endpoint, "/api/tags", None)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<TagsResponse>(&bytes).ok())
-            .is_some_and(|inventory| {
-                inventory.models.iter().any(|candidate| {
-                    model_names_match(&candidate.name, &self.model_name)
-                        && candidate.digest == self.offer.identity.model_content_identity
-                })
-            });
+        let current = runtime_state::current_inventory_matches(
+            &self.endpoint,
+            &self.model_name,
+            &self.offer.identity.model_content_identity,
+            &self.offer.identity.runtime_version,
+        );
         if current {
             conduit_core::PoolRealizationHealth::Ready
         } else {
@@ -132,31 +132,7 @@ impl HostedLocalModelAdapter for OllamaLocalModelAdapter {
             Err(terminal) => return terminal,
         };
         let maximum_output_bytes = budget.output_bytes();
-        // The portable result slot carries payload plus exact provenance/accounting.
-        // Reserve bounded envelope headroom instead of asking the provider to fill it.
-        let maximum_tokens = if placement.kind_id.as_str() == conduit_ai::LLM_PRESENT_KIND {
-            // A single exact Face clause can carry two long opaque identities.
-            // The previous 256-token limit cut valid structured responses in
-            // half. The retained raw output and encoded candidate retain their
-            // independent finite byte checks below and in `finish_wording`.
-            maximum_output_bytes
-                .saturating_sub(2_048)
-                .checked_div(4)
-                .unwrap_or(1)
-                .clamp(1, 512)
-        } else {
-            let token_ceiling = if placement.kind_id.as_str() == conduit_ai::LLM_INTERPRET_KIND {
-                256
-            } else {
-                64
-            };
-            maximum_output_bytes
-                .saturating_sub(2_048)
-                .checked_div(8)
-                .unwrap_or(1)
-                .clamp(1, token_ceiling)
-        };
-        let maximum_tokens = budget.decoder_tokens(maximum_tokens);
+        let maximum_tokens = budget.finite_decoder_tokens(placement.kind_id.as_str());
         let (payload, truncated, work_units) = match placement.kind_id.as_str() {
             conduit_ai::LLM_GENERATE_KIND | conduit_ai::LLM_GENERATE_FLOW_KIND => {
                 match self.generate_with_budget(input, maximum_tokens, false, &budget) {

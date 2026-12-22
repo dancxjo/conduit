@@ -238,3 +238,123 @@ fn changed_owner_clock_and_expired_acquisition_cannot_publish_a_sample() {
         .is_err());
     assert_eq!(sampler.attempts(), 1);
 }
+
+#[test]
+fn sampling_uses_the_initialized_model_pool_even_with_another_pool_of_the_same_class() {
+    let mut owner = host(LocalModelRuntimeState::unknown());
+    let mut sampler =
+        ModelCostSampler::admit(owner.advertisement(), &capability(&owner), policy()).unwrap();
+    let sign = SignId::from("sign/model-pool");
+    let artifact = ArtifactId::from("metric/model-runtime@1");
+    let revision = CostCalibrationRevision::new(&artifact, 1).unwrap();
+    let model = owner
+        .advertisement
+        .resources
+        .iter()
+        .find(|r| r.pool_id.as_str() == "std/local-model-memory")
+        .unwrap()
+        .clone();
+    let mut unrelated = model.clone();
+    unrelated.pool_id = "other/memory".into();
+    owner.advertisement.resources.insert(0, unrelated);
+    let sample = owner
+        .observe_local_model_execution(
+            &mut sampler,
+            &sign,
+            revision,
+            &mut clock(&owner, &[100, 200]),
+        )
+        .unwrap();
+    assert_eq!(sample.source().resource(), Some(&model));
+
+    owner
+        .advertisement
+        .resources
+        .retain(|r| r.pool_id != model.pool_id);
+    let mut changed = model.clone();
+    changed.capacity_units += 1;
+    let retained = owner.advertisement.resources.len();
+    for extra in [vec![], vec![changed], vec![model.clone(), model]] {
+        owner.advertisement.resources.extend(extra);
+        let mut timer = clock(&owner, &[2000, 2100]);
+        let result = owner.observe_local_model_execution(&mut sampler, &sign, revision, &mut timer);
+        assert!(result.is_err());
+        assert_eq!(timer.values.len(), 2);
+        assert_eq!(sampler.attempts(), 1);
+        owner.advertisement.resources.truncate(retained);
+    }
+}
+
+#[test]
+fn a_report_crosses_serialization_only_with_the_same_worker_context_and_fresh_clock() {
+    let mut state = LocalModelRuntimeState::unknown();
+    state.residency = ModelResidencyState::ResidentWithoutEpoch;
+    state.provider_expiry = Some("excluded-wall-clock".into());
+    let owner = host(state);
+    let mut sampler =
+        ModelCostSampler::admit(owner.advertisement(), &capability(&owner), policy()).unwrap();
+    let sign = SignId::from("sign/current");
+    let artifact = ArtifactId::from("metric/model-runtime@1");
+    let revision = CostCalibrationRevision::new(&artifact, 1).unwrap();
+    let sample = owner
+        .observe_local_model_execution(
+            &mut sampler,
+            &sign,
+            revision,
+            &mut clock(&owner, &[100, 200]),
+        )
+        .unwrap();
+    let encoded = serde_json::to_string(&sample.report().unwrap()).unwrap();
+    assert!(!encoded.contains("excluded-wall-clock"));
+    assert!(encoded.len() < 256);
+    let report: ModelExecutionReport = serde_json::from_str(&encoded).unwrap();
+    let source = sample.source();
+    let offer = source.offer();
+    let memory = source.resource().unwrap();
+    let now = |tick| clock(&owner, &[tick]).values.next().unwrap();
+    let host = source.host().clone();
+    let bound = report
+        .bind(&host, offer, memory, &sign, revision, &now(201))
+        .unwrap();
+    let current = bound.execution_observation().unwrap();
+    assert_eq!(
+        current.condition(),
+        CostExecutionCondition::ResidentObserved
+    );
+    assert_eq!(current.source().window(), source.window());
+    for tick in [199, 5100] {
+        assert!(report
+            .bind(&host, offer, memory, &sign, revision, &now(tick))
+            .is_err());
+    }
+    let mut changed = host.clone();
+    changed.offer_generation.0 += 1;
+    assert!(report
+        .bind(&changed, offer, memory, &sign, revision, &now(201))
+        .is_err());
+    assert!(report
+        .bind(
+            &host,
+            offer,
+            memory,
+            &"sign/other".into(),
+            revision,
+            &now(201)
+        )
+        .is_err());
+    assert!(report
+        .bind(
+            &host,
+            offer,
+            memory,
+            &sign,
+            CostCalibrationRevision::new(&artifact, 2).unwrap(),
+            &now(201)
+        )
+        .is_err());
+    let changed: ModelExecutionReport =
+        serde_json::from_str(&encoded.replace("ResidentWithoutEpoch", "NotResident")).unwrap();
+    assert!(changed
+        .bind(&host, offer, memory, &sign, revision, &now(201))
+        .is_err());
+}

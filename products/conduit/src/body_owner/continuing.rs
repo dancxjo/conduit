@@ -63,7 +63,7 @@ struct LocalWorker {
     faces: runtime_face::RuntimeFaceReceiver,
     alarms: Option<alarm_output::AlarmInbox>,
     patchbay: Option<patchbay_receiver::PreparedPatchbay>,
-    chat: Option<conduit_std_host::BodyLiveForeQueue>,
+    chat: Option<resident_input::PreparedChat>,
     acknowledge: Option<SyncSender<Result<Option<CommittedBodyStartup>, String>>>,
     thread: Option<JoinHandle<WorkerOutcome>>,
     retained_deadline: bool,
@@ -182,7 +182,7 @@ impl Owner {
         };
         drop(sources);
         let worker_patchbay = patchbay.clone();
-        let worker_chat = chat.clone();
+        let worker_chat = chat.as_ref().map(|chat| chat.queue.clone());
         let worker_control = control.clone();
         let (started_tx, started_rx) = mpsc::sync_channel(1);
         let (ack_tx, ack_rx) = mpsc::sync_channel(1);
@@ -399,13 +399,19 @@ impl LocalWorker {
     pub(crate) fn progress(&mut self, owner: &mut Owner, root: &Path) -> Result<bool, String> {
         match self.started.try_recv() {
             Ok((play, wake)) => {
-                let result = startup::retain_acknowledgment(owner, root, play, wake);
+                let result =
+                    startup::retain_acknowledgment(owner, root, play, wake).and_then(|startup| {
+                        if let Some(chat) = &self.chat {
+                            chat.publish_started(owner)?;
+                        }
+                        Ok(startup)
+                    });
                 if let Some(acknowledge) = self.acknowledge.take() {
                     let status = result.as_ref().map(|_| ()).map_err(Clone::clone);
                     let _ = acknowledge.send(result);
                     status?;
                     owner.runtime_patchbay = self.patchbay.clone();
-                    owner.runtime_chat = self.chat.clone();
+                    owner.runtime_chat = self.chat.as_ref().map(|chat| chat.queue.clone());
                 } else {
                     return Err("Body owner received duplicate Started acknowledgment".into());
                 }

@@ -1,7 +1,10 @@
 //! Inspectable lowering of named expression-body inputs into ordinary cords.
 use super::*;
 
-pub(super) fn expression_body_expansion(plot: &PlotSyntax) -> Option<PendingSourceSugarExpansion> {
+pub(super) fn expression_body_expansion(
+    plot: &PlotSyntax,
+    scope: &crate::GlyphNotationScope,
+) -> Option<PendingSourceSugarExpansion> {
     let body = plot.expression_body.as_ref()?;
     let input = plot
         .front
@@ -24,6 +27,18 @@ pub(super) fn expression_body_expansion(plot: &PlotSyntax) -> Option<PendingSour
             span.start - expression.span.start..span.end - expression.span.start,
             ".",
         );
+    }
+    // Explicit Cord statements occupy one line. Keep original source spans above.
+    if anonymous.contains('\n') {
+        let mut line = String::with_capacity(anonymous.len());
+        let mut start = 0;
+        crate::surface_lex::scan_delimiters(&anonymous, &mut Vec::new(), Some(scope), |offset| {
+            line.push_str(&anonymous[start..offset]);
+            line.push(' ');
+            start = offset + 1;
+        });
+        line.push_str(&anonymous[start..]);
+        anonymous = line;
     }
     Some(PendingSourceSugarExpansion {
         plot: plot.name.text.clone(),

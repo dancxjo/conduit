@@ -50,9 +50,9 @@ impl WorksetSources {
     }
     /// Descriptive acquisition checks only. No entry is parsed, checked or made
     /// executable; caller workspace and Source authority remain independent.
-    fn validate_captured_bytes(&self, biography: &BodyBiographyEvidence) -> Result<(), String> {
+    fn validate_captured_bytes(&self, workset: &BodyWorkset) -> Result<(), String> {
         if self.schema != SCHEMA
-            || self.entries.len() != biography.body.workset.plots().len()
+            || self.entries.len() != workset.plots().len()
             || self.entries.len() > conduit_body::MAX_BODY_PLOTS
         {
             return Err("complete workset Source count or schema differs".into());
@@ -73,9 +73,7 @@ impl WorksetSources {
                 return Err("complete workset Source bound exhausted".into());
             }
             let id = canonical_source_document_id(&item.source);
-            let slot = biography
-                .body
-                .workset
+            let slot = workset
                 .plots()
                 .iter()
                 .enumerate()
@@ -89,8 +87,8 @@ impl WorksetSources {
         &self,
         biography: &BodyBiographyEvidence,
     ) -> Result<Vec<RetainedPlotSource>, String> {
-        self.validate_captured_bytes(biography)?;
-        Self::expand_entries(self.entries.iter().cloned(), biography)
+        self.validate_captured_bytes(&biography.body.workset)?;
+        Self::expand_entries(self.entries.iter().cloned(), &biography.body.workset)
     }
 
     /// Consume the captured inventory so compilation retains each Source once.
@@ -98,13 +96,13 @@ impl WorksetSources {
         self,
         biography: &BodyBiographyEvidence,
     ) -> Result<Vec<RetainedPlotSource>, String> {
-        self.validate_captured_bytes(biography)?;
-        Self::expand_entries(self.entries, biography)
+        self.validate_captured_bytes(&biography.body.workset)?;
+        Self::expand_entries(self.entries, &biography.body.workset)
     }
 
     fn expand_entries(
         entries: impl IntoIterator<Item = SourceEntry>,
-        biography: &BodyBiographyEvidence,
+        workset: &BodyWorkset,
     ) -> Result<Vec<RetainedPlotSource>, String> {
         let plots = entries
             .into_iter()
@@ -121,11 +119,61 @@ impl WorksetSources {
             )
         }))
         .map_err(|error| format!("checked Source workset: {error:?}"))?;
-        if checked != biography.body.workset {
+        if &checked != workset {
             return Err("checked Source entries differ from complete retained workset".into());
         }
         Ok(plots)
     }
+}
+
+/// Read only the complete inventory. This review cannot recover a journal,
+/// change the installation or authorize an effect. The owner must repeat
+/// custody and authority checks at adoption.
+pub(in crate::durable_host) fn review_sources(
+    root: &Path,
+    current: &BodyWorkset,
+    desired: &BodyWorkset,
+    removed: Option<&str>,
+    candidate: Option<(String, String)>,
+) -> Result<(), String> {
+    let mut inventory = retained(root)?.ok_or("complete retained Source inventory is missing")?;
+    inventory.validate_captured_bytes(current)?;
+    if let Some(id) = removed {
+        let mut matches = current
+            .plots()
+            .iter()
+            .filter(|p| p.checked_plot_id.as_str() == id);
+        let old = matches
+            .next()
+            .ok_or("removed Plot missing from current workset")?;
+        if matches.next().is_some() {
+            return Err("removed Plot is ambiguous".into());
+        }
+        let mut slots = inventory.entries.iter().enumerate().filter(|(_, item)| {
+            canonical_source_document_id(&item.source) == old.source_document_id
+        });
+        let (first, _) = slots.next().ok_or("removed Source is missing")?;
+        // A document can define multiple residents. Never infer the removed
+        // entry from storage order. A unique retired document need not still
+        // compile against today's catalog.
+        let index = if slots.next().is_none() {
+            first
+        } else {
+            let expanded =
+                WorksetSources::expand_entries(inventory.entries.iter().cloned(), current)?;
+            expanded
+                .iter()
+                .position(|p| p.plot.expanded.checked_plot_id == old.checked_plot_id)
+                .ok_or("removed checked entry is missing")?
+        };
+        inventory.entries.remove(index);
+    }
+    if let Some((source, entry)) = candidate {
+        inventory.entries.push(SourceEntry { source, entry });
+    }
+    inventory.validate_captured_bytes(desired)?;
+    WorksetSources::expand_entries(inventory.entries, desired)?;
+    Ok(())
 }
 
 pub(super) enum SourceUpdate<'a> {
@@ -238,7 +286,7 @@ pub(in super::super) fn captured(
 ) -> Result<Option<WorksetSources>, String> {
     retained(root)?
         .map(|sources| {
-            sources.validate_captured_bytes(biography)?;
+            sources.validate_captured_bytes(&biography.body.workset)?;
             Ok(sources)
         })
         .transpose()

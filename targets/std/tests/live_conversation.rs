@@ -494,6 +494,7 @@ fn resident_chat_sizes_each_payload_from_the_checked_endpoints() {
             conduit_tongues::COMMITTED_TURN_SPEECH_VALUE_KIND => {
                 conduit_tongues::MAXIMUM_COMMITTED_TURN_SPEECH_BYTES as u32
             }
+            conduit_ai::TEXT_VALUE_KIND => conduit_ai::MAXIMUM_GENERATED_TURN_TEXT_BYTES as u32,
             conduit_face::FACE_VALUE_KIND => conduit_chat::MAXIMUM_COMMITTED_CHAT_FACE_BYTES,
             other => panic!("unexpected carrier {other}"),
         };

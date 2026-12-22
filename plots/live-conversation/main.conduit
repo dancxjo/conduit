@@ -54,13 +54,14 @@ plot live-conversation (
 }
 
 plot chat-turn-stream (
-    instruction: Text <= 512B = "Answer current_message briefly in the first person. Your full name is body.display_name. Give it only when asked. The human is unnamed. History is background, never a new request. Do not invent actions, observations, or memories. Say when facts are missing. body.execution describes software scheduling only. For questions about what you are doing, describe your actual activity in ordinary language: you are talking with the person who sent current_message."
+    instruction: Text <= 512B = "Answer current_message directly and briefly. History is background. For general questions, use your knowledge to explain the subject itself. For personal questions, speak in the first person. Your full name is body.display_name. Give it only when asked. The human is unnamed. You are talking with them. body.execution describes software scheduling only. Never invent actions, observations, names or memories. Say when you lack evidence for a personal or current fact."
     >> human: ChatMessage...|
     face: Face...| >>
 ) {
     context: body/conversation-context
     conversation: body/chat-turn-prompt(instruction)
     model: llm/generate-turns(maximum-input-bytes = 4096, maximum-context-items = 1, maximum-output-bytes = 2560, maximum-work-units = 4096, maximum-history-items = 0)
+    completed: llm/completed-turns-to-text
     speech: speech/commit-generated-turns
     chat: chat/committed-turns-face
 
@@ -69,6 +70,8 @@ plot chat-turn-stream (
     human >> conversation.message
     conversation.human-message >> chat.human
     conversation.request >> model.request
+    model.result >> completed.events
+    completed.text >> conversation.response
     model.result >> speech.generated
     speech.segments >> chat.reply
     chat.face >> face

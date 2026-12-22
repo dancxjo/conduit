@@ -4,6 +4,66 @@ The `chat-turn-stream` Plot sends ordered committed replies through the shared
 Chat Face for graphical and spoken Masks. Run the deterministic owner Face
 checks with `cargo xtask check owner-face`.
 
+## When a follow-up can omit the name
+
+In the resident owner proof, [the encounter Plot](encounter.conduit)
+requires a qualified user event and either an address or a current
+follow-up. [The follow-up Plot](follow-up.conduit) decides how long the
+window lasts with `elapsed < 30s`. The owner measures elapsed time on
+the same Play’s monotonic clock and supplies a Duration. At exactly 30
+seconds the window has closed.
+
+Changing the comparison to `elapsed < 1250ms` shortens the window without
+changing the Host. The boundary tests check the final nanosecond before
+expiry and the expiry instant. This policy governs address continuity.
+It does not increase the model’s turn allowance or establish that a room
+microphone is listening.
+
+## What reaches the next prompt
+
+In `chat-turn-stream`, the model sends each event to both
+`speech/commit-generated-turns` and `llm/completed-turns-to-text`. The
+speech path can publish a committed segment before generation ends. The
+second path starts with empty Text, which adds no history item. A normal
+completion sends the exact nonempty answer to `conversation.response`.
+The prompt records it with Body authorship. Removing the collector and
+its two Cords leaves the human messages in history and the speech path intact.
+
+The collector holds at most 4,096 UTF-8 bytes. It refuses overflow and
+out-of-order events. Cancellation or a stream ending mid-answer cannot
+publish a partial answer to history. A blocked output retains its place.
+The model's wording and what the speaker played are separate facts.
+
+History belongs to this running conversation. The prompt keeps up to 16
+items and selects the recent suffix that fits alongside the current input,
+Body summary and instructions in 4,096 bytes. The selected generation
+stream still admits at most four turns. Neither restart recovery nor
+renewal of that allowance is established here.
+
+## Review streaming model equipment on each Host
+
+Start with checked Host Source for the running target. Provision the Face
+slots, runtime memory and other equipment for the intended workset in that
+input. For example, a Host serving both Ambient and Chat needs room for both
+Faces. With the model already present locally, run this on each provider:
+
+```sh
+conduit host service review-model my-host.conduit \
+  --selected-model gemma3:latest --model-endpoint http://127.0.0.1:11434 \
+  --model-memory-mib 4096 --model-profile stream-generate-turns \
+  --resident-chat > reviewed.host.conduit
+```
+
+Omit `--resident-chat` for a provider that only adds inference. Use a fresh
+output path. The command prints checked Host Source with the observed model
+content identity, pinned capabilities and five model budgets. It refuses
+conflicting pools or a second model Base. The memory allowance is an operator
+choice, not a measurement of available GPU memory.
+
+Review is read-only. It neither installs a model nor reserves resources.
+The endpoint stays in the separate model selection. Boot must still verify
+the selected provider against its IMAGE, and the Plan must admit the work.
+
 ## Selected-speaker run for #7407
 
 The native `live_mask_plays_two_replies_on_selected_speaker_in_one_wake` proof
@@ -322,3 +382,28 @@ Forebrain returned “I'm chatting with you right now.” This checks a
 follow-up after interruption. It leaves live capture during a Wake,
 speaker playback, graphical presentation, a protected remote Mask route
 and adoption by the standing owner open.
+
+## Review a resident replacement without adoption (#6448, #6449)
+
+On a Linux owner, select the retained Body, workload revision and exact
+checked identity of the resident to retire. Use the owner and generation
+of the proposed Source snapshot. The following command emits conditional
+proposal Info and leaves the installed workset unchanged.
+
+```sh
+conduit body propose-workset \
+  --state-dir "$CONDUIT_STATE_DIR" \
+  --expected-body "$BODY_ID" \
+  --expected-workload-revision "$WORKLOAD_REVISION" \
+  --remove-checked-plot "$PREVIOUS_CHECKED_PLOT" \
+  --source plots/live-conversation/main.conduit \
+  --source-owner "$SOURCE_OWNER" --source-generation "$SOURCE_GENERATION" \
+  --entry resident-chat-turns
+```
+
+Omit the removal for an addition. For removal alone, omit all four Source
+arguments. Retained residents keep their exact Source and checked identities.
+Historical review verifies the stored biography and checks the new Source
+against this executable's catalog. It does not prepare equipment, recompile
+the other residents, approve a replacement or start a Wake. A stale Host
+configuration can still block installation even when the proposal succeeds.

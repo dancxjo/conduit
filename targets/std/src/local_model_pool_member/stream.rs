@@ -124,6 +124,7 @@ impl StdHost {
                         member.finish_stream_measurement(terminal),
                     ));
                 }
+                member.measurement.first_chunk_admitted();
                 Some(LocalModelStreamStep::Chunk(chunk))
             }
             LocalModelStreamStep::Terminal(evidence) => {

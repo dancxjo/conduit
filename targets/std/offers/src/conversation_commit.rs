@@ -23,12 +23,31 @@ pub const COMMITTED_CHAT_TURNS_FACE_IMPLEMENTATION: &str = "std/committed-chat-t
 pub const COMMITTED_CHAT_FACE_IMPLEMENTATION: &str = "std/committed-chat-face@2";
 
 /// Resident conversation Backs that require no independently selected equipment.
-pub fn resident_chat_processing_offers() -> [CapabilityOffer; 3] {
+pub fn resident_chat_processing_offers() -> [CapabilityOffer; 4] {
     [
         crate::body_chat_turn_prompt_std_offer(),
         generated_speech_commit_turns_offer(),
         committed_chat_turns_face_offer(),
+        completed_turn_text_offer(),
     ]
+}
+
+pub const COMPLETED_TURN_TEXT_IMPLEMENTATION: &str = "std/completed-turns-to-text@1";
+
+pub fn completed_turn_text_offer() -> CapabilityOffer {
+    BackOfferBuilder::new(
+        conduit_ai::generated_turns_to_text_contract(),
+        Back {
+            capability_id: "std-completed-turns-to-text-v1".into(),
+            execution_profile_id: "std/completed-turns-to-text-kernel@1".into(),
+            implementation_id: COMPLETED_TURN_TEXT_IMPLEMENTATION.into(),
+            artifact_id: "conduit-std-host/completed-turns-to-text@1".into(),
+            host_calls: vec![],
+            resource_requirements: vec![],
+            authority_requirements: vec![],
+        },
+    )
+    .build()
 }
 
 pub fn committed_chat_face_offer() -> CapabilityOffer {

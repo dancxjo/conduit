@@ -181,3 +181,34 @@ fn exposed_close_precedes_the_other_inputs_preferred_payload() {
     );
     assert!(next.test_consumed(PortId(1)));
 }
+
+#[test]
+fn text_waits_for_byte_credit_and_keeps_both_ingresses_live() {
+    let text = StructuredInfoType::leaf(kind_id("value/text")).unwrap();
+    let mut back = FlowMergeFiniteBack::prepare(&text, 256).unwrap();
+    let spoken = b"what time is it?";
+    let typed = b"follow up";
+    let value = |slot, bytes: &[u8]| ValueRef {
+        slot,
+        generation: 1,
+        byte_len: bytes.len() as u32,
+    };
+    let inputs = [Some(value(0, spoken)), Some(value(1, typed))];
+    let bytes = StepInputBytes::test_frame([Some(spoken), Some(typed)], None);
+    let mut partial = StepIo::test_frame(inputs, [false; 2], [Some(4), None], None, 16);
+    assert_eq!(back.step(&mut partial, &bytes), StepOutcome::Await);
+    assert!(!partial.test_consumed(PortId(0)));
+    assert!(!partial.test_consumed(PortId(1)));
+    assert!(<FlowMergeFiniteBack as StepBack<2>>::prepared_output(&back, PortId(0)).is_none());
+
+    for (port, message) in [(PortId(0), &spoken[..]), (PortId(1), &typed[..])] {
+        let mut ready = StepIo::test_frame(inputs, [false; 2], [Some(256), None], None, 16);
+        assert_eq!(back.step(&mut ready, &bytes), StepOutcome::Progress);
+        assert!(ready.test_consumed(port));
+        assert_eq!(
+            <FlowMergeFiniteBack as StepBack<2>>::prepared_output(&back, PortId(0)),
+            Some(message)
+        );
+        <FlowMergeFiniteBack as StepBack<2>>::step_committed(&mut back);
+    }
+}

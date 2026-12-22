@@ -53,6 +53,28 @@ receive the same external storage checks as initializers. Nested graphs and
 other tensor carriers refuse. No external data is
 opened, including otherwise valid relative paths.
 
+## External initializer preparation (#5219)
+
+On targets with pointer atomics, `onnx_metadata::external::materialize`
+accepts an admitted model and up to 32 ordered, independently admitted
+immutable tensors. The caller pins the raw SHA-256 of the original model,
+each tensor and the expected standalone model. Supply one whole tensor per
+unique location label and initializer name. Labels are single ASCII names.
+No path, network, offset, range or extra metadata is resolved. Attributes and
+nested graphs receive no external-data exception.
+
+The initializer's element type and concrete dimensions must match the held
+tensor. Preparation sizes the rewritten graph before allocating its output.
+The explicit byte limit, capped at 16 MiB, applies to the input model, total
+weight payload and output model individually. The original resources remain
+held by the caller. Unchanged wire fields are copied verbatim. Replaced
+initializers drop the external reference and storage flag and append raw
+tensor data. The enclosing lengths use minimal protobuf encodings.
+
+The returned bytes pass ordinary metadata inspection. They have their own
+identity and require fresh model admission, signature and sidecar checks
+before provider selection. The original grants confer no execution rights.
+
 ## Proof boundary
 
 Data owns one bounded `NamedTensorBundle` over existing `TensorValue` values.
@@ -135,7 +157,7 @@ model signature exactly. An absent optional input is omitted from the existing
 named bundle; present values retain the same tensor checks. Owned and borrowed
 symbol tables bind only actual values in the current invocation, and output
 names remain mandatory. Nested optional types and optional outputs refuse.
-Initializer-defined defaults and approved external tensor data remain unsupported.
+Execution requires explicit values for required inputs. Preparation can materialize graph defaults as described below. External tensor data remains unsupported.
 
 All possible input maxima still participate in preparation admission. A zero-byte
 actual inference invocation is allowed after that admission; other compute
@@ -158,7 +180,76 @@ The refreshed delivery preserves the feature code; Candidate and relevant
 post-merge Integration remain required on the delivered source. No ONNX checker,
 ORT execution, rendered Patchbay proof or parent #5219 completion is claimed.
 
-### Checking outputs already in custody
+### Staging a large tensor output
+
+`PreparedTensorGenerationStore` reserves a fixed number of payload slots
+before execution. The owner budgets the full slot count times the maximum
+value size, plus metadata. The total retained-byte limit separately bounds
+publication. Use a distinct namespace per residence. The store has no file
+resolver, reader grant or cross-Host transport.
+
+Staging copies whole elements into the next unpublished slot and computes
+the tensor digest, item count and version from the actual result. After
+request, runtime and shape-symbol checks, the caller supplies the canonical
+output bundle and that candidate to
+`PreparedModelTensorIo::publish_tensor_output`. It accepts one staged
+resource alongside inline outputs. A failed check or cancellation before
+publication leaves the version unreadable. Published versions remain
+immutable until the store is dropped. Full storage refuses another result.
+
+For one resource output, `PreparedTensorGenerationOutput` prepares the port,
+dtype, axes and maximum shape once. Only the trailing dimension may vary.
+Each write binds the staged reference and digest, then checks the complete
+canonical descriptor against the actual extents. Writing grants no access
+and leaves publication to the checked caller.
+
+For a known output extent, `PreparedTensorGenerationStore::stage_with`
+lets a producer fill the unpublished byte slot directly. The store checks
+capacity and whole elements before calling the producer. The producer must
+report the exact number of bytes written. Cancellation, a short fill or
+an overreported extent leaves the slot unpublished. A subsequent fill sees
+zeroed bytes. The byte slice promises no native tensor alignment. The owner
+still checks the descriptor and numeric policy before publication.
+
+For fragmented delivery, `begin_fill` checks the complete extent before
+the first read. Each `fill_next` call offers at most its byte budget and
+calls the producer once. Only reported progress updates the cursor and
+the incremental content digest. The caller decides whether to yield on
+pressure or drop the fill on cancellation, EOF or provider loss. A fill
+may span partial elements. Only an exact total can become a candidate.
+Model validation still independently verifies the completed payload and
+its numeric policy before publication.
+
+The Unix test sends 118,784 bytes through a socket pair in 4,093-byte
+fragments with a 1,601-byte read budget. It checks pressure, exact message
+boundaries and allocation counts. This exercises the storage API with a
+real nonblocking reader. The native worker protocol still uses small
+fixed frames.
+
+The tests use synthetic F32 payloads of 29,696 and 20,992 samples. The
+allocation probes cover staging through descriptor construction, validation
+and publication, plus subsequent lookup. An independent owned encoding
+outside the probe verifies byte equality. This local storage path does
+not yet supply a native ORT output buffer or an installed speech route.
+
+### Preparing a read for one local model input
+
+A std Host owner can call `PreparedModelInfer::with_input_generation`
+during preparation with one input port, an immutable store already in its
+custody, and one complete encoded reference. The store must contain that
+published generation. The binding lives for this preparation and is required
+on every invocation. An inline replacement, a different version with identical
+bytes or an unbound resource cannot select a read. Retirement releases the
+store after unloading the provider.
+
+The receiving Fore validates the declared shape, exact contents and numeric
+policy before calling the adapter. `ModelComputeInvocation::input_bytes`
+borrows only the selected port's bytes. Neither the store nor a lookup handle
+enters the worker. The native CPU and linear F32 providers use this path.
+The owner must separately admit the retained storage. This local binding
+does not select a remote provider or convey authority over a Line.
+
+### Checking tensors already in custody
 
 `PreparedModelTensorIo::validate_outputs_with_resources` checks an output
 bundle alongside borrowed payloads that the caller already holds. Each
@@ -168,7 +259,84 @@ before hashing the bytes and applies the port's numeric policy to the same
 slice. It rejects missing, extra and duplicate bindings. Inline outputs
 continue to use their own contents.
 
-This operation opens no files and grants no access. A Host must independently
+At a receiving Fore, `validate_inputs_with_resources` applies the receiving
+signature to the same immutable generation. Bind each `ModelTensorResource`
+by the input port name and keep the original encoded reference intact.
+Even an IEEE input requires its bytes and exact version. A finite-only
+input rejects a non-finite value that an IEEE producer was allowed to emit.
+
+Neither check opens files or grants access. A Host must independently
 admit the storage and keep the exact version alive through use. A descriptor
 alone still cannot establish finite floating-point contents. This check
 does not implement an ORT session or transfer ownership of output storage.
+
+### Completing an unpublished output in the hosted adapter
+
+The optional `Staged` terminal lends the Host one unpublished tensor
+generation alongside the model execution and its named output port.
+The Host checks the pending request, model, runtime, input, descriptor,
+actual contents, shape relationships and destination capacity before
+publishing the generation and copying its descriptor into the result slot.
+Any refusal drops the candidate. Plain `Produced` supplies no resource
+bytes and still refuses a resource descriptor alone.
+
+This commits storage at Host Call completion. A later consumer still needs
+a grant and an owner that retains the version through use. Neither consumer
+delivery nor playback follows from storage publication. The large-output
+Play in `model_infer_pending` uses a synthetic provider with 29,696 F32
+values to exercise this boundary independently of native worker support.
+
+## Inspecting graph-input defaults (#5219)
+
+For IR 4 and later, a dense initializer named by a required graph input can
+supply an inline `raw_data` default. Inspection records its concrete dimensions
+and raw SHA-256 separately from the graph input declaration. It checks the
+element type, rank, fixed and repeated dimensions, and exact byte count.
+Binding applies the semantic input's axis bounds and numeric policy.
+`ImportedOnnxResource::input_default` looks up a semantic input name through
+the checked sidecar and borrows the exact little-endian bytes from the
+admitted model. An ordinary weight or an output constant has no such binding.
+
+A graph default does not make a tensor into an ONNX optional value. The
+required input still needs an explicit value for every invocation. A supplied
+value can use any shape the signature and current invocation permit. Its
+symbolic dimensions are not pinned to the default. This profile declines
+typed-field defaults, segmented data, and defaults on optional inputs.
+
+During preparation, callers can opt into `prepare_inputs_with_defaults` with
+a total byte budget for copying initializer data. Supplied values take
+precedence, including invalid ones. Missing inputs with verified defaults
+acquire the declared semantic name and axis roles, the concrete initializer
+shape and the original little-endian bytes. Each copy must fit inline storage
+and the remaining cumulative budget. The completed bundle passes ordinary
+input validation, including shared symbols across supplied and defaulted
+values. A missing required input without a default still refuses. The
+execution signature, normal validation and Host Call remain unchanged.
+
+## Native output larger than inline storage (#5220)
+
+The pinned CPU Expand profile exercises the generation boundary with a real
+graph. The fixture in `targets/std/tests/fixtures/model-expand-f32.onnx`
+has one scalar F32 input `x`, an INT64 shape initializer containing 29,696,
+and one Expand node producing `y` with 29,696 F32 features. Both semantic
+ports require finite values. The profile admits only the pinned artifact
+and exact signature.
+
+Preparation reserves 118,784 bytes per admitted call for immutable outputs
+in addition to worker and reply storage. The parent checks the complete
+reply against the input before acknowledging it. Completion publishes a
+generation and returns its descriptor through the ordinary named output.
+The store belongs to the prepared provider. Before installing it, the
+preparing owner can delegate a local reader with
+`prepared.output_reader("scalar")`. Given the encoded resource reference,
+`reader.read(&host, &reference)` borrows the published bytes for that
+version. The borrow keeps the Host from advancing until the consumer
+finishes. A reader keeps only the port identity alive. A new preparation
+of the same model requires a new reader even when the descriptor matches.
+
+A local reader cannot fetch a remote generation, inspect an unpublished
+candidate, retain access after teardown or stream partial waveforms.
+
+On a configured Linux x86-64 CPU Host, `cargo xtask check model-native-inference`
+checks the retention grant, two distinct output digests and versions, the
+parent allocation probe, and refusal without output beyond the call budget.

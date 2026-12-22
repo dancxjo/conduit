@@ -1,6 +1,6 @@
 //! Commands over one exact acknowledged Face and its bounded reading cursors.
 use super::*;
-use crate::hosted_microphone::PlaybackEchoTurn;
+use crate::hosted_microphone::{PlaybackEchoTurn, RecognitionInterval};
 use conduit_face::FaceInteraction;
 use conduit_tongues::CommittedUserMessage;
 
@@ -27,11 +27,18 @@ pub enum SpokenRecognitionInteraction {
 /// The exact committed turn and the acknowledged Chat action that exposed it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpokenChatAction {
+    interval: RecognitionInterval,
     message: CommittedUserMessage,
     interaction: FaceInteraction,
 }
 
 impl SpokenChatAction {
+    /// Correlate a parallel observation within this capture session without
+    /// publishing its PCM or digest on the Face.
+    pub fn interval(&self) -> RecognitionInterval {
+        self.interval
+    }
+
     pub fn message(&self) -> &CommittedUserMessage {
         &self.message
     }
@@ -63,6 +70,24 @@ impl SpokenChatAction {
     }
 }
 
+fn addressed_request<'a>(
+    names: Option<&conduit_text::AddressSet>,
+    text: &'a str,
+) -> Result<Option<&'a str>, SpokenFaceRefusal> {
+    let Some(names) = names else {
+        return Ok(None);
+    };
+    Ok(names
+        .detect_borrowed(text)
+        .map_err(|_| SpokenFaceRefusal::InvalidValue)?
+        .map(|(_, request)| request))
+}
+
+enum Admission<'a> {
+    Qualified(Option<&'a conduit_text::AddressSet>),
+    Encounter(SpokenEncounterTurn<'a>),
+}
+
 impl SpokenFaceSession {
     /// Route one echo-qualified turn from the selected speech input. The
     /// caller has already established this encounter's addressing authority.
@@ -75,6 +100,23 @@ impl SpokenFaceSession {
         addresses: Option<&conduit_text::AddressSet>,
         sequence: u64,
     ) -> Result<SpokenRecognitionRoute, SpokenFaceRefusal> {
+        self.route_turn(
+            current_face,
+            current_show,
+            turn,
+            Admission::Qualified(addresses),
+            sequence,
+        )
+    }
+
+    fn route_turn(
+        &mut self,
+        current_face: &Face,
+        current_show: &MaskShow,
+        turn: &PlaybackEchoTurn<'_>,
+        admission: Admission<'_>,
+        sequence: u64,
+    ) -> Result<SpokenRecognitionRoute, SpokenFaceRefusal> {
         let Some(event) = turn.user_event() else {
             return Ok(SpokenRecognitionRoute::PerceptionOnly);
         };
@@ -84,6 +126,19 @@ impl SpokenFaceSession {
         let message = conduit_tongues::committed_user_message(&event)
             .map_err(|_| SpokenFaceRefusal::InvalidValue)?
             .ok_or(SpokenFaceRefusal::InvalidValue)?;
+        let request = match admission {
+            Admission::Qualified(names) => addressed_request(names, &message.text)?,
+            Admission::Encounter(encounter) => {
+                let request = addressed_request(Some(encounter.addresses), &message.text)?;
+                if !encounter
+                    .policy
+                    .accepts(request.is_some(), encounter.current_follow_up)
+                {
+                    return Ok(SpokenRecognitionRoute::PerceptionOnly);
+                }
+                request
+            }
+        };
         let encoded = conduit_tongues::encode_committed_user_message(&message)
             .map_err(|_| SpokenFaceRefusal::InvalidValue)?;
         match self.command_reading_message(
@@ -91,7 +146,7 @@ impl SpokenFaceSession {
             current_show,
             &message,
             &encoded,
-            addresses,
+            request,
             sequence,
         )? {
             Some(result) => Ok(SpokenRecognitionRoute::Reading(result)),
@@ -109,7 +164,39 @@ impl SpokenFaceSession {
         addresses: Option<&conduit_text::AddressSet>,
         sequence: u64,
     ) -> Result<SpokenRecognitionInteraction, SpokenFaceRefusal> {
-        match self.route_recognized_turn(current_face, current_show, turn, addresses, sequence)? {
+        let route =
+            self.route_recognized_turn(current_face, current_show, turn, addresses, sequence)?;
+        self.interaction_for_route(current_face, current_show, route, sequence, turn.interval())
+    }
+
+    /// Apply the selected Plot before any reading or Chat action changes the session.
+    pub fn route_encounter(
+        &mut self,
+        current_face: &Face,
+        current_show: &MaskShow,
+        turn: &PlaybackEchoTurn<'_>,
+        encounter: SpokenEncounterTurn<'_>,
+        sequence: u64,
+    ) -> Result<SpokenRecognitionInteraction, SpokenFaceRefusal> {
+        let route = self.route_turn(
+            current_face,
+            current_show,
+            turn,
+            Admission::Encounter(encounter),
+            sequence,
+        )?;
+        self.interaction_for_route(current_face, current_show, route, sequence, turn.interval())
+    }
+
+    fn interaction_for_route(
+        &mut self,
+        current_face: &Face,
+        current_show: &MaskShow,
+        route: SpokenRecognitionRoute,
+        sequence: u64,
+        interval: RecognitionInterval,
+    ) -> Result<SpokenRecognitionInteraction, SpokenFaceRefusal> {
+        match route {
             SpokenRecognitionRoute::PerceptionOnly => {
                 Ok(SpokenRecognitionInteraction::PerceptionOnly)
             }
@@ -120,6 +207,7 @@ impl SpokenFaceSession {
                 let interaction =
                     self.submit_chat_message(current_face, current_show, &message, sequence)?;
                 Ok(SpokenRecognitionInteraction::Chat(SpokenChatAction {
+                    interval,
                     message,
                     interaction,
                 }))
@@ -145,7 +233,7 @@ impl SpokenFaceSession {
             current_show,
             &message,
             encoded_message,
-            addresses,
+            addressed_request(addresses, &message.text)?,
             sequence,
         )
     }
@@ -156,18 +244,11 @@ impl SpokenFaceSession {
         current_show: &MaskShow,
         message: &CommittedUserMessage,
         encoded_message: &[u8],
-        addresses: Option<&conduit_text::AddressSet>,
+        request: Option<&str>,
         sequence: u64,
     ) -> Result<Option<ReaderResult>, SpokenFaceRefusal> {
-        let mut command = ReaderCommand::requested_reading(&message.text);
-        if let Some(addresses) = addresses.filter(|_| command.is_none()) {
-            let addressed = addresses
-                .detect(&message.text)
-                .map_err(|_| SpokenFaceRefusal::InvalidValue)?;
-            if let conduit_text::AddressDetection::Addressed(addressed) = addressed {
-                command = ReaderCommand::requested_reading(addressed.utterance());
-            }
-        }
+        let command = ReaderCommand::requested_reading(&message.text)
+            .or_else(|| request.and_then(ReaderCommand::requested_reading));
         let Some(command) = command else {
             return Ok(None);
         };

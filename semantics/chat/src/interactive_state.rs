@@ -18,6 +18,13 @@ pub const CHAT_MESSAGE_TARGET: &str = "chat/message-entry";
 pub const MAXIMUM_CHAT_MESSAGE_BYTES: u32 = 256;
 pub const MAXIMUM_CHAT_HISTORY_ITEMS: usize = 16;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatSubmissionRefusal {
+    NoAdmittedInteraction,
+    DifferentAdmittedInteraction,
+    Interaction(conduit_face::FaceInteractionRefusal),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatFaceConfiguration {
     pub title: String,
@@ -100,6 +107,49 @@ impl ChatFaceState {
             self.bump_revision()?;
         }
         Ok(())
+    }
+
+    /// Project text after the Mask validates the interaction against its Show.
+    /// The admitted queue supplies the original argument bytes and bounds the lifetime.
+    pub fn submitted_message<'a>(
+        &self,
+        delivered: &[u8],
+        admitted: &'a conduit_face::FaceInteractionLedger,
+    ) -> Result<&'a str, ChatSubmissionRefusal> {
+        use conduit_face::FaceInteractionRefusal as R;
+        use ChatSubmissionRefusal::Interaction;
+        let original = admitted
+            .front()
+            .ok_or(ChatSubmissionRefusal::NoAdmittedInteraction)?;
+        if !original.matches_encoding(delivered) {
+            return Err(ChatSubmissionRefusal::DifferentAdmittedInteraction);
+        }
+        if original.action_id != CHAT_SEND_ACTION {
+            return Err(Interaction(R::UnknownAction));
+        }
+        if original.target != CHAT_MESSAGE_TARGET {
+            return Err(Interaction(R::WrongTarget));
+        }
+        let [argument] = original.arguments.as_slice() else {
+            return Err(Interaction(if original.arguments.is_empty() {
+                R::MissingArgument
+            } else {
+                R::UnknownArgument
+            }));
+        };
+        if argument.name != CHAT_MESSAGE_INPUT {
+            return Err(Interaction(R::UnknownArgument));
+        }
+        if argument.value_kind != conduit_face::UTF8_TEXT_VALUE_KIND {
+            return Err(Interaction(R::WrongValueKind));
+        }
+        if argument.value.len() > self.configuration.maximum_message_bytes as usize {
+            return Err(Interaction(R::OversizeValue));
+        }
+        if argument.value.is_empty() {
+            return Err(Interaction(R::ViolatedConstraint));
+        }
+        core::str::from_utf8(&argument.value).map_err(|_| Interaction(R::ViolatedConstraint))
     }
 
     pub fn receive(&mut self, bytes: &[u8]) -> Result<(), ChatStateRefusal> {
@@ -362,7 +412,7 @@ impl ChatFaceState {
                         segment.text().clone(),
                         in_reply_to
                             .as_ref()
-                            .map(|turn| ("chat/reply-to-turn", turn)),
+                            .map(|turn| (crate::CHAT_REPLY_TO_TURN_PROPERTY, turn)),
                     )
                 }
             };
@@ -482,7 +532,7 @@ fn empty_basis() -> FaceBasis {
     }
 }
 
-fn validate_turn_identity(identity: &str) -> Result<(), ChatStateRefusal> {
+pub(crate) fn validate_turn_identity(identity: &str) -> Result<(), ChatStateRefusal> {
     if identity.is_empty() || identity.len() > conduit_face::MAX_FACE_ID_BYTES {
         return Err(ChatStateRefusal::MalformedMessage);
     }

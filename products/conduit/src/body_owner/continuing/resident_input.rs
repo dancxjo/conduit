@@ -1,6 +1,7 @@
 //! Select the owner-bound resident input routes for one funded Body Play.
 use super::{alarm_output, patchbay_receiver, Owner};
 use conduit_body::{BodyPlan, BodyPlayIdentity, Wake};
+use conduit_std_host::body_execution::spoken_encounter::PendingSpokenChat;
 use conduit_std_host::{
     body_execution::{
         BodyFaceContributionObserver, BodyRunRequest, BodyStartedAcknowledgment,
@@ -31,23 +32,24 @@ pub(super) fn plan(
     owner.host.prepare_body_conversation_context(&body)?;
     let prior = owner.session.clone();
     owner.plan_workset_for_wake(sources, chime)?;
-    let result = publish_wake_context(owner);
+    let result = current_context(owner)
+        .and_then(|context| owner.host.install_body_conversation_context(&context));
     if result.is_err() {
         owner.session = prior;
     }
     result
 }
 
-fn publish_wake_context(owner: &mut Owner) -> Result<(), String> {
+fn current_context(owner: &Owner) -> Result<conduit_body::BodyConversationContext, String> {
     use conduit_body::{
         BodyConversationContext, HostPresenceClock, HostPresenceClockScale, HostPresenceTable,
     };
     let evidence = owner.session.evidence();
-    let wake = &owner
+    let realization = owner
         .session
         .realization()
-        .ok_or("Chat Wake was not proposed")?
-        .wake;
+        .ok_or("Chat Wake was not proposed")?;
+    let wake = &realization.wake;
     let clock = HostPresenceClock::new(
         wake.wake_id.as_str().into(),
         HostPresenceClockScale::Milliseconds,
@@ -58,23 +60,57 @@ fn publish_wake_context(owner: &mut Owner) -> Result<(), String> {
     // Local planning has not admitted any carrier leases for this Wake.
     let presence =
         HostPresenceTable::new(evidence.body_id.clone(), clock, 30_000).map_err(super::debug)?;
-    let context = BodyConversationContext::from_current_truth(
-        &evidence.friendly_name,
-        &evidence.body,
-        wake,
-        &presence,
-        None,
-        &[],
-    )
-    .map_err(super::debug)?;
-    owner.host.install_body_conversation_context(&context)
+    if let Some(play) = &realization.play {
+        // Revision zero is the proposal. Publish the retained Play before
+        // acknowledging startup or exposing the input queue to the owner.
+        let context = BodyConversationContext::from_current_body_plan_truth(
+            &evidence.friendly_name,
+            &evidence.body,
+            wake,
+            &presence,
+            &realization.plan,
+            &[],
+            1,
+        )
+        .map_err(super::debug)?;
+        if context.active_play_id.as_ref() != Some(&play.active_play_id) {
+            return Err("Chat context does not match the retained Body Play".into());
+        }
+        Ok(context)
+    } else {
+        BodyConversationContext::from_current_truth(
+            &evidence.friendly_name,
+            &evidence.body,
+            wake,
+            &presence,
+            None,
+            &[],
+        )
+        .map_err(super::debug)
+    }
+}
+
+pub(super) struct PreparedChat {
+    pub(super) queue: BodyLiveForeQueue,
+    source: conduit_std_host::BodyConversationContextSource,
+}
+
+impl PreparedChat {
+    pub(super) fn publish_started(&self, owner: &Owner) -> Result<(), String> {
+        let context = current_context(owner)?;
+        if context.active_play_id.is_none() {
+            return Err("Chat startup requires a retained Body Play".into());
+        }
+        self.source.replace(&context).map_err(super::debug)?;
+        Ok(())
+    }
 }
 
 pub(super) fn prepare_chat(
     host: &StdHost,
     plan: &BodyPlan,
     control: RunControl,
-) -> Result<Option<BodyLiveForeQueue>, String> {
+) -> Result<Option<PreparedChat>, String> {
     let mut residents = plan.plots.iter().filter(|part| {
         part.plan.fragments.iter().any(|fragment| {
             fragment.placements.iter().any(|placement| {
@@ -89,7 +125,11 @@ pub(super) fn prepare_chat(
     if residents.next().is_some() || host.image_identity().is_none() {
         return Err("resident Chat requires one selected local IMAGE route".into());
     }
-    BodyLiveForeQueue::for_resident_chat_plan(&resident.plan, control).map(Some)
+    let source = host
+        .body_conversation_context_source()
+        .ok_or("resident Chat has no prepared context source")?;
+    let queue = BodyLiveForeQueue::for_resident_chat_plan(&resident.plan, control)?;
+    Ok(Some(PreparedChat { queue, source }))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -149,9 +189,13 @@ pub(super) fn run<W: Write, T: TimerAdapter>(
 
 /// Only the spoken Mask can pair an interaction with its qualified recognition.
 /// A plain interaction never acquires recognition provenance from its text.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "move one bounded recognized action inline without a heap allocation per turn"
+)]
 pub(crate) enum ResidentChatInput<'a> {
     Typed(&'a conduit_face::FaceInteraction),
-    Recognized(&'a conduit_std_host::spoken_face_mask::SpokenChatAction),
+    Recognized(PendingSpokenChat<'a>),
 }
 
 impl<'a> From<&'a conduit_face::FaceInteraction> for ResidentChatInput<'a> {
@@ -160,8 +204,8 @@ impl<'a> From<&'a conduit_face::FaceInteraction> for ResidentChatInput<'a> {
     }
 }
 
-impl<'a> From<&'a conduit_std_host::spoken_face_mask::SpokenChatAction> for ResidentChatInput<'a> {
-    fn from(action: &'a conduit_std_host::spoken_face_mask::SpokenChatAction) -> Self {
+impl<'a> From<PendingSpokenChat<'a>> for ResidentChatInput<'a> {
+    fn from(action: PendingSpokenChat<'a>) -> Self {
         Self::Recognized(action)
     }
 }
@@ -184,15 +228,25 @@ impl Owner {
         let committed = self
             .current_chat_contribution()?
             .ok_or("Chat has no current publication")?;
-        let (interaction, admission) = match input.into() {
-            ResidentChatInput::Typed(action) => (
-                action,
-                queue.submit_resident_chat_action(committed, &face, show, action)?,
-            ),
-            ResidentChatInput::Recognized(action) => (
-                action.interaction(),
-                action.submit_to_resident_chat(committed, &face, show, queue)?,
-            ),
+        let recognized;
+        let typed_turn;
+        let (interaction, admission, turn) = match input.into() {
+            ResidentChatInput::Typed(action) => {
+                let (admission, identity) =
+                    queue.submit_resident_chat_action_with_turn(committed, &face, show, action)?;
+                typed_turn = identity;
+                (action, admission, typed_turn.as_str())
+            }
+            ResidentChatInput::Recognized(pending) => {
+                let (action, admission) =
+                    pending.submit(&self.session, committed, &face, show, queue)?;
+                recognized = action;
+                (
+                    recognized.interaction(),
+                    admission,
+                    recognized.message().turn_identity.as_str(),
+                )
+            }
         };
         let BodyLiveForeAdmission::Accepted { sequence } = admission else {
             return Err("resident Chat input queue is full".into());
@@ -201,6 +255,7 @@ impl Owner {
         Ok(serde_json::json!({
             "schema": "conduit.chat/installed-send-admission@1",
             "interaction_id": interaction.identity.as_str(),
+            "turn_identity": turn,
             "active_play_id": self.current_play_id(),
             "queue_sequence": sequence,
         }))
