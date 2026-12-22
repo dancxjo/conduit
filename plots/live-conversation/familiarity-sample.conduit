@@ -47,27 +47,21 @@ plot familiarity-sample (
     >> evidence: FamiliaritySampleEvidence
     decision: FamiliaritySampleDecision >>
 ) = (
-    let current = .session_current &&
-        .consent_revision == .current_consent_revision &&
-        .gallery_generation == .current_gallery_generation
-    let attributable = .source_bound && .live_external_speaker &&
-        .single_speaker && .playback_clear
-    let storage = (
-        !.history_complete ? FamiliaritySampleDecision.incomplete_history :
-        !.unseen_lineage || .first_frame < .free_first || .end_frame > .free_end ?
-            FamiliaritySampleDecision.repeated_evidence :
-        .retained_samples >= .sample_capacity ? FamiliaritySampleDecision.capacity_exhausted :
-        FamiliaritySampleDecision.eligible
-    )
+    let independent = .unseen_lineage &&
+        .first_frame >= .free_first && .end_frame <= .free_end
     in !.local_enrollment_consent ? FamiliaritySampleDecision.consent_missing :
     !.sample_confirmed || !.participant_bound ? FamiliaritySampleDecision.confirmation_missing :
-    !current ? FamiliaritySampleDecision.stale_evidence :
+    !.session_current || .consent_revision != .current_consent_revision ||
+    .gallery_generation != .current_gallery_generation ? FamiliaritySampleDecision.stale_evidence :
     !.compatible_profile ? FamiliaritySampleDecision.unsupported_profile :
-    !attributable ? FamiliaritySampleDecision.uncertain_source :
+    !.source_bound || !.live_external_speaker || !.single_speaker || !.playback_clear ? FamiliaritySampleDecision.uncertain_source :
     !.quality_passed ? FamiliaritySampleDecision.insufficient_quality :
     .end_frame <= .first_frame ? FamiliaritySampleDecision.invalid_extent :
     .usable_frames > .end_frame - .first_frame ? FamiliaritySampleDecision.invalid_extent :
     .minimum_usable_frames == 0 || .usable_frames < .minimum_usable_frames ?
         FamiliaritySampleDecision.insufficient_speech :
-    storage
+    !.history_complete ? FamiliaritySampleDecision.incomplete_history :
+    !independent ? FamiliaritySampleDecision.repeated_evidence :
+    .retained_samples >= .sample_capacity ? FamiliaritySampleDecision.capacity_exhausted :
+    FamiliaritySampleDecision.eligible
 )
