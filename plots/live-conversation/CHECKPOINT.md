@@ -187,11 +187,15 @@ question. Wait for “Listening for follow-up” after the reply drains and
 ask a related question without the name. The address window allows eight
 seconds. The follow-up capture can wait up to 30 seconds including
 endpoint silence. The checked follow-up policy still counts time from
-the previous admission, including playback and recognition. The 45-second
-Play watchdog remains in effect. No enrollment occurs. Before the first Chat input,
+the previous admission, including playback and recognition. The acoustic Play requests
+a stop after 70 seconds. The external capture remains bounded to 85 seconds. No enrollment occurs. Before the first Chat input,
 silence or an unrelated utterance opens a fresh interval on the same
 microphone, up to three address windows total. No samples from the missed
-interval are resubmitted. Each follow-up still has one window. The scripted mode still requires the exact ice cue.
+interval are resubmitted. After a silent follow-up or an unaddressed
+utterance recognized after expiry, the participant fixture opens up to two
+fresh eight-second address windows on the same handle. A new admission
+renews the checked follow-up period. The original two-turn scripted mode
+still requires the exact ice cue.
 
 In a physical trial a separate Forebrain speaker process asked “Hey Pete,
 tell me the capital of Japan.” and “And what about France?” over the air.
@@ -359,3 +363,27 @@ The next integrated run decoded the France cue correctly before playback
 but failed its final word check in the room. These trials establish a
 successful delayed follow-up and a remaining recognition failure. They
 do not establish reliable four-turn conversation after a pause.
+
+### Returning after expiry
+
+Select `--authorize-readdress-audio` instead of the two-turn flag with the
+same executable and bundle. The observer asks about Japan, sends 300
+quiet 100 ms capture blocks without a cue, then asks about Spain without
+addressing Pete. The test requires a complete recognized question and an
+expired checked encounter. It must reopen without submitting Spain to Chat.
+The observer then addresses Pete about France and asks about Italy without
+a new address. Three replies must commit Tokyo, Paris and Rome in order
+and drain. No expected words are sent to the model by the observer.
+
+The controlled encounter test rejects an unaddressed request at 30 seconds
+and keeps rejecting it after a provisional fresh address. Admission of
+that address makes the next follow-up eligible in the same Play.
+
+The physical evidence is partial. An early run drained three replies but
+only the third contained the expected capital. Subsequent runs check each
+input independently before submission. One missed the opening address.
+In the separated-vocative run, Tokyo drained, the complete Spain question
+was recognized after expiry and no Chat input was submitted for it.
+The next address was detected but the transcript failed the word check
+at “capital”. All four digital cues had decoded correctly. This remains
+a bounded lab fixture with intermittent recognition failures.
