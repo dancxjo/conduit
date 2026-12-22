@@ -132,10 +132,7 @@ fn prepare_selected(
         ));
     }
     let retain = require_retention || layout == Layout::Expand;
-    let mut runtime = profile::runtime(layout, native_profile.runtime_sha256);
-    if retain && layout == Layout::Sequence {
-        runtime.adapter_artifact_identity = "adapter/std-ort-1.23.2-cpu-retained-i64@1".into();
-    }
+    let runtime = profile::runtime(layout, native_profile.runtime_sha256, retain);
     if runtime.provider_name != required_provider {
         return Err(NativeModelPrepareRefusal::Compute(
             ModelComputeRefusal::ProviderUnavailable,
@@ -180,13 +177,8 @@ fn prepare_selected(
         .ok_or(NativeModelPrepareRefusal::Compute(
             ModelComputeRefusal::ResourceBoundExceeded,
         ))?;
-    let mut offer = profile::offer(layout, bytes);
-    let mut exact = profile::exact(layout, &model, &runtime);
-    if retain && layout == Layout::Sequence {
-        offer.identity = "std/ort-cpu-retained-i64@1".into();
-        exact.profile_identity = offer.identity.clone();
-        exact.adapter_artifact_identity = runtime.adapter_artifact_identity.clone();
-    }
+    let offer = profile::offer(layout, bytes, retain);
+    let exact = profile::exact(layout, &model, &runtime, &offer);
     let session = ModelComputeSession::discovered(offer.clone(), runtime)
         .map_err(NativeModelPrepareRefusal::Compute)?;
     let requirement = profile::requirement(layout, bytes);
@@ -237,7 +229,7 @@ fn prepare_selected(
         model,
         adapter,
         requirement,
-        exact.adapter_artifact_identity.clone(),
+        exact.adapter_artifact_identity.as_str().into(),
         &exact,
     )
     .map_err(NativeModelPrepareRefusal::Imported)
@@ -374,7 +366,10 @@ impl ModelComputeAdapter for NativeCpuModelAdapter {
             Err(error) => return self.fail(error),
         }
         let layout = self.layout;
-        if let Some(generation) = &mut self.generation {
+        if self.shapes[self.active].output.is_none() {
+            let Some(generation) = &mut self.generation else {
+                unreachable!()
+            };
             return generation.complete(
                 native,
                 &mut self.session,
