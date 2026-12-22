@@ -18,6 +18,14 @@ pub fn committed_human_subject<'a>(
     use ChatStateRefusal::InvalidFace;
     crate::interactive_state::validate_turn_identity(turn)?;
     face.validate().map_err(|_| InvalidFace)?;
+    find_human_subject(face, turn)
+}
+
+fn find_human_subject<'a>(
+    face: &'a Face,
+    turn: &str,
+) -> Result<Option<&'a FaceSubject>, ChatStateRefusal> {
+    use ChatStateRefusal::InvalidFace;
     let mut found = None;
     for property in face
         .properties
@@ -71,6 +79,26 @@ pub fn committed_human_subject<'a>(
     Ok(found)
 }
 
+pub(crate) const SHARED_HUMAN_LABEL: &str = "Human";
+
+/// Face integrity accepts both private and shared views. Reject a named
+/// source even when its identity matches, including labels on other turns.
+/// The owner still establishes provenance and current disclosure authority.
+fn require_shared_rows(face: &Face) -> Result<(), ChatStateRefusal> {
+    face.validate().map_err(|_| ChatStateRefusal::InvalidFace)?;
+    for property in &face.properties {
+        if property.name == CHAT_COMMITTED_HUMAN_TURN_PROPERTY
+            && !face
+                .subjects
+                .iter()
+                .any(|row| row.identity == property.subject && row.name == SHARED_HUMAN_LABEL)
+        {
+            return Err(ChatStateRefusal::InvalidFace);
+        }
+    }
+    Ok(())
+}
+
 /// Prepare a separate private view from the original committed Chat Face.
 /// The admitting owner supplies a freshly authorized label for this exact
 /// Face and turn, after checking source lineage and current disclosure policy.
@@ -112,6 +140,7 @@ pub fn prepare_private_human_turns(
     {
         return Err(InvalidFace);
     }
+    require_shared_rows(shared)?;
     let mut view = None;
     for (index, &(turn, label)) in approvals.iter().enumerate() {
         if label.len() > conduit_face::MAX_FACE_TEXT_BYTES
@@ -121,7 +150,8 @@ pub fn prepare_private_human_turns(
         {
             return Err(InvalidFace);
         }
-        let Some(target) = committed_human_subject(shared, turn)? else {
+        crate::interactive_state::validate_turn_identity(turn)?;
+        let Some(target) = find_human_subject(shared, turn)? else {
             continue;
         };
         let private = view.get_or_insert_with(|| shared.clone());
@@ -154,7 +184,7 @@ pub fn prepare_shared_chat_successor(
     if &shared.identity != expected {
         return Err(InvalidFace);
     }
-    shared.validate().map_err(|_| InvalidFace)?;
+    require_shared_rows(shared)?;
     let mut next = shared.clone();
     if next.revision <= last_surface_revision {
         next.revision = last_surface_revision.checked_add(1).ok_or(InvalidFace)?;
