@@ -91,6 +91,7 @@ pub use shared_pool::*;
 mod committed_reply;
 mod committed_reply_catalog;
 pub use committed_reply_catalog::*;
+mod interactive_configuration;
 mod interactive_state;
 mod resident_face;
 pub use committed_reply::*;
