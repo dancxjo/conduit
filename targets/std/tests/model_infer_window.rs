@@ -15,7 +15,7 @@ mod common;
 mod fixture;
 
 use conduit_audio::{
-    encode_contiguous_pcm_clip_into, PcmChannelLayout, PcmClipView, PcmFrameHeader,
+    encode_contiguous_pcm_clip_into, PcmChannelLayout, PcmClipProfile, PcmClipView, PcmFrameHeader,
     PcmSampleRepresentation,
 };
 use conduit_core::*;
@@ -44,6 +44,15 @@ fn window_through_ordinary_play() {
             )
         },
     );
+    // Voxudio SEE requires 22,050 Hz. The selected 16,000-sample
+    // window is shorter than one second. No implicit rate conversion.
+    let profile = PcmClipProfile::new(
+        7,
+        PcmChannelLayout::Mono,
+        PcmSampleRepresentation::Float32LittleEndian,
+        22_050,
+    )
+    .unwrap();
     let mut prior = None;
     let mut encoded = vec![0; 65536];
     let mut samples = vec![0; 64000];
@@ -51,7 +60,7 @@ fn window_through_ordinary_play() {
         let start = 91 + index as u64 * 16000;
         let header = PcmFrameHeader::new(
             PcmSampleRepresentation::Float32LittleEndian,
-            16000,
+            22_050,
             PcmChannelLayout::Mono,
             1,
             7,
@@ -64,7 +73,8 @@ fn window_through_ordinary_play() {
         let clip = PcmClipView::decode(&encoded[..used]).unwrap();
         assert_eq!(clip.block_count(), 8);
         assert_eq!(*clip.profile().clock_id(), 7);
-        assert_eq!(clip.copy_payload_into(&mut samples).unwrap(), start);
+        clip.copy_payload_into(profile, start, &mut samples)
+            .unwrap();
         assert_eq!(samples, source);
         let input = NamedTensorBundle::from_values(vec![NamedTensor {
             name: "window".into(),

@@ -253,13 +253,34 @@ fn exact_payload_window_preserves_origin_and_refuses_partial_or_padded_storage()
     let mut bytes = [0xaa; 12];
     for length in [8, 12] {
         assert_eq!(
-            view.copy_payload_into(&mut bytes[..length]),
+            view.copy_payload_into(view.profile(), 20, &mut bytes[..length]),
             Err(PcmClipError::DeclaredExtentMismatch)
         );
         assert_eq!(bytes, [0xaa; 12]);
     }
-    let (origin, storage) = allocation_probe::observe(|| view.copy_payload_into(&mut bytes[..10]));
-    assert_eq!(origin, Ok(20));
+    let expected = |clock, rate| {
+        PcmClipProfile::new(
+            clock,
+            PcmChannelLayout::Mono,
+            PcmSampleRepresentation::Signed16LittleEndian,
+            rate,
+        )
+        .unwrap()
+    };
+    for (profile, start, error) in [
+        (expected(7, 22050), 20, PcmClipError::MixedProfile),
+        (expected(8, 16000), 20, PcmClipError::MixedClock),
+        (expected(7, 16000), 21, PcmClipError::NonContiguous),
+    ] {
+        assert_eq!(
+            view.copy_payload_into(profile, start, &mut bytes[..10]),
+            Err(error)
+        );
+        assert_eq!(bytes, [0xaa; 12]);
+    }
+    let (origin, storage) =
+        allocation_probe::observe(|| view.copy_payload_into(view.profile(), 20, &mut bytes[..10]));
+    assert_eq!(origin, Ok(()));
     assert_eq!(bytes, [255, 255, 2, 0, 3, 0, 4, 0, 5, 0, 0xaa, 0xaa]);
     assert_eq!(
         (
