@@ -12,28 +12,57 @@ pub(super) fn submit_question(
     ingress: &BodyLiveForeQueue,
     text: &str,
     sequence: u64,
-    mut captured: Option<(&room::Capture, &mut room_encounter::Encounter)>,
-) -> Result<String, String> {
+    mut captured: Option<(
+        &room::Capture,
+        &mut room_encounter::Encounter,
+        &mut room::Room,
+    )>,
+) -> Result<Option<String>, String> {
+    use host::spoken_face_mask::{SpokenFaceSession, SpokenRecognitionInteraction};
     let show = face_fixture::available_mask_show(face);
     let play = &committed.scope().play.active_play_id;
     let now = Instant::now();
     let action = match captured.as_mut() {
-        Some((capture, encounter)) => {
-            capture
-                .turn
-                .route(face, &show, sequence, Some(encounter.turn(play, now)))?
+        Some((capture, encounter, observer)) => {
+            let ordinal = sequence + observer.readings as u64;
+            let turn = capture.turn.qualified_turn();
+            let mut mask =
+                SpokenFaceSession::new(face.clone(), show.clone()).map_err(|e| format!("{e:?}"))?;
+            let route = mask
+                .route_encounter(face, &show, &turn, encounter.turn(play, now), sequence)
+                .map_err(|e| format!("{e:?}"))?;
+            match route {
+                SpokenRecognitionInteraction::Chat(action) => {
+                    if !matches!(capture.source, room::Source::Participant) {
+                        verify_room_address(&action.message().text, ordinal)?;
+                    }
+                    if matches!(capture.source, room::Source::Regression) {
+                        if ordinal == 0 {
+                            return Err("expected deterministic first reading".into());
+                        }
+                        verify_ice_cue(&action.message().text)?;
+                        eprintln!("Whisper recovered all six follow-up words in order");
+                    }
+                    action
+                }
+                SpokenRecognitionInteraction::Reading(result) if ordinal == 0 && result.reading => {
+                    let readout = mask
+                        .take_text_readout()
+                        .map_err(|e| format!("{e:?}"))?
+                        .ok_or("missing readout")?;
+                    let text = readout.clauses.join(" ");
+                    if matches!(capture.source, room::Source::Regression) {
+                        assert!(text.contains("Pete Oakesworth"));
+                    }
+                    observer.read_initial(&text)?;
+                    encounter.accepted(play, now);
+                    return Ok(None);
+                }
+                _ => return Err("no eligible Chat action or initial reading".into()),
+            }
         }
         None => controlled::controlled_turn(text, sequence).action(face, &show, sequence)?,
     };
-    if let Some((capture, _)) = &captured {
-        if !matches!(capture.source, room::Source::Participant) {
-            verify_room_address(&action.message().text, sequence)?;
-        }
-        if sequence == 1 && matches!(capture.source, room::Source::Regression) {
-            verify_ice_cue(&action.message().text)?;
-            eprintln!("Whisper recovered all six follow-up words in order");
-        }
-    }
     let unstarted = BodyLiveForeQueue::for_local_unseeded_flow_fragment(
         committed.scope().fragment,
         "human",
@@ -50,10 +79,10 @@ pub(super) fn submit_question(
         action.submit_to_chat_input(committed, &show, ingress)?,
         BodyLiveForeAdmission::Accepted { sequence }
     );
-    if let Some((_, encounter)) = captured {
+    if let Some((_, encounter, _)) = captured {
         encounter.accepted(play, now);
     }
-    Ok(action.message().turn_identity.clone())
+    Ok(Some(action.message().turn_identity.clone()))
 }
 
 fn connected_face() -> Face {

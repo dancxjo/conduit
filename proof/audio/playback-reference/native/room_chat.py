@@ -274,6 +274,7 @@ with ThreadPoolExecutor(max_workers=1) as diagnostics, ThreadPoolExecutor(max_wo
                 matched = set()
                 active = None
                 opened = 0
+                readings = 0
                 reopens = 0
                 replied = False
                 while True:
@@ -308,11 +309,16 @@ with ThreadPoolExecutor(max_workers=1) as diagnostics, ThreadPoolExecutor(max_wo
                         cue.join(timeout=5)
                         assert not cue.is_alive()
                     turn, index, size = struct.unpack('<III', h)
-                    assert 1 <= turn == opened and 0 < size <= 1024
+                    if turn == 0:
+                        assert opened == 1 and not replied and not readings and index == 0 and not context_trial
+                        readings = 1
+                    else:
+                        assert turn + readings == opened
+                    assert 0 < size <= 1024
                     text = read(f, size).decode()
                     if context_trial and capitals[turn - 1] in re.findall('[a-z]+', text.lower()):
                         matched.add(turn)
-                    print('committed', turn, index, 'bytes', size, flush=True)
+                    print('committed' if turn else 'Face reading', turn, index, 'bytes', size, flush=True)
                     started = time.monotonic()
                     audio = queue.Queue(maxsize=2)
                     # Open the first player concurrently with synthesis. A

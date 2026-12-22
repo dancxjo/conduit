@@ -33,8 +33,26 @@ pub(super) struct Room {
     adapter: conduit_std_host::hosted_speech_recognition::WhisperSpeechAdapter,
     end: u64,
     pub stream: UnixStream,
+    pub readings: usize,
 }
 impl Room {
+    pub(super) fn read_initial(&mut self, text: &str) -> Result<(), String> {
+        if self.readings != 0 || !(1..=1024).contains(&text.len()) {
+            return Err("invalid initial readout".into());
+        }
+        // Turn zero is reserved for a deterministic reading, never a Chat commit.
+        let mut header = [0; 12];
+        header[8..].copy_from_slice(&(text.len() as u32).to_le_bytes());
+        self.stream
+            .write_all(&header)
+            .and_then(|_| self.stream.write_all(text.as_bytes()))
+            .map_err(|e| e.to_string())?;
+        let bytes = drain(&mut self.stream, ChatReplyPosition { turn: 0, index: 0 })?;
+        self.readings += 1;
+        eprintln!("initial Mask readout drained ({bytes} PCM bytes)");
+        Ok(())
+    }
+
     pub(super) fn turns(&self) -> u16 {
         match self.source {
             Source::Regression => 2,
@@ -61,6 +79,7 @@ impl Room {
             stream,
             adapter: whisper::whisper_adapter(),
             end: 0,
+            readings: 0,
         }
     }
     pub(super) fn next(&mut self, listen: Listen) -> Capture {

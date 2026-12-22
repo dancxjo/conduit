@@ -245,7 +245,7 @@ fn run_face(
         let report = result.unwrap();
         assert_eq!(
             reader.closed,
-            usize::from(turns),
+            reader.text.len(),
             "observed {:?}; queue {:?}; last signs {:?}",
             reader.text.iter().map(String::len).collect::<Vec<_>>(),
             ingress.status(),
@@ -267,7 +267,9 @@ fn run_face(
                 .collect();
             assert_eq!(&actual, expected);
         }
-        assert!(acknowledged.len() >= usize::from(turns));
+        let readings = reader.room.as_ref().map_or(0, |r| r.readings);
+        assert_eq!(reader.closed + readings, usize::from(turns));
+        assert!(acknowledged.len() >= reader.closed);
         (reader.text, acknowledged)
     });
     if acoustic {
@@ -341,20 +343,34 @@ impl ExternalForeOutputAdapter for Replies<'_> {
                 reader.next_segment().unwrap().unwrap().segment.text,
                 "My name is Pete Oakesworth."
             );
-            self.started = Instant::now();
-            self.current = Some(recognized_input::submit_question(
-                &committed,
-                &face,
-                self.ingress,
-                self.first_question,
-                0,
-                self.first_capture.as_ref().map(|capture| {
-                    (
-                        capture,
-                        self.encounter.as_mut().expect("physical encounter"),
-                    )
-                }),
-            )?);
+            let mut capture = self.first_capture.take();
+            loop {
+                self.started = Instant::now();
+                self.current = recognized_input::submit_question(
+                    &committed,
+                    &face,
+                    self.ingress,
+                    self.first_question,
+                    0,
+                    capture.as_ref().map(|c| {
+                        (
+                            c,
+                            self.encounter.as_mut().unwrap(),
+                            self.room.as_mut().unwrap(),
+                        )
+                    }),
+                )?;
+                if self.current.is_some() {
+                    break;
+                }
+                self.text
+                    .pop()
+                    .ok_or("reading exceeded selected turn budget")?;
+                capture = Some(self.room.as_mut().unwrap().next(room::Listen::FollowUp));
+            }
+            if self.text.len() == 1 {
+                self.ingress.close()?;
+            }
             return Ok(());
         }
         let replies = committed_chat_replies(&face).map_err(|why| format!("chat Face: {why:?}"))?;
@@ -426,9 +442,11 @@ impl ExternalForeOutputAdapter for Replies<'_> {
                             (
                                 capture,
                                 self.encounter.as_mut().expect("physical encounter"),
+                                self.room.as_mut().unwrap(),
                             )
                         }),
                     )?
+                    .ok_or("unexpected reading after Chat")?
                 };
                 self.current = Some(next);
                 if self.closed + 1 == self.text.len() {
