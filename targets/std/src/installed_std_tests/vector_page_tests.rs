@@ -234,3 +234,90 @@ fn readback_requires_the_current_exact_manifest_and_bounded_bytes() {
         Err(SnapshotRefusal::WrongGeneration)
     ));
 }
+
+#[test]
+fn paged_changes_require_current_complete_membership_and_specific_authority() {
+    use crate::hosted_vector_search::snapshot::{
+        ExactVectorChange as Change, PreparedPagedRevision,
+    };
+    use conduit_ai::VectorIndexResourceRefusal as R;
+    let c = contract();
+    let root = tempfile::tempdir().unwrap();
+    let records = corpus();
+    let manifest = ExactVectorManifest::prepare(&c, &records[1..3]).unwrap();
+    let current = manifest.root().reference();
+    let reads: Vec<_> = manifest
+        .pages()
+        .iter()
+        .map(|r| storage(root.path(), "reader", false, r))
+        .collect();
+    let mut editor = grant();
+    editor.authority = VectorIndexAuthority {
+        query: false,
+        insert: true,
+        upsert: true,
+        delete: true,
+        maintain: false,
+    };
+    editor.authority_identity = "edit".into();
+    let state = VectorIndexState::new(c.clone(), vec![editor.clone(), grant()]).unwrap();
+    let handle = state.handle("edit").unwrap();
+    let prepare = |reference, permission, token, change| {
+        PreparedPagedRevision::prepare(
+            &c,
+            reference,
+            &manifest,
+            &reads,
+            permission,
+            token,
+            "revision".into(),
+            change,
+        )
+    };
+    let remove = || Change::Delete("source/01");
+    publish(root.path(), &c, &records[1..2]);
+    assert!(matches!(
+        prepare(current, editor.clone(), &handle, remove()),
+        Err(SnapshotRefusal::Storage(_))
+    ));
+    publish(root.path(), &c, &records[2..3]);
+    assert!(matches!(
+        prepare(&manifest.pages()[0], editor.clone(), &handle, remove()),
+        Err(SnapshotRefusal::WrongContent)
+    ));
+    let query = state.handle(&grant().authority_identity).unwrap();
+    assert!(matches!(
+        prepare(current, grant(), &query, remove()),
+        Err(SnapshotRefusal::Resource(R::DeleteNotAuthorized))
+    ));
+    let mut stale = handle.clone();
+    stale.generation -= 1;
+    assert!(matches!(
+        prepare(current, editor.clone(), &stale, remove()),
+        Err(SnapshotRefusal::Resource(R::StaleGeneration))
+    ));
+    let mut corrected = records[1].clone();
+    corrected.record.value = "corrected".into();
+    let mut next = c.clone();
+    next.generation += 1;
+    for (change, expected) in [
+        (Change::Insert(&records[0]), records[..3].to_vec()),
+        (
+            Change::Upsert(&corrected),
+            vec![corrected.clone(), records[2].clone()],
+        ),
+        (remove(), records[2..3].to_vec()),
+    ] {
+        let candidate = prepare(current, editor.clone(), &handle, change).unwrap();
+        let oracle = ExactVectorManifest::prepare(&next, &expected).unwrap();
+        assert_eq!(candidate.predecessor(), current);
+        assert_eq!(
+            candidate.manifest().root().reference(),
+            oracle.root().reference()
+        );
+        assert_eq!(candidate.pages().len(), oracle.pages().len());
+        for (actual, wanted) in candidate.pages().iter().zip(oracle.pages()) {
+            assert_eq!(actual.reference(), wanted);
+        }
+    }
+}
