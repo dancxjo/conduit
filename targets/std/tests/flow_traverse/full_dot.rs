@@ -22,6 +22,7 @@ pub(super) fn compare(
     assert_ne!(concise, explicit);
     let host = StdHost::new();
     let mut plans = Vec::new();
+    let mut steps_to_completion = Vec::new();
     for source in [concise, &explicit] {
         let checked = check_syntax_document(&parse_syntax_document(source), startup).unwrap();
         let authored =
@@ -57,14 +58,25 @@ pub(super) fn compare(
                     .clone()
             })
             .collect();
-        collection_play::run(plan, &authored.front, pair, vectors, |sequence, bytes| {
-            assert_eq!(sequence, 0);
-            assert!(result
-                .replace(i64::from_le_bytes(bytes.try_into().unwrap()))
-                .is_none());
-        });
+        steps_to_completion.push(collection_play::run(
+            plan,
+            &authored.front,
+            pair,
+            vectors,
+            |sequence, bytes| {
+                assert_eq!(sequence, 0);
+                assert!(result
+                    .replace(i64::from_le_bytes(bytes.try_into().unwrap()))
+                    .is_none());
+            },
+        ));
         assert_eq!(result, Some(expected));
     }
+
+    eprintln!(
+        "sealed dot Plays: {} parent scheduler calls (concise), {} (explicit)",
+        steps_to_completion[0], steps_to_completion[1],
+    );
 
     let [short, long] = plans.as_slice() else {
         panic!("two sealed Plans");

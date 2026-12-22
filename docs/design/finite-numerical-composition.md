@@ -46,3 +46,17 @@ selected Backs, clocked Fold limits, retained bytes, external Fore and
 internal queue envelopes, output under acknowledgment, and exact integer
 result. Both forms use the 209-byte Fold item envelope admitted by exact
 zip for two I32 components.
+
+The same hosted proof compares the number of parent scheduler calls through
+normal completion. The count describes these fixture Plays and is independent
+of the reduction in authored lines.
+
+| Input elements | Explicit scheduler calls | Concise scheduler calls |
+|---:|---:|---:|
+| 3 | 51 | 57 |
+| 64 | 967 | 1,095 |
+
+These measurements count actual calls to the parent scheduler through normal
+completion on the hosted fixture. Both forms return the same result and
+reserve the same checked queue and activation envelopes. The measured counts
+do not establish wall-clock latency or throughput.

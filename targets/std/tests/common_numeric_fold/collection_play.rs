@@ -249,13 +249,14 @@ fn prepare(
 }
 
 /// Admit each collection once and drain the exact parent output in sequence.
+/// Return the number of parent scheduler calls through normal completion.
 pub fn run(
     plan: Plan,
     front: &CheckedFront,
     pair: PreparedValuePairFactory,
     vectors: Vec<Vec<u8>>,
     mut observe: impl FnMut(u64, &[u8]),
-) {
+) -> usize {
     let mut kernel = prepare(plan, front, pair);
     let [output] = front.outputs() else {
         panic!("one collection algorithm result");
@@ -277,7 +278,7 @@ pub fn run(
         );
         kernel.close_input(&input.port_id).unwrap();
     }
-    for _ in 0..32768 {
+    for steps in 1..=32768 {
         let status = kernel.step().unwrap();
         assert!(kernel.next_host_request().is_none());
         if let Some(sequence) = kernel.output_into(&output.port_id, &mut captured).unwrap() {
@@ -297,7 +298,7 @@ pub fn run(
                     Some(KernelCompositeTerminal::Normal)
                 );
             }
-            return;
+            return steps;
         }
     }
     panic!("composed collection algorithm exhausted its finite test step envelope");
