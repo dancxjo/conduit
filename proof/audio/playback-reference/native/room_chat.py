@@ -20,10 +20,13 @@ import time
 import wave
 from pathlib import Path
 
+turns = 2
+if len(sys.argv) == 5 and sys.argv[1] == '--authorize-participant-audio' and sys.argv[4] in ('3', '4'):
+    turns = int(sys.argv.pop())
 if not __debug__ or len(sys.argv) != 4 or sys.argv[1] not in ('--authorize-room-audio', '--authorize-participant-audio'):
     raise SystemExit('expected (--authorize-room-audio | --authorize-participant-audio) TEST_EXECUTABLE TONGUES_BUNDLE')
 participant = sys.argv[1] == '--authorize-participant-audio'
-test_name = 'participant_microphone_reaches_two' if participant else 'microphone_intervals_reach_two'
+test_name = 'participant_microphone_reaches_committed' if participant else 'microphone_intervals_reach_two'
 H = Path.home()
 root = Path(sys.argv[3]).resolve(strict=True)
 voice = H / '.local/share/conduit/pete-forebrain-ryan/en_US-ryan-medium.onnx'
@@ -187,7 +190,7 @@ with ThreadPoolExecutor(max_workers=1) as diagnostics, tempfile.TemporaryDirecto
     server.bind(path)
     server.listen()
     server.settimeout(55)
-    env = dict(os.environ, CONDUIT_PROOF_ROOM_SOCKET=path, CONDUIT_PROOF_WHISPER_DIR=str(recog), CONDUIT_PROOF_OLLAMA='http://127.0.0.1:11434', CONDUIT_PROOF_OLLAMA_MODEL='gemma3:latest', CONDUIT_PROOF_OLLAMA_MEMORY_MIB='6000')
+    env = dict(os.environ, CONDUIT_PROOF_ROOM_TURNS=str(turns), CONDUIT_PROOF_ROOM_SOCKET=path, CONDUIT_PROOF_WHISPER_DIR=str(recog), CONDUIT_PROOF_OLLAMA='http://127.0.0.1:11434', CONDUIT_PROOF_OLLAMA_MODEL='gemma3:latest', CONDUIT_PROOF_OLLAMA_MEMORY_MIB='6000')
     with sp.Popen([sys.argv[2], '--ignored', test_name, '--nocapture', '--test-threads=1'], env=env) as test:
         try:
             server.settimeout(0.4)
@@ -215,12 +218,13 @@ with ThreadPoolExecutor(max_workers=1) as diagnostics, tempfile.TemporaryDirecto
                             assert participant and opened == 1 and not replied and reopens < 2
                             reopens += 1
                         else:
-                            assert opened == 0 or (opened == 1 and replied)
+                            assert opened < turns and (opened == 0 or replied)
+                            replied = False
                             opened += 1
                         with lock:
                             cursor = count
                         if participant:
-                            print('Listening for', 'follow-up' if opened == 2 else 'address', flush=True)
+                            print('Listening for', 'follow-up' if opened > 1 else 'address', flush=True)
                         else:
                             cue = threading.Thread(target=play_cue, args=(opened - 1,))
                             cue.start()
@@ -251,7 +255,7 @@ with ThreadPoolExecutor(max_workers=1) as diagnostics, tempfile.TemporaryDirecto
                         checks.append(diagnostics.submit(check_return, turn, index, output_start, output_end))
                     else:
                         print('acoustic observation busy', turn, index, flush=True)
-            assert opened == 2
+            assert opened == turns and replied
             assert test.wait(timeout=5) == 0
             for check in checks:
                 check.result(timeout=20)

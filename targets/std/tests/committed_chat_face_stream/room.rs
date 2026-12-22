@@ -34,6 +34,20 @@ pub(super) struct Room {
     pub stream: UnixStream,
 }
 impl Room {
+    pub(super) fn turns(&self) -> u16 {
+        match self.source {
+            Source::Regression => 2,
+            Source::Participant => {
+                let turns = std::env::var("CONDUIT_PROOF_ROOM_TURNS")
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                assert!((2..=conduit_ai::MAXIMUM_GENERATED_TURNS).contains(&turns));
+                turns
+            }
+        }
+    }
+
     pub(super) fn connect(source: Source) -> Self {
         let stream =
             UnixStream::connect(std::env::var_os("CONDUIT_PROOF_ROOM_SOCKET").unwrap()).unwrap();

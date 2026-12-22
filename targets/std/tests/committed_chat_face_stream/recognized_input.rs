@@ -122,7 +122,12 @@ fn verify_room_address(text: &str, sequence: u64) -> Result<(), String> {
         .map_err(|e| format!("{e:?}"))?;
     match (sequence, addressed) {
         (0, Some((_, request))) if !request.trim().is_empty() => Ok(()),
-        (1, None) if !text.trim().is_empty() => Ok(()),
+        (1.., None)
+            if sequence < u64::from(conduit_ai::MAXIMUM_GENERATED_TURNS)
+                && !text.trim().is_empty() =>
+        {
+            Ok(())
+        }
         _ => Err("expected an addressed first turn and an unaddressed follow-up".into()),
     }
 }
@@ -142,7 +147,10 @@ fn room_requires_a_complete_first_address_and_independent_follow_up() {
     }
     assert!(verify_room_address("Why?", 1).is_ok());
     assert!(verify_room_address("", 1).is_err());
-    assert!(verify_room_address("Why?", 2).is_err());
+    for sequence in 1..u64::from(conduit_ai::MAXIMUM_GENERATED_TURNS) {
+        assert!(verify_room_address("Why?", sequence).is_ok());
+    }
+    assert!(verify_room_address("Why?", conduit_ai::MAXIMUM_GENERATED_TURNS.into()).is_err());
 }
 
 // Verify the independently spoken test cue. Never supply its words to the model.
