@@ -1,7 +1,7 @@
 # Mathematical Gear glyphs
 
-The version 1 lexical repertoire adds seven exact spellings: `⋅`, `⊙`,
-`⊗`, `×`, `⊕`, `∧`, and `∨`. Each mathematical alias occupies one
+The version 1 lexical repertoire adds eight exact spellings: `⋅`, `⊙`,
+`⊗`, `×`, `⊕`, `∧`, `∨`, and `⋈`. Each mathematical alias occupies one
 Unicode scalar and at most three UTF-8 bytes. Ordinary ASCII aliases retain
 their existing eight-byte limit and reserved punctuation.
 
@@ -35,3 +35,28 @@ for `flow/zip`. Mathematical aliases require explicit scoped imports in
 this version. The checked alias test compares Unicode and ASCII spellings,
 including exact Type and Fore operand roles, checked identity, formatter
 idempotence and editor highlight spans.
+
+## Exact numeric pairing
+
+The hosted integer dot-product proof checks the same exact matching of closing
+Flows using the named `flow/zip/exact` Gear and this local alias:
+
+```conduit
+with flow/zip/exact as ⋈
+```
+
+```conduit
+left-elements.values ⋈ right-elements.values >> paired
+```
+
+The paired component Type, finite maximum count and byte bounds still come from
+the exact catalog specialization. The hosted comparison at 3 and 64 items
+selects the same Back and Fore contracts, emits the same ordered pair bytes,
+and refuses a mismatched collection Type. With `sans glyphs` the same checked
+operation can instead be bound explicitly as `&>`; outside that local scope
+the standard `&>` retains its ordinary `flow/zip` meaning.
+
+The Unicode and explicitly rebound ASCII spellings have identical checked and
+expanded Plot identities. Each sealed Plan retains its own authored Source
+identity. The named version exposes the intermediate Gear and its ports, which
+helps when the proof needs to show where a bound or refinement applies.

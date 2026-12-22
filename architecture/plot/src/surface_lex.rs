@@ -262,7 +262,7 @@ pub(crate) fn is_source_import_path(text: &str) -> bool {
 /// Version 1 of the mathematical Gear glyph repertoire. Each entry is one
 /// Unicode scalar (at most three UTF-8 bytes). Spelling alone assigns no Kind.
 pub(crate) fn mathematical_gear_glyph_v1(character: char) -> bool {
-    matches!(character, '⋅' | '⊙' | '⊗' | '×' | '⊕' | '∧' | '∨')
+    matches!(character, '⋅' | '⊙' | '⊗' | '×' | '⊕' | '∧' | '∨' | '⋈')
 }
 
 /// A punctuation-only lexical Gear name. Core grammar punctuation remains

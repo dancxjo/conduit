@@ -8,8 +8,11 @@ use conduit_std_host::{flow_activation::PreparedValuePairFactory, ExternalForeIn
 #[path = "common_numeric_fold/collection_play.rs"]
 mod collection_play;
 mod common_numeric_fold;
+#[path = "flow_traverse/exact_zip_alias.rs"]
+mod exact_zip_alias;
 #[path = "flow_traverse/full_dot.rs"]
 mod full_dot;
+use exact_zip_alias::ExactZipComparison;
 
 #[test]
 fn one_authored_bridge_expands_against_exact_sizes() {
@@ -320,13 +323,25 @@ plot fixture/dot-fold (
                 bytes: vector_value(collection, &left, &b),
             },
         ];
-        let outputs = common_numeric_fold::run_producer(
+        let offers = vec![traversal, exact];
+        let (plan, outputs) = common_numeric_fold::run_producer_with_plan(
             &producer,
-            vec![traversal.clone(), exact.clone()],
+            offers.clone(),
             connection_bytes,
             &inputs,
         );
         assert_eq!(outputs.len(), usize::from(count));
+        let comparison = ExactZipComparison {
+            source: &source,
+            startup: &startup,
+            profiles: &profiles,
+            offers: &offers,
+            connection_bytes,
+            inputs: &inputs,
+            named_plan: &plan,
+            named_outputs: &outputs,
+        };
+        comparison.compare_aliases();
         let reference = a
             .iter()
             .zip(&b)
@@ -403,7 +418,7 @@ plot fixture/dot-fold (
             &source,
             &startup,
             &profiles,
-            &[traversal, exact],
+            &offers,
             &inputs,
             || {
                 PreparedValuePairFactory::new(

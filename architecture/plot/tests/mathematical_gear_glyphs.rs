@@ -73,7 +73,7 @@ fn repertoire_refuses_unreviewed_spellings_and_requires_lexical_binding() {
             "{glyph:?}"
         );
     }
-    for glyph in ["⋅", "⊙", "⊗", "×", "⊕", "∧", "∨"] {
+    for glyph in ["⋅", "⊙", "⊗", "×", "⊕", "∧", "∨", "⋈"] {
         let source = source(glyph);
         assert!(check_syntax_document(&parse_syntax_document(&source), &catalog).is_ok());
         let unbound = source.replace(&format!("with pair as {glyph}\n"), "");
