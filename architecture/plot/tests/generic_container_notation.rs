@@ -49,3 +49,48 @@ fn invalid_constructor_arguments_refuse_at_the_existing_type_boundary() {
         assert!(error.span.start < error.span.end);
     }
 }
+
+#[test]
+fn sequence_capacity_and_exact_collection_length_stay_distinct_at_decode() {
+    use conduit_core::{StructuredInfoTypeShape, StructuredInfoValue};
+
+    let source = "type Buffer = sequence<U8, 3>\ntype Vector = collection<U8, 3>\n";
+    let syntax = parse_syntax_document(source);
+    let checked = check_syntax_document(&syntax, &StartupCatalog::new()).unwrap();
+    for declaration in checked.native_types {
+        let outer = declaration.value_type;
+        let StructuredInfoTypeShape::Nominal { representation, .. } = outer.shape() else {
+            panic!("expected nominal container");
+        };
+        let (element, sequence) = match representation.shape() {
+            StructuredInfoTypeShape::Sequence {
+                element,
+                minimum_items: 0,
+                maximum_items: 3,
+            } => (element, true),
+            StructuredInfoTypeShape::Collection { element, length: 3 } => (element, false),
+            shape => panic!("unexpected carrier {shape:?}"),
+        };
+        assert_eq!(sequence, declaration.name == "Buffer");
+        for count in [0, 2, 3, 4] {
+            let items = (0..count)
+                .map(|byte| StructuredInfoValue::leaf(element.clone(), vec![byte]).unwrap())
+                .collect();
+            let value = if sequence {
+                StructuredInfoValue::sequence(representation.clone(), items)
+            } else {
+                StructuredInfoValue::collection(representation.clone(), items)
+            };
+            if count == 3 || (sequence && count < 3) {
+                let record = StructuredInfoValue::nominal(outer.clone(), value.unwrap()).unwrap();
+                let bytes = record.canonical_bytes().unwrap();
+                assert_eq!(
+                    StructuredInfoValue::from_canonical_bytes(&bytes).unwrap(),
+                    record
+                );
+            } else {
+                assert!(value.is_err());
+            }
+        }
+    }
+}
