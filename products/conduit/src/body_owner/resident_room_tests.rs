@@ -22,7 +22,7 @@ pub(super) struct Output {
 impl Output {
     pub(super) fn expected(&self) -> &str {
         match (self.last, self.turn) {
-            (4, 3) => "Explain rain in three sentences?",
+            (4, 3) => "Explain rain in three sentences.",
             (4, 4) => "What about snow?",
             (3, 3) => "What are you doing right now?",
             _ => panic!("unexpected spoken question"),
@@ -92,7 +92,7 @@ fn run_room(last: u64) {
                     .interval(&mut stream, listen, false)
                     .expect("missing room question");
                 ready.send(capture).unwrap();
-                if !play_turn(&mut stream, &output, turn) {
+                if !play_turn(&mut stream, &output, turn).unwrap() {
                     return;
                 }
                 if turn >= 3 {
@@ -110,12 +110,12 @@ fn play_turn(
     stream: &mut UnixStream,
     output: &Receiver<Option<(ChatReplyPosition, String)>>,
     turn: u64,
-) -> bool {
+) -> Result<bool, String> {
     let mut pending = None;
     let mut index = 0;
     loop {
         let Ok(packet) = output.recv() else {
-            return false;
+            return Ok(false);
         };
         let Some((position, text)) = packet else {
             assert!(turn >= 3 && index > 0);
@@ -131,21 +131,70 @@ fn play_turn(
             .unwrap();
         stream.write_all(text.as_bytes()).unwrap();
         if let Some(previous) = pending.replace(position) {
-            report(stream, previous);
+            report(stream, previous)?;
         }
         if turn < 3 {
             break;
         }
         index += 1;
     }
-    report(stream, pending.unwrap());
-    true
+    report(stream, pending.unwrap())?;
+    Ok(true)
 }
 
-fn report(stream: &mut UnixStream, position: ChatReplyPosition) {
-    let bytes = drain(stream, position).unwrap();
+fn report(stream: &mut UnixStream, position: ChatReplyPosition) -> Result<(), String> {
+    let bytes = drain(stream, position)?;
     eprintln!(
         "External room drain {}/{}: {bytes} PCM bytes",
         position.turn, position.index
     );
+    Ok(())
+}
+
+#[test]
+fn successor_is_staged_but_third_clause_requires_first_drain() {
+    use std::io::Read;
+    for valid in [false, true] {
+        let (mut speaker, mut sender) = UnixStream::pair().unwrap();
+        for stream in [&speaker, &sender] {
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+        }
+        let (tx, rx) = sync_channel(4);
+        for index in 0..3 {
+            tx.send(Some((
+                ChatReplyPosition { turn: 3, index },
+                format!("word{index}"),
+            )))
+            .unwrap();
+        }
+        tx.send(None).unwrap();
+        let worker = std::thread::spawn(move || play_turn(&mut sender, &rx, 3));
+        let read = |stream: &mut UnixStream, index: u32| {
+            let mut frame = [0; 17];
+            stream.read_exact(&mut frame).unwrap();
+            assert_eq!(&frame[..4], &3u32.to_le_bytes());
+            assert_eq!(&frame[4..8], &index.to_le_bytes());
+            assert_eq!(&frame[8..12], &5u32.to_le_bytes());
+            assert_eq!(&frame[12..], format!("word{index}").as_bytes());
+        };
+        let ack = |stream: &mut UnixStream, index: u32| {
+            for word in [3, index, 512] {
+                stream.write_all(&word.to_le_bytes()).unwrap();
+            }
+        };
+        read(&mut speaker, 0);
+        read(&mut speaker, 1);
+        ack(&mut speaker, u32::from(!valid));
+        if valid {
+            read(&mut speaker, 2);
+            ack(&mut speaker, 1);
+            ack(&mut speaker, 2);
+            assert_eq!(worker.join().unwrap(), Ok(true));
+        } else {
+            assert!(worker.join().unwrap().is_err());
+            assert_eq!(speaker.read(&mut [0]).unwrap(), 0);
+        }
+    }
 }
