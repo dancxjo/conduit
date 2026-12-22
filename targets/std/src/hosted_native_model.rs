@@ -116,7 +116,7 @@ pub fn prepare_native_model_for_provider(
     let private_required = ledger
         .private_bytes
         .checked_add(retained)
-        .and_then(|n| n.checked_add(native.reply_capacity()))
+        .and_then(|n| n.checked_add(native.frame_capacity()))
         .ok_or(NativeModelPrepareRefusal::Native(
             NativeBackingRefusal::Capacity,
         ))?;
@@ -132,7 +132,7 @@ pub fn prepare_native_model_for_provider(
         .private_bytes
         .checked_add(ledger.image_mapping_bytes)
         .and_then(|v| v.checked_add(ledger.other_mapping_bytes))
-        .and_then(|v| v.checked_add(native.reply_capacity()))
+        .and_then(|v| v.checked_add(native.frame_capacity()))
         .and_then(|v| v.checked_add(retained))
         .ok_or(NativeModelPrepareRefusal::Compute(
             ModelComputeRefusal::ResourceBoundExceeded,

@@ -147,9 +147,9 @@ impl PreparedNativeModel {
             failed: false,
         })
     }
-    /// Parent-owned receive storage lies outside the child mapping ledger.
-    pub(crate) fn reply_capacity(&self) -> u64 {
-        self.exchange.reply_capacity() as u64
+    /// Parent-owned request and reply storage lies outside the child mapping ledger.
+    pub(crate) fn frame_capacity(&self) -> u64 {
+        self.exchange.frame_capacity()
     }
     pub fn ledger(&self) -> &BackingLedger {
         &self.ledger

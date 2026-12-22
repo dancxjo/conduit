@@ -1,6 +1,6 @@
 //! Fixed single-request framing; no scheduling or native-session authority.
 use super::NativeBackingRefusal;
-use crate::native_model_backing::layout::MAX_WIRE;
+use crate::native_model_backing::protocol::request;
 use crate::native_model_backing::Layout;
 use std::io::{self, Read, Write};
 
@@ -14,7 +14,7 @@ enum Phase {
 pub(super) struct Exchange {
     phase: Phase,
     layout: Layout,
-    request: [u8; 5 + MAX_WIRE],
+    request: Vec<u8>,
     reply: Vec<u8>,
     sent: usize,
     received: usize,
@@ -25,14 +25,14 @@ impl Exchange {
         Ok(Self {
             phase: Phase::Idle,
             layout,
-            request: [0; 5 + MAX_WIRE],
+            request: request::prepare(layout.wire_bytes())?,
             reply,
             sent: 0,
             received: 0,
         })
     }
-    pub(super) fn reply_capacity(&self) -> usize {
-        self.reply.capacity()
+    pub(super) fn frame_capacity(&self) -> u64 {
+        self.reply.capacity() as u64 + self.request.capacity() as u64
     }
     pub(super) fn begin(
         &mut self,
@@ -42,8 +42,7 @@ impl Exchange {
         if self.phase != Phase::Idle {
             return Err(NativeBackingRefusal::Protocol);
         }
-        self.layout
-            .pack(values, &mut self.request[5..5 + self.layout.wire_bytes()])?;
+        self.layout.pack(values, &mut self.request[5..])?;
         self.request[0] = 1;
         self.request[1..5].copy_from_slice(&sequence.to_le_bytes());
         // Completion requires every byte to be overwritten for this request.
@@ -53,8 +52,7 @@ impl Exchange {
         Ok(())
     }
     pub(super) fn wants_write(&self) -> bool {
-        self.phase == Phase::Pending && self.sent < 5 + self.layout.wire_bytes()
-            || self.phase == Phase::Ready
+        self.phase == Phase::Pending && self.sent < self.request.len() || self.phase == Phase::Ready
     }
     pub(super) fn poll(
         &mut self,
@@ -66,16 +64,8 @@ impl Exchange {
             Phase::Pending => {}
             _ => return Err(NativeBackingRefusal::Protocol),
         }
-        if self.sent < 5 + self.layout.wire_bytes() {
-            match input.write(&self.request[self.sent..5 + self.layout.wire_bytes()]) {
-                Ok(0) => return Err(NativeBackingRefusal::Io),
-                Ok(n) => self.sent += n,
-                Err(error) if pending(&error) => return Ok(false),
-                Err(_) => return Err(NativeBackingRefusal::Io),
-            }
-            if self.sent < 5 + self.layout.wire_bytes() {
-                return Ok(false);
-            }
+        if self.sent < self.request.len() && !request::poll(input, &self.request, &mut self.sent)? {
+            return Ok(false);
         }
         let before = self.received;
         let complete = crate::native_model_backing::protocol::reply::poll(

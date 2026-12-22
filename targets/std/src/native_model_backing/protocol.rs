@@ -1,5 +1,6 @@
 //! Bounded bootstrap frames and single-request inference replies.
 pub(super) mod reply;
+pub(super) mod request;
 use super::{BackingLedger, NativeBackingGrant, NativeBackingRefusal, NativeCpuProfile};
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};

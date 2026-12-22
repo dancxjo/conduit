@@ -116,6 +116,7 @@ fn prepare_and_run(context: &WorkerContext) -> Result<(), NativeBackingRefusal> 
         return Err(NativeBackingRefusal::UnsupportedProfile);
     }
     let layout = context.layout;
+    let mut request = protocol::request::prepare(layout.wire_bytes())?;
     let regions = layout.tensor_regions()?;
     let (io, io_span) = regions.map_for_worker()?;
     let mut native = unsafe {
@@ -183,10 +184,8 @@ fn prepare_and_run(context: &WorkerContext) -> Result<(), NativeBackingRefusal> 
         unsafe { libc::_exit(2) }
     }
     for sequence in 1..=context.bootstrap.profile.maximum_calls {
-        let mut request = [0u8; 5 + MAX_WIRE];
-        let request = &mut request[..5 + layout.wire_bytes()];
         input
-            .read_exact(request)
+            .read_exact(&mut request)
             .map_err(|_| NativeBackingRefusal::Io)?;
         if request[0] == 0 {
             unsafe { libc::_exit(0) }
