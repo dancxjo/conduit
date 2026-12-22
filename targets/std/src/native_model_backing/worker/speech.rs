@@ -13,7 +13,7 @@ use std::io::{Read, Write};
 const REQUEST_BYTES: usize = 2 + ryan::MAX_TOKENS * 8 + 12;
 const REPLY_BYTES: usize = 4 + ryan::MAX_FRAMES * 4;
 const SCALES: [f32; 3] = [0.0, 1.0, 0.0];
-const HEAP_SEED_BYTES: usize = 72 * 1024 * 1024;
+const HEAP_SEED_BYTES: usize = 112 * 1024 * 1024;
 const MAX_CALLS: u16 = conduit_std_offers::RYAN_MAXIMUM_SEGMENTS as u16;
 
 // Qualification inputs cover short and longer dynamic tensor shapes.
@@ -46,6 +46,18 @@ pub(super) fn execute(context: &WorkerContext, io_span: BackingSpan) -> Result<(
         let mut scales = SCALES;
         ryan::run(&ort, &mut tokens[..ids.len()], &mut scales, &mut reply)?;
     }
+    // Prepare a representative longer waveform before execution.
+    let mut representative = [
+        1, 0, 14, 0, 74, 0, 3, 0, 23, 0, 39, 0, 26, 0, 3, 0, 61, 0, 23, 0, 31, 0, 28, 0, 24, 0,
+        120, 0, 18, 0, 74, 0, 26, 0, 3, 0, 41, 0, 59, 0, 3, 0, 19, 0, 120, 0, 39, 0, 23, 0, 32, 0,
+        31, 0, 8, 0, 3, 0, 120, 0, 39, 0, 26, 0, 31, 0, 60, 0, 3, 0, 22, 0, 100, 0, 88, 0, 3, 0,
+        23, 0, 35, 0, 120, 0, 61, 0, 31, 0, 32, 0, 96, 0, 59, 0, 26, 0, 8, 0, 3, 0, 39, 0, 26, 0,
+        17, 0, 3, 0, 31, 0, 120, 0, 18, 0, 74, 0, 3, 0, 35, 0, 121, 0, 74, 0, 32, 0, 96, 0, 3, 0,
+        17, 0, 21, 0, 122, 0, 32, 0, 120, 0, 18, 0, 74, 0, 24, 0, 38, 0, 3, 0, 51, 0, 122, 0, 88,
+        0, 3, 0, 25, 0, 120, 0, 74, 0, 31, 0, 74, 0, 44, 0, 10, 0, 2,
+    ];
+    let mut scales = SCALES;
+    ryan::run(&ort, &mut representative, &mut scales, &mut reply)?;
     let mut seed = Vec::new();
     seed.try_reserve_exact(HEAP_SEED_BYTES)
         .map_err(|_| Refusal::BackingPreparation)?;

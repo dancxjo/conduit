@@ -64,7 +64,7 @@ pub struct NativeBackingGrant {
 impl NativeBackingGrant {
     pub fn validate(self) -> Result<(), NativeBackingRefusal> {
         if self.maximum_private_bytes == 0
-            || self.maximum_private_bytes > 256 * 1024 * 1024
+            || self.maximum_private_bytes > 352 * 1024 * 1024
             || self.maximum_fixed_mapping_bytes == 0
             || self.maximum_fixed_mapping_bytes > 512 * 1024 * 1024
         {

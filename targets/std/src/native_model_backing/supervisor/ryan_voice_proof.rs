@@ -221,3 +221,147 @@ fn write_wav(path: &Path, sample_rate: u32, pcm: &[u8]) {
     out.write_all(pcm).unwrap();
     out.sync_all().unwrap();
 }
+
+#[test]
+#[ignore = "requires the reviewed Ryan checkpoint, phonemizer, runtime and native worker"]
+fn reviewed_ryan_one_worker_completes_twelve_varied_segments() {
+    let manifest = PathBuf::from(std::env::var_os("CONDUIT_RYAN_PROOF_ASSETS").unwrap());
+    let worker = PathBuf::from(std::env::var_os("CONDUIT_RYAN_PROOF_WORKER").unwrap());
+    let assets: Assets = serde_json::from_slice(&fs::read(manifest).unwrap()).unwrap();
+    let config = fs::read(&assets.config).unwrap();
+    let frontend = RyanSpeechFrontend::prepare(&assets.pronunciation_library, &config).unwrap();
+    let checkpoint = load_checkpoint(&assets.checkpoint).unwrap();
+    let limits = NativeBackingGrant {
+        maximum_private_bytes: 352 * 1024 * 1024,
+        maximum_fixed_mapping_bytes: 512 * 1024 * 1024,
+    };
+    let mut host = crate::StdHost::new();
+    let mut bounds = crate::kernel_preparation::image_test_fixture::bounds();
+    bounds.heap_arena_bytes = 2 * 1024 * 1024 * 1024;
+    host.kernel_resources.bind_image_bounds(&bounds).unwrap();
+    let ledger = &host.kernel_resources;
+    let memory = ledger.image_memory_observer();
+    use crate::kernel_preparation::ImageMemoryLease;
+    use std::sync::atomic::Ordering;
+    let baseline = memory.load(Ordering::Acquire);
+    let worker_charge = PreparedNativeSpeech::worker_backing_bytes(limits).unwrap();
+    let pcm_charge = PreparedNativeSpeech::pcm_exchange_backing_bytes().unwrap()
+        + ImageMemoryLease::owned_backing_bytes();
+    let profile = NativeCpuProfile {
+        runtime_library: assets.runtime_library,
+        runtime_sha256: RUNTIME_SHA256,
+        maximum_calls: 12,
+    };
+    let below_measured_limit = NativeBackingGrant {
+        maximum_private_bytes: 224 * 1024 * 1024,
+        ..limits
+    };
+    let old = PreparedNativeSpeech::prepare_funded_at(
+        &worker,
+        profile.clone(),
+        below_measured_limit,
+        &checkpoint,
+        7,
+        0,
+        ledger,
+    )
+    .err()
+    .expect("the undersized private grant must refuse this measured worker");
+    assert!(old.contains("InsufficientBacking"), "{old}");
+    assert_eq!(memory.load(Ordering::Acquire), baseline);
+    let blocker = ledger
+        .fund_tick_preparation(
+            bounds.heap_arena_bytes as usize - baseline - pcm_charge - worker_charge + 1,
+        )
+        .unwrap();
+    let occupied = memory.load(Ordering::Acquire);
+    let refusal = PreparedNativeSpeech::prepare_funded_at(
+        &worker,
+        profile.clone(),
+        limits,
+        &checkpoint,
+        7,
+        0,
+        ledger,
+    )
+    .err()
+    .expect("the aggregate ledger must refuse a grant one byte short");
+    assert!(refusal.contains("capacity is unavailable"), "{refusal}");
+    assert_eq!(memory.load(Ordering::Acquire), occupied);
+    drop(blocker);
+    let mut session = PreparedNativeSpeech::prepare_funded_at(
+        &worker,
+        profile,
+        limits,
+        &checkpoint,
+        7,
+        0,
+        ledger,
+    )
+    .unwrap();
+    assert_eq!(
+        memory.load(Ordering::Acquire),
+        baseline + worker_charge + pcm_charge
+    );
+    let backing = session.ledger().expect("prepared worker backing");
+    println!(
+        "Ryan admitted rehearsal private={} image_mappings={} other_mappings={}",
+        backing.private_bytes, backing.image_mapping_bytes, backing.other_mapping_bytes,
+    );
+    let maximum_frames_per_segment = 16 * 22_050;
+    let mut frame_cursor = 0;
+    let mut tokens = [0; TOKEN_LIMIT];
+    let mut block = [0; conduit_std_offers::RYAN_PCM_BLOCK_BYTES as usize];
+    for (segment, text) in [
+        "My name is Pete Oakesworth.",
+        "I can answer questions about this conversation.",
+        "I can explain which facts are available in this conversation.",
+        "I can explain the facts, answer your question, and say which details are missing.",
+        "I'm replying to your question.",
+        "The recording has a short introduction and some questions about the conversation.",
+        "My full name is Pete Oakesworth.",
+        "There are no temperature readings in the information available to me.",
+        "I can describe what you said and explain which details are still unavailable.",
+        "I don't have that information.",
+        "I will give a short answer and then explain the reason using the facts available.",
+        "We can continue when you are ready.",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let count = frontend.encode(text, &mut tokens).unwrap();
+        let started = Instant::now();
+        println!(
+            "Ryan segment {} submitted with {} tokens",
+            segment + 1,
+            count
+        );
+        session.begin(&tokens[..count]).unwrap();
+        loop {
+            match session.poll_with_frame_limit(maximum_frames_per_segment) {
+                Ok(true) => break,
+                Ok(false) => {
+                    assert!(started.elapsed() < Duration::from_secs(30));
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Err(error) => panic!("Ryan segment {} failed: {error:?}", segment + 1),
+            }
+        }
+        let before = frame_cursor;
+        while let Some(header) = session.write_next(&mut block).unwrap() {
+            assert_eq!(header.start_frame(), frame_cursor);
+            frame_cursor += u64::from(header.frame_count());
+            session.acknowledge_block(header).unwrap();
+        }
+        assert!((1..=maximum_frames_per_segment).contains(&(frame_cursor - before)));
+        println!(
+            "Ryan segment {} completed with {} tokens and {} frames",
+            segment + 1,
+            count,
+            frame_cursor - before
+        );
+    }
+    assert_eq!(session.unload_for_handoff().unwrap(), frame_cursor);
+    drop(session);
+    assert_eq!(memory.load(Ordering::Acquire), baseline);
+}
