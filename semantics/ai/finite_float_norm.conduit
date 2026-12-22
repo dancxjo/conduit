@@ -9,13 +9,14 @@ type NormResult =
     | invalid_norm
 
 plot numeric/sum-square (
-    >> input: NormAccumulation
-    total: NormTotal >>
-) = ({squared: .0.squared + value/f64(.1) * value/f64(.1)})
+    input: NormAccumulation >> total: NormTotal
+) = (
+    let sample = value/f64(.1)
+    in {squared: .0.squared + sample * sample}
+)
 
 plot numeric/retain-norm-total (
-    >> input: NormTotal <= 256B
-    total: NormTotal <= 256B >>
+    input: NormTotal <= 256B >> total: NormTotal <= 256B
 ) = (.)
 
 plot numeric/combine-norm (
@@ -24,18 +25,13 @@ plot numeric/combine-norm (
     combined: NormTotal <= 256B >>
 ) {
     pair: data/pair()
-    add: numeric/sum-square()
-    retain: numeric/retain-norm-total()
     accumulator >> pair.left
     item >> pair.right
-    pair.paired >> add.input
-    add.total >> retain.input
-    retain.total >> combined
+    pair.paired >> numeric/sum-square() >> numeric/retain-norm-total() >> combined
 }
 
 plot numeric/finish-norm (
-    >> total: NormTotal <= 256B
-    result: NormResult >>
+    total: NormTotal <= 256B >> result: NormResult
 ) = (
     .squared < 0x0000000000000000 ? NormResult.invalid_norm :
     .squared == 0x0000000000000000 ? NormResult.zero_norm :
@@ -43,8 +39,7 @@ plot numeric/finish-norm (
 )
 
 plot numeric/retain-norm-result (
-    >> input: NormResult <= 256B
-    result: NormResult <= 256B >>
+    input: NormResult <= 256B >> result: NormResult <= 256B
 ) = (.)
 
 plot numeric/norm-from (
@@ -54,12 +49,8 @@ plot numeric/norm-from (
     result: NormResult <= 256B >>
 ) {
     sum: fold(initial, maximum-items = capacity) numeric/combine-norm()
-    finish: numeric/finish-norm()
-    retain: numeric/retain-norm-result()
     elements >> sum.item
-    sum.combined >> finish.total
-    finish.result >> retain.input
-    retain.result >> result
+    sum.combined >> numeric/finish-norm() >> numeric/retain-norm-result() >> result
 }
 
 # Specialize the exact collection Type and bound separately. The closing
@@ -70,9 +61,7 @@ plot numeric/norm (
     >> vector: samples <= 1024B
     result: NormResult <= 256B >>
 ) {
-    traversal: flow/traverse()
     reduction: numeric/norm-from(initial = {squared: 0.0}, capacity = capacity)
-    vector >> traversal.collection
-    traversal.values >> reduction.elements
+    vector >> flow/traverse() >> reduction.elements
     reduction.result >> result
 }

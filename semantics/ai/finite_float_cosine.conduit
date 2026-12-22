@@ -14,17 +14,19 @@ type CosineResult =
 # Widen finite F32 components before multiplying. Fold combines in closing
 # Flow order with one binary64 rounding per multiplication and addition.
 plot numeric/add-cosine-pair (
-    >> input: CosineAccumulation
-    totals: CosineTotals >>
-) = ({
-    dot: .0.dot + value/f64(.1.0) * value/f64(.1.1),
-    left_squared: .0.left_squared + value/f64(.1.0) * value/f64(.1.0),
-    right_squared: .0.right_squared + value/f64(.1.1) * value/f64(.1.1)
-})
+    input: CosineAccumulation >> totals: CosineTotals
+) = (
+    let left = value/f64(.1.0)
+    let right = value/f64(.1.1)
+    in {
+        dot: .0.dot + left * right,
+        left_squared: .0.left_squared + left * left,
+        right_squared: .0.right_squared + right * right
+    }
+)
 
 plot numeric/retain-cosine-totals (
-    >> input: CosineTotals <= 512B
-    totals: CosineTotals <= 512B >>
+    input: CosineTotals <= 512B >> totals: CosineTotals <= 512B
 ) = (.)
 
 # 235B is the exact zip envelope for two 4B F32 inputs.
@@ -34,18 +36,13 @@ plot numeric/combine-cosine (
     combined: CosineTotals <= 512B >>
 ) {
     pair: data/pair()
-    add: numeric/add-cosine-pair()
-    retain: numeric/retain-cosine-totals()
     accumulator >> pair.left
     item >> pair.right
-    pair.paired >> add.input
-    add.totals >> retain.input
-    retain.totals >> combined
+    pair.paired >> numeric/add-cosine-pair() >> numeric/retain-cosine-totals() >> combined
 }
 
 plot numeric/finish-cosine (
-    >> totals: CosineTotals <= 512B
-    result: CosineResult <= 512B >>
+    totals: CosineTotals <= 512B >> result: CosineResult <= 512B
 ) = (
     .left_squared < 0x0000000000000000 || .right_squared < 0x0000000000000000 ?
         CosineResult.invalid_norm :
@@ -57,8 +54,7 @@ plot numeric/finish-cosine (
 )
 
 plot numeric/retain-cosine-result (
-    >> input: CosineResult <= 512B
-    result: CosineResult <= 512B >>
+    input: CosineResult <= 512B >> result: CosineResult <= 512B
 ) = (.)
 
 plot numeric/cosine-from (
@@ -68,12 +64,8 @@ plot numeric/cosine-from (
     result: CosineResult <= 512B >>
 ) {
     sum: fold(initial, maximum-items = capacity) numeric/combine-cosine()
-    finish: numeric/finish-cosine()
-    retain: numeric/retain-cosine-result()
     pairs >> sum.item
-    sum.combined >> finish.totals
-    finish.result >> retain.input
-    retain.result >> result
+    sum.combined >> numeric/finish-cosine() >> numeric/retain-cosine-result() >> result
 }
 
 # The entry accepts the exact pair flow from checked, profile-compatible

@@ -114,7 +114,7 @@ pub(super) fn prepare_scoped(
         }
         PortableExpressionOperation::Binding { initializer, body } => {
             if locals.len() >= conduit_core::MAXIMUM_STRUCTURED_INFO_DEPTH
-                || !scalar_tape::supported(leaf_kind(&initializer.value_type)?)
+                || !primitive::supports_inline_local(leaf_kind(&initializer.value_type)?)
                 || body.value_type != node.value_type
             {
                 return Err(Refusal::InvalidProgram);

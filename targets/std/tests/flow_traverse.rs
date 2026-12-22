@@ -8,6 +8,8 @@ use conduit_std_host::{flow_activation::PreparedValuePairFactory, ExternalForeIn
 #[path = "common_numeric_fold/collection_play.rs"]
 mod collection_play;
 mod common_numeric_fold;
+#[path = "flow_traverse/full_dot.rs"]
+mod full_dot;
 
 #[test]
 fn one_authored_bridge_expands_against_exact_sizes() {
@@ -318,43 +320,23 @@ plot fixture/dot-fold (
             .map(|(&x, &y)| i64::from(x) * i64::from(y))
             .sum::<i64>();
         assert_eq!(common_numeric_fold::finish_fold(fold, outputs), reference);
-        let pair =
-            PreparedValuePairFactory::new(&accumulator, &accumulator_type, &paired, &integer_pair)
-                .unwrap();
-        let mut advertisement = StdHost::new().advertisement().clone();
-        advertisement
-            .capabilities
-            .extend([traversal, exact, pair.offer().clone()]);
-        let plan = common_numeric_fold::plan_numeric_activations(
-            &checked,
+        full_dot::compare(
+            &source,
+            &startup,
             &profiles,
-            &expanded,
-            &[&combine],
-            advertisement,
-            pair.offer().limits.max_queue_bytes,
+            &[traversal, exact],
+            &inputs,
+            || {
+                PreparedValuePairFactory::new(
+                    &accumulator,
+                    &accumulator_type,
+                    &paired,
+                    &integer_pair,
+                )
+                .unwrap()
+            },
+            reference,
         );
-        assert!(verify_plan(&plan));
-        let vectors = expanded
-            .front
-            .inputs()
-            .iter()
-            .map(|port| {
-                inputs
-                    .iter()
-                    .find(|input| input.front_port_id == port.port_id)
-                    .unwrap()
-                    .bytes
-                    .clone()
-            })
-            .collect();
-        let mut total = None;
-        collection_play::run(plan, &expanded.front, pair, vectors, |sequence, bytes| {
-            assert_eq!(sequence, 0);
-            assert!(total
-                .replace(i64::from_le_bytes(bytes.try_into().unwrap()))
-                .is_none());
-        });
-        assert_eq!(total, Some(reference));
 
         let malformed = source.replacen(">> right: Vector", ">> right: Other", 1);
         let checked = check_syntax_document(&parse_syntax_document(&malformed), &startup).unwrap();

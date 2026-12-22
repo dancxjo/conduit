@@ -248,3 +248,32 @@ fn square_root_and_widening_preserve_the_enclosing_lexical_scope() {
         assert_eq!(prepared.evaluate(&input).unwrap(), expected.to_le_bytes());
     }
 }
+
+#[test]
+fn prepared_float_locals_reuse_exact_fixed_width_values_without_allocation() {
+    for (kind, input, expected) in [
+        (
+            "F32",
+            0.5f32.to_le_bytes().to_vec(),
+            0.25f32.to_le_bytes().to_vec(),
+        ),
+        (
+            "F64",
+            0.5f64.to_le_bytes().to_vec(),
+            0.25f64.to_le_bytes().to_vec(),
+        ),
+    ] {
+        let program = program(&format!(
+            "plot proof (\n >> value: {kind}\n result: {kind} >>\n) = (let local = . in local * local)\n"
+        ))
+        .unwrap();
+        let mut prepared = PreparedPortableExpressionEvaluator::new(&program).unwrap();
+        assert_eq!(program.evaluate(&input).unwrap(), expected);
+        let ((), allocations) = allocation_probe::observe(|| {
+            for _ in 0..64 {
+                assert_eq!(prepared.evaluate(&input).unwrap(), expected);
+            }
+        });
+        assert_eq!((allocations.allocations, allocations.reallocations), (0, 0));
+    }
+}
