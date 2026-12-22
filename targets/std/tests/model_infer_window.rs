@@ -7,6 +7,9 @@
 ))]
 #[path = "common/gallery_current.rs"]
 mod gallery_current;
+#[path = "replan_common/expression.rs"]
+#[allow(dead_code)]
+mod installed;
 #[path = "common/model_sink.rs"]
 mod model_sink;
 use gallery_current::allocation;

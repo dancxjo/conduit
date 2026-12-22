@@ -134,9 +134,7 @@ fn select(
         .unwrap()
 }
 
-#[path = "../replan_common/expression.rs"]
-#[allow(dead_code)]
-mod installed;
+use crate::installed;
 #[path = "../../../../plots/live-conversation/proof/introduction.rs"]
 mod proof;
 

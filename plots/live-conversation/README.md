@@ -328,8 +328,8 @@ and continuing conversation require separate proof.
 
 The same installed test accepts an optional fresh WAV destination through
 the internal fixture setting `CONDUIT_TEST_RYAN_WAV`. The observer reads
-the four retained tensor generations after the worker has acknowledged
-all requests. It projects finite samples to 22,050 Hz mono signed PCM,
+the four retained tensor generations after the parent has acknowledged
+all four replies. It projects finite samples to 22,050 Hz mono signed PCM,
 with at most 117 frames per block and one continuous sample clock.
 It adds no silence. A separate checked Plot feeds the closing PCM Flow
 through `audio/convert-pcm-profile` and `audio/play` with a WAV grant.
