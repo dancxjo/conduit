@@ -62,7 +62,7 @@ pub use delegated::{
     DelegatedBodyTerminalReceipt, DelegatedKernelFailure, DelegatedKernelFailureCode,
     PreparedDelegatedBody,
 };
-pub use residence::BodyExecutionResidence;
+pub use residence::{BodyExecutionResidence, StatePrecondition};
 mod image;
 mod startup;
 pub use image::ImageBodyRunReport;

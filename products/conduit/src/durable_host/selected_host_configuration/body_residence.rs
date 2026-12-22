@@ -77,6 +77,7 @@ impl ResidenceSelection {
         recording_recovery_digest: Option<[u8; 32]>,
     ) -> BodyExecutionResidence<'_> {
         BodyExecutionResidence {
+            state_precondition: None,
             state_root: self.state_root(),
             json_snapshot: self.json(),
             recording_recovery_digest,
