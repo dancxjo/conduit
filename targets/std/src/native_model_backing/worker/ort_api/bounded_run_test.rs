@@ -214,7 +214,7 @@ extern "C" fn child() {
             reader.bind(&request, 1, input).unwrap();
             run(api, session, memory, input, dst);
         }
-        let mut reserve = vec![0u8; 32 * 1024 * 1024];
+        let mut reserve = vec![0u8; 64 * 1024 * 1024];
         for page in reserve.chunks_mut(4096) {
             ptr::write_volatile(page.as_mut_ptr(), 1);
         }
