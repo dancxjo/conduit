@@ -349,6 +349,10 @@ mod audio_dsp_catalog;
 #[cfg(feature = "plot-catalog")]
 pub use audio_dsp_catalog::*;
 #[cfg(feature = "plot-catalog")]
+mod audio_dsp_frame_program;
+#[cfg(feature = "plot-catalog")]
+pub use audio_dsp_frame_program::{PreparedDspFrameProgram, MAXIMUM_DSP_BLOCK_FRAMES};
+#[cfg(feature = "plot-catalog")]
 mod audio_dsp_package;
 #[cfg(feature = "plot-catalog")]
 pub use audio_dsp_package::*;

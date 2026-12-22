@@ -52,6 +52,9 @@ fn periodic_instrument_uses_checked_pitch_and_nonzero_resonator_feedback() {
         CheckedValueContract::new(stage.profile().unwrap().value_kind().clone(), 32768, vec![])
             .unwrap();
     let pair = || PreparedValuePairFactory::new(&contract, stage, &contract, stage).unwrap();
+    let mut prepared =
+        conduit_semantic_catalog::PreparedDspFrameProgram::prepare(&package).unwrap();
+    assert_eq!(prepared.expanded_plot_id(), &frame_plan.expanded_plot_id);
     let mut renders = Vec::new();
     for frequency in [440, 880] {
         let input = make_request(frequency).unwrap().canonical_bytes().unwrap();
@@ -64,6 +67,7 @@ fn periodic_instrument_uses_checked_pitch_and_nonzero_resonator_feedback() {
             false,
         )
         .unwrap();
+        let start_state = state.clone();
         let period = 48000_i64 * 256 / i64::from(frequency);
         let open = (period * 3 / 4 / 256) * 256;
         let cubic = |x: i64| {
@@ -76,6 +80,9 @@ fn periodic_instrument_uses_checked_pitch_and_nonzero_resonator_feedback() {
         let mut history = [0, 0];
         let mut samples = Vec::new();
         for frame in 0..12 {
+            let (result, allocation) = allocation_probe::observe(|| prepared.evaluate(&state));
+            let prepared_state = result.unwrap();
+            assert_eq!((allocation.allocations, allocation.reallocations), (0, 0));
             state = kernel::run(
                 frame_plan.clone(),
                 &frame_front,
@@ -85,6 +92,7 @@ fn periodic_instrument_uses_checked_pitch_and_nonzero_resonator_feedback() {
                 false,
             )
             .unwrap();
+            assert_eq!(prepared_state, state);
             let output = StructuredInfoValue::from_canonical_bytes(&state).unwrap();
             let cursor = field(&payload(&output, "context"), "cursor");
             let phase = frame * 256 % period;
@@ -102,6 +110,37 @@ fn periodic_instrument_uses_checked_pitch_and_nonzero_resonator_feedback() {
             assert_eq!(integer(&field(&cursor, "y1")), filtered as i32);
             history = [filtered, history[0]];
             samples.push(sample);
+        }
+        let mut block = [0_i16; 12];
+        let (result, allocation) =
+            allocation_probe::observe(|| prepared.render_block(&start_state, &mut block));
+        assert_eq!(result.unwrap(), state);
+        assert_eq!((allocation.allocations, allocation.reallocations), (0, 0));
+        assert_eq!(block.map(i32::from).as_slice(), samples.as_slice());
+
+        let mut partitioned = [0_i16; 12];
+        let (first, second) = partitioned.split_at_mut(5);
+        let carried = prepared.render_block(&start_state, first).unwrap().to_vec();
+        assert_eq!(prepared.render_block(&carried, second).unwrap(), state);
+        assert_eq!(partitioned, block);
+
+        let mut staging = [0_i16; conduit_semantic_catalog::MAXIMUM_DSP_BLOCK_FRAMES];
+        for block_frames in [128, 240, 256] {
+            let demand_block = &mut staging[..block_frames];
+            let start = std::time::Instant::now();
+            let (result, allocation) =
+                allocation_probe::observe(|| prepared.render_block(&start_state, demand_block));
+            let elapsed = start.elapsed();
+            result.unwrap();
+            assert_eq!((allocation.allocations, allocation.reallocations), (0, 0));
+            assert_eq!(demand_block[..12], block);
+            if let Some(tail) = demand_block.get(160..) {
+                assert!(tail.iter().all(|sample| *sample == 0));
+            }
+            eprintln!(
+                "offline prepared DSP {frequency} Hz: {block_frames} frames in {elapsed:?} ({:.0} frames/s)",
+                block_frames as f64 / elapsed.as_secs_f64(),
+            );
         }
         renders.push(samples);
     }
