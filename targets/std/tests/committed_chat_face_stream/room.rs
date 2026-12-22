@@ -47,6 +47,9 @@ impl Room {
         // The lab sends raw 100 ms microphone blocks. Only the Tongues
         // detector decides where speech starts and ends inside this listen.
         let deadline = Instant::now() + Duration::from_secs(10);
+        // Preserve the quiet vocative before the first sustained vowel.
+        // Never borrow samples from a previous listen or from playback.
+        let mut captured = Vec::with_capacity(80 * 1600);
         for block in 0..80 {
             if block > 0 {
                 stream.write_all(&[255; 12]).unwrap();
@@ -63,6 +66,14 @@ impl Room {
                 start == self.end
             });
             self.end = start.checked_add(1600).unwrap();
+            captured.extend(
+                packet[8..]
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .copied()
+                    .map(i16::from_le_bytes),
+            );
             for (i, raw) in packet[8..].chunks_exact(320).enumerate() {
                 let header = PcmFrameHeader::new(
                     PcmSampleRepresentation::Signed16LittleEndian,
@@ -78,22 +89,17 @@ impl Room {
                 assert_eq!(endpoint.push(&frame), Ok(EndpointAdmission::Accepted));
                 if let Some(window) = endpoint.pending() {
                     assert_eq!(window.reason, EnergyEndpointReason::Silence);
-                    let samples: Vec<_> = window
-                        .pcm
-                        .as_chunks::<2>()
-                        .0
-                        .iter()
-                        .copied()
-                        .map(i16::from_le_bytes)
-                        .collect();
-                    let first = window.start_frame;
+                    let base = self.end - captured.len() as u64;
+                    let first = window.start_frame.saturating_sub(9_600).max(base);
+                    let finish = window.start_frame + window.pcm.len() as u64 / 2;
+                    let samples = &captured[(first - base) as usize..(finish - base) as usize];
                     let clock = window.clock;
-                    assert!(endpoint.acknowledge(clock, first));
+                    assert!(endpoint.acknowledge(clock, window.start_frame));
                     stream
                         .set_read_timeout(Some(Duration::from_secs(25)))
                         .unwrap();
                     eprintln!("Tongues endpoint start={first} frames={}", samples.len());
-                    return whisper::whisper_turn(&mut self.adapter, &samples, first);
+                    return whisper::whisper_turn(&mut self.adapter, samples, first);
                 }
             }
         }
