@@ -146,27 +146,14 @@ unsafe fn run(
                 )
                 .unwrap();
         }
-        let names = [
-            c"input".as_ptr(),
-            c"input_lengths".as_ptr(),
-            c"scales".as_ptr(),
-        ];
-        let values = inputs.map(|v| v.cast_const());
-        check(
+        let result = super::super::super::run::bound(
             api,
-            (api.Run)(
-                session,
-                ptr::null(),
-                names.as_ptr(),
-                values.as_ptr(),
-                3,
-                [c"output".as_ptr()].as_ptr(),
-                1,
-                &mut output,
-            ),
+            session,
+            Checkpoint::Exact,
+            &inputs,
+            std::array::from_mut(&mut output),
         )
-        .unwrap();
-        let result = copy_result(api, output, dst);
+        .and_then(|()| copy_result(api, output, dst));
         for value in inputs.into_iter().chain([output]) {
             if !value.is_null() {
                 (api.ReleaseValue)(value)
