@@ -535,8 +535,12 @@ fn named_view_cannot_be_reused_as_shared_even_with_its_own_identity() {
         prepare_private_human_turns as project, prepare_shared_chat_successor as restore,
     };
     let mut state = chat(8);
-    for turn in ["withdrawn", "remaining"] {
+    for (index, turn) in ["withdrawn", "remaining"].into_iter().enumerate() {
         state.receive_committed_human(turn, b"Hello").unwrap();
+        state
+            .receive_reply_for_current_turn(segment(index as u64 + 1, 0, "Hello"))
+            .unwrap();
+        state.finish_body_reply_stream().unwrap();
     }
     let shared = state.face().unwrap();
     let named = project(
