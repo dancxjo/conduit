@@ -1,0 +1,64 @@
+type PoleCommand = {
+    sample: I32
+    retention_q14: I32
+    reset: Boolean
+    cancelled: Boolean
+}
+type PoleMessage =
+    frame PoleCommand
+    | state OnePoleOutcome
+
+plot pole/inputs (
+    >> pair: PolePair
+    frame: OnePoleFrame >>
+) = (
+    {
+        sample: .1 is frame ? .1.frame.sample : 0,
+        history: .0 is state ? (.0.state is samples ? .0.state.samples.history : 0) : 0,
+        retention_q14: .1 is frame ? .1.frame.retention_q14 : 0,
+        remaining: !(.0 is state && .1 is frame) ? -1 :
+            .0.state is samples ? .0.state.samples.remaining :
+            .0.state is budget_exhausted ? 0 : -1,
+        reset: .1 is frame ? .1.frame.reset : false,
+        cancelled: (.0 is state ? .0.state is cancelled : false) || (.1 is frame ? .1.frame.cancelled : false)
+    }
+)
+
+plot pole/state (
+    >> outcome: OnePoleOutcome
+    state: PoleMessage >>
+) = (PoleMessage.state(.))
+
+plot pole/retain (
+    >> state: PoleMessage <= 32768B
+    result: PoleMessage <= 32768B >>
+) = (.)
+
+plot pole/combine (
+    >> accumulator: PoleMessage <= 32768B
+    >> item: PoleMessage <= 32768B
+    combined: PoleMessage <= 32768B >>
+) {
+    pair: data/pair()
+    inputs: pole/inputs()
+    filter: pole/equation()
+    state: pole/state()
+    retain: pole/retain()
+    accumulator >> pair.left
+    item >> pair.right
+    pair.paired >> inputs.pair
+    inputs.frame >> filter.frame
+    filter.result >> state.outcome
+    state.state >> retain.state
+    retain.result >> combined
+}
+
+plot pole/scan (
+    initial: PoleMessage
+    >> commands: PoleMessage...| <= 32768B
+    frames: PoleMessage...| <= 32768B >>
+) {
+    filter: scan(initial, maximum-items = 64) pole/combine()
+    commands >> filter.item
+    filter.combined >> frames
+}
