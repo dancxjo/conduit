@@ -86,7 +86,7 @@ where
             let spec = self.cord_specs[cord_index];
             let (sink_node, sink_port) = spec.sink_local().ok_or(SchedulerError::InvalidPlan)?;
             if let Some(superseded) = self.push(cord_index, value)? {
-                self.values.release(superseded)?;
+                self.release_coalesced_payload(sink_node, cord, superseded)?;
             }
             self.cords[cord_index].next_remote_sequence = next_sequence;
             self.set_ready(usize::from(sink_node.0), true);

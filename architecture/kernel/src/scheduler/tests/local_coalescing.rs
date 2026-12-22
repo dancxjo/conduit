@@ -41,6 +41,34 @@ fn local_steps_coalesce_newest_values_and_preserve_blocked_fanout() {
             )
             .unwrap();
         routes.seal().unwrap();
+        use crate::debug_observation::{
+            DebugEventKind, DebugExecutionIdentity, DebugNodeBinding, DebugObservationBuffer,
+            DebugObservationRecord, DebugSubject, ObservedSignSink,
+        };
+        let execution = DebugExecutionIdentity {
+            body: [1; 32],
+            plan: [2; 32],
+            play: [3; 32],
+        };
+        let inner = FixedSignLog::<64>::new(64 * core::mem::size_of::<crate::KernelEvent>() as u32)
+            .unwrap();
+        let mut signs = ObservedSignSink::detached(
+            inner,
+            execution,
+            [DebugNodeBinding { host: 0, plot: 0 }; 3],
+            [[None; PORTS]; 3],
+        );
+        signs
+            .attach(
+                DebugObservationBuffer::<48>::new(
+                    execution,
+                    48,
+                    48 * core::mem::size_of::<DebugObservationRecord>() as u32,
+                    8,
+                )
+                .unwrap(),
+            )
+            .unwrap();
         let mut scheduler = FixedScheduler::<_, _, _, 3, 2, PORTS, 4, 3, 2>::new(
             [
                 node([None; PORTS]),
@@ -70,8 +98,7 @@ fn local_steps_coalesce_newest_values_and_preserve_blocked_fanout() {
                 committed: 0,
             }),
             FixedValueStore::<3, 8>::new(24).unwrap(),
-            FixedSignLog::<64>::new(64 * core::mem::size_of::<crate::KernelEvent>() as u32)
-                .unwrap(),
+            signs,
         )
         .unwrap();
         for _ in 0..12 {
@@ -111,11 +138,25 @@ fn local_steps_coalesce_newest_values_and_preserve_blocked_fanout() {
         assert_eq!(
             scheduler
                 .signs
+                .inner()
                 .events()
                 .filter(|e| e.kind == KernelEventKind::ValueRouted)
                 .count(),
             if blocking_branch { 4 } else { 6 }
         );
+        let history = scheduler.signs.observations().unwrap();
+        let mut coalesced = [0; 2];
+        for record in (0..history.len()).filter_map(|index| history.record(index)) {
+            if record.kind == DebugEventKind::ValueCoalesced {
+                let DebugSubject::Cord(cord) = record.subject else {
+                    panic!("missing exact coalesced Cord");
+                };
+                coalesced[usize::from(cord.0)] += 1;
+                assert_eq!(record.value_bytes, 0);
+                assert_eq!(record.causal_parent_sequence, None);
+            }
+        }
+        assert_eq!(coalesced, if blocking_branch { [0, 0] } else { [1, 1] });
         scheduler.cancel().unwrap();
         assert_eq!(scheduler.values.used_items(), 0);
     }

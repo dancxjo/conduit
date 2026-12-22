@@ -307,6 +307,7 @@ pub(crate) fn event_name(kind: DebugEventKind) -> &'static str {
         DebugEventKind::GearCompleted => "gear-completed",
         DebugEventKind::ValueSent => "value-sent",
         DebugEventKind::ValueReceived => "value-received",
+        DebugEventKind::ValueCoalesced => "value-coalesced",
         DebugEventKind::Fault => "fault",
         DebugEventKind::Unsupported(_) => "unsupported",
     }

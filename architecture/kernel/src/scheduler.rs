@@ -1653,7 +1653,7 @@ where
         self.ensure_remote_sign_capacity(1)?;
         let value = self.values.store(bytes)?;
         match self.push(cord_index, value) {
-            Ok(Some(superseded)) => self.values.release(superseded)?,
+            Ok(Some(superseded)) => self.release_coalesced_payload(sink_node, cord, superseded)?,
             Ok(None) => {}
             Err(error) => {
                 self.values.release(value)?;
@@ -3068,7 +3068,7 @@ where
                     continue;
                 }
                 if let Some(superseded) = self.push(usize::from(target.cord.0), value)? {
-                    self.values.release(superseded)?;
+                    self.release_coalesced_payload(NodeId(as_u16(node)?), target.cord, superseded)?;
                 }
                 if let CordEndpoint::Local { node, .. } = target.sink {
                     self.set_ready(usize::from(node.0), true);
@@ -3624,6 +3624,25 @@ where
         state.len -= 1;
         state.queued_bytes -= value.byte_len;
         Ok(value)
+    }
+
+    fn release_coalesced_payload(
+        &mut self,
+        node: NodeId,
+        cord: CordId,
+        superseded: ValueRef,
+    ) -> Result<(), SchedulerError> {
+        self.values.release(superseded)?;
+        self.signs.observe_debug(DebugRuntimeEvent {
+            node,
+            port: None,
+            cord: Some(cord),
+            kind: DebugEventKind::ValueCoalesced,
+            type_identity: None,
+            value: None,
+            fault_code: None,
+        });
+        Ok(())
     }
 
     fn push(&mut self, cord: usize, value: ValueRef) -> Result<Option<ValueRef>, SchedulerError> {
