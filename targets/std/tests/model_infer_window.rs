@@ -138,6 +138,7 @@ fn window_through_ordinary_play() {
             prior = Some(output);
         }
     }
+    drop(host);
     window_gallery::verify(vectors.try_into().unwrap());
 }
 

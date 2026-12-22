@@ -54,11 +54,18 @@ pub(super) fn verify([a, b, repeat]: [Vec<f32>; 3]) {
             validity: TemporalValidity::Current,
         })
         .collect();
-    let root = tempfile::tempdir().unwrap();
+    const PRODUCER: &str = "CONDUIT_TEST_TONE_PRODUCER_ROOT";
+    const COMMITTED: i32 = 73;
+    let producer = std::env::var_os(PRODUCER);
+    let temporary = producer.is_none().then(|| tempfile::tempdir().unwrap());
+    let root = match &temporary {
+        Some(dir) => dir.path(),
+        None => std::path::Path::new(producer.as_ref().unwrap()),
+    };
     let storage = |r: &BoundedResourceRef, boot: &str, write| {
         let limit = conduit_std_offers::JSON_SNAPSHOT_MAXIMUM_BYTES;
         (
-            selection::selection(root.path(), boot, write, r.clone(), limit),
+            selection::selection(root, boot, write, r.clone(), limit),
             selection::binding(boot, write, r.clone(), limit).0,
         )
     };
@@ -68,13 +75,31 @@ pub(super) fn verify([a, b, repeat]: [Vec<f32>; 3]) {
     };
     let reference = {
         let m = ExactVectorManifest::prepare(&c, &records).unwrap();
-        for item in &records {
-            publish(&ExactVectorSnapshot::prepare(&c, std::slice::from_ref(item)).unwrap());
+        if producer.is_some() {
+            for item in &records {
+                publish(&ExactVectorSnapshot::prepare(&c, std::slice::from_ref(item)).unwrap());
+            }
+            publish(m.root());
+            // Leave without running destructors on the publication stack.
+            std::process::exit(COMMITTED);
         }
-        publish(m.root());
+        // The owner predicts the exact reference from independent deterministic
+        // inference. It retains no publication handles or producer grants.
         m.root().reference().clone()
     };
     drop(records);
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            std::thread::current().name().unwrap(),
+            "--ignored",
+            "--test-threads=1",
+            "--nocapture",
+        ])
+        .env(PRODUCER, root)
+        .status()
+        .unwrap();
+    assert_eq!(child.code(), Some(COMMITTED));
     let (reader, p) = storage(&reference, "consumer", false);
     let m = ExactVectorManifest::read(&c, &reader, &p).unwrap();
     let pages: Vec<_> = m
