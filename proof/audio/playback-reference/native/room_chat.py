@@ -23,6 +23,7 @@ from pathlib import Path
 
 parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
 mode = parser.add_mutually_exclusive_group(required=True)
+mode.add_argument('--authorize-resident-audio', action='store_true')
 mode.add_argument('--authorize-room-audio', action='store_true')
 mode.add_argument('--authorize-readdress-audio', action='store_true')
 mode.add_argument('--authorize-context-audio', action='store_true')
@@ -31,14 +32,17 @@ parser.add_argument('test_executable')
 parser.add_argument('bundle')
 parser.add_argument('turns', nargs='?', type=int, choices=(2, 3, 4))
 args = parser.parse_args()
+resident = args.authorize_resident_audio
 participant = args.authorize_participant_audio
 readdress = args.authorize_readdress_audio
 context_trial = args.authorize_context_audio
 if not __debug__ or (args.turns is not None and not participant):
     parser.error('checks required and only participant mode accepts a turn count')
-turns = 4 if context_trial else 3 if readdress else (args.turns or 2)
+turns = 4 if context_trial else 3 if readdress or resident else (args.turns or 2)
 test_name = 'microphone_intervals_reach_two'
-if readdress:
+if resident:
+    test_name = 'microphone_questions_share_one_resumed_owner_wake'
+elif readdress:
     test_name = 'expired_microphone_encounter_accepts_a_fresh_address'
 elif participant:
     test_name = 'participant_microphone_reaches_committed'
@@ -58,7 +62,7 @@ def read(f, n):
     if len(b) != n:
         raise ValueError('early close')
     return b
-engine = sp.Popen(['timeout', '95', root / 'probe/target/release/tongues-ryan-worker', voice, str(voice) + '.json'], env=dict(os.environ, LD_LIBRARY_PATH=str(root / 'ort')), stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.DEVNULL)
+engine = sp.Popen(['timeout', '360' if resident else '95', root / 'probe/target/release/tongues-ryan-worker', voice, str(voice) + '.json'], env=dict(os.environ, LD_LIBRARY_PATH=str(root / 'ort')), stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.DEVNULL)
 atexit.register(engine.terminate)
 assert read(engine.stdout, 4) == bytes(4)
 
@@ -115,6 +119,9 @@ if context_trial:
 if readdress:
     prompts = ['Hey Pete. What is the capital of Japan?', 'What is the capital of Spain?',
                'Hey Pete. What is the capital of France?', 'What about Italy?']
+if resident:
+    prompts = ['Hey Pete. What time is it?', 'Hey Pete. What is your full name?',
+               'What are you doing right now?']
 # Give quiet consonants enough level at the distant microphone. Limit
 # peaks on the independent cue speaker only. Do not alter Pete's output.
 def cue_pcm(question):
@@ -159,30 +166,32 @@ if not participant:
 # Tie the private SSH control socket to the lifetime of this capture.
 control_dir = tempfile.TemporaryDirectory()
 ssh[1:1] = ['-S', control_dir.name + '/capture.sock']
-cap = sp.Popen(ssh[:1] + ['-M'] + ssh[1:] + ['timeout 90 arecord -q --fatal-errors -D plughw:Device,0 -t raw -f S16_LE -r16000 -c1 -d85'], stdout=sp.PIPE)
-
-def stop():
-    cap.terminate()
-    cap.wait(timeout=4)
-    control_dir.cleanup()
-atexit.register(stop)
 recent = collections.deque(maxlen=120)
 count = 0
 lock = threading.Condition()
 
-def receive():
-    global count
-    while True:
-        block = cap.stdout.read(3200)
-        if len(block) != 3200:
-            return
-        with lock:
-            count += 1
-            recent.append(block)
-            lock.notify_all()
-threading.Thread(target=receive, daemon=True).start()
-with lock:
-    assert lock.wait_for(lambda: count > 0, 5)
+def start_capture():
+    # Owner workset preparation and fresh Boot recovery need no room audio.
+    cap = sp.Popen(ssh[:1] + ['-M'] + ssh[1:] + ['timeout 90 arecord -q --fatal-errors -D plughw:Device,0 -t raw -f S16_LE -r16000 -c1 -d85'], stdout=sp.PIPE)
+
+    def stop():
+        cap.terminate()
+        cap.wait(timeout=4)
+        control_dir.cleanup()
+    atexit.register(stop)
+    def receive():
+        global count
+        while True:
+            block = cap.stdout.read(3200)
+            if len(block) != 3200:
+                return
+            with lock:
+                count += 1
+                recent.append(block)
+                lock.notify_all()
+    threading.Thread(target=receive, daemon=True).start()
+    with lock:
+        assert lock.wait_for(lambda: count > 0, 5)
 
 # Written only by the single diagnostic worker. Use absolute capture frames,
 # never the time at which the asynchronous inspection happened to run.
@@ -290,7 +299,7 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
             else:
                 raise RuntimeError('no connection')
             with c, c.makefile('rb') as f:
-                c.settimeout(55)
+                c.settimeout(260 if resident else 55)
                 matched = set()
                 active = None
                 opened = 0
@@ -303,6 +312,10 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                     h = f.read(12)
                     if not h:
                         break
+                    if opened == 0:
+                        assert h == bytes(12)
+                        c.settimeout(55)
+                        start_capture()
                     reopen = h == bytes([254]) * 12
                     if reopen or h == bytes(12):
                         if active is not None:
@@ -378,7 +391,7 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                 if active is not None:
                     active.result(timeout=35)
             assert opened == turns and replied
-            assert test.wait(timeout=5) == 0
+            assert test.wait(timeout=45 if resident else 5) == 0
             if readdress:
                 assert renewal_checked
             if context_trial or readdress:
