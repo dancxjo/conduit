@@ -582,6 +582,13 @@ observer. Choose exactly one mode.
   reading, Chat, reading and Chat. The observer checks the full name,
   civil minute format and topic words. These checks do not grade the
   explanation or verify each word acoustically.
+- `--authorize-renewal-audio` extends the synthetic dialogue. After
+  the fourth reply drains, the observer waits 32 seconds from the next
+  listen. An unaddressed time question must stay perception only. A fresh
+  address must elicit Pete’s full name, and an immediate time question
+  without another address must receive the local clock reading. Allow a
+  125-second service budget and up to 145 seconds of external capture for
+  this mode. Preparation precedes capture.
 - `--authorize-dialogue-participant` is for a consenting person present
   at the equipment. No synthetic prompts or expected route checks run.
   Wait for the listening notice and start with an address. Allow the
@@ -590,12 +597,12 @@ observer. Choose exactly one mode.
   reference audio, print reply clauses or enroll the speaker. Recognized
   conversational input can reach the selected local model.
 
-Both use the same owner encounter. The selected Mask decides whether
+All three modes use the same owner encounter. The selected Mask decides whether
 an observation stays perception only, reads the Face or submits to the
 resident Chat Fore. Participant listening reopens after each perception-only
 result within the service budget. The synthetic sequence sends each
 prompt once and fails on an unexpected reopening.
-The 65-second owner service budget includes listening and playback.
+The service budget includes listening and playback. It defaults to 65 seconds.
 While waiting for a resident turn, the listener keeps the detector and
 bounded clip history across quiet periods. It checks owner shutdown
 between packets. This does not extend the semantic follow-up window.
@@ -735,3 +742,21 @@ instead continued the prior topic or echoed a previous answer. They
 were withdrawn. The controlled trial proves turn progression and
 closure, not factual grounding. The current scheduling summary alone
 does not establish which activity a person would recognize.
+
+### Two encounters during one restored Wake
+
+The extended physical trial on 22 December used Forebrain for synthetic
+prompts and Motherbrain USB for microphone capture and Ryan playback.
+All nine committed microphone observations matched the expected words
+after normalization. The independent decoder of the eighth digital cue
+disagreed. No expected words were supplied to the owner.
+
+Observations 1, 2 and 7 stayed perception only. The fourth reply drained
+before the 32-second pause. The next address elicited “My name is Pete
+Oakesworth.” The immediate unaddressed follow-up elicited “It is 12:11 PM.”
+Estimated acoustic onset for those last two answers was 1.17 s and 0.78 s.
+All ten reply segments had stronger forward than reversed correlation.
+That comparison cannot certify intelligibility or exclude all gaps.
+The temporary owner requested Lull after six replies. This exercises
+expiry and renewal within one Wake. Continuous installed listening,
+capture during speech for addressing, and speaker recognition remain open.
