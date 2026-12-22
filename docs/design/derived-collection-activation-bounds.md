@@ -34,5 +34,7 @@ The hosted dot-product test checks the derived and explicit forms at three and
 64 items. Both expand to the same checked operation and run on the same Host
 advertisement with the same selected element reduction. Their Source
 identities remain distinct. The test also supplies a smaller explicit bound
-and observes the Fold refuse the excess item. The checker test specializes a
+and observes the Fold refuse the excess item. An advertisement without an
+eligible Fold Back is refused during placement even with a valid derived
+bound. The checker test specializes a
 Text map with `extent(TextBatch)` and an existing checked behavior parameter.
