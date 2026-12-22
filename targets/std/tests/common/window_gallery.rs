@@ -21,7 +21,9 @@ use host::hosted_microphone::{
     FiniteCaptureSource, PlaybackEchoTurn, QualifiedRecognitionInterval,
 };
 use window_current::Current;
+pub(super) const PRODUCER: &str = "CONDUIT_TEST_TONE_PRODUCER_ROOT";
 pub(super) fn verify(
+    introductions: Option<[String; 2]>,
     [(foreign, a), (_, b), (window, repeat), (restarted, replay), (other_window, other_repeat), (unknown_window, unseen)]: [(QualifiedRecognitionInterval, Vec<f32>);
         6],
     active: FiniteCaptureSource,
@@ -75,7 +77,6 @@ pub(super) fn verify(
             .collect::<Vec<_>>()
     };
 
-    const PRODUCER: &str = "CONDUIT_TEST_TONE_PRODUCER_ROOT";
     const STAGED: i32 = 73;
     let producer = std::env::var_os(PRODUCER);
     let temporary = producer.is_none().then(|| tempfile::tempdir().unwrap());
@@ -138,7 +139,7 @@ pub(super) fn verify(
             indexed_consent_revision: 5,
             consent_current: [true, true],
             binding_revision: 3,
-            bindings: [Some("Alex".into()), Some("Sam".into())],
+            bindings: introductions.unwrap().map(Some),
         };
         let bytes = serde_json::to_vec(&initial).unwrap();
         super::gallery_current::commit(root, &Current::reference(&bytes), &bytes, None);

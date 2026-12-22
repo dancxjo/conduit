@@ -58,7 +58,7 @@ fn show_entry() -> conduit_core::BaseProviderEntry {
         }],
     }
 }
-struct Display {
+pub(super) struct Display {
     pending: Vec<u32>,
     visible: Vec<u32>,
     commits: u64,
@@ -100,7 +100,7 @@ pub(super) fn replace(shared: &Face, private: &Face) {
         exercise(shared, private, lose_output);
     }
 }
-fn exercise(shared: &Face, private: &Face, lose_output: bool) {
+pub(super) fn surface() -> (NativeFaceMask, Display) {
     let mut output = Display {
         pending: vec![0; 1280 * 800],
         visible: vec![0; 1280 * 800],
@@ -109,7 +109,7 @@ fn exercise(shared: &Face, private: &Face, lose_output: bool) {
     };
     let provider =
         NativeSurfaceProvider::from_initialized_output(show_entry(), [7; 32], &mut output).unwrap();
-    let mut mask = NativeFaceMask::prepare(
+    let mask = NativeFaceMask::prepare(
         "host/window".into(),
         "boot/window".into(),
         OfferGeneration(1),
@@ -119,6 +119,10 @@ fn exercise(shared: &Face, private: &Face, lose_output: bool) {
         &provider,
     )
     .unwrap();
+    (mask, output)
+}
+fn exercise(shared: &Face, private: &Face, lose_output: bool) {
+    let (mut mask, mut output) = surface();
     let present = |mask: &mut NativeFaceMask, face: &Face, sequence, output: &mut Display| {
         let commits = output.commits;
         mask.present_read_only(face.clone(), sequence, sequence, output)

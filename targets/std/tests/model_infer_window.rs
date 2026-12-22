@@ -28,6 +28,10 @@ use conduit_std_host::{hosted_native_model::prepare_native_model, ExternalForeIn
 #[path = "common/window_resource.rs"]
 mod window_resource;
 use window_resource::imported;
+#[path = "common/window_introduction.rs"]
+mod introduction;
+#[path = "common/window_scanout.rs"]
+mod scanout;
 #[path = "common/window_enrollment.rs"]
 mod window_enrollment;
 #[path = "common/window_gallery.rs"]
@@ -74,7 +78,11 @@ fn window_through_ordinary_play() {
     };
     let active = source("boot/a");
     let replacement = source("boot/b");
-    let mut enrollment = window_enrollment::Enrollment::prepare();
+    let introductions =
+        std::env::var_os(window_gallery::PRODUCER).map(|_| introduction::exercise());
+    let mut enrollment = introductions
+        .as_ref()
+        .map(|_| window_enrollment::Enrollment::prepare());
     for (seed, sequence, producer, offer) in [
         (3, 0, active, Some((0, false, "consent_missing"))),
         (1, 1, active, Some((0, true, "eligible"))),
@@ -99,24 +107,28 @@ fn window_through_ordinary_play() {
             .interval();
         let qualified = producer.qualify(interval).unwrap();
         if let Some((slot, consent, expected)) = offer {
-            let decision = enrollment.offer(
-                slot,
-                consent,
-                active.qualify(interval) == Some(qualified),
-                qualified,
-                turn.evidence.summary(),
-            );
-            assert_eq!(decision, expected);
-            if decision != "eligible" {
-                let event = conduit_tongues::decode_recognition_event(
-                    turn.qualified_turn().user_event().unwrap(),
-                )
-                .unwrap();
-                let message = conduit_tongues::committed_user_message(&event)
-                    .unwrap()
+            if let Some(enrollment) = enrollment.as_mut() {
+                let decision = enrollment.offer(
+                    slot,
+                    consent,
+                    active.qualify(interval) == Some(qualified),
+                    qualified,
+                    turn.evidence.summary(),
+                );
+                assert_eq!(decision, expected);
+                if decision != "eligible" {
+                    let event = conduit_tongues::decode_recognition_event(
+                        turn.qualified_turn().user_event().unwrap(),
+                    )
                     .unwrap();
-                assert_eq!(message.text, "controlled");
-                assert!(!message.turn_identity.is_empty());
+                    let message = conduit_tongues::committed_user_message(&event)
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(message.text, "controlled");
+                    assert!(!message.turn_identity.is_empty());
+                    continue;
+                }
+            } else if expected != "eligible" {
                 continue;
             }
         }
@@ -212,6 +224,7 @@ fn window_through_ordinary_play() {
     drop(host);
     let query_turn = query_turn.unwrap();
     window_gallery::verify(
+        introductions,
         vectors.try_into().unwrap(),
         active,
         &query_turn.qualified_turn(),

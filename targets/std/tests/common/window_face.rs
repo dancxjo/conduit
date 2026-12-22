@@ -11,8 +11,7 @@ mod checked;
 mod graphics;
 #[path = "../../../../plots/live-conversation/proof/familiarity.rs"]
 mod proof;
-#[path = "window_scanout.rs"]
-mod scanout;
+use crate::scanout;
 
 pub(super) struct Projection<'a> {
     owner: &'a super::Current,
