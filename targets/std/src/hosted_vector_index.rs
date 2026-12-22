@@ -1,11 +1,11 @@
 //! Bounded hosted HNSW realization below portable vector-search semantics.
 
 use conduit_ai::{
-    canonical_hit_order, EmbeddingProfile, EntityBoundary, MetadataFilter, SimilarityHit,
-    SimilarityMetric, SimilarityQuery, TemporalEvidenceBatch, TemporalEvidenceCandidate,
-    TemporalEvidenceCandidates, TemporalEvidenceIdentity, TemporalEvidenceSelection,
-    TemporalEvidenceSelectionRefusal, TemporalReference, TemporalSource, TemporalValidity,
-    TransitionDirection, VectorIndexHandle, VectorIndexMaintenanceKind, VectorIndexQueryAdmission,
+    canonical_hit_order, EntityBoundary, MetadataFilter, SimilarityHit, SimilarityMetric,
+    SimilarityQuery, TemporalEvidenceBatch, TemporalEvidenceCandidate, TemporalEvidenceCandidates,
+    TemporalEvidenceIdentity, TemporalEvidenceSelection, TemporalEvidenceSelectionRefusal,
+    TemporalReference, TemporalSource, TemporalValidity, TransitionDirection, VectorIndexContract,
+    VectorIndexHandle, VectorIndexMaintenanceKind, VectorIndexQueryAdmission,
     VectorIndexResourceRefusal, VectorIndexState, VectorRecord, VectorRefusal,
 };
 use conduit_core::ResourceBinding;
@@ -98,6 +98,7 @@ pub enum HostedHnswRefusal {
     WrongMetric,
     StaleBackendGeneration,
     IndexMembershipMismatch,
+    IndexContractMismatch,
     QueryWorkOverflow,
     QueryWorkLimitExceeded,
     Temporal(TemporalEvidenceSelectionRefusal),
@@ -150,9 +151,7 @@ impl Point for HostedPoint {
 pub struct HostedHnswVectorIndex<T> {
     provider: HostedHnswProviderIdentity,
     profile: HostedHnswProfile,
-    embedding_profile: EmbeddingProfile,
-    index_identity: String,
-    generation: u64,
+    contract: VectorIndexContract,
     records: Vec<HostedHnswRecord<T>>,
     map: HnswMap<HostedPoint, usize>,
     search: Search,
@@ -280,9 +279,7 @@ impl<T: Clone> HostedHnswVectorIndex<T> {
         Ok(Self {
             provider,
             profile,
-            embedding_profile: state.contract.embedding_profile.clone(),
-            index_identity: state.contract.index_identity.clone(),
-            generation: state.contract.generation,
+            contract: state.contract.clone(),
             records,
             map,
             search: Search::default(),
@@ -300,7 +297,7 @@ impl<T: Clone> HostedHnswVectorIndex<T> {
     }
 
     pub fn generation(&self) -> u64 {
-        self.generation
+        self.contract.generation
     }
 
     pub fn mutation_disposition(&self) -> HostedHnswMutationDisposition {
@@ -342,7 +339,8 @@ impl<T: Clone> HostedHnswVectorIndex<T> {
         {
             return Err(HostedHnswRefusal::Vector(VectorRefusal::ZeroVector));
         }
-        self.embedding_profile
+        self.contract
+            .embedding_profile
             .compatibility(&query.embedding.profile, query.metric)
             .map_err(HostedHnswRefusal::Vector)?;
         state
@@ -354,8 +352,10 @@ impl<T: Clone> HostedHnswVectorIndex<T> {
             ));
         }
 
-        let required_work =
-            hosted_query_work(self.records.len(), self.embedding_profile.dimensions)?;
+        let required_work = hosted_query_work(
+            self.records.len(),
+            self.contract.embedding_profile.dimensions,
+        )?;
         if required_work > admission.work_units {
             return Err(HostedHnswRefusal::QueryWorkLimitExceeded);
         }
@@ -397,7 +397,7 @@ impl<T: Clone> HostedHnswVectorIndex<T> {
                 value: record.value.clone(),
                 score,
                 rank: 1,
-                index_generation: self.generation,
+                index_generation: self.contract.generation,
                 source_identity: record.source_identity.clone(),
                 resource_identity: record.resource_identity.clone(),
                 temporal_provenance: record.temporal_provenance.clone(),
@@ -411,7 +411,7 @@ impl<T: Clone> HostedHnswVectorIndex<T> {
         Ok(HostedHnswSearchResult {
             proof_class: HostedVectorSearchProofClass::ApproximateHnsw,
             provider: self.provider.clone(),
-            index_generation: self.generation,
+            index_generation: self.contract.generation,
             admitted_work_units: admission.work_units,
             approximate_candidate_count,
             hits,

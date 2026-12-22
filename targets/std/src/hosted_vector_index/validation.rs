@@ -113,15 +113,18 @@ impl<T> super::HostedHnswVectorIndex<T> {
         if self.provider_lost {
             return Err(HostedHnswRefusal::ProviderLost);
         }
-        if state.contract.index_identity != self.index_identity
-            || state.contract.generation != self.generation
+        if state.contract.index_identity != self.contract.index_identity
+            || state.contract.generation != self.contract.generation
         {
             return Err(HostedHnswRefusal::StaleBackendGeneration);
         }
-        if state.contract.embedding_profile != self.embedding_profile {
+        if state.contract.embedding_profile != self.contract.embedding_profile {
             return Err(HostedHnswRefusal::Vector(
                 VectorRefusal::ProfileIdentityMismatch,
             ));
+        }
+        if state.contract != self.contract {
+            return Err(HostedHnswRefusal::IndexContractMismatch);
         }
         Ok(())
     }

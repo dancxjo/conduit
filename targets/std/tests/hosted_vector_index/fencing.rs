@@ -112,3 +112,44 @@ fn unknown_handle_cannot_retire_the_live_backend_or_bind_an_adapter() {
         .is_err()
     );
 }
+
+#[test]
+fn matching_generation_cannot_rebind_a_provider_to_another_pool_or_budget() {
+    let metric = SimilarityMetric::CosineSimilarity;
+    let (original, mut backend, _) = build(metric);
+    let handle = original.handle("authority/query").unwrap();
+    let work = hosted_query_work(64, 3).unwrap();
+    let mut moved = original.clone();
+    moved.contract.pool_id = ResourcePoolId::from("pool/other");
+    let mut resized = original.clone();
+    resized.contract.bounds.maximum_storage_bytes -= 1;
+    for mut state in [moved, resized] {
+        let mut grant = binding(work);
+        grant.pool_id = state.contract.pool_id.clone();
+        assert_eq!(
+            backend.query(
+                &state,
+                &handle,
+                &query(metric, 8),
+                admission(work, 8),
+                &grant
+            ),
+            Err(HostedHnswRefusal::IndexContractMismatch)
+        );
+        let before = state.clone();
+        assert_eq!(
+            backend.mark_provider_lost(&mut state, &handle),
+            Err(HostedHnswRefusal::IndexContractMismatch)
+        );
+        assert_eq!(state, before);
+    }
+    backend
+        .query(
+            &original,
+            &handle,
+            &query(metric, 8),
+            admission(work, 8),
+            &binding(work),
+        )
+        .unwrap();
+}
