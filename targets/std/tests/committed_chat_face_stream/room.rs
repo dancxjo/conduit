@@ -178,8 +178,8 @@ impl Room {
                 if let Some(window) = endpoint.pending() {
                     assert_eq!(window.reason, EnergyEndpointReason::Silence);
                     let base = self.end - captured.len() as u64;
-                    let first = window.start_frame.saturating_sub(9_600).max(base);
                     let finish = window.start_frame + window.pcm.len() as u64 / 2;
+                    let first = clip_start(base, window.start_frame, finish);
                     let samples = &captured[(first - base) as usize..(finish - base) as usize];
                     let clock = window.clock;
                     assert!(endpoint.acknowledge(clock, window.start_frame));
@@ -196,6 +196,29 @@ impl Room {
         }
         None
     }
+}
+
+// The endpoint owns the entire utterance. Spend only spare clip capacity
+// on the optional 600 ms lead-in, always inside this listening interval.
+fn clip_start(base: u64, onset: u64, finish: u64) -> u64 {
+    let limit = u64::from(conduit_audio::MAXIMUM_PCM_CLIP_FRAMES);
+    assert!(base <= onset && onset <= finish && finish - onset <= limit);
+    onset
+        .saturating_sub(9_600)
+        .max(base)
+        .max(finish.saturating_sub(limit))
+}
+
+#[test]
+fn lead_in_never_displaces_speech_or_reaches_into_the_previous_listen() {
+    let limit = u64::from(conduit_audio::MAXIMUM_PCM_CLIP_FRAMES);
+    let base = 400_000;
+    let onset = base + 16_000;
+    assert_eq!(clip_start(0, 160, 640), 0);
+    assert_eq!(clip_start(base, base + 160, onset), base);
+    assert_eq!(clip_start(base, onset, onset + 16_000), onset - 9_600);
+    assert_eq!(clip_start(base, onset, onset + limit - 160), onset - 160);
+    assert_eq!(clip_start(base, onset, onset + limit), onset);
 }
 
 pub(super) fn segment(
