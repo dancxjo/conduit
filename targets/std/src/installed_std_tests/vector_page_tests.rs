@@ -2,9 +2,13 @@
 use super::*;
 use crate::hosted_vector_search::snapshot::{ExactVectorManifest, MAXIMUM_EXACT_PAGES as N};
 
+#[path = "vector_gallery_play.rs"]
+mod gallery_play;
+
 fn contract() -> VectorIndexContract {
     let mut c = state().contract;
     c.embedding_profile.dimensions = 256;
+    c.bounds.maximum_results = N as u32;
     c.bounds.maximum_items = N as u32;
     c.bounds.maximum_storage_bytes = 128 * 1024;
     c
@@ -55,32 +59,21 @@ fn recover(root: &Path, reference: &BoundedResourceRef) {
             conduit_ai::VectorIndexResourceRefusal::QueryNotAuthorized
         ))
     ));
-    let installed = host(Box::new(open(&pages).unwrap().0), "new-boot");
-    let planned = plan(&installed);
-    let placement = planned.fragments[0]
-        .placements
-        .iter()
-        .find(|p| p.kind_id.as_str() == conduit_ai::VECTOR_SEARCH_KIND)
-        .unwrap();
     let mut values = vec![0.0625; 256];
     values[..N - 1].fill(-0.0625);
     let query = serde_json::to_vec(&conduit_ai::SimilarityQuery {
         embedding: Embedding::from_values(c.embedding_profile.clone(), values).unwrap(),
         metric: SimilarityMetric::CosineSimilarity,
-        top_k: 2,
+        top_k: N as u32,
         threshold: None,
         filters: conduit_ai::MetadataFilters::from_values(vec![]).unwrap(),
         temporal_intent: None,
     })
     .unwrap();
-    let mut output = Vec::new();
-    let (mut adapter, lookup) = open(&pages).unwrap();
-    assert_eq!(
-        adapter.execute(placement, &query, &mut output),
-        HostedVectorSearchTerminal::Produced
-    );
-    let result: VectorSearchValue<String> = serde_json::from_slice(&output).unwrap();
-    assert_eq!(result.hits.len(), 2);
+    let (adapter, lookup) = open(&pages).unwrap();
+    let result = gallery_play::search(adapter, query);
+    assert_eq!(result.hits.len(), N);
+    assert_eq!(result.candidate_count, N as u32);
     assert_eq!(result.hits[0].score.value(), 1.0);
     let mut stale = result.hits[0].clone();
     stale.index_generation += 1;
