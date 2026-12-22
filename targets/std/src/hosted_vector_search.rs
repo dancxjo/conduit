@@ -167,11 +167,13 @@ impl HostedVectorSearchAdapter for ExactVectorSearchAdapter {
         input: &[u8],
         output: &mut Vec<u8>,
     ) -> HostedVectorSearchTerminal {
+        output.clear();
         let Ok(request) = self.session.begin() else {
             return HostedVectorSearchTerminal::QueueFull;
         };
         let result = self.execute_request(placement, input, output);
         if self.session.complete(request).is_err() {
+            output.clear();
             return HostedVectorSearchTerminal::Cancelled;
         }
         result
@@ -240,6 +242,7 @@ impl HostedVectorSearchAdapter for HnswVectorSearchAdapter {
         input: &[u8],
         output: &mut Vec<u8>,
     ) -> HostedVectorSearchTerminal {
+        output.clear();
         let Ok(request) = self.session.begin() else {
             return HostedVectorSearchTerminal::QueueFull;
         };
@@ -253,6 +256,7 @@ impl HostedVectorSearchAdapter for HnswVectorSearchAdapter {
             output,
         );
         if self.session.complete(request).is_err() {
+            output.clear();
             return HostedVectorSearchTerminal::Cancelled;
         }
         result
