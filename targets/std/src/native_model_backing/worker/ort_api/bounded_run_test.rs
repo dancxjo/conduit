@@ -52,21 +52,13 @@ unsafe fn copy_result(
     if value.is_null() {
         return Err(InvalidOutput);
     }
-    let mut memory = ptr::null();
-    let mut device = OrtMemoryInfoDeviceType::OrtMemoryInfoDeviceType_GPU;
     let mut bytes = 0;
     let mut data = ptr::null_mut();
     unsafe {
         let n = storage::with_shape(api, value, |kind, axes| extent(kind, axes, dst.len()))?;
-        check(api, (api.GetTensorMemoryInfo)(value, &mut memory))?;
-        if memory.is_null() {
-            return Err(InvalidOutput);
-        }
-        (api.MemoryInfoGetDeviceType)(memory, &mut device);
+        storage::require_cpu(api, value)?;
         check(api, (api.GetTensorSizeInBytes)(value, &mut bytes))?;
-        if device != OrtMemoryInfoDeviceType::OrtMemoryInfoDeviceType_CPU
-            || n.checked_mul(4) != Some(bytes)
-        {
+        if n.checked_mul(4) != Some(bytes) {
             return Err(InvalidOutput);
         }
         check(api, (api.GetTensorMutableData)(value, &mut data))?;
@@ -100,7 +92,12 @@ unsafe fn run(
     let int = ONNXTensorElementDataType::ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64;
     let shape = [1, lengths[0]];
     let parts = [
-        (tokens.as_mut_ptr().cast(), ids.len() * 8, int, &shape[..]),
+        (
+            tokens.as_mut_ptr().cast(),
+            std::mem::size_of_val(ids),
+            int,
+            &shape[..],
+        ),
         (lengths.as_mut_ptr().cast(), 8, int, &[1][..]),
         (scales.as_mut_ptr().cast(), 12, ELEMENT, &[3][..]),
     ];
@@ -195,6 +192,17 @@ fn child() -> ! {
             ptr::write_volatile(page.as_mut_ptr(), 1);
         }
         drop(reserve);
+        for line in std::fs::read_to_string("/proc/self/status")
+            .unwrap()
+            .lines()
+        {
+            if line.starts_with("VmSize:")
+                || line.starts_with("VmRSS:")
+                || line.starts_with("RssAnon:")
+            {
+                eprintln!("before freeze {line}");
+            }
+        }
         linux::freeze().unwrap();
         let mut sizes = [0usize; 4];
         for (slot, ids) in sizes.iter_mut().zip([LONG, SHORT, LONG, SHORT]) {
@@ -229,6 +237,11 @@ fn installed_variable_results_under_worker_freeze() {
             "--nocapture",
             "--test-threads=1",
         ])
+        // The test harness creates a thread before child() can call mallopt.
+        // Apply the worker settings before glibc creates a secondary arena.
+        .env("MALLOC_ARENA_MAX", "1")
+        .env("MALLOC_MMAP_MAX_", "0")
+        .env("MALLOC_TRIM_THRESHOLD_", "-1")
         .env(CHILD, "1")
         .status()
         .unwrap();

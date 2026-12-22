@@ -1,6 +1,8 @@
 //! Reconcile each created tensor with its exact admitted slice before warmup.
 use super::{check, NativeBackingRefusal, OrtApi, OrtValue};
-use ort_sys::{ONNXTensorElementDataType as Element, OrtTensorTypeAndShapeInfo};
+use ort_sys::{
+    ONNXTensorElementDataType as Element, OrtMemoryInfoDeviceType, OrtTensorTypeAndShapeInfo,
+};
 use std::{ffi::c_void, ptr};
 
 fn check_shape(
@@ -54,6 +56,27 @@ fn check_region(
     Ok(())
 }
 
+// SAFETY: value is live through the query and owns its memory descriptor.
+// Never dereference a device pointer as a CPU slice.
+pub(super) unsafe fn require_cpu(
+    api: &OrtApi,
+    value: *mut OrtValue,
+) -> Result<(), NativeBackingRefusal> {
+    let mut memory = ptr::null();
+    let mut device = OrtMemoryInfoDeviceType::OrtMemoryInfoDeviceType_GPU;
+    unsafe {
+        check(api, (api.GetTensorMemoryInfo)(value, &mut memory))?;
+        if memory.is_null() {
+            return Err(NativeBackingRefusal::BackingPreparation);
+        }
+        (api.MemoryInfoGetDeviceType)(memory, &mut device);
+    }
+    if device != OrtMemoryInfoDeviceType::OrtMemoryInfoDeviceType_CPU {
+        return Err(NativeBackingRefusal::BackingPreparation);
+    }
+    Ok(())
+}
+
 /// The value must be a live numeric tensor created by this API. Its backing
 /// page remains owned by the worker. Query the concrete shape only during
 /// preparation and release the temporary ORT descriptor on every result.
@@ -71,6 +94,7 @@ pub(super) unsafe fn verify(
     let mut actual = ptr::null_mut();
     let mut reported = 0;
     unsafe {
+        require_cpu(api, value)?;
         check(api, (api.GetTensorMutableData)(value, &mut actual))?;
         check(api, (api.GetTensorSizeInBytes)(value, &mut reported))?;
     }
