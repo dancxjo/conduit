@@ -203,7 +203,7 @@ def check_return(turn, index, start, end, reference):
 def play_cue(i):
     time.sleep(0.35)
     try:
-        sp.run(mixer + ['--', '-9dB'], check=True)
+        sp.run(mixer + ['--', '-9dB'], check=True, timeout=3)
         # Digital silence left the first ~200 ms at room-noise level on
         # this speaker. Prime only the cue path at -40 dBFS with soft edges.
         lead_in = array.array('h', (
@@ -213,7 +213,7 @@ def play_cue(i):
         )).tobytes()
         sp.run('aplay -q --fatal-errors -D plughw:CARD=sofhdadsp,DEV=0 -t raw -r22050 -c1 -f S16_LE'.split(), input=lead_in + cues[i], check=True, timeout=5)
     finally:
-        sp.run(mixer + ['56'], check=True)
+        sp.run(mixer + ['56'], check=True, timeout=3)
 
 def next_packet(cursor):
     with lock:
@@ -250,7 +250,7 @@ def play_and_report(c, header, audio, diagnostics, checks):
 # Independent diagnostic reads must not hold the next committed segment.
 # One active and one queued observation, each with one bounded reference.
 # Microphone PCM stays in the ring until inspection.
-with ThreadPoolExecutor(max_workers=1) as diagnostics, ThreadPoolExecutor(max_workers=1) as speaker, tempfile.TemporaryDirectory() as td, socket.socket(socket.AF_UNIX) as server:
+with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_workers=1) as diagnostics, ThreadPoolExecutor(max_workers=1) as speaker, tempfile.TemporaryDirectory() as td, socket.socket(socket.AF_UNIX) as server:
     checks = collections.deque()
     path = td + '/room.sock'
     server.bind(path)
@@ -298,16 +298,14 @@ with ThreadPoolExecutor(max_workers=1) as diagnostics, ThreadPoolExecutor(max_wo
                         if participant:
                             print('Listening for', 'follow-up' if opened > 1 else 'address', flush=True)
                         else:
-                            cue = threading.Thread(target=play_cue, args=(opened - 1,))
-                            cue.start()
+                            cue = stimulus.submit(play_cue, opened - 1)
                     if reopen or h in (bytes(12), bytes([255]) * 12):
                         assert opened
                         c.sendall(next_packet(cursor))
                         cursor += 1
                         continue
                     if not participant:
-                        cue.join(timeout=5)
-                        assert not cue.is_alive()
+                        cue.result(timeout=5)
                     turn, index, size = struct.unpack('<III', h)
                     if turn == 0:
                         assert opened == 1 and not replied and not readings and index == 0 and not context_trial

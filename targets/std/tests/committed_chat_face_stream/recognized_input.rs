@@ -42,6 +42,9 @@ pub(super) fn submit_question(
                         }
                         verify_ice_cue(&action.message().text)?;
                         eprintln!("Whisper recovered all six follow-up words in order");
+                    } else if matches!(capture.source, room::Source::ContextTrial) && ordinal > 0 {
+                        verify_context_cue(ordinal, &action.message().text)?;
+                        eprintln!("Whisper recovered the complete context follow-up {ordinal}");
                     }
                     action
                 }
@@ -219,10 +222,24 @@ fn room_requires_a_complete_first_address_and_independent_follow_up() {
 
 // Verify the independently spoken test cue. Never supply its words to the model.
 fn verify_ice_cue(text: &str) -> Result<(), String> {
+    verify_cue(text, "why does ice float in water")
+}
+
+fn verify_context_cue(ordinal: u64, text: &str) -> Result<(), String> {
+    let expected = match ordinal {
+        1 => "and what about france",
+        2 => "what about italy",
+        3 => "and germany",
+        _ => return Err("unexpected context follow-up".into()),
+    };
+    verify_cue(text, expected)
+}
+
+fn verify_cue(text: &str, expected: &str) -> Result<(), String> {
     let mut words = text
         .split(|c: char| !c.is_alphabetic())
         .filter(|w| !w.is_empty());
-    for expected in ["why", "does", "ice", "float", "in", "water"] {
+    for expected in expected.split_ascii_whitespace() {
         if !words
             .next()
             .is_some_and(|word| word.eq_ignore_ascii_case(expected))
@@ -242,4 +259,17 @@ fn follow_up_rejects_a_lost_opening_word() {
     assert!(verify_ice_cue("Does ice float in water?").is_err());
     assert!(verify_ice_cue("Why does ice float?").is_err());
     assert!(verify_ice_cue("Why does ice float in water? Again.").is_err());
+}
+
+#[test]
+fn context_trial_requires_the_complete_follow_up_in_its_own_turn() {
+    for (ordinal, full, clipped) in [
+        (1, "And what about France?", "What about France?"),
+        (2, "What about Italy?", "About Italy?"),
+        (3, "And Germany?", "Germany?"),
+    ] {
+        assert!(verify_context_cue(ordinal, full).is_ok());
+        assert!(verify_context_cue(ordinal, clipped).is_err());
+        assert!(verify_context_cue(ordinal + 1, full).is_err());
+    }
 }
