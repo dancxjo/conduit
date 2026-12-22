@@ -57,9 +57,13 @@ fn child(mode: &str, root: &Path) -> ! {
                 .unwrap();
         }
         "torn" => {
+            #[cfg(target_os = "linux")]
+            let _publication = residence.publication().unwrap();
             residence
                 .synchronize_candidate_without_publication(2, b"unpublished candidate")
                 .unwrap();
+            // Do not let the publication guard run Drop before process loss.
+            std::process::abort();
         }
         _ => panic!("unknown child mode"),
     }
@@ -75,6 +79,11 @@ fn spawn_abrupt(mode: &str, root: &Path) {
             .env(CHILD_ROOT, root)
             .status()
             .unwrap();
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(status.signal(), Some(libc::SIGABRT));
+    }
     assert!(!status.success(), "child must end by abrupt process loss");
 }
 
@@ -98,6 +107,11 @@ fn fresh_process_abrupt_loss_recovers_only_published_generation() {
         RecoveryDisposition::Recovered { generation: 1 }
     );
     assert!(encoded.ends_with(b"published before abrupt loss"));
+    reopened.commit(2, b"after recovery").unwrap();
+    assert_eq!(
+        reopened.recover_value().unwrap().1.unwrap(),
+        b"after recovery"
+    );
     fs::remove_dir_all(&root).unwrap();
 }
 
