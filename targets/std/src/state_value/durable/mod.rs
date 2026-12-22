@@ -53,6 +53,7 @@ pub enum DurableStateRefusal {
     Lost,
     StaleRecovery,
     InvalidReceipt,
+    PublicationBusy,
 }
 
 /// Deterministic Host-side transactional model. `candidate` represents bytes
