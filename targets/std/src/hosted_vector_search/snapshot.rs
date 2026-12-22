@@ -14,7 +14,7 @@ use conduit_core::{
 use serde::{Deserialize, Serialize};
 
 mod pages;
-pub use pages::{ExactVectorManifest, MAXIMUM_EXACT_PAGES};
+pub use pages::{ExactVectorManifest, ExactVectorPageLookup, MAXIMUM_EXACT_PAGES};
 mod revision;
 pub use revision::{ExactVectorChange, PreparedVectorRevision, PublishedVectorRevision};
 

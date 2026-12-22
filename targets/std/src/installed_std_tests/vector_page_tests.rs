@@ -55,7 +55,7 @@ fn recover(root: &Path, reference: &BoundedResourceRef) {
             conduit_ai::VectorIndexResourceRefusal::QueryNotAuthorized
         ))
     ));
-    let installed = host(Box::new(open(&pages).unwrap()), "new-boot");
+    let installed = host(Box::new(open(&pages).unwrap().0), "new-boot");
     let planned = plan(&installed);
     let placement = planned.fragments[0]
         .placements
@@ -74,22 +74,32 @@ fn recover(root: &Path, reference: &BoundedResourceRef) {
     })
     .unwrap();
     let mut output = Vec::new();
+    let (mut adapter, lookup) = open(&pages).unwrap();
     assert_eq!(
-        open(&pages)
-            .unwrap()
-            .execute(placement, &query, &mut output),
+        adapter.execute(placement, &query, &mut output),
         HostedVectorSearchTerminal::Produced
     );
     let result: VectorSearchValue<String> = serde_json::from_slice(&output).unwrap();
     assert_eq!(result.hits.len(), 2);
     assert_eq!(result.hits[0].score.value(), 1.0);
+    let mut stale = result.hits[0].clone();
+    stale.index_generation += 1;
+    assert!(matches!(
+        lookup.locate(&stale),
+        Err(SnapshotRefusal::WrongGeneration)
+    ));
+    let mut absent = result.hits[0].clone();
+    absent.source_identity = "source/absent".into();
+    assert!(matches!(
+        lookup.locate(&absent),
+        Err(SnapshotRefusal::SourceMismatch)
+    ));
     for (offset, hit) in result.hits.iter().enumerate() {
         let i = N - 1 - offset;
         assert_eq!(hit.source_identity, format!("source/{i:02}"));
-        let (selected, read) = &pages[i];
-        let record =
-            ExactVectorSnapshot::fetch_source(&c, &manifest.pages()[i], hit, selected, read)
-                .unwrap();
+        let located = lookup.locate(hit).unwrap();
+        let (selected, read) = storage(root, "fresh-fetch", false, located);
+        let record = ExactVectorSnapshot::fetch_source(&c, located, hit, &selected, &read).unwrap();
         assert_eq!(record.value, format!("slot/{}", i / 3));
     }
 }
@@ -171,4 +181,30 @@ fn canonical_pages_charge_the_manifest_and_all_pages_before_reopen() {
             conduit_ai::VectorIndexResourceRefusal::SourceAlreadyPresent
         ))
     ));
+}
+
+#[test]
+fn missing_file_refuses_the_whole_corpus_even_with_every_read_selected() {
+    let c = contract();
+    let root = tempfile::tempdir().unwrap();
+    let records = corpus();
+    let manifest = ExactVectorManifest::prepare(&c, &records[..2]).unwrap();
+    publish(root.path(), &c, &records[..1]);
+    let reads: Vec<_> = manifest
+        .pages()
+        .iter()
+        .map(|r| storage(root.path(), "reader", false, r))
+        .collect();
+    assert!(matches!(
+        manifest.reopen("process/partial", c.clone(), grant(), &reads),
+        Err(SnapshotRefusal::Storage(
+            crate::json_snapshot_file::JsonSnapshotFileRefusal::File(
+                conduit_linux_snapshot_store::FileSnapshotRefusal::Missing
+            )
+        ))
+    ));
+    publish(root.path(), &c, &records[1..2]);
+    manifest
+        .reopen("process/complete", c, grant(), &reads)
+        .unwrap();
 }

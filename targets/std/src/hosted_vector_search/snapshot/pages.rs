@@ -19,6 +19,29 @@ pub struct ExactVectorManifest {
     pages: Vec<BoundedResourceRef>,
 }
 
+/// Derived from the complete checked pages. A location is not a read grant.
+/// The caller must keep this lookup paired with its original query adapter.
+pub struct ExactVectorPageLookup {
+    generation: u64,
+    entries: Vec<(String, BoundedResourceRef)>,
+}
+
+impl ExactVectorPageLookup {
+    pub fn locate(
+        &self,
+        hit: &conduit_ai::SimilarityHit<String>,
+    ) -> Result<&BoundedResourceRef, SnapshotRefusal> {
+        if hit.index_generation != self.generation {
+            return Err(SnapshotRefusal::WrongGeneration);
+        }
+        let index = self
+            .entries
+            .binary_search_by(|(source, _)| source.cmp(&hit.source_identity))
+            .map_err(|_| SnapshotRefusal::SourceMismatch)?;
+        Ok(&self.entries[index].1)
+    }
+}
+
 impl ExactVectorManifest {
     /// Preparation only. Pages must be published before selecting this root.
     /// Page order is canonical by source identity, independent of input order.
@@ -138,13 +161,23 @@ impl ExactVectorManifest {
         contract: VectorIndexContract,
         authorization: VectorIndexAuthorization,
         selections: &[(SelectedJsonSnapshotResidence, PlannedGear)],
-    ) -> Result<ExactVectorSearchAdapter, SnapshotRefusal> {
+    ) -> Result<(ExactVectorSearchAdapter, ExactVectorPageLookup), SnapshotRefusal> {
         if !authorization.authority.query {
             return Err(SnapshotRefusal::Resource(
                 VectorIndexResourceRefusal::QueryNotAuthorized,
             ));
         }
         if selections.len() != self.pages.len() {
+            return Err(SnapshotRefusal::WrongContent);
+        }
+        // Check the current contract and aggregate budget before opening any
+        // page, even for an empty manifest.
+        let descriptors = self
+            .pages
+            .iter()
+            .map(|r| (r.lifetime.version, r.extent.bytes))
+            .collect();
+        if Self::assemble(&contract, descriptors)?.root.reference != self.root.reference {
             return Err(SnapshotRefusal::WrongContent);
         }
         let mut records = Vec::with_capacity(self.pages.len());
@@ -161,21 +194,27 @@ impl ExactVectorManifest {
             records.append(&mut page);
             membership.append(&mut members);
         }
-        // Revalidate the complete ordered set under the current capacity,
-        // including an empty generation where no page can fence the profile.
-        if Self::prepare(&contract, &records)?.root.reference != self.root.reference
-            || records
-                .windows(2)
-                .any(|p| p[0].record.source_identity >= p[1].record.source_identity)
+        if records
+            .windows(2)
+            .any(|p| p[0].record.source_identity >= p[1].record.source_identity)
         {
             return Err(SnapshotRefusal::WrongContent);
         }
+        let lookup = ExactVectorPageLookup {
+            generation: contract.generation,
+            entries: records
+                .iter()
+                .zip(&self.pages)
+                .map(|(r, page)| (r.record.source_identity.clone(), page.clone()))
+                .collect(),
+        };
         let name = authorization.authority_identity.clone();
         let state =
             VectorIndexState::from_retained_members(contract, vec![authorization], membership)
                 .map_err(SnapshotRefusal::Resource)?;
         let handle = state.handle(&name).map_err(SnapshotRefusal::Resource)?;
-        ExactVectorSearchAdapter::new(process, state, handle, records, false)
-            .map_err(SnapshotRefusal::Adapter)
+        let adapter = ExactVectorSearchAdapter::new(process, state, handle, records, false)
+            .map_err(SnapshotRefusal::Adapter)?;
+        Ok((adapter, lookup))
     }
 }
