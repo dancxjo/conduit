@@ -67,8 +67,7 @@ fn prepare(
         .replace(
             "127.0.0.1:18309",
             &weather.local_addr().unwrap().to_string(),
-        )
-        .replace("slots: 1, bytes: 1}", "slots: 2, bytes: 2}");
+        );
     let catalog = conduit_workspace_make::catalog();
     let packages = conduit_workspace_make::package_set();
     let template = check_host_configuration(
@@ -240,7 +239,7 @@ fn run_residents(recorded: Option<(std::sync::mpsc::SyncSender<u64>, Receiver<Pr
     let mut encounter = None;
     let mut readings = 0;
     let mut started = false;
-    let mut expected_turn = None;
+    let mut expected_turn: Option<reply::Readout> = None;
     let mut answered = false;
     let mut submitted = 0;
     let speech_first = questions.recorded.is_some();

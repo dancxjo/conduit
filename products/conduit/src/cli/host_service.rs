@@ -50,7 +50,7 @@ pub(crate) enum HostServiceCommand {
         configuration: PathBuf,
         #[command(flatten)]
         model: InstalledModelOptions,
-        /// Include the resident Chat processing, context and Face capabilities.
+        /// Include resident Chat processing, context, Face capabilities and a dedicated Face pool.
         #[arg(long)]
         resident_chat: bool,
     },
