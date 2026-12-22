@@ -46,6 +46,7 @@ fn private_name_requires_current_distinct_supported_evidence() {
     assert!(eligible(&[]));
     for gate in [
         "private_view",
+        "current_manifest",
         "consent_current",
         "confirmed_binding",
         "same_utterance",

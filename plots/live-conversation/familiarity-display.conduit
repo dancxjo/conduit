@@ -5,6 +5,9 @@
 # is measured against a different profile, never another sample of the winner.
 type FamiliarityDisplayEvidence = {
     private_view: Boolean
+    # Generations are local to an index. The owner compares the exact
+    # manifest selected at search with the one current at projection.
+    current_manifest: Boolean
     consent_current: Boolean
     # The owner advances the gallery-wide consent revision on withdrawal
     # before rebuilding the index. A later grant cannot revive a cached hit.
@@ -33,7 +36,7 @@ plot familiarity-display (
     >> evidence: FamiliarityDisplayEvidence
     eligible: Boolean >>
 ) = (
-    .private_view && .consent_current && .confirmed_binding &&
+    .private_view && .current_manifest && .consent_current && .confirmed_binding &&
     .result_consent_revision == .current_consent_revision &&
     .winner_slot == .binding_slot &&
     .binding_revision == .current_binding_revision &&
