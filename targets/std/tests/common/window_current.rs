@@ -7,9 +7,9 @@ pub(super) struct Current {
     pub manifest: Vec<u8>,
     pub consent_revision: u64,
     pub indexed_consent_revision: u64,
-    pub consent_current: bool,
+    pub consent_current: [bool; 2],
     pub binding_revision: u64,
-    pub binding: Option<(u64, String)>,
+    pub bindings: [Option<String>; 2],
 }
 impl Current {
     pub fn reference(bytes: &[u8]) -> BoundedResourceRef {

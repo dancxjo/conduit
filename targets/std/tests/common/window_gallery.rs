@@ -22,10 +22,11 @@ use host::hosted_microphone::{
 };
 use window_current::Current;
 pub(super) fn verify(
-    [(foreign, a), (_, b), (window, repeat), (restarted, replay)]: [(QualifiedRecognitionInterval, Vec<f32>);
-        4],
+    [(foreign, a), (_, b), (window, repeat), (restarted, replay), (other_window, other_repeat)]: [(QualifiedRecognitionInterval, Vec<f32>);
+        5],
     active: FiniteCaptureSource,
     turn: &PlaybackEchoTurn<'_>,
+    second: &PlaybackEchoTurn<'_>,
 ) {
     let profile = EmbeddingProfile {
         identity: "proof/window-f32@1".into(),
@@ -133,9 +134,9 @@ pub(super) fn verify(
             manifest: m.root().reference().encode().unwrap(),
             consent_revision: 5,
             indexed_consent_revision: 5,
-            consent_current: true,
+            consent_current: [true, true],
             binding_revision: 3,
-            binding: Some((0, "Alex".into())),
+            bindings: [Some("Alex".into()), Some("Sam".into())],
         };
         let bytes = serde_json::to_vec(&initial).unwrap();
         super::gallery_current::commit(root, &Current::reference(&bytes), &bytes, None);
@@ -206,8 +207,36 @@ pub(super) fn verify(
     let (reader, p) = storage(r, "fetch", false);
     let record = ExactVectorSnapshot::fetch_source(&c, r, best, &reader, &p).unwrap();
     assert_eq!(record.embedding.values_f32(), query.embedding.values_f32());
-    let projection = window_face::Projection::new(turn, active, &owner);
-    projection.check(&result, &m, c.generation, &owner, window, true);
+    let [projection, later] = window_face::Projection::pair([turn, second], active, &owner);
+    let (other_adapter, _) = policy
+        .with_search(&owner, &m, || {
+            m.reopen("process/second", c.clone(), grant.clone(), &pages)
+                .unwrap()
+        })
+        .unwrap();
+    let other_query = SimilarityQuery {
+        embedding: embed(other_repeat),
+        ..query.clone()
+    };
+    let second_result = gallery_search::search(
+        other_adapter,
+        serde_json::to_vec(&other_query).unwrap(),
+        c.bounds.maximum_results,
+    );
+    assert_eq!(second_result.hits[0].source_identity, "tone/1");
+    // The later result arrives first. Identical transcripts cannot select a row.
+    let sam = later.check(&second_result, &m, c.generation, &owner, other_window, true);
+    let alex = projection.check(&result, &m, c.generation, &owner, window, true);
+    projection.check(
+        &second_result,
+        &m,
+        c.generation,
+        &owner,
+        other_window,
+        false,
+    );
+    later.check(&result, &m, c.generation, &owner, window, false);
+    projection.check_pair([sam.unwrap(), alex.unwrap()]);
     // Same tone at another offset, then the same offset on a new Boot.
     for (process, source, values) in [
         ("process/earlier", foreign, a),
@@ -237,9 +266,9 @@ pub(super) fn verify(
         manifest: owner.manifest.clone(),
         consent_revision: 6,
         indexed_consent_revision: owner.indexed_consent_revision,
-        consent_current: false,
+        consent_current: [false, true],
         binding_revision: 4,
-        binding: None,
+        bindings: [None, owner.bindings[1].clone()],
     };
     let encoded = serde_json::to_vec(&withdrawn).unwrap();
     super::gallery_current::commit(
@@ -256,7 +285,8 @@ pub(super) fn verify(
     assert!(policy
         .with_search(&revoked, &m, || panic!("withdrawn gallery opened"))
         .is_none());
-    assert!(!revoked.consent_current && revoked.binding.is_none());
+    assert_eq!(revoked.consent_current, [false, true]);
+    assert_eq!(revoked.bindings, [None, Some("Sam".into())]);
     // Keep the pre-withdrawal result in flight. No new query is authorized
     // by the continued existence of the old pages.
     projection.check(&result, &m, c.generation, &revoked, window, false);
@@ -285,7 +315,8 @@ pub(super) fn verify(
     assert!(Current::open(&latest, &json).is_none());
     assert!(Current::open(&prior, &bytes).is_none());
     let recovered = Current::open(&latest, &bytes).unwrap();
-    assert!(!recovered.consent_current && recovered.binding.is_none());
+    assert_eq!(recovered.consent_current, [false, true]);
+    assert_eq!(recovered.bindings, [None, Some("Sam".into())]);
     assert_eq!(
         (recovered.consent_revision, recovered.binding_revision),
         (6, 4)
