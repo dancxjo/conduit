@@ -161,29 +161,8 @@ impl TickPreparationLayout {
                 return Err("funded Tick requires one local fragment per Plot".into());
             }
             for gear in &part.plan.fragments[0].placements {
-                if !matches!(
-                    gear.implementation_id.as_str(),
-                    conduit_std_offers::TICK_IMPLEMENTATION
-                        | conduit_std_offers::TIME_EVERY_IMPLEMENTATION
-                        | conduit_std_offers::BODY_WAKE_IMPLEMENTATION
-                        | conduit_std_offers::STARTUP_CHIME_IMPLEMENTATION
-                        | conduit_std_offers::SILENT_STARTUP_CHIME_IMPLEMENTATION
-                        | conduit_std_offers::AMBIENT_CLOCK_FACE_IMPLEMENTATION
-                        | conduit_std_offers::AMBIENT_WALLPAPER_FACE_IMPLEMENTATION
-                        | conduit_std_offers::AMBIENT_HOME_FACE_IMPLEMENTATION
-                        | conduit_std_offers::QUANTITY_OBSERVATION_FACE_IMPLEMENTATION
-                        | conduit_std_offers::RESIDENT_CHAT_FACE_IMPLEMENTATION
-                        | conduit_std_offers::COMMITTED_CHAT_TURNS_FACE_IMPLEMENTATION
-                        | conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION
-                        | conduit_std_offers::REPORTED_GENERATION_FACE_IMPLEMENTATION
-                        | conduit_std_offers::REPORTED_GENERATION_PAIR_FACE_IMPLEMENTATION
-                        | conduit_std_offers::AMBIENT_HOME_SOURCE_IMPLEMENTATION
-                        | conduit_std_offers::AMBIENT_CLOCK_SOURCE_IMPLEMENTATION
-                        | conduit_std_offers::AMBIENT_WALLPAPER_SOURCE_IMPLEMENTATION
-                        | conduit_std_offers::ENVIRONMENT_RECORDING_HISTORY_IMPLEMENTATION
-                        | conduit_std_offers::ENVIRONMENT_RECORDING_PAIR_HISTORY_IMPLEMENTATION
-                        | conduit_std_offers::SOURCE_CHECK_IMPLEMENTATION
-                ) && !generation::supports(gear)
+                if !startup::supports(gear.implementation_id.as_str())
+                    && !generation::supports(gear)
                     && !speech_commit::supports(gear)
                     && !chat_prompt::supports(gear)
                     && !(residence.is_some() && residence::supports_back(gear))

@@ -4,7 +4,7 @@ use conduit_core::{
 };
 
 pub const BODY_CHAT_PROMPT_STD_IMPLEMENTATION: &str = "std/body-chat-prompt@3";
-pub const BODY_CHAT_TURN_PROMPT_STD_IMPLEMENTATION: &str = "std/body-chat-turn-prompt@2";
+pub const BODY_CHAT_TURN_PROMPT_STD_IMPLEMENTATION: &str = "std/body-chat-turn-prompt@3";
 pub const BODY_CHAT_PROMPT_STD_PROFILE: &str = "std/body-chat-prompt-kernel@1";
 pub const BODY_CHAT_PROMPT_STD_ARTIFACT: &str = "conduit-std-host/body-chat-prompt@3";
 pub const BODY_CHAT_MESSAGE_OPERATION: &str = "conduit.host/body-chat-message@1";
@@ -34,7 +34,7 @@ pub fn body_chat_turn_prompt_std_offer() -> CapabilityOffer {
         ),
         "body-chat-turn-prompt",
         BODY_CHAT_TURN_PROMPT_STD_IMPLEMENTATION,
-        "conduit-std-host/body-chat-turn-prompt@2",
+        "conduit-std-host/body-chat-turn-prompt@3",
         conduit_tongues::MAXIMUM_COMMITTED_USER_MESSAGE_BYTES as u32,
     )
 }
@@ -46,6 +46,15 @@ fn prompt_offer(
     artifact: &str,
     maximum_message_bytes: u32,
 ) -> CapabilityOffer {
+    let response_bytes = if contract
+        .outputs
+        .iter()
+        .any(|p| p.port_id.as_str() == "body-message")
+    {
+        conduit_chat::BodyChatMessage::MAXIMUM_BYTES as u32
+    } else {
+        0
+    };
     let target_kind = contract.kind_id.clone();
     let operation = |id, input, output| HostCallRequirement {
         contract_id: HostCallContractId::from(id),
@@ -75,7 +84,7 @@ fn prompt_offer(
                 operation(
                     BODY_CHAT_RESPONSE_OPERATION,
                     conduit_chat::BodyChatMessage::MAXIMUM_BYTES as u32,
-                    conduit_chat::BodyChatMessage::MAXIMUM_BYTES as u32,
+                    response_bytes,
                 ),
             ],
             resource_requirements: vec![],

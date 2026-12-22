@@ -4,6 +4,27 @@ The `chat-turn-stream` Plot sends ordered committed replies through the shared
 Chat Face for graphical and spoken Masks. Run the deterministic owner Face
 checks with `cargo xtask check owner-face`.
 
+## What reaches the next prompt
+
+In `chat-turn-stream`, the model sends each event to both
+`speech/commit-generated-turns` and `llm/completed-turns-to-text`. The
+speech path can publish a committed segment before generation ends. The
+second path starts with empty Text, which adds no history item. A normal
+completion sends the exact nonempty answer to `conversation.response`.
+The prompt records it with Body authorship. Removing the collector and
+its two Cords leaves the human messages in history and the speech path intact.
+
+The collector holds at most 4,096 UTF-8 bytes. It refuses overflow and
+out-of-order events. Cancellation or a stream ending mid-answer cannot
+publish a partial answer to history. A blocked output retains its place.
+The model's wording and what the speaker played are separate facts.
+
+History belongs to this running conversation. The prompt keeps up to 16
+items and selects the recent suffix that fits alongside the current input,
+Body summary and instructions in 4,096 bytes. The selected generation
+stream still admits at most four turns. Neither restart recovery nor
+renewal of that allowance is established here.
+
 ## Review streaming model equipment on each Host
 
 Start with checked Host Source for the running target. Provision the Face
