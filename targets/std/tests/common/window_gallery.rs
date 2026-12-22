@@ -100,9 +100,8 @@ pub(super) fn verify([a, b, repeat]: [Vec<f32>; 3]) {
         .status()
         .unwrap();
     assert_eq!(child.code(), Some(COMMITTED));
-    let reference = super::gallery_current::recover(root);
-    let (reader, p) = storage(&reference, "consumer", false);
-    let m = ExactVectorManifest::read(&c, &reader, &p).unwrap();
+    let (reference, json) = super::gallery_current::recover(root);
+    let m = ExactVectorManifest::from_json_text(&c, &reference, &json).unwrap();
     let pages: Vec<_> = m
         .pages()
         .iter()

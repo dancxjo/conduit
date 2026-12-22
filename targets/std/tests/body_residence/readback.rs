@@ -4,7 +4,7 @@ use super::*;
 use conduit_core::*;
 use std::{path::Path, sync::Arc};
 
-pub fn read(root: &Path, previous: conduit_body::Body, recovered: BoundedResourceRef) {
+pub fn read(root: &Path, previous: conduit_body::Body, recovered: BoundedResourceRef) -> Vec<u8> {
     let original = Arc::new(residence::selected_operation(
         &root.join("snapshots"),
         "boot/fresh-file-read",
@@ -46,7 +46,7 @@ pub fn read(root: &Path, previous: conduit_body::Body, recovered: BoundedResourc
         .iter()
         .find(|value| value.front_port_id.as_str() == "json")
         .unwrap();
-    assert_eq!(json.bytes.as_ref(), residence::JSON);
+
     let current = result
         .output
         .values
@@ -57,4 +57,5 @@ pub fn read(root: &Path, previous: conduit_body::Body, recovered: BoundedResourc
         current.bytes.as_ref(),
         execution::expected(&compiled, Some(&recovered))
     );
+    json.bytes.to_vec()
 }

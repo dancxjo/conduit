@@ -134,7 +134,20 @@ impl ExactVectorManifest {
             .encode()
             .map_err(|_| SnapshotRefusal::WrongContent)?;
         let bytes = reader.read(authority, &encoded)?;
-        if version(bytes) != reference.lifetime.version {
+        Self::from_json_text(contract, reference, bytes)
+    }
+
+    /// Validate the bounded output of an independently selected read Play.
+    /// The owner supplies its current reference. No page authority is implied.
+    pub fn from_json_text(
+        contract: &VectorIndexContract,
+        reference: &BoundedResourceRef,
+        bytes: &[u8],
+    ) -> Result<Self, SnapshotRefusal> {
+        if bytes.len() > LIMIT
+            || bytes.len() as u64 != reference.extent.bytes
+            || version(bytes) != reference.lifetime.version
+        {
             return Err(SnapshotRefusal::WrongContent);
         }
         let manifest: Manifest =

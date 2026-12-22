@@ -13,6 +13,8 @@ mod execution;
 #[allow(dead_code)]
 #[path = "../body_residence/host.rs"]
 mod host;
+#[path = "../body_residence/readback.rs"]
+mod readback;
 #[allow(dead_code)]
 #[path = "../body_residence/residence.rs"]
 mod residence;
@@ -47,7 +49,7 @@ pub(super) fn commit(root: &Path, manifest: &ExactVectorSnapshot) {
         report.report().terminal,
         TerminalDisposition::Failed { .. }
     ));
-    assert!(run.started);
+    assert!(run.started && run.timer.started());
     run.timer.assert_no_play_allocation();
     assert_eq!(run.output.values.len(), 2);
     assert_eq!(
@@ -65,7 +67,7 @@ pub(super) fn commit(root: &Path, manifest: &ExactVectorSnapshot) {
     .unwrap();
 }
 
-pub(super) fn recover(root: &Path) -> BoundedResourceRef {
+pub(super) fn recover(root: &Path) -> (BoundedResourceRef, Vec<u8>) {
     let previous = serde_json::from_slice(&std::fs::read(root.join("body.json")).unwrap()).unwrap();
     let compiled = source::compile(None);
     let (mut host, _) = host::initialize(&compiled, root, "boot/recovery", None).unwrap();
@@ -86,7 +88,7 @@ pub(super) fn recover(root: &Path) -> BoundedResourceRef {
         report.report().terminal,
         TerminalDisposition::Failed { .. }
     ));
-    assert!(run.started);
+    assert!(run.started && run.timer.started());
     run.timer.assert_no_play_allocation();
     assert_eq!(run.output.values.len(), 1);
     let bytes = run.output.values[0].bytes.as_ref();
@@ -103,5 +105,7 @@ pub(super) fn recover(root: &Path) -> BoundedResourceRef {
     };
     let reference = BoundedResourceRef::decode(data).unwrap();
     assert_eq!(bytes, execution::expected(&compiled, Some(&reference)));
-    reference
+    let retained = body::retained(&session, report.report());
+    let json = readback::read(root, retained, reference.clone());
+    (reference, json)
 }
