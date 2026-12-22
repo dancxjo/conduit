@@ -132,6 +132,18 @@ def audit(pcm):
         return sp.check_output([recog / 'whisper-cli', '-m', recog / 'ggml-tiny.en.bin', '-f', f'/proc/self/fd/{fd}', '-l', 'en', '-nt', '-np', '-t', '4'], pass_fds=(fd,), stderr=sp.DEVNULL, timeout=15).decode().lower()
     finally:
         os.close(fd)
+
+# Decode the exact synthetic stimulus once before opening the microphone.
+# This comparison never selects, retries or supplies words to Chat.
+if not participant:
+    import numpy as np
+    from scipy.signal import resample_poly
+    for ordinal, cue in enumerate(cues, 1):
+        direct = resample_poly(np.frombuffer(cue, '<i2').astype(float), 320, 441)
+        padded = np.pad(direct, (9600, 6400))
+        decoded = audit(np.clip(padded, -32768, 32767).astype('<i2').tobytes())
+        print('digital cue', ordinal, re.findall('[a-z]+', decoded), flush=True)
+
 mixer = ['amixer', '-q', '-c', 'sofhdadsp', 'sset', 'Speaker']
 if not participant:
     before = sp.check_output(['amixer', '-c', 'sofhdadsp', 'sget', 'Speaker'], text=True)
