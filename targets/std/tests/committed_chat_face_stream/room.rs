@@ -162,7 +162,7 @@ impl Room {
                     .copied()
                     .map(i16::from_le_bytes),
             );
-            for (i, raw) in packet[8..].chunks_exact(320).enumerate() {
+            for (i, raw) in packet[8..].as_chunks::<320>().0.iter().enumerate() {
                 let header = PcmFrameHeader::new(
                     PcmSampleRepresentation::Signed16LittleEndian,
                     16_000,
