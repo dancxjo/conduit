@@ -158,7 +158,7 @@ fn prepare_and_run(context: &WorkerContext) -> Result<(), NativeBackingRefusal> 
         return Err(NativeBackingRefusal::UnsupportedProfile);
     }
     let snapshot = Snapshot::capture(std::process::id())?;
-    let ledger = snapshot.ledger(layout, io_span, context.stack)?;
+    let ledger = snapshot.ledger(layout.backing_profile(), io_span, context.stack)?;
     ledger.validate(context.bootstrap.grant)?;
     unsafe { snapshot.prefault() };
     // Prepare serialization before freeze; fixed execution buffers are stack-owned.

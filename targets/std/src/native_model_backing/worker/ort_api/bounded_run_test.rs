@@ -6,6 +6,8 @@ use super::*;
 use crate::native_model_backing::{protocol, NativeBackingGrant};
 #[path = "admission_test.rs"]
 mod admission_test;
+#[path = "checkpoint_ledger_test.rs"]
+mod ledger_test;
 use crate::native_model_backing::worker::linux;
 use std::os::fd::{AsFd, OwnedFd};
 use NativeBackingRefusal::InvalidOutput;
@@ -88,12 +90,17 @@ unsafe fn run(
     session: *mut OrtSession,
     memory: *const OrtMemoryInfo,
     ids: &[i64],
+    input: &mut ledger_test::Inputs,
     dst: &mut [f32],
 ) -> usize {
-    let mut tokens = [0i64; LONG.len()];
+    let ledger_test::Inputs {
+        tokens,
+        length: lengths,
+        scales,
+    } = input;
     tokens[..ids.len()].copy_from_slice(ids);
-    let mut lengths = [ids.len() as i64];
-    let mut scales = [0.667f32, 1.0, 0.8];
+    *lengths = [ids.len() as i64];
+    *scales = [0.667f32, 1.0, 0.8];
     let mut inputs = [ptr::null_mut(); 3];
     let int = ONNXTensorElementDataType::ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64;
     let shape = [1, lengths[0]];
@@ -184,7 +191,7 @@ fn child() -> ! {
     assert_eq!(profile.maximum_calls, 6);
     assert_eq!(bootstrap.graph_sha256, GRAPH);
     let graph = protocol::read_exact_graph(&mut pipe, SIZE, GRAPH).unwrap();
-    let mut dst = vec![f32::NAN; LIMIT];
+    let (input, dst, io) = ledger_test::map();
     // SAFETY: this process owns all native handles until immediate exit.
     unsafe {
         let (api, session) = open_cpu_session(&profile, &graph).unwrap();
@@ -200,27 +207,19 @@ fn child() -> ! {
         )
         .unwrap();
         for ids in [SHORT, LONG] {
-            run(api, session, memory, ids, &mut dst);
+            run(api, session, memory, ids, input, dst);
         }
         let mut reserve = vec![0u8; 32 * 1024 * 1024];
         for page in reserve.chunks_mut(4096) {
             ptr::write_volatile(page.as_mut_ptr(), 1);
         }
         drop(reserve);
-        let snapshot = linux::Snapshot::capture(std::process::id()).unwrap();
-        let private = snapshot.private_capacity().unwrap();
-        eprintln!("before freeze private writable bytes={private}");
-        assert!(
-            private <= bootstrap.grant.maximum_private_bytes,
-            "private mapping ceiling exceeded"
-        );
-        drop(snapshot);
-        linux::freeze().unwrap();
+        ledger_test::freeze(&mut pipe, bootstrap.grant, io);
         let mut sizes = [0usize; 4];
         for (sequence, (slot, ids)) in sizes.iter_mut().zip([LONG, SHORT, LONG, SHORT]).enumerate()
         {
             dst.fill(f32::NAN);
-            *slot = run(api, session, memory, ids, &mut dst);
+            *slot = run(api, session, memory, ids, input, dst);
             if !dst[..*slot].iter().any(|x| x.abs() > 0.0001)
                 || !dst[*slot..].iter().all(|x| x.is_nan())
             {
@@ -283,6 +282,10 @@ fn installed_variable_results_under_worker_freeze() {
         ])
         // The test harness creates a thread before child() can call mallopt.
         // Apply the worker settings before glibc creates a secondary arena.
+        .env(
+            "RUST_MIN_STACK",
+            crate::native_model_backing::profile::STACK_BYTES.to_string(),
+        )
         .env("MALLOC_ARENA_MAX", "1")
         .env("MALLOC_MMAP_MAX_", "0")
         .env("MALLOC_TRIM_THRESHOLD_", "-1")
@@ -292,6 +295,7 @@ fn installed_variable_results_under_worker_freeze() {
         .spawn()
         .unwrap();
     protocol::send_bootstrap(&mut parent, &bootstrap, admitted.resource().bytes()).unwrap();
+    ledger_test::verify(&mut parent, process.id(), bootstrap.grant);
     result_custody_test::receive(parent, admitted.resource().signature());
     let status = process.wait().unwrap();
     assert_eq!(status.code(), Some(42), "{status}");
