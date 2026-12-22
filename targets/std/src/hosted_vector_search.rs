@@ -82,6 +82,9 @@ pub trait HostedVectorSearchAdapter: Send {
     fn cancel(&mut self);
 }
 
+#[cfg(target_os = "linux")]
+pub mod snapshot;
+
 pub struct ExactVectorSearchAdapter {
     capability: CapabilityOffer,
     resource: ResourceOffer,
