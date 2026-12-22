@@ -122,8 +122,10 @@ fn window_through_ordinary_play() {
         assert_eq!(raw.as_slice().len(), 1024);
         assert!(raw
             .as_slice()
-            .chunks_exact(4)
-            .all(|v| f32::from_le_bytes(v.try_into().unwrap()).is_finite()));
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|v| f32::from_le_bytes(*v).is_finite()));
         if let Some(ref first) = prior {
             assert_eq!(first == &output, seed == 1);
         } else {

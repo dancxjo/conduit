@@ -273,9 +273,8 @@ impl Layout {
 }
 
 fn finite_f32(bytes: &[u8]) -> bool {
-    bytes
-        .chunks_exact(4)
-        .all(|v| f32::from_le_bytes(v.try_into().unwrap()).is_finite())
+    let (values, tail) = bytes.as_chunks::<4>();
+    tail.is_empty() && values.iter().all(|v| f32::from_le_bytes(*v).is_finite())
 }
 
 #[cfg(test)]
