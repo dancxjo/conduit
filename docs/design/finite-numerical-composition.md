@@ -34,7 +34,7 @@ a separate bounded port and remains part of the expanded graph.
 |---|---:|---:|---:|---:|
 | Integer dot product | 49 | 39 | 6 | 2 |
 | Norm | 78 | 67 | 7 | 2 |
-| Cosine | 88 | 80 | 6 | 2 |
+| Cosine | 89 | 81 | 6 | 2 |
 
 Line counts include comments and blank lines. The Gear column counts named
 ordinary catalogue and Plot calls. It excludes the Fold declarations, which
