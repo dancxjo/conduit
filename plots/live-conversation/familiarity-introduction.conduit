@@ -1,0 +1,44 @@
+# A name entry is a proposal. Only the participant's subsequent choice
+# on the exact private review may confirm local enrollment. The owner
+# validates the Show, participant and draft. No name or audio enters here.
+type IntroductionAction =
+    review
+    | confirm
+    | decline
+type IntroductionEvidence = {
+    action: IntroductionAction
+    session_current: Boolean
+    private_view: Boolean
+    participant_bound: Boolean
+    name_valid: Boolean
+    same_proposal: Boolean
+    entry_revision: Count
+    interaction_revision: Count
+}
+type IntroductionDecision =
+    refused
+    | declined
+    | review_required
+    | confirmed
+plot familiarity-introduction (
+    >> evidence: IntroductionEvidence
+    decision: IntroductionDecision >>
+) = (
+    let entry = .interaction_revision == .entry_revision
+    let reviewed = .same_proposal && .participant_bound &&
+        .interaction_revision > .entry_revision
+    let valid = .private_view && .name_valid
+    in !.session_current ? IntroductionDecision.refused : (
+        .action >> ? {
+            [IntroductionAction.decline] >> IntroductionDecision.declined
+            [IntroductionAction.review] >> (
+                valid && entry ? IntroductionDecision.review_required :
+                IntroductionDecision.refused
+            )
+            [IntroductionAction.confirm] >> (
+                valid && reviewed ? IntroductionDecision.confirmed :
+                IntroductionDecision.refused
+            )
+        }
+    )
+)
