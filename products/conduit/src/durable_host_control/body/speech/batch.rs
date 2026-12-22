@@ -4,11 +4,12 @@ use conduit_std_host::{
     spoken_face_mask::{SpokenBatch, SpokenBatchDelivery},
     spoken_face_stream_execution::{
         execute_spoken_batch_on_attached_artifact_host,
-        execute_spoken_batch_on_attached_host_with_capture, SpokenPlaybackOutcome,
-        SpokenStreamExecutionRefusal,
+        execute_spoken_batch_on_attached_host_with_capture, SpokenStreamExecutionRefusal,
     },
 };
 use serde_json::{json, Value};
+#[path = "speaker_receipt.rs"]
+mod speaker;
 
 pub(in crate::durable_host_control) fn play_batch(
     host: &mut StdHost,
@@ -35,65 +36,8 @@ pub(in crate::durable_host_control) fn play_batch(
             control,
             host,
         )
-        .map_err(|error| match error {
-            SpokenStreamExecutionRefusal::PlaybackPlay { detail, .. } => {
-                SpeechFailure::PlayRefused(detail)
-            }
-            other => SpeechFailure::Refused(format!("selected speaker Play refused: {other:?}")),
-        })?;
-        let outcome = match &result.outcome {
-            SpokenPlaybackOutcome::Completed => "completed",
-            SpokenPlaybackOutcome::Cancelled => "cancelled",
-            SpokenPlaybackOutcome::Failed => "failed",
-        };
-        let capture = match (&result.outcome, result.same_play_capture.as_ref()) {
-            (SpokenPlaybackOutcome::Completed, Some(capture)) => capture,
-            (SpokenPlaybackOutcome::Completed, None) => {
-                return Err(SpeechFailure::Failed(
-                    "selected speaker Play omitted same-Play WAV capture".into(),
-                ))
-            }
-            (SpokenPlaybackOutcome::Cancelled, _) => {
-                return Err(SpeechFailure::Cancelled(
-                    "selected speaker Play cancelled".into(),
-                ))
-            }
-            (SpokenPlaybackOutcome::Failed, _) => {
-                return Err(SpeechFailure::Failed("selected speaker Play failed".into()))
-            }
-        };
-        // Browser carriers receive only an exact file identity. A local proof
-        // reader resolves it beneath this installation's spoken-artifacts root.
-        let artifact_id = capture
-            .wav_path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .filter(|name| {
-                name.len() == 73
-                    && name.starts_with("play-")
-                    && name.ends_with(".wav")
-                    && name[5..69].bytes().all(|byte| byte.is_ascii_hexdigit())
-            })
-            .ok_or_else(|| SpeechFailure::Failed("same-Play WAV locator is invalid".into()))?;
-        // The admitted reader supplied bounded ordered segments; the playback
-        // entrance validated their exact source digest.
-        let spoken_segments: Vec<&str> = batch
-            .segments
-            .iter()
-            .map(|segment| segment.segment.text.as_str())
-            .collect();
-        let receipt = json!({"stream_identity":result.stream_identity,
-            "source_segments_sha256":result.source_segments_sha256,
-            "spoken_segments":spoken_segments,
-            "plan_id":result.playback_plan_id, "play_id":result.playback_play_id,
-            "provider_sha256":result.provider_sha256,
-            "speaker_blocks_committed":result.playback.metrics.blocks_committed,
-            "speaker_frames_committed":result.playback.metrics.frames_committed,
-            "wav_artifact_id":artifact_id, "wav_sha256":capture.wav_sha256,
-            "wav_bytes":capture.wav_bytes, "pcm_sha256":capture.pcm_sha256,
-            "pcm_bytes":capture.pcm_bytes, "pcm_blocks":capture.pcm_blocks,
-            "outcome":outcome});
-        Ok((receipt, result.delivery()))
+        .map_err(speaker::refusal)?;
+        speaker::receipt(&result, batch)
     } else {
         let result = execute_spoken_batch_on_attached_artifact_host(
             face,
