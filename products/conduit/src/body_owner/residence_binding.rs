@@ -24,11 +24,12 @@ impl Owner {
     pub(crate) fn has_residence(&self) -> bool {
         self.residence.is_some()
     }
-    pub(crate) fn run_residence_json(
+    pub(in crate::durable_host::owner) fn run_residence_json(
         &mut self,
         root: &Path,
         json: Option<String>,
         maximum_millis: u64,
+        expected: super::super::residence_condition::ExpectedCurrent,
     ) -> Result<serde_json::Value, String> {
         let payload = json
             .map(|json| {
@@ -40,7 +41,15 @@ impl Owner {
                 Ok(json.into_bytes())
             })
             .transpose()?;
-        let outcome = self.run_selected_residence(root, payload, maximum_millis)?;
+        let condition = expected.checked(payload.is_some())?;
+        let outcome = self.run_selected_residence_with_receipt(
+            root,
+            payload,
+            maximum_millis,
+            condition,
+            None,
+            |_, _| Ok(None),
+        )?;
         let (completion, reference) = match &outcome.completion {
             ResidenceCompletion::Published(reference) => {
                 ("published", Some(reference.encode().map_err(super::debug)?))

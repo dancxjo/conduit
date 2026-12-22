@@ -4,6 +4,7 @@ use sha2::{Digest, Sha256};
 
 fn header(graph_sha256: [u8; 32]) -> Bootstrap {
     Bootstrap {
+        reply_format: ReplyFormat::BoundedV1,
         profile: NativeCpuProfile {
             runtime_library: "/fixture/runtime".into(),
             runtime_sha256: profile::RUNTIME_SHA256,
@@ -66,4 +67,13 @@ fn large_raw_transfer_keeps_control_bound_without_admitting_unlisted_model() {
         graph
     );
     assert!(input.is_empty());
+}
+
+#[test]
+fn incompatible_or_missing_reply_format_refuses_preparation() {
+    let mut wire = serde_json::to_value(header(Layout::Sequence.graph_digest())).unwrap();
+    wire.as_object_mut().unwrap().remove("reply_format");
+    assert!(serde_json::from_value::<Bootstrap>(wire.clone()).is_err());
+    wire["reply_format"] = serde_json::json!("unknown");
+    assert!(serde_json::from_value::<Bootstrap>(wire).is_err());
 }

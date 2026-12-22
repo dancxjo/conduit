@@ -33,3 +33,40 @@ macro_rules! finite_operations {
 }
 finite_operations!(binary32, f32, 4);
 finite_operations!(binary64, f64, 8);
+
+/// Finite scalar operations used by authored numerical reductions.
+#[derive(Clone, Copy)]
+pub(crate) enum FiniteFloatCall {
+    Widen,
+    SquareRoot,
+}
+
+impl FiniteFloatCall {
+    pub(crate) fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "value/f64" => Some(Self::Widen),
+            "math/sqrt-f64" => Some(Self::SquareRoot),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn source_kind(self) -> &'static str {
+        match self {
+            Self::Widen => conduit_core::F32_INFO_ID,
+            Self::SquareRoot => conduit_core::F64_INFO_ID,
+        }
+    }
+
+    pub(crate) fn evaluate(self, input: &[u8]) -> Option<[u8; 8]> {
+        match self {
+            Self::Widen => {
+                let value = f32::from_le_bytes(input.try_into().ok()?);
+                value.is_finite().then(|| f64::from(value).to_le_bytes())
+            }
+            Self::SquareRoot => {
+                let value = f64::from_le_bytes(input.try_into().ok()?);
+                (value.is_finite() && value >= 0.0).then(|| libm::sqrt(value).to_le_bytes())
+            }
+        }
+    }
+}

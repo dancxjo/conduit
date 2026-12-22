@@ -201,3 +201,79 @@ fn finite_binary64_operations_preserve_intermediate_rounding_and_refuse_invalid_
         0f64.to_le_bytes()
     );
 }
+
+#[test]
+fn finite_widening_and_square_root_agree_in_prepared_and_portable_evaluation() {
+    let source =
+        "plot proof (\n >> value: F32\n result: F64 >>\n) = (math/sqrt-f64(value/f64(.)))\n";
+    let program = program(source).unwrap();
+    let program =
+        PortableExpressionProgram::from_canonical_hex(&program.canonical_hex().unwrap()).unwrap();
+    let mut prepared = PreparedPortableExpressionEvaluator::new(&program).unwrap();
+    let cases = [0.0f32, -0.0, 2.0, 81.0, f32::from_bits(1), f32::MAX];
+    let expected = cases.map(|x| f64::from(x).sqrt().to_le_bytes());
+    let ((), allocation) = allocation_probe::observe(|| {
+        for (value, expected) in cases.into_iter().zip(expected) {
+            assert_eq!(prepared.evaluate(&value.to_le_bytes()).unwrap(), expected);
+        }
+    });
+    assert_eq!((allocation.allocations, allocation.reallocations), (0, 0));
+    for (value, expected) in cases.into_iter().zip(expected) {
+        assert_eq!(program.evaluate(&value.to_le_bytes()).unwrap(), expected);
+    }
+    for value in [-1.0f32, f32::INFINITY, f32::NAN] {
+        assert!(matches!(
+            program.evaluate(&value.to_le_bytes()),
+            Err(PortableExpressionEvaluationRefusal::Arithmetic)
+        ));
+        assert!(matches!(
+            prepared.evaluate(&value.to_le_bytes()),
+            Err(PortableExpressionEvaluationRefusal::Arithmetic)
+        ));
+    }
+}
+
+#[test]
+fn square_root_and_widening_preserve_the_enclosing_lexical_scope() {
+    let program = program(
+        "plot proof (\n >> value: F32\n result: F64 >>\n) = (\n\
+         let positive = . > 0x00000000\n\
+         in math/sqrt-f64(value/f64(positive ? . : 0x3f800000))\n)\n",
+    )
+    .unwrap();
+    let mut prepared = PreparedPortableExpressionEvaluator::new(&program).unwrap();
+    for (input, expected) in [(9.0f32, 3.0f64), (0.0, 1.0)] {
+        let input = input.to_le_bytes();
+        assert_eq!(program.evaluate(&input).unwrap(), expected.to_le_bytes());
+        assert_eq!(prepared.evaluate(&input).unwrap(), expected.to_le_bytes());
+    }
+}
+
+#[test]
+fn prepared_float_locals_reuse_exact_fixed_width_values_without_allocation() {
+    for (kind, input, expected) in [
+        (
+            "F32",
+            0.5f32.to_le_bytes().to_vec(),
+            0.25f32.to_le_bytes().to_vec(),
+        ),
+        (
+            "F64",
+            0.5f64.to_le_bytes().to_vec(),
+            0.25f64.to_le_bytes().to_vec(),
+        ),
+    ] {
+        let program = program(&format!(
+            "plot proof (\n >> value: {kind}\n result: {kind} >>\n) = (let local = . in local * local)\n"
+        ))
+        .unwrap();
+        let mut prepared = PreparedPortableExpressionEvaluator::new(&program).unwrap();
+        assert_eq!(program.evaluate(&input).unwrap(), expected);
+        let ((), allocations) = allocation_probe::observe(|| {
+            for _ in 0..64 {
+                assert_eq!(prepared.evaluate(&input).unwrap(), expected);
+            }
+        });
+        assert_eq!((allocations.allocations, allocations.reallocations), (0, 0));
+    }
+}

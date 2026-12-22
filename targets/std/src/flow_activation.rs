@@ -10,6 +10,8 @@ use conduit_core::{
     PreparationHostIdentity, PreparedFragmentReceipt, PreparedPlan,
 };
 
+pub use crate::installed_std::local_collection_operations::install_local_collection_operations;
+
 mod value_scan;
 pub use value_scan::{
     install_value_scan, value_scan_child_steps, value_scan_offer, VALUE_SCAN_ARTIFACT,

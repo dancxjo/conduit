@@ -1,6 +1,6 @@
 //! Fixed single-request framing; no scheduling or native-session authority.
 use super::NativeBackingRefusal;
-use crate::native_model_backing::protocol::request;
+use crate::native_model_backing::protocol::{reply, request};
 use crate::native_model_backing::Layout;
 use std::io::{self, Read, Write};
 
@@ -50,9 +50,9 @@ impl Exchange {
         if self.phase != Phase::Idle {
             return Err(NativeBackingRefusal::Protocol);
         }
-        self.layout.pack_parts(values, &mut self.request[5..])?;
-        self.request[0] = 1;
-        self.request[1..5].copy_from_slice(&sequence.to_le_bytes());
+        request::encode(&mut self.request, sequence, |frame| {
+            self.layout.pack_parts(values, frame)
+        })?;
         // Completion requires every byte to be overwritten for this request.
         self.sent = 0;
         self.received = 0;
@@ -76,12 +76,18 @@ impl Exchange {
             return Ok(false);
         }
         let before = self.received;
-        let complete = crate::native_model_backing::protocol::reply::poll(
-            output,
-            self.request[1..5].try_into().unwrap(),
-            &mut self.reply,
-            &mut self.received,
-        )?;
+        let sequence = self.request[1..5].try_into().unwrap();
+        let complete = if self.layout == Layout::Sequence {
+            reply::poll_bounded(
+                output,
+                sequence,
+                &mut self.reply,
+                &mut self.received,
+                self.layout.elements()[0].byte_width() as usize,
+            )?
+        } else {
+            reply::poll(output, sequence, &mut self.reply, &mut self.received)?
+        };
         if self.layout == Layout::Expand {
             // A read may end inside the sequence header or the repeated scalar.
             // Check only newly arrived payload bytes, preserving their byte phase.
@@ -109,20 +115,23 @@ impl Exchange {
     }
     fn check_inline_reply(&self) -> Result<(), NativeBackingRefusal> {
         if self.layout == Layout::Window {
-            return if self.layout.valid_output(&self.reply[4..]) {
+            return self
+                .layout
+                .valid_output(&self.reply[4..self.received])
+                .then_some(())
+                .ok_or(NativeBackingRefusal::InvalidOutput);
+        }
+        if self.layout == Layout::Sequence {
+            let expected = self.layout.unpack(&self.request[5..])?;
+            return if self.reply[reply::BOUNDED_HEADER..self.received] == *expected {
                 Ok(())
             } else {
                 Err(NativeBackingRefusal::InvalidOutput)
             };
         }
-        if self.layout == Layout::Sequence
-            && self.request[5 + self.layout.bytes()] != self.reply[4 + self.layout.bytes()]
-        {
-            return Err(NativeBackingRefusal::InvalidOutput);
-        }
-        for i in 0..self.layout.count() {
+        for i in 0..self.layout.outputs().len() {
             let src = self.layout.range(self.layout.source_index(i));
-            let dst = self.layout.active_range(
+            let dst = self.layout.output_range(
                 i,
                 self.layout
                     .output_width(*self.layout.widths().last().unwrap()),
@@ -144,12 +153,10 @@ impl Exchange {
         if self.phase != Phase::Ready {
             return Ok(None);
         }
-        // Only lend the checked payload. Padding and the width tag stay in
-        // the transport, and reuse requires a complete overwrite before another borrow.
-        let value = if matches!(self.layout, Layout::Expand | Layout::Window) {
-            &self.reply[4..]
-        } else {
-            self.layout.unpack(&self.reply[4..])?
+        // A shorter successor must never expose the previous frame's tail.
+        let value = match self.layout {
+            Layout::Sequence => &self.reply[reply::BOUNDED_HEADER..self.received],
+            _ => &self.reply[4..self.received],
         };
         match input.write(b"C") {
             Ok(1) => {}

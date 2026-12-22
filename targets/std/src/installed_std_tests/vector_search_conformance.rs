@@ -287,6 +287,25 @@ fn adapters_expose_equal_hit_semantics_but_distinct_proof_classes() {
         hnsw.execute(hnsw_placement, &query, &mut hnsw_output),
         crate::hosted_vector_search::HostedVectorSearchTerminal::Produced
     );
+    for (adapter, placement, prior) in [
+        (
+            &mut exact as &mut dyn HostedVectorSearchAdapter,
+            exact_placement,
+            &exact_output,
+        ),
+        (
+            &mut hnsw as &mut dyn HostedVectorSearchAdapter,
+            hnsw_placement,
+            &hnsw_output,
+        ),
+    ] {
+        let mut reused = prior.clone();
+        assert_eq!(
+            adapter.execute(placement, b"{", &mut reused),
+            crate::hosted_vector_search::HostedVectorSearchTerminal::MalformedInput
+        );
+        assert!(reused.is_empty());
+    }
     let exact: VectorSearchValue<String> = serde_json::from_slice(&exact_output).unwrap();
     let hnsw: VectorSearchValue<String> = serde_json::from_slice(&hnsw_output).unwrap();
     assert_eq!(
@@ -332,8 +351,13 @@ fn provider_loss_is_terminal_and_emits_no_retrieval_value() {
     })
     .unwrap();
     let mut adapter = hnsw_adapter("process/hnsw-provider-loss");
-    adapter.mark_provider_lost().unwrap();
     let mut output = Vec::new();
+    assert_eq!(
+        adapter.execute(placement, &query, &mut output),
+        crate::hosted_vector_search::HostedVectorSearchTerminal::Produced
+    );
+    assert!(!output.is_empty());
+    adapter.mark_provider_lost().unwrap();
     assert_eq!(
         adapter.execute(placement, &query, &mut output),
         crate::hosted_vector_search::HostedVectorSearchTerminal::ProviderLost

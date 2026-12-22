@@ -2,7 +2,10 @@
 use super::*;
 use crate::hosted_vector_search::snapshot::{ExactVectorManifest, MAXIMUM_EXACT_PAGES as N};
 
+use crate as host;
 #[path = "vector_gallery_play.rs"]
+mod gallery_margin;
+#[path = "../../tests/common/gallery_search.rs"]
 mod gallery_play;
 
 fn contract() -> VectorIndexContract {
@@ -40,6 +43,21 @@ fn recover(root: &Path, reference: &BoundedResourceRef) {
         .iter()
         .map(|r| storage(root, "new-boot", false, r))
         .collect();
+    let inventory =
+        |pages: &[_], value: &str| manifest.sources_for_value(&c, reference, pages, value);
+    assert_eq!(
+        inventory(&pages, "slot/3").unwrap(),
+        ["source/09", "source/10", "source/11"]
+    );
+    assert!(inventory(&pages, "slot/absent").unwrap().is_empty());
+    assert!(matches!(
+        inventory(&pages[..N - 1], "slot/absent"),
+        Err(SnapshotRefusal::WrongContent)
+    ));
+    assert!(matches!(
+        manifest.sources_for_value(&c, &manifest.pages()[0], &pages, "slot/3"),
+        Err(SnapshotRefusal::WrongContent)
+    ));
     let open = |pages: &[_]| manifest.reopen("process/paged", c.clone(), grant(), pages);
     assert!(matches!(
         open(&pages[..N - 1]),
@@ -50,6 +68,7 @@ fn recover(root: &Path, reference: &BoundedResourceRef) {
     pages.swap(0, 1);
     let authority = std::mem::take(&mut pages[N - 1].1.authority);
     assert!(open(&pages).is_err());
+    assert!(inventory(&pages, "slot/3").is_err());
     pages[N - 1].1.authority = authority;
     let mut denied = grant();
     denied.authority.query = false;
@@ -69,17 +88,61 @@ fn recover(root: &Path, reference: &BoundedResourceRef) {
         filters: conduit_ai::MetadataFilters::from_values(vec![]).unwrap(),
         temporal_intent: None,
     };
+    let start = std::time::Instant::now();
     let (adapter, lookup) = open(&pages).unwrap();
-    let result = gallery_play::search(adapter, serde_json::to_vec(&query).unwrap());
+    let opened = start.elapsed();
+    let search_start = std::time::Instant::now();
+    let mut prepared = gallery_play::PreparedSearch::prepare(adapter, c.bounds.maximum_results);
+    let setup = search_start.elapsed();
+    let full = serde_json::to_vec(&query).unwrap();
+    let result = prepared.run(full.clone());
+    let mut first = query.clone();
+    first.embedding = corpus()[0].record.embedding.clone();
+    first.top_k = 1;
+    let one = serde_json::to_vec(&first).unwrap();
+    // Separate Plays share only the installed Host and verified Plan.
+    let mut timings = [[std::time::Duration::ZERO; 9]; 2];
+    let [single_samples, full_samples] = &mut timings;
+    for (single_time, full_time) in single_samples.iter_mut().zip(full_samples) {
+        for (workload, (bytes, elapsed)) in [(one.clone(), single_time), (full.clone(), full_time)]
+            .into_iter()
+            .enumerate()
+        {
+            let start = std::time::Instant::now();
+            let next = prepared.run(bytes);
+            *elapsed = start.elapsed();
+            assert_eq!(next.candidate_count, N as u32);
+            if workload == 0 {
+                assert_eq!(next.hits.len(), 1);
+                assert_eq!(next.hits[0].source_identity, "source/00");
+                assert_eq!(
+                    next.hits[0].index_generation,
+                    result.hits[0].index_generation
+                );
+                assert_eq!(next.hits[0].score.value(), 1.0);
+            } else {
+                assert_eq!(next.hits, result.hits);
+            }
+        }
+    }
+    for samples in &mut timings {
+        samples.sort_unstable();
+    }
+    let [single, all] = timings.map(|samples| samples[4]);
     assert_eq!(result.hits.len(), N);
     assert_eq!(result.candidate_count, N as u32);
     // Include a distinct competitor, but omit most of the authorized gallery.
     query.top_k = 4;
     let (limited, _) = open(&pages).unwrap();
-    let partial = gallery_play::search(limited, serde_json::to_vec(&query).unwrap());
+    let partial = gallery_play::search(
+        limited,
+        serde_json::to_vec(&query).unwrap(),
+        c.bounds.maximum_results,
+    );
     assert_eq!(partial.candidate_count, N as u32);
     assert_eq!(partial.hits, result.hits[..4]);
-    gallery_play::verify_margin(&result, &partial, c.generation, manifest.pages().len());
+    gallery_margin::verify_margin(&result, &partial, c.generation, manifest.pages().len());
+
     assert_eq!(result.hits[0].score.value(), 1.0);
     let mut stale = result.hits[0].clone();
     stale.index_generation += 1;
@@ -101,6 +164,75 @@ fn recover(root: &Path, reference: &BoundedResourceRef) {
         let record = ExactVectorSnapshot::fetch_source(&c, located, hit, &selected, &read).unwrap();
         assert_eq!(record.value, format!("slot/{}", i / 3));
     }
+    use crate::hosted_vector_search::snapshot::{ExactVectorChange, PreparedPagedRevision};
+    let mut editor = grant();
+    editor.authority.query = false;
+    editor.authority.upsert = true;
+    editor.authority_identity = "correct".into();
+    let handle = VectorIndexState::new(c.clone(), vec![editor.clone()])
+        .unwrap()
+        .handle("correct")
+        .unwrap();
+    let mut correction = corpus().pop().unwrap();
+    correction.record.value = "corrected".into();
+    let start = std::time::Instant::now();
+    let revised = PreparedPagedRevision::prepare(
+        &c,
+        reference,
+        &manifest,
+        &pages,
+        editor,
+        &handle,
+        "correction".into(),
+        ExactVectorChange::Upsert(&correction),
+    )
+    .unwrap();
+    for item in revised
+        .pages()
+        .iter()
+        .chain(std::iter::once(revised.manifest().root()))
+    {
+        let (writer, gear) = storage(root, "update", true, item.reference());
+        item.publish(&writer, &gear).unwrap();
+    }
+    let published = start.elapsed();
+    eprintln!("records={N} reopen={opened:?} setup={setup:?} median_play_top1={single:?} median_play_full={all:?} prepare_and_publish_upsert={published:?}");
+    let mut next = c.clone();
+    next.generation = revised.proposed_mutation().generation;
+    let (reader, gear) = storage(
+        root,
+        "revised",
+        false,
+        revised.manifest().root().reference(),
+    );
+    let fresh = ExactVectorManifest::read(&next, &reader, &gear).unwrap();
+    let reads: Vec<_> = fresh
+        .pages()
+        .iter()
+        .map(|r| storage(root, "revised", false, r))
+        .collect();
+    let (adapter, revised_lookup) = fresh
+        .reopen("process/corrected", next.clone(), grant(), &reads)
+        .unwrap();
+    let corrected = gallery_play::search(
+        adapter,
+        serde_json::to_vec(&query).unwrap(),
+        next.bounds.maximum_results,
+    );
+    let best = &corrected.hits[0];
+    assert_eq!(best.value, "corrected");
+    assert!(matches!(
+        revised_lookup.locate(&result.hits[0]),
+        Err(SnapshotRefusal::WrongGeneration)
+    ));
+    let page = revised_lookup.locate(best).unwrap();
+    let (reader, gear) = storage(root, "corrected-fetch", false, page);
+    assert_eq!(
+        ExactVectorSnapshot::fetch_source(&next, page, best, &reader, &gear)
+            .unwrap()
+            .value,
+        "corrected"
+    );
 }
 
 #[test]
@@ -129,6 +261,7 @@ fn fresh_process_opens_complete_paged_corpus_and_searches_the_last_page() {
             "--exact",
             std::thread::current().name().unwrap(),
             "--test-threads=1",
+            "--nocapture",
         ])
         .current_dir(root.path())
         .env(
@@ -137,6 +270,7 @@ fn fresh_process_opens_complete_paged_corpus_and_searches_the_last_page() {
         )
         .output()
         .unwrap();
+    eprint!("{}", String::from_utf8_lossy(&child.stderr));
     assert!(
         child.status.success()
             && String::from_utf8_lossy(&child.stdout).contains("1 passed; 0 failed"),
@@ -321,3 +455,9 @@ fn paged_changes_require_current_complete_membership_and_specific_authority() {
         }
     }
 }
+
+#[path = "vector_page_interruption.rs"]
+mod interruption;
+
+#[path = "vector_page_removal.rs"]
+mod removal;

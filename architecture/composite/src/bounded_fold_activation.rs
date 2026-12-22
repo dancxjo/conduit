@@ -57,6 +57,35 @@ pub struct BoundedFoldActivationHost {
 }
 
 impl BoundedFoldActivationHost {
+    pub(super) fn state(&self) -> &BoundedFoldState {
+        &self.state
+    }
+
+    pub(super) fn has_item_budget(&self) -> bool {
+        !self.ready.is_empty()
+    }
+
+    pub(super) fn is_fresh_for(&self, planned: &PlannedFoldActivation) -> bool {
+        &self.planned == planned
+            && self.state == BoundedFoldState::Idle
+            && self.ready.len() == usize::from(planned.limits.maximum_items)
+    }
+
+    pub(super) fn bind_parent_play(
+        &mut self,
+        parent: &conduit_core::ActivePlayId,
+    ) -> Result<(), BoundedFoldError> {
+        if !self.is_fresh_for(&self.planned) {
+            return Err(BoundedFoldError::InvalidLifecycle);
+        }
+        for (invocation, child) in self.ready.iter_mut().rev().enumerate() {
+            child
+                .bind_parent_play(parent, &self.planned.activation_id, invocation as u16)
+                .map_err(BoundedFoldError::Refused)?;
+        }
+        Ok(())
+    }
+
     #[cfg(feature = "fixture-registry-preparation")]
     pub fn prepare(
         planned: &PlannedFoldActivation,

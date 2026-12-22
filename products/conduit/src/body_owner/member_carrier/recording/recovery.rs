@@ -134,6 +134,7 @@ impl Owner {
             root,
             Some(payload.to_vec()),
             5000,
+            None,
             Some(Sha256::digest(payload).into()),
             |owner, outcome| {
                 let super::super::super::residence::ResidenceCompletion::Published(reference) =

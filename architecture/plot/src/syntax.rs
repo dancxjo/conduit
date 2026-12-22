@@ -243,31 +243,54 @@ pub struct NamedGear {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ActivationCapacity {
+    Exact(u16),
+    Parameter(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ActivationSyntax {
     Each {
-        maximum_items: u16,
+        maximum_items: ActivationCapacity,
     },
     Select {
-        maximum_items: u16,
+        maximum_items: ActivationCapacity,
     },
     Fold {
         initial: Box<Expression>,
-        maximum_items: u16,
+        maximum_items: ActivationCapacity,
     },
     Scan {
         initial: Box<Expression>,
-        maximum_items: u16,
+        maximum_items: ActivationCapacity,
     },
 }
 
 impl ActivationSyntax {
-    pub fn maximum_items(&self) -> u16 {
+    pub fn maximum_items(&self) -> Option<u16> {
+        match self.capacity() {
+            ActivationCapacity::Exact(count) => Some(*count),
+            ActivationCapacity::Parameter(_) => None,
+        }
+    }
+
+    pub fn capacity(&self) -> &ActivationCapacity {
         match self {
             Self::Each { maximum_items }
             | Self::Select { maximum_items }
             | Self::Fold { maximum_items, .. }
-            | Self::Scan { maximum_items, .. } => *maximum_items,
+            | Self::Scan { maximum_items, .. } => maximum_items,
         }
+    }
+
+    pub(crate) fn specialize_capacity(&mut self, exact: u16) {
+        let maximum_items = match self {
+            Self::Each { maximum_items }
+            | Self::Select { maximum_items }
+            | Self::Fold { maximum_items, .. }
+            | Self::Scan { maximum_items, .. } => maximum_items,
+        };
+        *maximum_items = ActivationCapacity::Exact(exact);
     }
 }
 

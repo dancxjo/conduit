@@ -8,6 +8,7 @@ pub(crate) use controller::service_workset_tests::{
 };
 mod image;
 mod native_observation;
+mod residence_condition;
 mod retained_source;
 mod state;
 use conduit_body::ResidentPlot;
@@ -188,7 +189,11 @@ fn scoped_todo_initial(
     if activation.selected_plot != "todo/transition" {
         return Err("installed Todo scan requires the exact transition child".into());
     }
-    let ActivationSyntax::Scan { maximum_items, .. } = &activation.mode else {
+    let ActivationSyntax::Scan {
+        maximum_items: conduit_plot::ActivationCapacity::Exact(maximum_items),
+        ..
+    } = &activation.mode
+    else {
         return Err("installed Todo activation is not scan".into());
     };
     let bytes = activation
@@ -241,7 +246,11 @@ fn scoped_thermostat_initial(
     if activation.selected_plot != "thermostat/transition" {
         return Err("installed Thermostat scan requires the exact transition child".into());
     }
-    let ActivationSyntax::Scan { maximum_items, .. } = &activation.mode else {
+    let ActivationSyntax::Scan {
+        maximum_items: conduit_plot::ActivationCapacity::Exact(maximum_items),
+        ..
+    } = &activation.mode
+    else {
         return Err("installed Thermostat activation is not scan".into());
     };
     if *maximum_items == 0 || *maximum_items > 256 {
@@ -288,6 +297,8 @@ enum Request {
         maximum_millis: u64,
     },
     ResidenceRun {
+        #[serde(default)]
+        expected_current: residence_condition::ExpectedCurrent,
         json: Option<String>,
         maximum_millis: u64,
     },
@@ -424,12 +435,12 @@ pub(crate) fn run(source: &Path, directory: &Path, name: &str) -> Result<(), Str
                             #[cfg(not(target_os = "linux"))]
                             owner.plan_with_source(&canonical_source, &checked)?;
                         }
-                        Request::ResidenceRun { json, maximum_millis } => {
+                        Request::ResidenceRun { json, maximum_millis, expected_current } => {
                             if length > 16 * 1024 { return Err("residence request exceeds 16 KiB".into()); }
                             #[cfg(target_os = "linux")]
-                            emit(&owner.run_residence_json(&root, json, maximum_millis)?)?;
+                            emit(&owner.run_residence_json(&root, json, maximum_millis, expected_current)?)?;
                             #[cfg(not(target_os = "linux"))]
-                            { let _ = (json, maximum_millis); return Err("selected Body residence requires Linux".into()); }
+                            { let _ = (json, maximum_millis, expected_current); return Err("selected Body residence requires Linux".into()); }
                         }
                         Request::Run { maximum_millis } => {
                             #[cfg(target_os = "linux")]

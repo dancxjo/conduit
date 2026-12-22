@@ -48,6 +48,8 @@ pub enum CheckSuite {
     SemanticEffects,
     /// Check fixed-profile DSP, conversion, closing-Flow and owned-memory contracts.
     FixedNumericDsp,
+    /// Run bounded authored numerical collections and their native reference proof.
+    NumericalCollections,
     /// Check Crib/Stem preparation and bounded reviewed Linux source building.
     #[value(name = "crib-preparation", alias = "creche-preparation")]
     CrechePreparation,

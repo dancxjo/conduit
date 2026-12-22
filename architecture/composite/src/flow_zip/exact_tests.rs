@@ -196,3 +196,46 @@ fn exact_pair_unequal_close_is_consumed_with_the_refusal() {
         assert!(<FlowZipExactBack as StepBack<2>>::prepared_output(&back, PortId(0)).is_none());
     }
 }
+
+#[test]
+fn pair_limit_charges_committed_outputs_and_refuses_extra_pairs() {
+    let ty = StructuredInfoType::leaf(kind_id("value/count")).unwrap();
+    let contract = CheckedValueContract::new(kind_id("value/count"), 8, vec![]).unwrap();
+    let mut back = FlowZipExactBack::prepare_bounded(
+        &contract,
+        ty.clone(),
+        &contract,
+        ty,
+        core::num::NonZeroU16::MIN,
+    )
+    .unwrap();
+    let bytes = conduit_core::encode_count(1);
+    let values = [Some(bytes.as_slice()); 2];
+    for _ in 0..2 {
+        assert_eq!(
+            step(&mut back, values, [false; 2], false),
+            StepOutcome::Progress
+        );
+    }
+    assert_eq!(
+        step(&mut back, [None; 2], [false; 2], false),
+        StepOutcome::Await
+    );
+    assert_eq!(
+        step(&mut back, [None; 2], [false; 2], true),
+        StepOutcome::Progress
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            step(&mut back, values, [false; 2], true),
+            StepOutcome::Progress
+        );
+    }
+    assert!(matches!(
+        step(&mut back, [None; 2], [false; 2], true),
+        StepOutcome::Fail(Failure {
+            code: FailureCode::WorkBudgetExhausted,
+            ..
+        })
+    ));
+}

@@ -148,6 +148,18 @@ fn native_admission_failures_propagate_before_host_capability_publication() {
     use conduit_std_host::native_model_backing::NativeBackingRefusal;
     let runtime = fixture::profile();
     let _ = common::host_plan(fixture::SOURCE, |signature| {
+        // A requested resource output must not silently fall back to inline.
+        assert!(matches!(
+            conduit_std_host::hosted_native_model::prepare_retained_native_model(
+                fixture::model(signature.clone()),
+                fixture::worker(),
+                runtime.clone(),
+                fixture::grant()
+            ),
+            Err(NativeModelPrepareRefusal::Native(
+                NativeBackingRefusal::UnsupportedProfile
+            ))
+        ));
         let mut wrong = runtime.clone();
         wrong.runtime_sha256[0] ^= 1;
         assert!(matches!(
@@ -388,6 +400,47 @@ fn native_mixed_integer_and_float_keep_exact_bits_through_one_play() {
     left.value.backing = TensorBacking::Inline(BoundedBytes::new(&integer).unwrap());
     let bundle = NamedTensorBundle::from_values(vec![left, right]).unwrap();
     verify_pair(&mut host, &plan, runtime, bundle.clone(), bundle);
+}
+
+#[test]
+#[ignore = "explicit installed runtime required; cargo xtask check model-native-inference"]
+fn native_single_input_reaches_both_distinct_outputs() {
+    let mut runtime = None;
+    let (mut host, plan) = common::host_plan(
+        include_str!("fixtures/model-duplicate.conduit"),
+        |signature| {
+            let model = fixture::imported_ports(
+                signature,
+                include_bytes!("fixtures/model-duplicate.onnx"),
+                "model/duplicate@1",
+                "bounded-duplicate",
+                "tensor/f32@1",
+                &[("scalar", "a")],
+                &[("left", "c"), ("right", "d")],
+            );
+            let prepared = prepare_native_model(
+                model,
+                fixture::worker(),
+                fixture::profile(),
+                fixture::grant(),
+            )
+            .unwrap();
+            runtime = Some(prepared.runtime_identity().clone());
+            Box::new(prepared)
+        },
+    );
+    let input = fixture::scalar(0x80000000);
+    let mut left = input.get()[0].clone();
+    let mut right = left.clone();
+    left.name = "left".into();
+    right.name = "right".into();
+    verify_pair(
+        &mut host,
+        &plan,
+        runtime.unwrap(),
+        input,
+        NamedTensorBundle::from_values(vec![left, right]).unwrap(),
+    );
 }
 
 fn verify_pair(

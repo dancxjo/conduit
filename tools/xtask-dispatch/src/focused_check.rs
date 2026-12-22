@@ -12,6 +12,8 @@ mod angle_reference;
 mod dsp_shared_compositions;
 #[path = "../../xtask/src/suites/inverse_angle.rs"]
 mod inverse_angle;
+#[path = "../../xtask/src/suites/numerical_collections.rs"]
+mod numerical_collections;
 #[path = "../../xtask/src/suites/parser_scorer.rs"]
 mod parser_scorer;
 #[path = "../../xtask/src/suites/physical_values.rs"]
@@ -79,6 +81,11 @@ fn selected(arguments: &[String]) -> Option<Suite> {
             steps: acoustic_flow::STEPS,
             path: "tools/xtask/src/suites/acoustic_flow.rs",
             source: include_bytes!("../../xtask/src/suites/acoustic_flow.rs"),
+        }),
+        [check, suite] if check == "check" && suite == "numerical-collections" => Some(Suite {
+            steps: numerical_collections::STEPS,
+            path: "tools/xtask/src/suites/numerical_collections.rs",
+            source: include_bytes!("../../xtask/src/suites/numerical_collections.rs"),
         }),
         [check, suite] if check == "check" && suite == "acoustic-control" => Some(Suite {
             steps: acoustic_control::STEPS,
@@ -193,6 +200,7 @@ mod tests {
             ("resource-snapshot", resource_snapshot::STEPS),
             ("linux-snapshot", linux_snapshot::STEPS),
             ("acoustic-flow", acoustic_flow::STEPS),
+            ("numerical-collections", numerical_collections::STEPS),
             ("ambient-observations", ambient_observations::STEPS),
             ("acoustic-control", acoustic_control::STEPS),
             ("angle-reference", angle_reference::STEPS),

@@ -138,6 +138,18 @@ pub struct PatchbayGear {
     /// Direct, finite controls projected from the exact checked configuration
     /// and its authoritative Kind contract. This is never a configuration store.
     pub controls: Vec<crate::FaceControl>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activation: Option<PatchbayActivation>,
+}
+
+/// Static activation facts tied to the checked child and the authored startup.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PatchbayActivation {
+    pub child_plot: String,
+    pub child_checked_plot_id: CheckedPlotId,
+    pub maximum_items: u16,
+    pub accumulator_kind: Option<KindId>,
+    pub initial_digest: Option<[u8; 32]>,
 }
 
 /// Source declaration facts attached to the exact enclosing Cord contract.

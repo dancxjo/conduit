@@ -1,13 +1,4 @@
 use super::*;
-use crate as host;
-#[path = "../../tests/common/gallery_search.rs"]
-mod installed_search;
-pub(super) fn search(
-    adapter: ExactVectorSearchAdapter,
-    query: Vec<u8>,
-) -> VectorSearchValue<String> {
-    installed_search::search(adapter, query, super::contract().bounds.maximum_results)
-}
 #[path = "../../../../plots/live-conversation/proof/familiarity.rs"]
 mod proof;
 
