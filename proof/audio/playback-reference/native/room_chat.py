@@ -549,8 +549,10 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                 if active is not None:
                     active.result(timeout=35)
             assert opened == turns and replied
-            assert test.wait(timeout=45 if resident else 5) == 0
-            if args.authorize_dialogue_audio:
+            status = test.wait(timeout=45 if resident else 5)
+            # A routing refusal after the last drain must not hide the
+            # independent microphone comparison or count as success.
+            if args.authorize_dialogue_audio and (status == 0 or audit_path.exists()):
                 observed = audit_path.read_bytes()
                 audit_path.unlink()
                 assert len(observed) == 32 * len(prompts) and len(digital) == len(prompts)
@@ -567,6 +569,8 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                                    if phrase_digest(' '.join(words[:j] + words[j + 1:])) == actual]
                         print('cue', i + 1, 'matching single-word omission positions', missing, flush=True)
                         mismatches.append(i + 1)
+            assert status == 0, f'owner trial exited with status {status}'
+            if args.authorize_dialogue_audio:
                 assert replies[1] == 'My name is Pete Oakesworth.', replies[1]
                 assert re.fullmatch(r'It is (?:[1-9]|1[0-2]):[0-5][0-9] [AP]M[.]', replies[3]), replies[3]
                 assert 'sky' in replies[2].lower() and 'cloud' in replies[4].lower(), replies

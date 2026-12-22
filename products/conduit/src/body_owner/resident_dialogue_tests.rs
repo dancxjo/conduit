@@ -41,13 +41,13 @@ impl Dialogue {
                 // or expected route participates in dispatch or playback.
                 if let Some(path) = std::env::var_os("CONDUIT_PROOF_ROOM_AUDIT") {
                     use Route::{Chat, Reading};
-                    assert_eq!(self.observation, 5);
-                    assert_eq!(self.routes, [Reading, Chat, Reading, Chat].map(Some));
                     use std::io::Write;
                     std::fs::File::create_new(path)
                         .unwrap()
                         .write_all(self.observed.as_flattened())
                         .unwrap();
+                    assert_eq!(self.observation, 5);
+                    assert_eq!(self.routes, [Reading, Chat, Reading, Chat].map(Some));
                 }
                 return true;
             }
