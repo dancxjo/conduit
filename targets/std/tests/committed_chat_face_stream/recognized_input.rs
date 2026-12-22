@@ -80,8 +80,13 @@ fn spoken_action_keeps_exact_capture_interval_without_publishing_audio() {
 fn verify_room_address(text: &str, sequence: u64) -> Result<(), String> {
     let addresses =
         conduit_text::AddressSet::new(&["Pete", "Hey Pete"]).map_err(|e| format!("{e:?}"))?;
+    let normalized = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
     let addressed = addresses
-        .detect_borrowed(text)
+        .detect_borrowed(&normalized)
         .map_err(|e| format!("{e:?}"))?;
     match (sequence, addressed) {
         (0, Some((_, request))) if !request.trim().is_empty() => Ok(()),
@@ -92,7 +97,11 @@ fn verify_room_address(text: &str, sequence: u64) -> Result<(), String> {
 
 #[test]
 fn room_requires_a_complete_first_address_and_independent_follow_up() {
-    for text in ["Pete, can you hear me?", "Hey Pete, are you there?"] {
+    for text in [
+        "Pete, can you hear me?",
+        "Hey Pete, are you there?",
+        "Hey, Pete, are you there?",
+    ] {
         assert!(verify_room_address(text, 0).is_ok());
         assert!(verify_room_address(text, 1).is_err());
     }

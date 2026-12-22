@@ -50,7 +50,7 @@ def synth(text):
         data.extend(read(engine.stdout, n))
     assert data
     return bytes(data)
-prompts = ['Pete, what is your full name?', 'Why does ice float in water?']
+prompts = ['Hey Pete, what is your full name?', 'Why does ice float in water?']
 # Give quiet consonants enough level at the distant microphone. Limit
 # peaks on the independent cue speaker only. Do not alter Pete's output.
 def cue_pcm(question):
