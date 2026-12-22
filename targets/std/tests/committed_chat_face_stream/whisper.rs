@@ -16,7 +16,7 @@ pub(crate) fn whisper_adapter() -> super::host::hosted_speech_recognition::Whisp
 }
 
 pub(crate) fn whisper_turn(
-    adapter: &mut super::host::hosted_speech_recognition::WhisperSpeechAdapter,
+    adapter: super::host::hosted_speech_recognition::IncomingClip<'_>,
     samples: &[i16],
     first_frame: u64,
 ) -> super::controlled::PreparedTurn {

@@ -50,10 +50,18 @@ impl Room {
         let deadline = Instant::now() + Duration::from_secs(10);
         // Preserve the quiet vocative before the first sustained vowel.
         // Never borrow samples from a previous listen or from playback.
+        let mut incoming = self.adapter.incoming_clip().unwrap();
         let mut captured = Vec::with_capacity(80 * 1600);
         for block in 0..80 {
             if block > 0 {
                 stream.write_all(&[255; 12]).unwrap();
+            }
+            // Spend at most 4 MiB of verification work during each 100 ms
+            // capture period. Short clips finish through normal launch polling.
+            for _ in 0..64 {
+                if incoming.poll_verification().unwrap().is_ready() {
+                    break;
+                }
             }
             let mut packet = [0u8; 8 + 3200];
             let left = deadline.saturating_duration_since(Instant::now());
@@ -100,7 +108,7 @@ impl Room {
                         .set_read_timeout(Some(Duration::from_secs(25)))
                         .unwrap();
                     eprintln!("Tongues endpoint start={first} frames={}", samples.len());
-                    return whisper::whisper_turn(&mut self.adapter, samples, first);
+                    return whisper::whisper_turn(incoming, samples, first);
                 }
             }
         }
