@@ -1,6 +1,7 @@
 use super::substitution::{
-    expression as substitute_expression, invocation as substitute_invocation,
-    plot as substitute_plot, stages as substitute_stages, value_type as substitute,
+    activation as substitute_activation, expression as substitute_expression,
+    invocation as substitute_invocation, plot as substitute_plot, stages as substitute_stages,
+    value_type as substitute,
 };
 use crate::prelude::*;
 use crate::syntax::{BackStatement, MatchedRoutePattern, PlotSyntax};
@@ -41,6 +42,7 @@ pub(super) fn exact(
                     type_substitutions,
                     behavior_substitutions,
                 );
+                substitute_activation(&mut gear.activation, type_substitutions);
                 if let Some(retained) = &mut gear.retained {
                     substitute(&mut retained.value_type, type_substitutions);
                     if retained.maximum_bytes.is_none() {

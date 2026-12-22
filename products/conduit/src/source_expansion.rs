@@ -2,6 +2,7 @@ use conduit_plot::{SourceSugarExpansion, Span};
 use serde::Serialize;
 use std::path::Path;
 
+mod activation_bounds;
 mod fore;
 mod glyphs;
 mod native_types;
@@ -15,6 +16,7 @@ struct ExpansionReport<'a> {
     source_document_id: &'a str,
     expansions: Vec<ExpansionView<'a>>,
     checked_fores: Vec<fore::ForeView<'a>>,
+    activation_bounds: Vec<activation_bounds::ActivationBoundView<'a>>,
     native_types: Vec<native_types::NativeTypeView<'a>>,
     type_families: Vec<native_types::FamilyView<'a>>,
     imports: Vec<native_types::ImportView<'a>>,
@@ -81,6 +83,7 @@ pub(crate) fn render_source(
         source_document_id: checked.source_document_id.as_str(),
         expansions: checked.source_sugar_expansions.iter().map(view).collect(),
         checked_fores: fore::views(&checked.plots),
+        activation_bounds: activation_bounds::views(&source.syntax, &checked)?,
         native_types: native_types::types(&source.syntax, &checked)?,
         type_families: native_types::families(&source.syntax),
         imports: native_types::imports(&source.syntax, source.startup),
@@ -125,6 +128,7 @@ fn render_human(report: &ExpansionReport<'_>) -> String {
         String::from("Authored source sugar (the canonical checked Plot remains authoritative)\n");
     output.push_str(&format!("source {}\n", report.source_document_id));
     if report.expansions.is_empty()
+        && report.activation_bounds.is_empty()
         && report.native_types.is_empty()
         && report.type_families.is_empty()
         && report.glyphs.is_empty()
@@ -154,6 +158,7 @@ fn render_human(report: &ExpansionReport<'_>) -> String {
         }
     }
     fore::render(&report.checked_fores, &mut output);
+    activation_bounds::render(&report.activation_bounds, &mut output);
     glyphs::render(&report.glyphs, &mut output);
     glyphs::render_contexts(&report.glyph_contexts, &mut output);
     for family in &report.type_families {
@@ -197,6 +202,7 @@ mod tests {
             source_document_id: "source",
             expansions: Vec::new(),
             checked_fores: Vec::new(),
+            activation_bounds: Vec::new(),
             native_types: Vec::new(),
             type_families: Vec::new(),
             imports: Vec::new(),

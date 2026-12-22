@@ -425,6 +425,10 @@ pub(super) fn expanded_identity(
                 push(&mut canonical, "capacity-parameter");
                 push(&mut canonical, name);
             }
+            crate::ActivationCapacity::CollectionExtent(name) => {
+                push(&mut canonical, "collection-extent");
+                push(&mut canonical, name);
+            }
         }
         push(&mut canonical, &activation.activation_id);
         push(&mut canonical, activation.owner_gear_id.as_str());

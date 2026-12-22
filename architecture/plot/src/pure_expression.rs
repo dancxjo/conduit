@@ -250,6 +250,9 @@ impl Parser<'_> {
         if self.keyword("let") {
             return self.binding_group(start, depth);
         }
+        if self.starts_definition() {
+            return self.definition_group(start, depth);
+        }
         let first = self.expression(0, depth + 1)?;
         self.whitespace();
         if self.text[self.offset..].starts_with(">>") {
@@ -354,7 +357,7 @@ impl Parser<'_> {
                 .chars()
                 .next()
                 .is_none_or(|character| {
-                    character.is_whitespace() || matches!(character, ')' | ']' | '}' | ',')
+                    character.is_whitespace() || matches!(character, ')' | ']' | '}' | ',' | ';')
                 })
     }
 

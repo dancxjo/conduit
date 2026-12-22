@@ -246,6 +246,7 @@ pub struct NamedGear {
 pub enum ActivationCapacity {
     Exact(u16),
     Parameter(String),
+    CollectionExtent(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -270,7 +271,7 @@ impl ActivationSyntax {
     pub fn maximum_items(&self) -> Option<u16> {
         match self.capacity() {
             ActivationCapacity::Exact(count) => Some(*count),
-            ActivationCapacity::Parameter(_) => None,
+            ActivationCapacity::Parameter(_) | ActivationCapacity::CollectionExtent(_) => None,
         }
     }
 
@@ -283,14 +284,17 @@ impl ActivationSyntax {
         }
     }
 
-    pub(crate) fn specialize_capacity(&mut self, exact: u16) {
-        let maximum_items = match self {
+    pub(crate) fn capacity_mut(&mut self) -> &mut ActivationCapacity {
+        match self {
             Self::Each { maximum_items }
             | Self::Select { maximum_items }
             | Self::Fold { maximum_items, .. }
             | Self::Scan { maximum_items, .. } => maximum_items,
-        };
-        *maximum_items = ActivationCapacity::Exact(exact);
+        }
+    }
+
+    pub(crate) fn specialize_capacity(&mut self, exact: u16) {
+        *self.capacity_mut() = ActivationCapacity::Exact(exact);
     }
 }
 

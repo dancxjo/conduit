@@ -1,7 +1,7 @@
 //! Schema-driven rendering for retained product truth.
 
 use conduit_observatory::{build_report, render_text_report};
-use std::path::Path;
+use std::{fmt::Write as _, path::Path};
 
 mod arithmetic;
 
@@ -84,7 +84,7 @@ fn inspect_plan(bytes: &[u8]) -> Result<String, String> {
         .iter()
         .map(|fragment| fragment.connections.len())
         .sum::<usize>();
-    Ok(format!(
+    let mut report = format!(
         "Plan {}\nsource {}\nchecked {}\nexpanded {}\ncompletion {:?}\nfragments {}\nplacements {}\nconnections {}\n",
         artifact.plan.plan_id.as_str(),
         artifact.plan.source_document_id.as_str(),
@@ -94,7 +94,25 @@ fn inspect_plan(bytes: &[u8]) -> Result<String, String> {
         artifact.plan.fragments.len(),
         placement_count,
         connection_count,
-    ))
+    );
+    for entry in &artifact.plan.activations {
+        use conduit_core::PlannedActivationEntry;
+        let (id, mode, limits) = match entry {
+            PlannedActivationEntry::Unary(entry) => (&entry.activation_id, "unary", &entry.limits),
+            PlannedActivationEntry::Fold(entry) => (&entry.activation_id, "fold", &entry.limits),
+            PlannedActivationEntry::Scan(entry) => (&entry.activation_id, "scan", &entry.limits),
+        };
+        writeln!(
+            report,
+            "activation {id} ({mode}) maximum items {}, active {}, queue {} items / {} bytes",
+            limits.maximum_items,
+            limits.maximum_active,
+            limits.maximum_queue_items,
+            limits.maximum_queue_bytes,
+        )
+        .expect("writing to String");
+    }
+    Ok(report)
 }
 
 fn inspect_play(bytes: &[u8]) -> Result<String, String> {

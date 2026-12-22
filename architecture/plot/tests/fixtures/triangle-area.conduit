@@ -1,0 +1,27 @@
+# This profile accepts side lengths 3 through 5, so every admitted triple
+# satisfies the strict triangle inequality. F64 constants express 3, 5 and 2.
+type Triangle = {
+ a: F32
+ b: F32
+ c: F32
+}
+type TriangleArea =
+    measured F64
+    | outside_domain
+plot triangle-area (
+ >> triangle: Triangle
+ area: TriangleArea >>
+) = (
+ a = value/f64(.a);
+ b = value/f64(.b);
+ c = value/f64(.c);
+ a < 0x4008000000000000 || a > 0x4014000000000000 ||
+ b < 0x4008000000000000 || b > 0x4014000000000000 ||
+ c < 0x4008000000000000 || c > 0x4014000000000000
+     ? TriangleArea.outside_domain
+     : (
+         s = (a + b + c) / 0x4000000000000000;
+         r = s * (s - a) * (s - b) * (s - c);
+         TriangleArea.measured(math/sqrt-f64(r))
+     )
+)
