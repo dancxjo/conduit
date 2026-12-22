@@ -197,6 +197,15 @@ The refusal cases fail if the opening callback runs. Running both Plans
 is a conformance check. The harness still connects separate Plays and
 does not implement continuous admission on a live microphone route.
 
+The private display Plot checks gallery identity again when projecting a
+completed result. The fixture compares the manifest selected for the search
+with both the original owner record and the latest owner record. A control
+replaces just the manifest after a successful search, keeping the generation,
+consent revision, bindings, scores and utterance fixed. The private Chat row
+stays unnamed with the replacement and shows the approved label with the
+original. This tests two explicit owner snapshots. A live owner must still
+supply the current snapshot and preserve the result's exact provenance.
+
 The owner then reconciles the staged pages under fresh write authority,
 publishes the new manifest and records the applied consent revision.
 Another Boot recovers both samples of the remaining profile. The old manifest still
