@@ -22,8 +22,8 @@ fn confirmation_and_source_evidence_precede_storage_eligibility() {
                 let default = match field.name() {
                     "consent_revision" | "current_consent_revision" => Some(3),
                     "gallery_generation" | "current_gallery_generation" => Some(9),
-                    "first_frame" => Some(100),
-                    "end_frame" => Some(300),
+                    "first_frame" | "free_first" => Some(100),
+                    "end_frame" | "free_end" => Some(300),
                     "usable_frames" | "minimum_usable_frames" => Some(200),
                     "retained_samples" => Some(2),
                     "sample_capacity" => Some(3),
@@ -72,7 +72,8 @@ fn confirmation_and_source_evidence_precede_storage_eligibility() {
         ("playback_clear", "uncertain_source"),
         ("quality_passed", "insufficient_quality"),
         ("minimum_usable_frames", "insufficient_speech"),
-        ("independent_origin", "repeated_evidence"),
+        ("history_complete", "incomplete_history"),
+        ("unseen_lineage", "repeated_evidence"),
         ("sample_capacity", "capacity_exhausted"),
     ] {
         check(&[(field, 0)], reason);
@@ -81,9 +82,15 @@ fn confirmation_and_source_evidence_precede_storage_eligibility() {
     check(&[("end_frame", 100)], "invalid_extent");
     check(&[("usable_frames", 201)], "invalid_extent");
     check(&[("usable_frames", 199)], "insufficient_speech");
+    check(&[("free_first", 101)], "repeated_evidence");
+    check(&[("free_end", 299)], "repeated_evidence");
+    check(
+        &[("free_first", 300), ("free_end", 100)],
+        "repeated_evidence",
+    );
     check(&[("retained_samples", 3)], "capacity_exhausted");
     check(
-        &[("current_consent_revision", 4), ("independent_origin", 0)],
+        &[("current_consent_revision", 4), ("unseen_lineage", 0)],
         "stale_evidence",
     );
     check(
@@ -91,7 +98,11 @@ fn confirmation_and_source_evidence_precede_storage_eligibility() {
         "consent_missing",
     );
     check(
-        &[("first_frame", u64::MAX - 200), ("end_frame", u64::MAX)],
+        &[
+            ("first_frame", u64::MAX - 200),
+            ("end_frame", u64::MAX),
+            ("free_end", u64::MAX),
+        ],
         "eligible",
     );
 }

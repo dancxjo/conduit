@@ -1,6 +1,8 @@
 # Decide whether one confirmed sample may be offered to local storage.
 # The owner resolves participant, source, session and all prior intervals.
 # Counts are frames on the original capture grid, before resampling.
+# The complete history lookup supplies one unused half-open gap on that
+# same source timeline. A derived copy still shares its original lineage.
 # The policy receives no names, waveforms, embeddings or match scores.
 type FamiliaritySampleEvidence = {
     local_enrollment_consent: Boolean
@@ -21,7 +23,10 @@ type FamiliaritySampleEvidence = {
     end_frame: Count
     usable_frames: Count
     minimum_usable_frames: Count
-    independent_origin: Boolean
+    history_complete: Boolean
+    unseen_lineage: Boolean
+    free_first: Count
+    free_end: Count
     retained_samples: Count
     sample_capacity: Count
 }
@@ -34,6 +39,7 @@ type FamiliaritySampleDecision =
     | insufficient_quality
     | invalid_extent
     | insufficient_speech
+    | incomplete_history
     | repeated_evidence
     | capacity_exhausted
     | eligible
@@ -56,7 +62,9 @@ plot familiarity-sample (
     .usable_frames > .end_frame - .first_frame ? FamiliaritySampleDecision.invalid_extent :
     .minimum_usable_frames == 0 || .usable_frames < .minimum_usable_frames ?
         FamiliaritySampleDecision.insufficient_speech :
-    !.independent_origin ? FamiliaritySampleDecision.repeated_evidence :
+    !.history_complete ? FamiliaritySampleDecision.incomplete_history :
+    !.unseen_lineage || .first_frame < .free_first || .end_frame > .free_end ?
+        FamiliaritySampleDecision.repeated_evidence :
     .retained_samples >= .sample_capacity ? FamiliaritySampleDecision.capacity_exhausted :
     FamiliaritySampleDecision.eligible
 )
