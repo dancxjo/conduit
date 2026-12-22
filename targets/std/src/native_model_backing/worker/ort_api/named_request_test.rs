@@ -98,7 +98,9 @@ impl Reader {
         }
     }
     pub(super) fn bind(&self, frame: &[u8], sequence: u32, input: &mut Inputs) -> Result<(), R> {
-        let body = request::payload(frame, sequence)?;
+        self.bind_payload(request::payload(frame, sequence)?, input)
+    }
+    pub(super) fn bind_payload(&self, body: &[u8], input: &mut Inputs) -> Result<(), R> {
         if body.len() != CAPACITY + 4 {
             return Err(R::Protocol);
         }

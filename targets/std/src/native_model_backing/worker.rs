@@ -1,6 +1,7 @@
 //! Dedicated finite native execution domain; no Conduit scheduler or Gear adapter.
 mod linux;
 mod ort_api;
+mod requests;
 use super::Layout;
 use super::{
     protocol::{self, Bootstrap, Prepared},
@@ -201,14 +202,33 @@ fn prepare_and_run(context: &WorkerContext) -> Result<(), NativeBackingRefusal> 
     if ack != *b"G" {
         unsafe { libc::_exit(2) }
     }
-    for sequence in 1..=context.bootstrap.profile.maximum_calls {
-        input
-            .read_exact(&mut request)
-            .map_err(|_| NativeBackingRefusal::Io)?;
-        if request[0] == 0 {
-            unsafe { libc::_exit(0) }
-        }
-        if request[0] == 2 {
+    let limits = requests::Limits {
+        calls: context.bootstrap.profile.maximum_calls,
+        bounded: layout == Layout::Sequence,
+        maximum_bytes: layout.output_bytes(),
+    };
+    match requests::serve(
+        &mut input,
+        &mut output,
+        &mut request,
+        limits,
+        &mut native,
+        |session, body| {
+            let payload = layout.unpack(body)?;
+            let result = session.infer(payload)?;
+            if result.len()
+                != layout
+                    .output_payload_bytes(layout.output_width(layout.width_for(payload.len())?))
+            {
+                return Err(NativeBackingRefusal::InvalidOutput);
+            }
+            Ok(result)
+        },
+    )? {
+        requests::End::Stop | requests::End::Exhausted => unsafe { libc::_exit(0) },
+        requests::End::BadFrame => unsafe { libc::_exit(3) },
+        requests::End::BadAck => unsafe { libc::_exit(5) },
+        requests::End::AllocationProbe => {
             let bytes = (ledger_private_capacity(&snapshot)? as usize)
                 .checked_mul(2)
                 .ok_or(NativeBackingRefusal::Capacity)?;
@@ -221,30 +241,7 @@ fn prepare_and_run(context: &WorkerContext) -> Result<(), NativeBackingRefusal> 
                 libc::_exit(8)
             }
         }
-        let Ok(body) = protocol::request::payload(&request, u32::from(sequence)) else {
-            unsafe { libc::_exit(3) }
-        };
-        let payload = layout.unpack(body)?;
-        let result = native.infer(payload)?;
-        if result.len()
-            != layout.output_payload_bytes(layout.output_width(layout.width_for(payload.len())?))
-        {
-            return Err(NativeBackingRefusal::InvalidOutput);
-        }
-        protocol::reply::send(
-            &mut output,
-            u32::from(sequence),
-            result,
-            layout == Layout::Sequence,
-        )?;
-        input
-            .read_exact(&mut ack)
-            .map_err(|_| NativeBackingRefusal::Io)?;
-        if ack != *b"C" {
-            unsafe { libc::_exit(5) }
-        }
     }
-    unsafe { libc::_exit(0) }
 }
 
 fn ledger_private_capacity(snapshot: &Snapshot) -> Result<u64, NativeBackingRefusal> {

@@ -185,6 +185,7 @@ extern "C" fn child() {
     // The parent supplies a private full-duplex test socket as stdin.
     // File uses read/write, both already in the worker syscall set.
     let mut pipe = std::fs::File::from(std::io::stdin().as_fd().try_clone_to_owned().unwrap());
+    let mut output = pipe.try_clone().unwrap();
     let bootstrap: protocol::Bootstrap = protocol::receive(&mut pipe).unwrap();
     let profile = bootstrap.profile;
     profile.validate().unwrap();
@@ -221,32 +222,35 @@ extern "C" fn child() {
         drop(reserve);
         ledger_test::freeze(&mut pipe, bootstrap.grant, io);
         let mut sizes = [0usize; 4];
-        for (sequence, slot) in sizes.iter_mut().enumerate() {
-            pipe.read_exact(&mut request).unwrap();
-            reader.bind(&request, sequence as u32 + 1, input).unwrap();
-            dst.fill(f32::NAN);
-            *slot = run(api, session, memory, input, dst);
-            if !dst[..*slot].iter().any(|x| x.abs() > 0.0001)
-                || !dst[*slot..].iter().all(|x| x.is_nan())
-            {
-                libc::_exit(43);
-            }
-            // SAFETY: only initialized, checked F32 elements are borrowed.
-            // This worker profile is little-endian Linux x86-64.
-            let bytes = std::slice::from_raw_parts(dst.as_ptr().cast::<u8>(), *slot * 4);
-            crate::native_model_backing::protocol::reply::send(
-                &mut pipe,
-                sequence as u32 + 1,
-                bytes,
-                true,
-            )
-            .unwrap();
-            let mut ack = [0];
-            pipe.read_exact(&mut ack).unwrap();
-            if ack != *b"C" {
-                libc::_exit(45);
-            }
-        }
+        use crate::native_model_backing::worker::requests::{serve, End, Limits};
+        let mut slots = sizes.iter_mut();
+        let limits = Limits {
+            calls: 4,
+            bounded: true,
+            maximum_bytes: size_of_val(dst),
+        };
+        let end = serve(
+            &mut pipe,
+            &mut output,
+            &mut request,
+            limits,
+            dst,
+            |dst, body| {
+                reader.bind_payload(body, input)?;
+                dst.fill(f32::NAN);
+                let n = run(api, session, memory, input, dst);
+                *slots.next().unwrap() = n;
+                if !dst[..n].iter().any(|x| x.abs() > 0.0001)
+                    || !dst[n..].iter().all(|x| x.is_nan())
+                {
+                    return Err(InvalidOutput);
+                }
+                // Only initialized, checked F32 bytes in the frozen mapping.
+                Ok(std::slice::from_raw_parts(dst.as_ptr().cast::<u8>(), n * 4))
+            },
+        )
+        .unwrap();
+        assert_eq!(end, End::Exhausted);
         if sizes.iter().all(|n| *n == sizes[0]) {
             libc::_exit(44);
         }
