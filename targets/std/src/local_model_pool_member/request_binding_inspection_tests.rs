@@ -15,6 +15,36 @@ fn actual_native_completion_joins_atomic_dispatch_and_rejects_wrong_input() {
     }
 }
 fn inspect_terminal(terminal: LocalModelAdapterTerminal) {
+    let input = b"custody";
+    inspect_dispatch(
+        native_fixture_for_terminal(terminal),
+        input,
+        terminal,
+        |host, mut member| {
+            let mut output = Vec::with_capacity(4096);
+            assert_eq!(
+                host.execute_local_model_pool_member(&mut member, input, &mut output),
+                terminal
+            );
+            let owned = member.prepare_completed_work().unwrap().into_owned();
+            host.release_local_model_pool_member(member).unwrap();
+            assert!(owned.as_borrowed().first_chunk_latency().is_none());
+            owned
+        },
+    );
+}
+
+/// Run an actual worker against a controlled cost forecast and atomic selection.
+/// Keep the dispatch and compare its receipt after the worker releases its resources.
+pub(super) fn inspect_dispatch(
+    fixture: NativeFixture,
+    input: &[u8],
+    terminal: LocalModelAdapterTerminal,
+    run: impl FnOnce(
+        &mut StdHost,
+        crate::AdmittedLocalModelPoolMember,
+    ) -> crate::OwnedLocalModelCompletedWork,
+) {
     use conduit_kernel::{shared_pool::MemberKey, NodeId};
     use conduit_observatory::CostExplanationRefusal;
     use conduit_plan_lowering::shared_pool_runtime::*;
@@ -24,7 +54,7 @@ fn inspect_terminal(terminal: LocalModelAdapterTerminal) {
         mut plan,
         consumer,
         ..
-    } = native_fixture_for_terminal(terminal);
+    } = fixture;
     for fragment in &mut plan.fragments {
         fragment.shared_pools[0].selection_policy =
             SharedPoolSelectionPolicy::MinimumPredictedCompletionThenCapacity;
@@ -87,7 +117,7 @@ fn inspect_terminal(terminal: LocalModelAdapterTerminal) {
         let duration = CostDuration::admit(time(n), &mut numeric()).unwrap();
         CostDurationRange::admit(duration, duration, &mut numeric()).unwrap()
     };
-    with_demand(&gear, b"custody", |demand| {
+    with_demand(&gear, input, |demand| {
         let unmeasured = demand;
         let demand = demand.with_work_metric(&metric).unwrap();
         let model = CostServiceModel::admit(
@@ -260,7 +290,7 @@ fn inspect_terminal(terminal: LocalModelAdapterTerminal) {
             serde_json::to_vec(&binding).unwrap(),
             serde_json::to_vec(&fallback_binding).unwrap()
         );
-        let mut member = host
+        let member = host
             .prepare_local_model_pool_member_for_bound_request(
                 &plan,
                 dispatch.account.evidence.clone(),
@@ -268,12 +298,8 @@ fn inspect_terminal(terminal: LocalModelAdapterTerminal) {
                 &binding,
             )
             .unwrap();
-        let mut output = Vec::with_capacity(4096);
-        assert_eq!(
-            host.execute_local_model_pool_member(&mut member, b"custody", &mut output),
-            terminal
-        );
-        let completed = member.prepare_completed_work().unwrap();
+        let owned = run(&mut host, member);
+        let completed = owned.as_borrowed();
         let mut accounts = [account];
         let report = completed
             .render_dispatch_inspection(&plan, &dispatch, &accounts, &mut numeric())
@@ -281,8 +307,15 @@ fn inspect_terminal(terminal: LocalModelAdapterTerminal) {
         assert!(report.contains(&format!("native_completion_outcome={terminal:?}")));
         assert!(report.contains("measured_scope=adapter-call"));
         assert!(report.contains("queue_latency=not-measured"));
-        assert!(report.contains("first_admitted_chunk_ticks=absent"));
-        assert!(!report.contains("custody"));
+        let first = completed.first_chunk_latency().map_or_else(
+            || "absent".to_owned(),
+            |latency| latency.ticks().to_string(),
+        );
+        assert!(
+            report.contains(&format!("first_admitted_chunk_ticks={first} "))
+                || report.contains(&format!("first_admitted_chunk_ticks={first}\n"))
+        );
+        assert!(!report.contains(std::str::from_utf8(input).unwrap()));
         println!("\n{report}");
         let population = pool.population();
         for _ in 0..8 {
@@ -313,6 +346,5 @@ fn inspect_terminal(terminal: LocalModelAdapterTerminal) {
             completed.render_dispatch_inspection(&plan, &dispatch, &accounts, &mut numeric()),
             Err(CostExplanationRefusal::InconsistentSelection)
         );
-        host.release_local_model_pool_member(member).unwrap();
     });
 }
