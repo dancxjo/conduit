@@ -340,3 +340,7 @@ fn provider_loss_is_terminal_and_emits_no_retrieval_value() {
     );
     assert!(output.is_empty());
 }
+
+#[cfg(target_os = "linux")]
+#[path = "vector_snapshot_tests.rs"]
+mod snapshot;
