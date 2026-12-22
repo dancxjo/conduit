@@ -187,6 +187,11 @@ fn a_second_publication_never_replaces_the_committed_generation() {
         Err(E::PublishedNameExists)
     ));
     assert_eq!(fs::read(path).unwrap(), before);
+    assert_eq!(fs::read_dir(&root.path).unwrap().count(), 1);
+    PreparedFileSnapshot::prepare(&directory, &write, &reference)
+        .unwrap()
+        .reconcile_publication(authority(&write), b"[]")
+        .unwrap();
     assert!(matches!(
         duplicate.publish(authority(&write), b"{}"),
         Err(E::AlreadyAttempted)

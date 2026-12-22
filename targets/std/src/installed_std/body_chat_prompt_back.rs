@@ -43,8 +43,11 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
             if pending_request != request {
                 return step_fail(FailureCode::InvalidLifecycle, 4);
             }
+            // Only the ordinary prompt republishes a response. Committed
+            // turns already reach the Face through the segmenter.
+            let state_only = port == 2 || (port == 1 && self.committed_turn);
             match (outcome.disposition, outcome.output, outcome.failure) {
-                (HostCallDisposition::Completed, Some(output), None) if port != 2 => {
+                (HostCallDisposition::Completed, Some(output), None) if !state_only => {
                     if let Some(human) = self.queued_human {
                         if !io.output_ready_for(PortId(0), output.value.byte_len)
                             || !io.output_ready_for(PortId(1), human.byte_len)
@@ -72,11 +75,11 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
                     self.pending = None;
                     return StepOutcome::Progress;
                 }
-                (HostCallDisposition::Completed, None, None) if port == 2 => {
+                (HostCallDisposition::Completed, None, None) if state_only => {
                     io.consume_host_completion()
                         .expect("observed Body Chat state completion");
                     self.pending = None;
-                    self.context_ready = true;
+                    self.context_ready |= port == 2;
                     return StepOutcome::Progress;
                 }
                 (HostCallDisposition::Denied, _, _) => {

@@ -1,9 +1,9 @@
 //! Prepared microphone provider state and one bounded poll per member turn.
 use super::*;
+use crate::hosted_microphone::FiniteCaptureSource;
 use crate::installed_std::finite_microphone_host::{FiniteMicrophoneHost, Pull, PullError};
 use conduit_core::PlannedGear;
 use conduit_kernel::{scheduler::HostCallCancellation, HostCallDisposition, HostCallOutcome};
-use sha2::{Digest, Sha256};
 
 pub(super) struct RemoteFiniteMicrophone {
     host: FiniteMicrophoneHost,
@@ -57,17 +57,15 @@ impl StdHost {
         let Some(placement) = self.finite_microphone_placement(fragment)? else {
             return Ok(None);
         };
-        let mut clock = Sha256::new();
-        clock.update(b"conduit/finite-microphone-clock@1\0");
-        for identity in [
-            play.active_play_id.as_str(),
-            placement.placement_id.as_str(),
-        ] {
-            clock.update((identity.len() as u64).to_le_bytes());
-            clock.update(identity.as_bytes());
+        if play.plan_id != fragment.plan_id
+            || play.host_id != fragment.host_id
+            || play.boot_id != fragment.boot_id
+        {
+            return Err("finite microphone belongs to a different Plan, Host or Boot".into());
         }
-        let digest = clock.finalize();
-        let clock = u64::from_le_bytes(digest[..8].try_into().expect("eight clock bytes")).max(1);
+        let clock = FiniteCaptureSource::bind(play, &placement.placement_id)
+            .ok_or("invalid finite microphone capture identity")?
+            .clock();
         let adapter = self.microphone.as_ref().unwrap();
         let host = FiniteMicrophoneHost::prepare(adapter, clock).map_err(|e| e.to_string())?;
         Ok(Some(Box::new(RemoteFiniteMicrophone {

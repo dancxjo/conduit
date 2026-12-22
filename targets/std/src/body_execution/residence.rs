@@ -1,10 +1,19 @@
 //! Explicit selected file residences for one ordinary Body kernel.
 use super::*;
 
+/// Optional comparison against the sole selected durable State. A match
+/// only constrains recovery. It conveys no read or write authority.
+#[derive(Clone, Copy)]
+pub enum StatePrecondition<'a> {
+    Absent,
+    Exact(&'a [u8]),
+}
+
 /// Root-retained realization custody, never authored storage or producer ACK.
 /// Current history is a per-port lifetime bound, independent of Cord queues.
 #[derive(Clone, Copy)]
 pub struct BodyExecutionResidence<'a> {
+    pub state_precondition: Option<StatePrecondition<'a>>,
     pub state_root: &'a Path,
     #[cfg(target_os = "linux")]
     pub json_snapshot: Option<&'a crate::json_snapshot_file::SelectedJsonSnapshotResidence>,

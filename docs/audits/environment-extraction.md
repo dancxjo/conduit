@@ -1201,6 +1201,22 @@ meanings are available to the product checker; their presence grants no storage
 or initialized Back. This finite Linux profile admits one Body-lived optional
 reference State, its selected JSON publication and the reference constructor.
 
+The foreground owner's `residence-run` publication request accepts an optional
+`expected_current` condition. Use `"absent"` to require an uninitialized State.
+To update a reviewed value, pass `{"exact":[...]}` with the complete byte array
+from the previous `committed_current` or recovered `initial_current`. The
+`reference` field alone omits the optional wrapper. A delivered `none` value
+does not by itself prove absence of a stored generation. Exact comparisons
+require 1 to 1024 bytes. Omission preserves the existing unconditional
+operation. Explicit null, unknown conditions and conditions on read-only
+requests are refused.
+
+A stale comparison refuses preparation before publication. Re-read Current
+and review the proposal again before submitting a new conditional request.
+Matching the predecessor grants no authority and does not guarantee a commit.
+Check the terminal result and the committed Current. This guard covers the
+single selected State and cannot coordinate multiple independent stores.
+
 An explicit stopped publication-to-readonly transition preserves the exact State
 identity, Type, initializer, bound and selected State/timer equipment. It prepares
 a genuinely fresh Host Boot and checks the new ordinary Plan before publishing

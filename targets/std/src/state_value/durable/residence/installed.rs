@@ -13,6 +13,7 @@ pub(crate) struct InstalledDurableStateHost {
     encoded: Vec<u8>,
     response: Vec<u8>,
     generation: u64,
+    prepared_generation: Option<u64>,
     #[cfg(target_os = "linux")]
     selected: Option<selected_directory::SelectedDirectory>,
 }
@@ -91,6 +92,7 @@ impl InstalledDurableStateHost {
             response: vec![0; RECOVERY_HEADER_BYTES + maximum],
             residence,
             generation: 0,
+            prepared_generation: None,
             #[cfg(target_os = "linux")]
             selected: None,
         })
@@ -138,8 +140,33 @@ impl InstalledDurableStateHost {
         Ok(Some((generation, value.len())))
     }
 
+    pub(crate) fn require_current(
+        &mut self,
+        expected: crate::body_execution::StatePrecondition<'_>,
+    ) -> Result<(), DurableStateRefusal> {
+        use crate::body_execution::StatePrecondition;
+        let generation = match (expected, self.recover()?) {
+            (StatePrecondition::Absent, None) => 0,
+            (StatePrecondition::Exact(bytes), Some((generation, len)))
+                if bytes == &self.response[RECOVERY_HEADER_BYTES..RECOVERY_HEADER_BYTES + len] =>
+            {
+                generation
+            }
+            _ => return Err(DurableStateRefusal::StaleRecovery),
+        };
+        self.prepared_generation = Some(generation);
+        Ok(())
+    }
+
     pub(crate) fn recover_metadata(&mut self) -> Result<&[u8], DurableStateRefusal> {
-        if self.recover()?.is_some() {
+        let current = self.recover()?;
+        if self
+            .prepared_generation
+            .is_some_and(|expected| current.map_or(0, |(generation, _)| generation) != expected)
+        {
+            return Err(DurableStateRefusal::StaleRecovery);
+        }
+        if current.is_some() {
             Ok(&self.response[..RECOVERY_HEADER_BYTES])
         } else {
             self.generation = 0;
@@ -175,6 +202,12 @@ impl InstalledDurableStateHost {
             return Err(DurableStateRefusal::ValueTooLarge);
         }
         let hash = digest(value);
+        #[cfg(target_os = "linux")]
+        let _publication = Publication::acquire(
+            self.directory
+                .open(false)?
+                .ok_or(DurableStateRefusal::Lost)?,
+        )?;
         let existing = match self.open_current()? {
             Some(mut file) => {
                 let length = read_bounded(&mut file, &mut self.encoded)?;
