@@ -153,7 +153,8 @@ impl Room {
             field(
                 "trailing-silence-frames",
                 match listen {
-                    Listen::Address => 65,
+                    // A pause after the vocative reached 650 ms on the room mic.
+                    Listen::Address => 80,
                     Listen::FollowUp => 40,
                 },
             ),

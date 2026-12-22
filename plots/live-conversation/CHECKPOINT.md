@@ -99,7 +99,7 @@ One USB capture handle spans both prompts and both answers. The second
 prompt starts only after the first reply drains. Each listen now streams
 100 ms microphone blocks to the existing Tongues endpoint detector. The
 fixture applies fixed 4× capture gain, a 17,000 millionths RMS threshold,
-a 12-frame onset window and 650 ms trailing silence on address (400 ms on follow-up). It retains up to
+a 12-frame onset window and 800 ms trailing silence on address (400 ms on follow-up). It retains up to
 600 ms extra lead-in within that listen so the quiet vocative survives.
 The earlier higher gain admitted room noise through the clip ceiling.
 Without the lead-in, the truncated question took the Face reading route.
@@ -122,7 +122,7 @@ padding, the first 100–200 ms measured near the room noise floor on
 Motherbrain. Even a second of digital silence failed to preserve the word.
 The Forebrain fixture now sends a ramped 460 Hz signal at about −40 dBFS
 for 500 ms through the same ALSA stream before each cue. This only affects
-the test speaker. The detector allows a 650 ms pause after the vocative.
+the test speaker. The address detector now ends at 800 ms of quiet.
 
 In the integrated rerun the physical intervals were 56,480 and 50,240
 frames. Whisper recovered all six words of “Why does ice float in water?”
@@ -387,3 +387,37 @@ was recognized after expiry and no Chat input was submitted for it.
 The next address was detected but the transcript failed the word check
 at “capital”. All four digital cues had decoded correctly. This remains
 a bounded lab fixture with intermittent recognition failures.
+
+### Address recognition diagnostics
+
+A separate paired comparison on Forebrain used eight synthetic questions
+over the air, including two starting with just the given name. Each pair
+used the same in-memory Motherbrain samples at 4× gain. The diagnostic
+aligned each rendered cue with its microphone return and included up to
+600 ms before and 400 ms after it. This alignment is available to the
+lab observer only. Model order alternated. Tiny English recovered 5/8
+word sequences (median 321 ms rounded), Base English 6/8 (623 ms).
+Base additionally recovered “And Germany?”. Both missed both given-name
+openings. These are CLI measurements outside the planned recognition path.
+
+On a second set of twelve synthetic questions, Tiny English decoded each
+clip without a hint, with “Pete.” and with “Pete Oakesworth.”. Each
+condition recovered 5/12 complete sequences. Of five intended addresses,
+only the “Hey Pete” example started with a recognized address in all
+three conditions. None of the other seven clips began with a detected
+address. This small sample does not establish a false acceptance rate.
+No hint, alternate model, or fuzzy name matching was installed.
+
+The opening and renewal checks share the encounter's selected address
+set with Mask routing. They do not add aliases inferred from failed
+transcriptions. The admission test also exercises a different given name,
+a full name and an explicit nickname, rejecting an unrelated name and a
+full name with no request.
+
+Three further independent France cues showed internal quiet gaps of
+640, 620 and 650 ms at the room threshold on a reference-aligned 10 ms
+grid. At the old 650 ms cutoff, the third clip decoded only “Hey Pete”.
+Allowing 900 ms in the offline comparison preserved the entire question
+on the same samples. This is a diagnostic grid, not a replay of the Host
+endpoint. The room fixture now allows 800 ms on address, adding 150 ms
+of margin over the observed gap. Follow-ups retain the 400 ms setting.
