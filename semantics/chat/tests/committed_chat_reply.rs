@@ -329,3 +329,56 @@ fn targeted_projection_refuses_ambiguous_or_split_turn_citations() {
         Err(ChatStateRefusal::InvalidFace)
     );
 }
+
+#[test]
+fn late_evidence_targets_only_the_unique_retained_human_turn() {
+    use conduit_chat::committed_human_subject as locate;
+    let mut state = chat(4);
+    state
+        .receive_committed_human("first", b"Same words")
+        .unwrap();
+    state
+        .receive_reply_for_current_turn(segment(1, 0, "Same words"))
+        .unwrap();
+    state.finish_body_reply_stream().unwrap();
+    state
+        .receive_committed_human("second", b"Same words")
+        .unwrap();
+    let face = state.face().unwrap();
+    assert_eq!(
+        locate(&face, "first").unwrap().unwrap().identity,
+        "chat/message/0"
+    );
+    assert_ne!(
+        locate(&face, "first").unwrap(),
+        locate(&face, "second").unwrap()
+    );
+    assert_eq!(locate(&face, "third").unwrap(), None);
+    assert_eq!(locate(&face, ""), Err(ChatStateRefusal::MalformedMessage));
+    state
+        .receive_reply_for_current_turn(segment(2, 0, "Same words"))
+        .unwrap();
+    state.finish_body_reply_stream().unwrap();
+    state
+        .receive_committed_human("third", b"Same words")
+        .unwrap();
+    let evicted = state.face().unwrap();
+    assert_eq!(locate(&evicted, "first").unwrap(), None);
+    assert!(locate(&evicted, "second").unwrap().is_some());
+}
+
+#[test]
+fn repeated_nonconsecutive_turn_identity_is_ambiguous() {
+    let mut state = chat(8);
+    for (i, id) in ["first", "second", "first"].into_iter().enumerate() {
+        state.receive_committed_human(id, b"Question").unwrap();
+        state
+            .receive_reply_for_current_turn(segment(i as u64 + 1, 0, "Answer"))
+            .unwrap();
+        state.finish_body_reply_stream().unwrap();
+    }
+    assert_eq!(
+        conduit_chat::committed_human_subject(&state.face().unwrap(), "first"),
+        Err(ChatStateRefusal::InvalidFace)
+    );
+}
