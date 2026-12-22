@@ -4,6 +4,19 @@ use crate::durable_host::routed_join::{run_on_pinned_tls, PublicationFixture};
 use conduit_body::{BodyId, FederationPeer, SpawnInvitationSecret};
 use conduit_dht11_observation::recording::PendingRecordingSnapshot;
 
+// The second producer and recovered History owner run while the first
+// producer fixture is still on the stack. Bound this test explicitly so
+// it also works with the default libtest stack on debug builds.
+pub(super) fn run_pair() {
+    std::thread::Builder::new()
+        .name("paired-recording-history".into())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| run(true, Some(InstalledRoute::Pair)))
+        .unwrap()
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+}
+
 pub(super) fn publish_second(
     root: &Path,
     body: &BodyId,
