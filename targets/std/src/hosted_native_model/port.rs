@@ -34,7 +34,7 @@ impl Port<'_> {
         Port {
             name: names[index],
             graph: graphs[index],
-            element: elements[index].clone(),
+            element: elements[index],
             axes: match (layout, output) {
                 (Layout::Expand, true) => &[(Feature, Extent::Fixed(Layout::EXPANDED as u64))],
                 (Layout::Sequence, _) => &[(Feature, Extent::Bounded(1, 2))],
