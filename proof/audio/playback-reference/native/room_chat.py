@@ -25,6 +25,7 @@ from pathlib import Path
 parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
 mode = parser.add_mutually_exclusive_group(required=True)
 mode.add_argument('--authorize-dialogue-audio', action='store_true')
+mode.add_argument('--authorize-renewal-audio', action='store_true')
 mode.add_argument('--authorize-dialogue-participant', action='store_true')
 mode.add_argument('--authorize-resident-stream-audio', action='store_true')
 mode.add_argument('--authorize-resident-audio', action='store_true')
@@ -37,7 +38,9 @@ parser.add_argument('bundle')
 parser.add_argument('turns', nargs='?', type=int, choices=(2, 3, 4))
 args = parser.parse_args()
 resident_stream = args.authorize_resident_stream_audio
-dialogue = args.authorize_dialogue_audio or args.authorize_dialogue_participant
+renewal = args.authorize_renewal_audio
+synthetic_dialogue = args.authorize_dialogue_audio or renewal
+dialogue = synthetic_dialogue or args.authorize_dialogue_participant
 resident = args.authorize_resident_audio or resident_stream or dialogue
 participant = args.authorize_participant_audio or args.authorize_dialogue_participant
 readdress = args.authorize_readdress_audio
@@ -46,7 +49,10 @@ if not __debug__ or (args.turns is not None and not args.authorize_participant_a
     parser.error('checks required and only participant mode accepts a turn count')
 turns = 4 if context_trial or resident_stream or dialogue else 3 if readdress or resident else (args.turns or 2)
 test_name = 'microphone_intervals_reach_two'
-if dialogue:
+if renewal:
+    turns = 6
+    test_name = 'resident_dialogue_renews_after_expiry'
+elif dialogue:
     test_name = 'resident_dialogue_routes_each_microphone_turn'
 elif resident_stream:
     test_name = 'resident_stream_accepts_another_spoken_turn_after_drain'
@@ -62,7 +68,7 @@ if not participant:
     import sys
     sys.dont_write_bytecode = True
     from room_return import compare_return, cue_scores, response_frames, verify_response_clock
-    if args.authorize_dialogue_audio:
+    if synthetic_dialogue:
         verify_response_clock()
 H = Path.home()
 root = Path(args.bundle).resolve(strict=True)
@@ -136,10 +142,15 @@ if resident_stream:
 if dialogue:
     prompts = ['Hey Pete, what is your full name?', 'Why is the sky blue?',
                'What time is it?', 'What makes clouds white?']
-if args.authorize_dialogue_audio:
+if synthetic_dialogue:
     prompts.insert(0, 'What is your full name?')
 if resident:
     prompts.insert(0, 'What time is it?')
+if renewal:
+    prompts.extend(['What time is it?', 'Hey Pete, what is your full name?', 'What time is it?'])
+# Zero-based indices of the cues that should receive an answer. Used only
+# by this observer for retrospective alignment and unexpected-reply checks.
+reply_cues = (2, 3, 4, 5, 7, 8) if renewal else (2, 3, 4, 5)
 # Give quiet consonants enough level at the distant microphone. Limit
 # peaks on the independent cue speaker only. Do not alter Pete's output.
 def cue_pcm(question):
@@ -148,7 +159,7 @@ def cue_pcm(question):
 
 cues = [] if participant else [cue_pcm(q) for q in prompts]
 print('cue frames', [len(c) // 2 for c in cues], flush=True)
-if args.authorize_dialogue_audio:
+if synthetic_dialogue:
     print('synthetic cue SHA256', [hashlib.sha256(c).hexdigest() for c in cues], flush=True)
 recog = H / '.local/share/conduit/pete-forebrain-recognition'
 
@@ -198,7 +209,8 @@ lock = threading.Condition()
 
 def start_capture():
     # Owner workset preparation and fresh Boot recovery need no room audio.
-    cap = sp.Popen(ssh[:1] + ['-M'] + ssh[1:] + ['timeout 90 arecord -q --fatal-errors -D plughw:Device,0 -t raw -f S16_LE -r16000 -c1 -d85'], stdout=sp.PIPE)
+    seconds = 145 if renewal else 85
+    cap = sp.Popen(ssh[:1] + ['-M'] + ssh[1:] + [f'timeout {seconds + 5} arecord -q --fatal-errors -D plughw:Device,0 -t raw -f S16_LE -r16000 -c1 -d{seconds}'], stdout=sp.PIPE)
 
     def stop():
         cap.terminate()
@@ -271,8 +283,13 @@ def play_cue(i):
     # Cross the former eight-second cutoff on the first context follow-up.
     # The synthetic dialogue also waits beyond the old eight-second
     # address cutoff after two unaddressed observations.
-    delayed = (context_trial and i == 1) or (args.authorize_dialogue_audio and i == 2)
-    time.sleep(9.0 if delayed else 0.35)
+    delayed = (context_trial and i == 1) or (synthetic_dialogue and i == 2)
+    if renewal and i == 6:
+        # The encounter expires at 30 seconds. Wait from the next listen
+        # after the previous drain, with no signal sent to the owner.
+        time.sleep(32)
+    else:
+        time.sleep(9.0 if delayed else 0.35)
     try:
         sp.run(mixer + ['--', '-9dB'], check=True, timeout=3)
         # Digital silence left the first ~200 ms at room-noise level on
@@ -318,7 +335,7 @@ def resident_reply(c, f, turn, size, overlapping, diagnostics, checks, listen_st
                     now = time.monotonic()
                     if first is None:
                         first = now
-                        if args.authorize_dialogue_audio:
+                        if synthetic_dialogue:
                             print('observer timing ms', turn, 'last input to reply header',
                                   round((first_header - last_sent) * 1000),
                                   'header to first Ryan packet', round((first - first_header) * 1000),
@@ -341,7 +358,7 @@ def resident_reply(c, f, turn, size, overlapping, diagnostics, checks, listen_st
         # Keep at most five seconds from this listen for the independent
         # synthetic comparison. Never wait for analysis before playback.
         prompt = None
-        if args.authorize_dialogue_audio:
+        if synthetic_dialogue:
             first = max(listen_start, cursor - 50)
             offset = count - len(recent)
             if offset <= first < cursor <= count:
@@ -385,10 +402,10 @@ def check_segments(turn, start, end, reference, sizes, prompt, input_end):
             continue
         forward, reverse, lag = result
         onset = begin + lag
-        if index == 0 and args.authorize_dialogue_audio:
-            # The synthetic trial has two preceding unaddressed cues.
-            print('aligned cue thirds', turn + 2, cue_scores(cues[turn + 1], prompt), flush=True)
-            timing = response_frames(cues[turn + 1], prompt, reference[:length], result,
+        if index == 0 and synthetic_dialogue:
+            index_in_trial = reply_cues[turn - 1]
+            print('aligned cue thirds', index_in_trial + 1, cue_scores(cues[index_in_trial], prompt), flush=True)
+            timing = response_frames(cues[index_in_trial], prompt, reference[:length], result,
                                      (start - input_end) * 1600)
             if timing is None:
                 print('response timing unavailable', turn, flush=True)
@@ -437,7 +454,7 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
     server.settimeout(55)
     env = dict(os.environ, CONDUIT_PROOF_ROOM_TURNS=str(turns), CONDUIT_PROOF_ROOM_SOCKET=path, CONDUIT_PROOF_WHISPER_DIR=str(recog), CONDUIT_PROOF_OLLAMA='http://127.0.0.1:11434', CONDUIT_PROOF_OLLAMA_MODEL='gemma3:latest', CONDUIT_PROOF_OLLAMA_MEMORY_MIB='6000')
     env.pop('CONDUIT_PROOF_ROOM_AUDIT', None)
-    if args.authorize_dialogue_audio:
+    if synthetic_dialogue:
         audit_path = Path(td) / 'observed.bin'
         env['CONDUIT_PROOF_ROOM_AUDIT'] = str(audit_path)
     with sp.Popen([args.test_executable, '--ignored', test_name, '--nocapture', '--test-threads=1'], env=env) as test:
@@ -457,6 +474,7 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                 matched = set()
                 replies = {}
                 active = None
+                ordinal = -1
                 opened = 0
                 readings = 0
                 reopens = 0
@@ -479,7 +497,7 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                             active = None
                         if reopen:
                             assert (participant or readdress or resident) and opened and not replied
-                            if args.authorize_dialogue_audio:
+                            if synthetic_dialogue:
                                 inspect_unanswered(ordinal, listen_start, cursor)
                             assert args.authorize_dialogue_participant or reopens < 2
                             reopens += 1
@@ -493,14 +511,14 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                             listen_start = count
                         if participant:
                             print('Listening for', 'follow-up' if opened > 1 and not reopen else 'address', flush=True)
-                        elif args.authorize_dialogue_audio:
+                        elif synthetic_dialogue:
                             # Exactly one presentation of each synthetic prompt.
                             # Never resubmit an address after a failed recognition.
                             if reopen:
-                                assert opened == 1 and reopens <= 2
+                                assert ordinal < reply_cues[opened - 1], 'expected address or follow-up was declined'
                                 cue.result(timeout=5)
-                                renewal_checked = reopens == 2
-                            ordinal = reopens if opened == 1 else opened + 1
+                            ordinal += 1
+                            renewal_checked = ordinal == reply_cues[opened - 1]
                             cue = stimulus.submit(play_cue, ordinal)
                         elif resident:
                             if reopen:
@@ -531,7 +549,7 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                         cursor += 1
                         continue
                     if resident and not participant:
-                        assert renewal_checked, 'response before initial address'
+                        assert renewal_checked, 'response before required address'
                     if readdress and opened == 2:
                         assert reopens == 2, 'response before fresh address'
                         renewal_checked = True
@@ -548,7 +566,7 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                     if dialogue or (resident and turn >= 3):
                         assert index == 0 and not replied and active is None
                         rendered = resident_reply(c, f, turn, size, overlapping, diagnostics, checks, listen_start, cursor, last_sent)
-                        if args.authorize_dialogue_audio:
+                        if synthetic_dialogue:
                             replies[turn] = rendered
                         replied = True
                         continue
@@ -582,7 +600,7 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
             status = test.wait(timeout=45 if resident else 5)
             # A routing refusal after the last drain must not hide the
             # independent microphone comparison or count as success.
-            if args.authorize_dialogue_audio and (status == 0 or audit_path.exists()):
+            if synthetic_dialogue and (status == 0 or audit_path.exists()):
                 observed = audit_path.read_bytes()
                 audit_path.unlink()
                 assert len(observed) == 32 * len(prompts) and len(digital) == len(prompts)
@@ -600,10 +618,13 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                         print('cue', i + 1, 'matching single-word omission positions', missing, flush=True)
                         mismatches.append(i + 1)
             assert status == 0, f'owner trial exited with status {status}'
-            if args.authorize_dialogue_audio:
+            if synthetic_dialogue:
                 assert replies[1] == 'My name is Pete Oakesworth.', replies[1]
                 assert re.fullmatch(r'It is (?:[1-9]|1[0-2]):[0-5][0-9] [AP]M[.]', replies[3]), replies[3]
                 assert 'sky' in replies[2].lower() and 'cloud' in replies[4].lower(), replies
+                if renewal:
+                    assert replies[5] == replies[1], replies[5]
+                    assert re.fullmatch(r'It is (?:[1-9]|1[0-2]):[0-5][0-9] [AP]M[.]', replies[6]), replies[6]
                 assert not mismatches, f'committed microphone cue mismatch at {mismatches}'
             if resident_stream:
                 assert (3, 1) in overlapping and (3, 2) in overlapping, overlapping
