@@ -151,3 +151,11 @@ callers also have catalog-level checking/expansion regressions. These compiler
 and product boundaries are included in `cargo xtask check dsp-shared-compositions`
 alongside the independent numerical and Kernel-fixture proofs. They do not
 establish a Patchbay palette, default physical audio provider or device playback.
+
+The `audio/dsp/periodic-instrument-start` initializer supplies the existing
+periodic, resonator, envelope and gain frame composition with an exact
+48 kHz pitch basis. Its whole-Hz range is 100 through 6,000 Hz. It truncates
+`48000 × 256 / frequency_hz` to the Q8 period, and starts the phase and
+filter history at zero with a 160-frame budget. The input also supplies
+the seed and two Q14 filter coefficients. This finite render profile
+does not retune a running oscillator or qualify physical output.

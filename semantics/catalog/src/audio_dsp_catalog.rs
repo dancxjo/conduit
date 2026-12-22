@@ -27,6 +27,7 @@ const COMPONENTS: &[&str] = &[
     "experimental-independent-excitation",
     "shared-excitation-profile-start",
     "shared-excitation-music-start",
+    "periodic-instrument-start",
 ];
 fn definition(package: &super::DspSourcePackage, leaf: &str) -> Result<(String, Kind), String> {
     let path = format!("audio/dsp/{leaf}");

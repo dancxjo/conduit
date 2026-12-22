@@ -9,6 +9,8 @@ pack audio/dsp (
     ship DspDualControl
     ship shared-excitation-profile-start
     ship shared-excitation-music-start
+    ship periodic-instrument-start
+    ship PeriodicInstrumentStart
     ship experimental-q14-two-source
     ship experimental-q14-frame
     ship oscillator-prepare
