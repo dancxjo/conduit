@@ -56,6 +56,11 @@ pub struct ImportedOnnxResource {
     branch_inventory: Option<Vec<OnnxOperator>>,
 }
 
+enum InspectionProfile {
+    Flat { maximum_bytes: usize },
+    SingleLevelIf,
+}
+
 impl ImportedOnnxResource {
     pub fn bind(
         resource: AdmittedModelResource,
@@ -70,7 +75,13 @@ impl ImportedOnnxResource {
         sidecar: &OnnxSidecar,
         maximum_graph_bytes: usize,
     ) -> Result<Self, ImportedOnnxRefusal> {
-        Self::bind_profile(resource, sidecar, Some(maximum_graph_bytes))
+        Self::bind_profile(
+            resource,
+            sidecar,
+            InspectionProfile::Flat {
+                maximum_bytes: maximum_graph_bytes,
+            },
+        )
     }
 
     /// Inspect one level of single-output conditionals under the standard
@@ -80,13 +91,13 @@ impl ImportedOnnxResource {
         resource: AdmittedModelResource,
         sidecar: &OnnxSidecar,
     ) -> Result<Self, ImportedOnnxRefusal> {
-        Self::bind_profile(resource, sidecar, None)
+        Self::bind_profile(resource, sidecar, InspectionProfile::SingleLevelIf)
     }
 
     fn bind_profile(
         resource: AdmittedModelResource,
         sidecar: &OnnxSidecar,
-        flat_byte_limit: Option<usize>,
+        inspection: InspectionProfile,
     ) -> Result<Self, ImportedOnnxRefusal> {
         use ImportedOnnxRefusal as R;
         if resource.artifact().format_profile != ONNX_FORMAT_PROFILE {
@@ -99,14 +110,14 @@ impl ImportedOnnxResource {
         if signature.semantic_digest().map_err(|_| R::Signature)? != sidecar.signature_identity {
             return Err(R::Signature);
         }
-        let (metadata, branch_inventory, profile) = match flat_byte_limit {
-            Some(limit) => (
-                inspect_onnx_with_limit(resource.bytes(), sidecar.graph_sha256, limit)
+        let (metadata, branch_inventory, profile) = match inspection {
+            InspectionProfile::Flat { maximum_bytes } => (
+                inspect_onnx_with_limit(resource.bytes(), sidecar.graph_sha256, maximum_bytes)
                     .map_err(R::Metadata)?,
                 None,
                 ONNX_SIDECAR_PROFILE,
             ),
-            None => {
+            InspectionProfile::SingleLevelIf => {
                 let (metadata, operators) =
                     inspect_onnx_with_branches(resource.bytes(), sidecar.graph_sha256)
                         .map_err(R::Metadata)?;

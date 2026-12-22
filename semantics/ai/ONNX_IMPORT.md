@@ -362,3 +362,11 @@ Captured outer values and inline tensor attributes use the existing envelope.
 This inspection does not establish topology, rank agreement, runtime buffer
 bounds or execution eligibility. In particular a conditional squeeze can
 change rank. The ordinary resource binder still requires the flat profile.
+
+An owner can explicitly choose `ImportedOnnxResource::bind_with_branches`
+under the default byte limit. It keeps the existing resource and signature
+checks and binds the combined operator inventory to the imported resource.
+Its sidecar identity uses `model/onnx-bounded-if-signature@1`, so even a flat
+graph inspected this way needs a separately reviewed checkpoint. Exact Back
+admission checks the opset domain and operator allowlist for both arms.
+This does not extend the installed native worker's set of eligible layouts.
