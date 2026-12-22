@@ -609,3 +609,62 @@ fn only_one_history_identity_can_close_a_reply() {
         );
     }
 }
+
+#[test]
+fn pending_turn_survives_history_eviction_without_claiming_reconnection() {
+    use conduit_chat::{
+        chat_reply_state, ChatConnectionState, ChatReplyState,
+        CHAT_PENDING_BODY_REPLY_TURN_PROPERTY,
+    };
+    let mut state = chat(2);
+    state
+        .set_connection(ChatConnectionState::Connected)
+        .unwrap();
+    assert_eq!(chat_reply_state(&state.face().unwrap()), Ok(None));
+    let id = "turn/first";
+    state.receive_committed_human(id, b"Question").unwrap();
+    for index in 0..3 {
+        let face = state.face().unwrap();
+        assert_eq!(
+            chat_reply_state(&face),
+            Ok(Some(ChatReplyState::Pending(id)))
+        );
+        assert!(face
+            .text
+            .iter()
+            .any(|t| t.subject == "chat/status" && t.text == "Reply pending"));
+        assert!(!face.actions[0].availability.is_available());
+        state
+            .receive_reply_for_current_turn(segment(1, index, "Reply."))
+            .unwrap();
+    }
+    let pending = state.face().unwrap();
+    assert!(!pending.text.iter().any(|t| t.text == "Question"));
+    assert_eq!(
+        chat_reply_state(&pending),
+        Ok(Some(ChatReplyState::Pending(id)))
+    );
+    state.finish_body_reply_stream().unwrap();
+    let mut closed = state.face().unwrap();
+    assert_eq!(
+        chat_reply_state(&closed),
+        Ok(Some(ChatReplyState::Closed(id)))
+    );
+    assert!(closed.actions[0].availability.is_available());
+    closed.properties.push(
+        pending
+            .properties
+            .into_iter()
+            .find(|p| p.name == CHAT_PENDING_BODY_REPLY_TURN_PROPERTY)
+            .unwrap(),
+    );
+    assert_eq!(
+        chat_reply_state(&closed),
+        Err(ChatStateRefusal::InvalidFace)
+    );
+    state.receive_committed_human("turn/next", b"Next").unwrap();
+    assert_eq!(
+        chat_reply_state(&state.face().unwrap()),
+        Ok(Some(ChatReplyState::Pending("turn/next")))
+    );
+}

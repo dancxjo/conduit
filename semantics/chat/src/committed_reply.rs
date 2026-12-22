@@ -14,6 +14,7 @@ use crate::{
 pub const CHAT_REPLY_TO_TURN_PROPERTY: &str = "chat/reply-to-turn";
 pub const CHAT_MESSAGE_AUTHOR_PROPERTY: &str = "chat/author";
 pub const CHAT_REPLY_SEGMENT_PROPERTY: &str = "chat/committed-reply";
+pub const CHAT_PENDING_BODY_REPLY_TURN_PROPERTY: &str = "chat/pending-body-reply-turn";
 pub const CHAT_CLOSED_BODY_REPLY_TURN_PROPERTY: &str = "chat/closed-body-reply-turn";
 const MAXIMUM_REPLY_SEGMENT_WIRE_BYTES: u32 = conduit_face::MAX_FACE_VALUE_BYTES;
 
@@ -161,14 +162,35 @@ pub fn committed_chat_replies_for_turn(
     Ok(segments)
 }
 
-/// A close on Chat history identifies the completed source Flow only.
-/// A different admitted turn may still have rows in the bounded history.
-pub fn closed_chat_reply_turn(face: &Face) -> Result<Option<&str>, ChatStateRefusal> {
+/// The current human turn survives eviction of its row from bounded history.
+/// Neither phase establishes playback, audibility or model availability.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatReplyState<'a> {
+    Pending(&'a str),
+    Closed(&'a str),
+}
+
+pub(crate) fn reply_state_property(identity: &str, closed: bool) -> FaceProperty {
+    FaceProperty {
+        subject: "chat/history".into(),
+        name: if closed {
+            CHAT_CLOSED_BODY_REPLY_TURN_PROPERTY
+        } else {
+            CHAT_PENDING_BODY_REPLY_TURN_PROPERTY
+        }
+        .into(),
+        value: FacePropertyValue::Identity(identity.into()),
+    }
+}
+
+pub fn chat_reply_state(face: &Face) -> Result<Option<ChatReplyState<'_>>, ChatStateRefusal> {
     use ChatStateRefusal::InvalidFace;
-    let mut marks = face
-        .properties
-        .iter()
-        .filter(|p| p.name == CHAT_CLOSED_BODY_REPLY_TURN_PROPERTY);
+    let mut marks = face.properties.iter().filter(|p| {
+        matches!(
+            p.name.as_str(),
+            CHAT_PENDING_BODY_REPLY_TURN_PROPERTY | CHAT_CLOSED_BODY_REPLY_TURN_PROPERTY
+        )
+    });
     let Some(mark) = marks.next() else {
         return Ok(None);
     };
@@ -179,5 +201,16 @@ pub fn closed_chat_reply_turn(face: &Face) -> Result<Option<&str>, ChatStateRefu
         return Err(InvalidFace);
     }
     crate::interactive_state::validate_turn_identity(identity).map_err(|_| InvalidFace)?;
-    Ok(Some(identity))
+    Ok(Some(if mark.name == CHAT_CLOSED_BODY_REPLY_TURN_PROPERTY {
+        ChatReplyState::Closed(identity)
+    } else {
+        ChatReplyState::Pending(identity)
+    }))
+}
+
+pub fn closed_chat_reply_turn(face: &Face) -> Result<Option<&str>, ChatStateRefusal> {
+    Ok(match chat_reply_state(face)? {
+        Some(ChatReplyState::Closed(turn)) => Some(turn),
+        _ => None,
+    })
 }

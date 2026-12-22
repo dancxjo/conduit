@@ -189,8 +189,6 @@ impl Conversation {
                 || self.turn >= conduit_ai::MAXIMUM_GENERATED_TURNS
             {
                 ChatConnectionState::Disconnected
-            } else if self.chat.body_reply_pending() {
-                ChatConnectionState::Connecting
             } else {
                 ChatConnectionState::Connected
             };
