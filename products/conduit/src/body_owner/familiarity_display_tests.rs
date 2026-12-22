@@ -69,3 +69,6 @@ fn private_name_requires_current_distinct_supported_evidence() {
     assert!(!eligible(&[("separation", 0), ("minimum_separation", 0)]));
     assert!(eligible(&[("score", 79), ("minimum_score", 79)]));
 }
+
+#[path = "familiarity_ranking_tests.rs"]
+mod ranking;
