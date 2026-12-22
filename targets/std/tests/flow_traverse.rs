@@ -278,12 +278,24 @@ plot fixture/dot-fold (
         let combine =
             expand_canonical_plot_for_authoring(&checked, "numeric/combine-product", &profiles)
                 .unwrap();
+        let host = StdHost::new();
+        let [owner] = reducer.expanded.gears.as_slice() else {
+            panic!("one bounded Fold coordinator");
+        };
+        let mut unsupported = host.advertisement().clone();
+        unsupported
+            .capabilities
+            .retain(|offer| !owner.accepts_realization(offer));
+        assert!(matches!(
+            conduit_planner::default_expanded_placements(&reducer.expanded, &[unsupported]),
+            Err(conduit_planner::PlannerError::UnknownCapability(kind))
+                if kind == owner.kind_id.as_str()
+        ));
         let traversal = conduit_std_offers::flow_traverse_offer(collection, 1024, &scalar).unwrap();
         let connection_bytes = exact.limits.max_queue_bytes;
         let pair =
             PreparedValuePairFactory::new(&accumulator, &accumulator_type, &paired, &integer_pair)
                 .unwrap();
-        let host = StdHost::new();
         let fold = common_numeric_fold::prepare_fold(
             &checked,
             &profiles,
