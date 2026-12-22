@@ -111,6 +111,31 @@ impl Binding<'_> {
 mod tests {
     use super::*;
     #[test]
+    fn result_bytes_respect_rank_repeated_symbols_and_addressable_storage() {
+        let binding = Binding {
+            symbols: &[(c"width", 3)],
+        };
+        let width = Axis::Named(c"width");
+        let float = Element::ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT;
+        let mut dimensions = [0; 2];
+        assert_eq!(
+            binding.resolve_bytes(float, &[width, width], &mut dimensions),
+            Ok(36)
+        );
+        assert_eq!(dimensions, [3, 3]);
+        const OVER: usize = conduit_data::MAXIMUM_TENSOR_RANK + 1;
+        assert_eq!(
+            binding.resolve_bytes(float, &[Axis::Fixed(1); OVER], &mut [0; OVER]),
+            Err(R::UnsupportedProfile)
+        );
+        let too_many = Axis::Fixed((isize::MAX / 4 + 1) as i64);
+        assert_eq!(
+            binding.resolve_bytes(float, &[too_many], &mut [0]),
+            Err(R::Capacity)
+        );
+    }
+
+    #[test]
     fn independent_ports_share_only_their_named_extents() {
         let binding = Binding {
             symbols: &[(c"batch", 2), (c"time", 3)],
