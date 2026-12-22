@@ -38,10 +38,11 @@ test_name = 'microphone_intervals_reach_two'
 if participant:
     test_name = 'participant_microphone_reaches_committed'
 elif context_trial:
+    test_name = 'context_microphone_reaches_four'
+if not participant:
     import sys
     sys.dont_write_bytecode = True
     from room_return import compare_return
-    test_name = 'context_microphone_reaches_four'
 H = Path.home()
 root = Path(args.bundle).resolve(strict=True)
 voice = H / '.local/share/conduit/pete-forebrain-ryan/en_US-ryan-medium.onnx'
@@ -74,7 +75,7 @@ def packets(text):
 
 # Only the independent stimulus clips need to be prepared before capture.
 def play_reply(text):
-    reference = bytearray() if context_trial else None
+    reference = None if participant else bytearray()
     args = ssh + ['timeout 32 aplay -q --fatal-errors -D plughw:Device,0 -t raw -f S16_LE -r 22050 -c1']
     total = 0
     started = time.monotonic()
@@ -163,7 +164,13 @@ threading.Thread(target=receive, daemon=True).start()
 with lock:
     assert lock.wait_for(lambda: count > 0, 5)
 
+# Written only by the single diagnostic worker. Use absolute capture frames,
+# never the time at which the asynchronous inspection happened to run.
+previous_return = None
+
+
 def check_return(turn, index, start, end, reference):
+    global previous_return
     # Retain only the requested microphone range, including 400 ms of
     # post-roll. Never attribute later samples to an overwritten range.
     end += 4
@@ -179,6 +186,10 @@ def check_return(turn, index, start, end, reference):
             print('incomplete comparison window', turn, index, flush=True)
         else:
             forward, reverse, lag = comparison
+            aligned = start * 1600 + lag
+            if previous_return and previous_return[:2] == (turn, index - 1):
+                print('estimated reference gap ms', round((aligned - previous_return[2]) / 16, 1), flush=True)
+            previous_return = (turn, index, aligned + (len(reference) // 2 * 320 + 440) // 441)
             print('room return', turn, index, 'forward', round(forward, 3),
                   'reverse', round(reverse, 3), 'offset ms', round(lag / 16, 1), flush=True)
     values = array.array('h', observed)
@@ -214,7 +225,8 @@ def next_packet(cursor):
     return struct.pack('<Q', cursor * 1600) + clip.tobytes()
 
 # Independent diagnostic reads must not hold the next committed segment.
-# Keep at most one active and one queued observation, with at most one bounded Ryan reference per check. Microphone PCM stays in the ring until inspection.
+# One active and one queued observation, each with one bounded reference.
+# Microphone PCM stays in the ring until inspection.
 with ThreadPoolExecutor(max_workers=1) as diagnostics, tempfile.TemporaryDirectory() as td, socket.socket(socket.AF_UNIX) as server:
     checks = collections.deque()
     path = td + '/room.sock'
