@@ -14,7 +14,7 @@ fn confirmation_and_source_evidence_precede_storage_eligibility() {
         panic!()
     };
     let mut evaluator = PreparedPortableExpressionEvaluator::new(&program).unwrap();
-    let mut check = |changes: &[(&str, u64)], expected: &str| {
+    let evidence = |changes: &[(&str, u64)]| {
         let mut applied = 0;
         let values = fields
             .iter()
@@ -46,12 +46,16 @@ fn confirmation_and_source_evidence_precede_storage_eligibility() {
             })
             .collect();
         assert_eq!(applied, changes.len());
-        let input = StructuredInfoValue::record(program.input_type.clone(), values)
+        StructuredInfoValue::record(program.input_type.clone(), values)
             .unwrap()
             .canonical_bytes()
-            .unwrap();
-        let output =
-            StructuredInfoValue::from_canonical_bytes(evaluator.evaluate(&input).unwrap()).unwrap();
+            .unwrap()
+    };
+    let mut check = |changes: &[(&str, u64)], expected: &str| {
+        let input = evidence(changes);
+        let actual = evaluator.evaluate(&input).unwrap();
+        assert_eq!(actual, program.evaluate(&input).unwrap(), "{changes:?}");
+        let output = StructuredInfoValue::from_canonical_bytes(actual).unwrap();
         let StructuredInfoValueShape::Variant { tag, .. } = output.shape() else {
             panic!()
         };
@@ -104,5 +108,32 @@ fn confirmation_and_source_evidence_precede_storage_eligibility() {
             ("free_end", u64::MAX),
         ],
         "eligible",
+    );
+
+    // A source-only change to the minimum boundary must affect both paths.
+    let strict = super::program(
+        &SOURCE.replace(
+            ".usable_frames < .minimum_usable_frames",
+            ".usable_frames <= .minimum_usable_frames",
+        ),
+        "familiarity-sample",
+    );
+    let mut prepared = PreparedPortableExpressionEvaluator::new(&strict).unwrap();
+    let boundary = evidence(&[]);
+    let actual = prepared.evaluate(&boundary).unwrap();
+    assert_eq!(actual, strict.evaluate(&boundary).unwrap());
+    assert!(matches!(
+        StructuredInfoValue::from_canonical_bytes(actual)
+            .unwrap()
+            .shape(),
+        StructuredInfoValueShape::Variant {
+            tag: "insufficient_speech",
+            ..
+        }
+    ));
+    let above = evidence(&[("minimum_usable_frames", 199)]);
+    assert_eq!(
+        prepared.evaluate(&above).unwrap(),
+        program.evaluate(&above).unwrap()
     );
 }
