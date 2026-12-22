@@ -17,7 +17,8 @@ enum Route {
 pub(super) struct Dialogue {
     observation: u64,
     routes: [Option<Route>; 6],
-    observed: [[u8; 32]; 9],
+    // Nine scheduled cues plus at most eight independent perceptions.
+    observed: [[u8; 32]; 17],
     reply: Option<reply::Readout>,
     draining: bool,
 }
@@ -45,12 +46,13 @@ impl Dialogue {
             use std::io::Write;
             use Route::{Chat, Reading};
 
-            let count = if renewal { 9 } else { 6 };
+            let count = usize::try_from(self.observation).unwrap();
+            let scheduled = if renewal { 9 } else { 6 };
+            assert!((scheduled..=scheduled + 8).contains(&count));
             std::fs::File::create_new(path)
                 .unwrap()
                 .write_all(self.observed[..count].as_flattened())
                 .unwrap();
-            assert_eq!(self.observation, count as u64);
             assert_eq!(self.routes[..4], [Reading, Chat, Reading, Chat].map(Some));
             if renewal {
                 assert_eq!(self.routes[4..], [Reading, Reading].map(Some));

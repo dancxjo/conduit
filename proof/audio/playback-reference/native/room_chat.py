@@ -501,6 +501,7 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                 matched = set()
                 replies = {}
                 active = None
+                ambient = set()
                 ordinal = -1
                 opened = 0
                 readings = 0
@@ -524,8 +525,23 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                             active = None
                         if reopen:
                             assert (participant or readdress or resident) and opened and not replied
-                            if synthetic_dialogue and opened <= turns:
-                                check_launch(ordinal, cursor)
+                            if synthetic_dialogue:
+                                # A refused interval ending before launch cannot
+                                # consume a cue. Preserve the queued stimulus and
+                                # continue at the very next microphone block.
+                                with lock:
+                                    launch = cue_launch[ordinal]
+                                if opened > turns or launch is None or cursor <= launch:
+                                    if len(ambient) >= 8:
+                                        raise AssertionError('room perception budget exhausted')
+                                    position = (len(prompts) if opened > turns else ordinal) + len(ambient)
+                                    ambient.add(position)
+                                    print('Independent perception', position + 1, 'end block', cursor, flush=True)
+                                    listen_start = cursor
+                                    c.sendall(next_packet(cursor))
+                                    last_sent = time.monotonic()
+                                    cursor += 1
+                                    continue
                                 inspect_unanswered(ordinal, listen_start, cursor)
                             assert listening or args.authorize_dialogue_participant or reopens < 2
                             reopens += 1
@@ -644,10 +660,14 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
             if synthetic_dialogue and (status == 0 or audit_path.exists()):
                 observed = audit_path.read_bytes()
                 audit_path.unlink()
-                assert len(observed) == 32 * len(prompts) and len(digital) == len(prompts)
+                count = len(prompts) + len(ambient)
+                assert len(observed) == 32 * count and len(digital) == len(prompts)
+                scheduled = [observed[i * 32:(i + 1) * 32]
+                             for i in range(count) if i not in ambient]
+                assert len(scheduled) == len(prompts)
                 mismatches = []
                 for i, prompt in enumerate(prompts):
-                    actual = observed[i * 32:(i + 1) * 32]
+                    actual = scheduled[i]
                     expected = phrase_digest(prompt)
                     print('cue audit', i + 1, 'digital matches prompt', digital[i] == expected,
                           'room matches prompt', actual == expected,
