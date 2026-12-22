@@ -388,13 +388,13 @@ fn score_value(score: SimilarityScore) -> f32 {
 fn similarity_score(value: f32) -> Result<SimilarityScore, VectorRefusal> {
     let value = crate::FiniteF32::new(conduit_core::IeeeF32::from(value))
         .map_err(|_| VectorRefusal::NonFiniteScore)?;
-    SimilarityScore::similarity(value).map_err(|_| VectorRefusal::NonFiniteScore)
+    Ok(SimilarityScore::Similarity(value))
 }
 
 fn squared_distance_score(value: f32) -> Result<SimilarityScore, VectorRefusal> {
     let value = crate::FiniteF32::new(conduit_core::IeeeF32::from(value))
         .map_err(|_| VectorRefusal::NonFiniteScore)?;
-    SimilarityScore::squared_distance(value).map_err(|_| VectorRefusal::NonFiniteScore)
+    Ok(SimilarityScore::SquaredDistance(value))
 }
 
 fn validate_score_metric(

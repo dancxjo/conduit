@@ -360,3 +360,29 @@ fn scoring_borrows_every_embedding_page_without_heap_work() {
         assert_eq!(memory.deallocations, 0);
     }
 }
+
+#[test]
+fn direct_finite_score_checks_preserve_refusal_and_signed_zero() {
+    use conduit_plot::rust_binding::NativeBindingRefusal;
+    for number in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let (result, memory) =
+            allocation_probe::observe(|| conduit_ai::FiniteF32::new(number.into()));
+        assert_eq!(memory.allocation_attempts, 0);
+        assert!(
+            matches!(result, Err(NativeBindingRefusal::ViolatedConstraint {
+            representation_path,
+            refusal: conduit_core::ValueConstraintRefusal::FloatFinite,
+        }) if representation_path.is_empty())
+        );
+        assert_eq!(
+            SimilarityScore::from_similarity(number),
+            Err(VectorRefusal::NonFiniteScore)
+        );
+        assert_eq!(
+            SimilarityScore::from_squared_distance(number),
+            Err(VectorRefusal::NonFiniteScore)
+        );
+    }
+    let value = SimilarityScore::from_similarity(-0.0).unwrap();
+    assert_eq!(value.value().to_bits(), (-0.0f32).to_bits());
+}
