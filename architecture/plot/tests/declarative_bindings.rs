@@ -97,3 +97,72 @@ fn definitions_and_legacy_bindings_produce_the_same_filter_program() {
     });
     assert_eq!(programs[0], programs[1]);
 }
+
+#[test]
+fn heron_uses_f64_definitions_with_checked_triangle_sides() {
+    use conduit_core::{
+        StructuredFieldValue, StructuredInfoTypeShape, StructuredInfoValue,
+        StructuredInfoValueShape,
+    };
+
+    let source = include_str!("fixtures/triangle-area.conduit");
+    let startup = StartupCatalog::new();
+    let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
+    let expanded =
+        expand_canonical_plot_for_authoring(&checked, "triangle-area", &ProfileCatalog::new())
+            .unwrap();
+    let [gear] = expanded.expanded.gears.as_slice() else {
+        panic!("one pure expression Gear");
+    };
+    let ConfigurationValue::Text(encoded) = &gear.configuration[0].value else {
+        panic!("pure expression program");
+    };
+    let program = PortableExpressionProgram::from_canonical_hex(encoded).unwrap();
+    let StructuredInfoTypeShape::Record { fields, .. } = program.input_type.shape() else {
+        panic!("triangle sides");
+    };
+    let encode = |sides: [f32; 3]| {
+        let values = fields
+            .iter()
+            .zip(sides)
+            .map(|(field, side)| {
+                let side = StructuredInfoValue::leaf(
+                    field.value_type().clone(),
+                    side.to_le_bytes().to_vec(),
+                )
+                .unwrap();
+                StructuredFieldValue::new(field.name(), side).unwrap()
+            })
+            .collect();
+        StructuredInfoValue::record(program.input_type.clone(), values)
+            .unwrap()
+            .canonical_bytes()
+            .unwrap()
+    };
+
+    let mut evaluator = PreparedPortableExpressionEvaluator::new(&program).unwrap();
+    let result = evaluator.evaluate(&encode([3.0, 4.0, 5.0])).unwrap();
+    let result = StructuredInfoValue::from_canonical_bytes(result).unwrap();
+    let StructuredInfoValueShape::Variant {
+        tag: "measured",
+        payload,
+    } = result.shape()
+    else {
+        panic!("measured area");
+    };
+    assert_eq!(
+        payload.shape(),
+        StructuredInfoValueShape::Leaf(&6.0_f64.to_le_bytes())
+    );
+
+    let outside = evaluator.evaluate(&encode([2.0, 4.0, 5.0])).unwrap();
+    let outside = StructuredInfoValue::from_canonical_bytes(outside).unwrap();
+    assert!(matches!(
+        outside.shape(),
+        StructuredInfoValueShape::Variant {
+            tag: "outside_domain",
+            ..
+        }
+    ));
+    assert!(evaluator.evaluate(&encode([f32::NAN, 4.0, 5.0])).is_err());
+}

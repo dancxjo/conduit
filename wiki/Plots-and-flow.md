@@ -467,6 +467,13 @@ same checked operations. Formatting preserves either spelling. The canonical
 parser and Patchbay provenance tests cover invocation definitions. Source-owned
 parser coverage is tracked in [S7](https://github.com/dancxjo/conduit/issues/6452).
 
+The Heron example widens finite F32 sides exactly, admits each side from 3
+through 5, then computes the semiperimeter and radicand in binary64. Every
+admitted triple satisfies the strict triangle inequality. Arithmetic rounds
+in the written order. The test checks area 6 for sides 3, 4, and 5, a typed
+outcome for a finite side outside the profile, and refusal of a nonfinite
+side. [Checked Heron example](../architecture/plot/tests/fixtures/triangle-area.conduit)
+
 ## Text and source spelling
 
 ```conduit
