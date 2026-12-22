@@ -97,6 +97,8 @@ mod flow_zip;
 pub use flow_zip::*;
 mod flow_collect;
 pub use flow_collect::*;
+mod flow_singleton;
+pub use flow_singleton::*;
 mod flow_traverse;
 pub use flow_traverse::*;
 mod flow_join_by_key;

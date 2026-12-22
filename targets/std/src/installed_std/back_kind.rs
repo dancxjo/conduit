@@ -172,6 +172,7 @@ pub(super) enum InstalledBack {
     FlowMergeText(conduit_composite::FlowMergeFiniteBack),
     FlowCollect(Box<FlowCollectBack>),
     FlowTraverse(Box<FlowTraverseBack>),
+    FlowSingleton(Box<conduit_composite::FlowSingletonBack>),
     BodyScan(Box<BodyScanBack>),
     BodyEach(Box<conduit_composite::KernelEachBack>),
     FlowJoinByKey(Box<FlowJoinByKeyBack>),

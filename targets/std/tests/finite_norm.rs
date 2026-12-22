@@ -117,6 +117,19 @@ fn norm_preserves_exact_shape_and_distinguishes_zero_norm() {
 fn normalization_specializes_the_collection_and_reuses_the_same_norm() {
     use conduit_composite::{BoundedActivationAdmission, BoundedActivationState};
     const NORMALIZE: &str = include_str!("../../../semantics/ai/finite_float_normalize.conduit");
+    let (norm_import, norm_source) = SOURCE.split_once('\n').unwrap();
+    let (normalize_import, normalize_source) = NORMALIZE.split_once('\n').unwrap();
+    let totals = check_syntax_document(
+        &parse_syntax_document("type NormTotal = {\n squared: F64\n}\n"),
+        &StartupCatalog::new(),
+    )
+    .unwrap()
+    .native_types
+    .remove(0)
+    .value_type;
+    let total_contract =
+        CheckedValueContract::new(totals.profile().unwrap().value_kind().clone(), 256, vec![])
+            .unwrap();
     let float = StructuredInfoType::leaf(kind_id(F32_INFO_ID)).unwrap();
     let element = CheckedValueContract::new(kind_id(F32_INFO_ID), 4, vec![]).unwrap();
     for count in [3u16, 64] {
@@ -164,6 +177,30 @@ fn normalization_specializes_the_collection_and_reuses_the_same_norm() {
             &mut profiles,
         )
         .unwrap();
+        conduit_semantic_catalog::install_value_pair_kind(
+            &total_contract,
+            &totals,
+            &element,
+            &float,
+            &mut startup,
+            &mut profiles,
+        )
+        .unwrap();
+        conduit_semantic_catalog::install_flow_singleton_configured_kind(
+            &norm_contract,
+            norm,
+            &mut startup,
+            &mut profiles,
+        )
+        .unwrap();
+        conduit_semantic_catalog::install_flow_coalesce_finite_kind(
+            &norm_contract,
+            &mut startup,
+            &mut profiles,
+        )
+        .unwrap();
+        let singleton = conduit_std_offers::flow_singleton_offer(&norm_contract, norm).unwrap();
+        let coalesce = conduit_std_offers::flow_coalesce_finite_offer(&norm_contract);
         let traversal = conduit_std_offers::flow_traverse_offer(vector, 1024, &element).unwrap();
         let sample =
             conduit_std_offers::current_sample_finite_offer(&norm_contract, &element).unwrap();
@@ -180,13 +217,16 @@ fn normalization_specializes_the_collection_and_reuses_the_same_norm() {
             .maximum_bytes;
         let connection_bytes = zip.limits.max_queue_bytes;
         let source = format!(
-            "{NORMALIZE}\n{declarations}\n\
+            "{norm_import}\n{normalize_import}\n{norm_source}\n{normalize_source}\ntype Vector = collection F32 = {count}\n\
             plot normalize-fixture (\n >> vector: Vector <= 1024B\n >> norm: $NormResult <= 256B\n results: NormalizedComponent...| <= 256B >>\n) {{\n\
             normalize: numeric/normalize(samples = Vector, capacity = {count})\n\
             vector >> normalize.vector\n norm >> normalize.norm\n normalize.results >> results\n}}\n\
-            plot pairs-fixture (\n >> vector: Vector <= 1024B\n >> norm: $NormResult <= 256B\n pairs: NormalizePair...| <= {pair_bytes}B >>\n) {{\n\
-            traverse: flow/traverse()\n sample: current/sample/finite()\n zip: flow/zip/exact()\n\
-            vector >> traverse.collection\n norm >> sample.current\n traverse.values >> sample.trigger\n\
+            plot collection-fixture (\n >> vector: Vector <= 1024B\n results: NormalizedComponent...| <= 256B >>\n) {{\n\
+            normalize: numeric/normalize-collection(samples = Vector, capacity = {count})\n\
+            vector >> normalize.vector\n normalize.results >> results\n}}\n\n\
+            plot pairs-fixture (\n >> vector: Vector <= 1024B\n >> norm: NormResult <= 256B\n pairs: NormalizePair...| <= {pair_bytes}B >>\n) {{\n\
+            traverse: flow/traverse()\n lift: flow/singleton()\n retain: flow/coalesce-latest-finite()\n sample: current/sample/finite()\n zip: flow/zip/exact()\n\
+            vector >> traverse.collection\n norm >> lift.value\n lift.flow >> retain.in\n retain.out >> sample.current\n traverse.values >> sample.trigger\n\
             traverse.values >> zip.left\n sample.value >> zip.right\n zip.paired >> pairs\n}}\n"
         );
         let checked = check_syntax_document(&parse_syntax_document(&source), &startup).unwrap();
@@ -196,6 +236,14 @@ fn normalization_specializes_the_collection_and_reuses_the_same_norm() {
             normalized.expanded.activations[0].mode.maximum_items(),
             Some(count)
         );
+        let composed = expand("collection-fixture");
+        assert_eq!(composed.front.inputs().len(), 1);
+        assert_eq!(composed.expanded.activations.len(), 2);
+        assert!(composed
+            .expanded
+            .activations
+            .iter()
+            .all(|activation| { activation.mode.maximum_items() == Some(count) }));
         let pairs = expand("pairs-fixture");
         let divide = expand("numeric/normalize-component");
         let values = (0..count)
@@ -229,9 +277,27 @@ fn normalization_specializes_the_collection_and_reuses_the_same_norm() {
                 bytes: common_numeric_fold::encode_vector(vector, &float, &values),
             },
         ];
-        let offers = vec![traversal, sample, zip];
+        let offers = vec![traversal, sample, zip, singleton, coalesce];
         let mut advertisement = StdHost::new().advertisement().clone();
         advertisement.capabilities.extend(offers.iter().cloned());
+        let mut composed_advertisement = advertisement.clone();
+        let pair =
+            PreparedValuePairFactory::new(&total_contract, &totals, &element, &float).unwrap();
+        composed_advertisement
+            .capabilities
+            .push(pair.offer().clone());
+        let combine = expand("numeric/combine-norm");
+        let composed_plan = common_numeric_fold::plan_numeric_activations(
+            &checked,
+            &profiles,
+            &composed,
+            &[&combine, &divide],
+            composed_advertisement,
+            pair.offer().limits.max_queue_bytes,
+        );
+        assert!(verify_plan(&composed_plan));
+        assert_eq!(composed_plan.activations.len(), 2);
+
         let mut each = common_numeric_fold::prepare_each(
             &checked,
             &profiles,

@@ -410,7 +410,10 @@ that result as one committed Current and makes a second traversal of the same
 collection. A finite sampler supplies the fixed norm once per element, bounded
 exact zip pairs it with that element, and an authored activation divides in F64.
 A zero norm stays a typed refusal. The result is a closing Flow with the same
-number of items as the input collection.
+number of items as the input collection. `numeric/normalize-collection`
+composes both passes over one admitted vector. It publishes the Fold result
+through a closing singleton and a Current coalescer. The sampler waits for
+that norm before its first emission.
 Run `cargo xtask check numerical-collections` for these catalog examples and
 the selected native reference comparison. The normalization
 Plan retains separate queue bounds for traversal, sampling, pairing, and the

@@ -53,3 +53,24 @@ plot numeric/normalize (
     pairs.paired >> map.pair
     map.result >> results
 }
+
+# The first pass and second pass receive the same admitted vector. The
+# singleton publishes the norm once, after reduction, so sampling waits for
+# the actual norm and never reads an initializer or a later replacement.
+plot numeric/normalize-collection (
+    samples: type
+    capacity: U16
+    >> vector: samples <= 1024B
+    results: NormalizedComponent...| <= 256B >>
+) {
+    measure: numeric/norm(samples = samples, capacity = capacity)
+    lift: flow/singleton()
+    retain: flow/coalesce-latest-finite()
+    map: numeric/normalize(samples = samples, capacity = capacity)
+    vector >> measure.vector
+    vector >> map.vector
+    measure.result >> lift.value
+    lift.flow >> retain.in
+    retain.out >> map.norm
+    map.results >> results
+}

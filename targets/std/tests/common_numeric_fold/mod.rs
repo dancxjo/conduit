@@ -75,81 +75,18 @@ fn prepare_activation(
     profiles: &ProfileCatalog,
     authored: &ExpandedAuthoringPlot,
     child: &ExpandedAuthoringPlot,
-    mut advertisement: HostAdvertisement,
+    advertisement: HostAdvertisement,
     registry: conduit_composite::KernelOperationRegistry,
     connection_bytes: u32,
 ) -> PreparedPlannedActivationComposite {
-    for gear in child.expanded.gears.iter().chain(&authored.expanded.gears) {
-        if gear.kind_contract_revision.as_str() != "conduitese/pure-expression-operation@1" {
-            continue;
-        }
-        let ConfigurationValue::Text(encoded) = &gear.configuration[0].value else {
-            panic!("authored arithmetic");
-        };
-        let program = PortableExpressionProgram::from_canonical_hex(encoded).unwrap();
-        let offer = conduit_std_offers::pure_expression_local_offer(&program).unwrap();
-        if !advertisement
-            .capabilities
-            .iter()
-            .any(|known| known.capability_id == offer.capability_id)
-        {
-            advertisement.capabilities.push(offer);
-        }
-    }
-    // Drive the checked coordinator through the receipt-backed composite
-    // API. This offer only names the test boundary around that API.
-    let activation = &authored.expanded.activations[0];
-    let owner = authored
-        .expanded
-        .gears
-        .iter()
-        .find(|gear| gear.gear_id == activation.owner_gear_id)
-        .unwrap();
-    let coordinator = Kind {
-        kind_id: owner.kind_id.clone(),
-        kind_contract_revision: owner.kind_contract_revision.clone(),
-        startup_parameters: owner.startup_parameters.clone(),
-        shorthand: owner.shorthand.clone(),
-        inputs: owner.inputs.clone(),
-        outputs: owner.outputs.clone(),
-        configuration: vec![],
-        semantic_laws: owner.semantic_contract.laws.clone(),
-        limits: CapabilityLimits {
-            max_active_instances: 1,
-            max_queue_items: 4,
-            max_queue_bytes: connection_bytes,
-        },
-    };
-    advertisement.capabilities.push(
-        BackOfferBuilder::new(
-            coordinator,
-            Back {
-                capability_id: "fixture/numeric-activation@1".into(),
-                execution_profile_id: "fixture/numeric-activation@1".into(),
-                implementation_id: "fixture/numeric-activation@1".into(),
-                artifact_id: "fixture/numeric-activation@1".into(),
-                host_calls: vec![],
-                resource_requirements: vec![],
-                authority_requirements: vec![],
-            },
-        )
-        .build(),
-    );
-    let hosts = [advertisement];
-    let placements = default_expanded_placements(&authored.expanded, &hosts).unwrap();
-    let plan = plan_expanded_authoring_with_activations_and_connection_limits(
+    let plan = plan_numeric_activations(
         checked,
-        authored,
         profiles,
-        &CanonicalBackCatalog::new(),
-        &hosts,
-        &placements,
-        &["conduit.base/local@1".into()],
-        options(connection_bytes),
-        &connection_limits(authored, connection_bytes),
-        &boundaries(authored),
-    )
-    .unwrap();
+        authored,
+        &[child],
+        advertisement,
+        connection_bytes,
+    );
     let [planned] = plan.activations.as_slice() else {
         panic!("one exact activation");
     };
@@ -169,6 +106,92 @@ fn prepare_activation(
     );
     let mut prepared = prepare_plan_on_hosts(&plan, &mut [&mut activation_host]).unwrap();
     install_planned_activation(&plan, &mut prepared, activation_id, &mut activation_host).unwrap()
+}
+
+pub fn plan_numeric_activations(
+    checked: &CheckedSyntaxDocument,
+    profiles: &ProfileCatalog,
+    authored: &ExpandedAuthoringPlot,
+    children: &[&ExpandedAuthoringPlot],
+    mut advertisement: HostAdvertisement,
+    connection_bytes: u32,
+) -> Plan {
+    for gear in children
+        .iter()
+        .flat_map(|plot| &plot.expanded.gears)
+        .chain(&authored.expanded.gears)
+    {
+        if gear.kind_contract_revision.as_str() != "conduitese/pure-expression-operation@1" {
+            continue;
+        }
+        let ConfigurationValue::Text(encoded) = &gear.configuration[0].value else {
+            panic!("authored arithmetic");
+        };
+        let program = PortableExpressionProgram::from_canonical_hex(encoded).unwrap();
+        let offer = conduit_std_offers::pure_expression_local_offer(&program).unwrap();
+        if !advertisement
+            .capabilities
+            .iter()
+            .any(|known| known.capability_id == offer.capability_id)
+        {
+            advertisement.capabilities.push(offer);
+        }
+    }
+    // Drive the checked coordinator through the receipt-backed composite
+    // API. This offer only names the test boundary around that API.
+    for activation in &authored.expanded.activations {
+        let owner = authored
+            .expanded
+            .gears
+            .iter()
+            .find(|gear| gear.gear_id == activation.owner_gear_id)
+            .unwrap();
+        let coordinator = Kind {
+            kind_id: owner.kind_id.clone(),
+            kind_contract_revision: owner.kind_contract_revision.clone(),
+            startup_parameters: owner.startup_parameters.clone(),
+            shorthand: owner.shorthand.clone(),
+            inputs: owner.inputs.clone(),
+            outputs: owner.outputs.clone(),
+            configuration: vec![],
+            semantic_laws: owner.semantic_contract.laws.clone(),
+            limits: CapabilityLimits {
+                max_active_instances: 1,
+                max_queue_items: 4,
+                max_queue_bytes: connection_bytes,
+            },
+        };
+        advertisement.capabilities.push(
+            BackOfferBuilder::new(
+                coordinator,
+                Back {
+                    capability_id: format!("fixture/{}", owner.kind_id.as_str()).into(),
+                    execution_profile_id: "fixture/numeric-activation@1".into(),
+                    implementation_id: "fixture/numeric-activation@1".into(),
+                    artifact_id: "fixture/numeric-activation@1".into(),
+                    host_calls: vec![],
+                    resource_requirements: vec![],
+                    authority_requirements: vec![],
+                },
+            )
+            .build(),
+        );
+    }
+    let hosts = [advertisement];
+    let placements = default_expanded_placements(&authored.expanded, &hosts).unwrap();
+    plan_expanded_authoring_with_activations_and_connection_limits(
+        checked,
+        authored,
+        profiles,
+        &CanonicalBackCatalog::new(),
+        &hosts,
+        &placements,
+        &["conduit.base/local@1".into()],
+        options(connection_bytes),
+        &connection_limits(authored, connection_bytes),
+        &boundaries(authored),
+    )
+    .unwrap()
 }
 
 pub fn run_producer(
