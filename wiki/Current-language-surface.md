@@ -387,10 +387,10 @@ collection Value to a closing Flow. The traversal validates the complete input
 against the selected collection Type and element envelope before emitting any
 element, then emits in collection order. The closing flow has one item per
 encoded element. The receiving activation still admits its own finite count.
-The [integer squared-norm example](../semantics/ai/finite_numeric_reductions.conduit)
+The [integer squared-norm example](https://github.com/dancxjo/conduit/blob/773f730c66554527879e864b845aeaf6d2ac483a/semantics/ai/finite_numeric_reductions.conduit)
 uses this conversion and an I64 fold over widened I32 samples. Arithmetic that
 exceeds the I64 range refuses through the checked expression Back.
-The [integer dot-product example](../semantics/ai/finite_integer_dot.conduit)
+The [integer dot-product example](https://github.com/dancxjo/conduit/blob/773f730c66554527879e864b845aeaf6d2ac483a/semantics/ai/finite_integer_dot.conduit)
 uses that traversal on both vectors, then applies bounded exact zip and an I64
 fold. Both vectors share the exact collection Type. The zip waits for both
 inputs to close and refuses an unmatched value or an exhausted pair limit.
@@ -398,7 +398,7 @@ Products and accumulation are checked I64 operations in arrival order.
 The I32 pair's exact zip envelope is 209 bytes. The hosted test admits both
 vectors into one sealed Plan and verifies the final Fold result at 3 and
 64 elements.
-The [cosine reduction](../semantics/ai/finite_float_cosine.conduit) widens
+The [cosine reduction](https://github.com/dancxjo/conduit/blob/773f730c66554527879e864b845aeaf6d2ac483a/semantics/ai/finite_float_cosine.conduit) widens
 finite F32 components exactly into F64 with `value/f64`. Each multiply and
 add rounds to F64, in input order. `math/sqrt-f64` accepts finite,
 nonnegative F64 and refuses inputs outside that domain. The cosine entry
@@ -409,9 +409,9 @@ preserves the rounded quotient without clamping. The hosted test admits
 profile-compatible vectors into one sealed Plan with traversal, exact zip,
 Fold and finalization. The Fold consumes the F32 pair's exact 235-byte
 envelope. The test also rejects a mismatched semantic space before Play.
-The [standalone norm](../semantics/ai/finite_float_norm.conduit) folds a
+The [standalone norm](https://github.com/dancxjo/conduit/blob/773f730c66554527879e864b845aeaf6d2ac483a/semantics/ai/finite_float_norm.conduit) folds a
 single F32 collection into its F64 Euclidean length. The
-[normalization Plot](../semantics/ai/finite_float_normalize.conduit) takes
+[normalization Plot](https://github.com/dancxjo/conduit/blob/773f730c66554527879e864b845aeaf6d2ac483a/semantics/ai/finite_float_normalize.conduit) takes
 that result as one committed Current and makes a second traversal of the same
 collection. A finite sampler supplies the fixed norm once per element, bounded
 exact zip pairs it with that element, and an authored activation divides in F64.
