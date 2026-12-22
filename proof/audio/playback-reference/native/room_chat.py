@@ -121,7 +121,7 @@ if readdress:
     prompts = ['Hey Pete. What is the capital of Japan?', 'What is the capital of Spain?',
                'Hey Pete. What is the capital of France?', 'What about Italy?']
 if resident:
-    prompts = ['Hey Pete. What time is it?', 'Hey Pete. What is your full name?',
+    prompts = ['Pete, what time is it?', 'Pete, what is your full name?',
                'What are you doing right now?']
 if resident_stream:
     prompts[2:] = ['Explain rain in three sentences.', 'What about snow?']
