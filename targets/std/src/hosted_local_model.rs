@@ -13,6 +13,8 @@ pub fn resource_bytes(resource: &conduit_core::ResourceOffer) -> u64 {
 }
 
 mod cost_observation;
+mod execution_report;
+pub use execution_report::{BoundModelExecution, ModelExecutionReport};
 mod ollama;
 mod runtime_state;
 pub use cost_observation::{LocalModelExecutionSample, ModelCostSampler, ModelCostSamplingPolicy};
