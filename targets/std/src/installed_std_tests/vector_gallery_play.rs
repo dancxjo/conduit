@@ -137,7 +137,12 @@ fn expression(source: &str, entry: &str) -> conduit_plot::PortableExpressionProg
 
 /// These synthetic unit vectors differ by sign flips, so all cosines are
 /// exact multiples of 1/128. No learned threshold or identity is implied.
-pub(super) fn verify_margin(result: &VectorSearchValue<String>, generation: u64, expected: usize) {
+pub(super) fn verify_margin(
+    result: &VectorSearchValue<String>,
+    partial: &VectorSearchValue<String>,
+    generation: u64,
+    expected: usize,
+) {
     use proof::read;
     let mut rank = proof::ranker(
         expression(
@@ -150,26 +155,30 @@ pub(super) fn verify_margin(result: &VectorSearchValue<String>, generation: u64,
         include_str!("../../../../plots/live-conversation/familiarity-display.conduit"),
         "familiarity-display",
     ));
-    let samples: Vec<_> = result
-        .hits
-        .iter()
-        .map(|hit| {
-            let score = hit.score.value() * 128.0;
-            assert!(score >= 0.0 && score.fract() == 0.0);
-            let slot = hit
-                .value
-                .strip_prefix("slot/")
-                .unwrap()
-                .parse::<u64>()
-                .unwrap();
-            (
-                u64::from(hit.rank),
-                hit.index_generation,
-                slot,
-                score as u64,
-            )
-        })
-        .collect();
+    let samples = |result: &VectorSearchValue<String>| {
+        result
+            .hits
+            .iter()
+            .map(|hit| {
+                let score = hit.score.value() * 128.0;
+                assert!(score >= 0.0 && score.fract() == 0.0);
+                let slot = hit
+                    .value
+                    .strip_prefix("slot/")
+                    .unwrap()
+                    .parse::<u64>()
+                    .unwrap();
+                (
+                    u64::from(hit.rank),
+                    hit.index_generation,
+                    slot,
+                    score as u64,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let incomplete = samples(partial);
+    let samples = samples(result);
     let mut eligible = |hits: &[proof::RankedSample], current, consent, minimum| {
         let state = rank(expected as u64, hits);
         let visible = display(&[
@@ -187,5 +196,5 @@ pub(super) fn verify_margin(result: &VectorSearchValue<String>, generation: u64,
     assert!(!eligible(&samples, generation, 1, 4).2);
     assert!(!eligible(&samples, generation + 1, 1, 3).2);
     assert!(!eligible(&samples, generation, 0, 3).2);
-    assert!(!eligible(&samples[..expected - 1], generation, 1, 3).2);
+    assert!(!eligible(&incomplete, generation, 1, 3).2);
 }

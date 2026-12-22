@@ -61,20 +61,25 @@ fn recover(root: &Path, reference: &BoundedResourceRef) {
     ));
     let mut values = vec![0.0625; 256];
     values[..N - 1].fill(-0.0625);
-    let query = serde_json::to_vec(&conduit_ai::SimilarityQuery {
+    let mut query = conduit_ai::SimilarityQuery {
         embedding: Embedding::from_values(c.embedding_profile.clone(), values).unwrap(),
         metric: SimilarityMetric::CosineSimilarity,
         top_k: N as u32,
         threshold: None,
         filters: conduit_ai::MetadataFilters::from_values(vec![]).unwrap(),
         temporal_intent: None,
-    })
-    .unwrap();
+    };
     let (adapter, lookup) = open(&pages).unwrap();
-    let result = gallery_play::search(adapter, query);
+    let result = gallery_play::search(adapter, serde_json::to_vec(&query).unwrap());
     assert_eq!(result.hits.len(), N);
     assert_eq!(result.candidate_count, N as u32);
-    gallery_play::verify_margin(&result, c.generation, manifest.pages().len());
+    // Include a distinct competitor, but omit most of the authorized gallery.
+    query.top_k = 4;
+    let (limited, _) = open(&pages).unwrap();
+    let partial = gallery_play::search(limited, serde_json::to_vec(&query).unwrap());
+    assert_eq!(partial.candidate_count, N as u32);
+    assert_eq!(partial.hits, result.hits[..4]);
+    gallery_play::verify_margin(&result, &partial, c.generation, manifest.pages().len());
     assert_eq!(result.hits[0].score.value(), 1.0);
     let mut stale = result.hits[0].clone();
     stale.index_generation += 1;
