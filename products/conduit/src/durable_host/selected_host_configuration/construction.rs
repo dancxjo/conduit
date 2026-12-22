@@ -88,25 +88,34 @@ pub(in crate::durable_host) fn source_for_offer(
         model::LOCAL_MODEL_IMPLEMENTATION,
     )?;
     if resident_chat {
-        // Preserve the template's pools for its existing residents. The reviewed
-        // Source explicitly budgets the additional projection before installation.
+        // The resident projection Base admits a single shared Face pool.
+        // Price both projections while preserving any already funded capacity.
         let face = conduit_std_offers::resident_chat_face_offer();
-        let units = face
-            .resource_requirements
+        let ambient = template
+            .configuration()
+            .capabilities
             .iter()
-            .find(|r| r.class_id.as_str() == conduit_core::FACE_RESOURCE_CLASS)
-            .ok_or("resident Chat projection lacks a Face requirement")?
-            .units;
-        const POOL: &str = "std/resident-chat-face";
-        if host.resources.iter().any(|pool| pool.id == POOL) {
-            return Err(format!("conflicting resident Chat pool {POOL}"));
+            .filter_map(|intent| intent.pinned_implementation.as_deref())
+            .filter_map(conduit_std_offers::AmbientFaceProjection::for_implementation)
+            .map(|projection| projection.offer())
+            .collect::<Result<Vec<_>, _>>()?;
+        let units = ambient
+            .iter()
+            .chain([&face])
+            .flat_map(|offer| &offer.resource_requirements)
+            .filter(|r| r.class_id.as_str() == conduit_core::FACE_RESOURCE_CLASS)
+            .try_fold(0u32, |sum, r| sum.checked_add(r.units))
+            .ok_or("resident Face demand overflow")?;
+        let mut pools = host
+            .resources
+            .iter_mut()
+            .filter(|p| p.class == conduit_core::FACE_RESOURCE_CLASS);
+        let pool = pools.next().ok_or("missing resident Face pool")?;
+        if pools.next().is_some() {
+            return Err("ambiguous resident Face pool".into());
         }
-        host.resources.push(ResourceBudget {
-            id: POOL.into(),
-            class: conduit_core::FACE_RESOURCE_CLASS.into(),
-            slots: units,
-            bytes: u64::from(units),
-        });
+        pool.slots = pool.slots.max(units);
+        pool.bytes = pool.bytes.max(u64::from(units));
         for capability in conduit_std_offers::resident_chat_processing_offers()
             .into_iter()
             .chain([
@@ -183,25 +192,32 @@ mod tests {
     }
 
     #[test]
-    fn resident_review_preserves_the_ambient_pool_and_budgets_chat_once() {
-        let template = check(TEMPLATE).unwrap();
-        let source = source_for_offer(&template, &streaming(), true).unwrap();
-        let reviewed = check(&source).unwrap();
-        let resources = &reviewed.configuration().resources;
-        for pool in &template.configuration().resources {
-            assert!(resources.contains(pool));
+    fn resident_review_prices_both_projections_in_one_pool() {
+        for slots in [1, 2, 4] {
+            let source = TEMPLATE.replace(
+                "slots: 1, bytes: 1}",
+                &format!("slots: {slots}, bytes: {slots}}}"),
+            );
+            let template = check(&source).unwrap();
+            let output = source_for_offer(&template, &streaming(), true).unwrap();
+            let reviewed = check(&output).unwrap();
+            let resources = &reviewed.configuration().resources;
+            for mut pool in template.configuration().resources.clone() {
+                if pool.class == conduit_core::FACE_RESOURCE_CLASS {
+                    pool.slots = slots.max(2);
+                    pool.bytes = u64::from(pool.slots);
+                }
+                assert!(resources.contains(&pool));
+            }
         }
-        let chat = resources
-            .iter()
-            .find(|p| p.id == "std/resident-chat-face")
-            .unwrap();
-        assert_eq!(chat.class, conduit_core::FACE_RESOURCE_CLASS);
-        assert_eq!((chat.slots, chat.bytes), (1, 1));
-        let collision = TEMPLATE.replace("timer/main", "std/resident-chat-face");
+        let collision = TEMPLATE.replace(
+            "conduit.resource/timer-slot@1",
+            conduit_core::FACE_RESOURCE_CLASS,
+        );
         assert!(
             source_for_offer(&check(&collision).unwrap(), &streaming(), true)
                 .unwrap_err()
-                .contains("conflicting resident Chat pool")
+                .contains("ambiguous resident Face pool")
         );
     }
 
