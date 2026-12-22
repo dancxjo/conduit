@@ -27,7 +27,7 @@ pub fn plan_expanded_canonical_with_activations(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn attach_activations(
+pub(super) fn attach_activations(
     document: &CheckedSyntaxDocument,
     plot: &ExpandedCanonicalPlot,
     catalog: &ProfileCatalog,
@@ -144,7 +144,9 @@ fn attach_activations(
             maximum_active: 1,
             maximum_queue_items: 1,
             maximum_queue_bytes: owner.limits.max_queue_bytes,
-            maximum_items: activation.mode.maximum_items(),
+            maximum_items: activation.mode.maximum_items().ok_or_else(|| {
+                PlannerError::InvalidPlotIdentity("activation capacity was not specialized".into())
+            })?,
         };
         if matches!(
             activation.mode,

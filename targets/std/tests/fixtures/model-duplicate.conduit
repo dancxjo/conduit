@@ -1,0 +1,9 @@
+# One scalar input produces two separately bound scalar outputs.
+plot linear-model (
+    >> inputs: NamedTensorBundle <= 262144B
+    outputs: NamedTensorBundle <= 262144B >>
+) {
+    model: model/infer(signature = { identity: "test/imported-duplicate@1", compatibility_version: 1, operations: [infer(empty)], inputs: [{ identity: "scalar", semantic_kind: "data/tensor@1", presence: required(empty), value: tensor({ constraint: { elements: [f32(empty)], axes: [], maximum_bytes: 4, numeric_policy: ieee(empty) } }) }], outputs: [{ identity: "left", semantic_kind: "data/tensor@1", presence: required(empty), value: tensor({ constraint: { elements: [f32(empty)], axes: [], maximum_bytes: 4, numeric_policy: ieee(empty) } }) }, { identity: "right", semantic_kind: "data/tensor@1", presence: required(empty), value: tensor({ constraint: { elements: [f32(empty)], axes: [], maximum_bytes: 4, numeric_policy: ieee(empty) } }) }] })
+    inputs >> model.inputs
+    model.outputs >> outputs
+}.

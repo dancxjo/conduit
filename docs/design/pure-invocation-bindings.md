@@ -2,7 +2,7 @@
 
 Proposal for [#7513](https://github.com/dancxjo/conduit/issues/7513).
 The examples below use parenthesized binding groups and exhaustive expression
-arms. The prepared binding profile admits fixed-width integers and Boolean.
+arms. The prepared binding profile admits fixed-width integers, Boolean, F32 and F64.
 
 [Immutable locals](../../wiki/Plots-and-flow.md#immutable-locals) name startup
 values. The [resolver](../../architecture/plot/src/syntax_check/resolution.rs)

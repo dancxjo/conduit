@@ -170,10 +170,7 @@ fn pair_waits_for_both_outputs_and_rejects_a_corrupt_second_value_before_ack() {
             Err(NativeBackingRefusal::InvalidInput)
         );
         exchange
-            .begin(
-                1,
-                &[1.25f32.to_le_bytes(), (-2.5f32).to_le_bytes()].concat(),
-            )
+            .begin_parts(1, &[&1.25f32.to_le_bytes(), &(-2.5f32).to_le_bytes()])
             .unwrap();
         let first = [1u32.to_le_bytes(), (-2.5f32).to_le_bytes()].concat();
         let mut fragment = first.as_slice();
@@ -212,7 +209,9 @@ fn mixed_reply_requires_every_integer_and_float_byte_before_ack() {
             exchange.begin(1, &payload[..8]),
             Err(NativeBackingRefusal::InvalidInput)
         );
-        exchange.begin(1, &payload).unwrap();
+        exchange
+            .begin_parts(1, &[&payload[..8], &payload[8..]])
+            .unwrap();
         let mut reply = [1u32.to_le_bytes().as_slice(), &payload].concat();
         if let Some(index) = corrupt {
             reply[4 + index] ^= 0x80;
@@ -237,7 +236,7 @@ fn mixed_reply_requires_every_integer_and_float_byte_before_ack() {
 }
 
 #[test]
-fn sequence_requires_exact_width_and_zero_padding_before_ack() {
+fn sequence_keeps_canonical_request_padding_but_only_returns_active_bytes() {
     let layout = Layout::Sequence;
     let payload = i64::MIN.to_le_bytes();
     assert_eq!(
@@ -250,39 +249,51 @@ fn sequence_requires_exact_width_and_zero_padding_before_ack() {
             Err(NativeBackingRefusal::InvalidInput)
         );
     }
-    for corrupt in [
-        None,
-        Some((8, 1)),
-        Some((16, 0)),
-        Some((16, 2)),
-        Some((16, 3)),
-    ] {
-        let mut exchange = Exchange::prepare(layout).unwrap();
-        let (mut sink, _) = pipes(1, 0.);
+    for (index, value) in [(8, 1), (16, 0), (16, 2), (16, 3)] {
+        let mut request = [0; 17];
+        layout.pack(&payload, &mut request).unwrap();
+        request[index] = value;
+        assert_ne!(layout.unpack(&request), Ok(payload.as_slice()));
+    }
+
+    let mut exchange = Exchange::prepare(layout).unwrap();
+    let address = exchange.reply[reply::BOUNDED_HEADER..].as_ptr();
+    let wide = [payload, i64::MAX.to_le_bytes()].concat();
+    for (id, expected) in [(1, wide.as_slice()), (2, payload.as_slice())] {
+        let (mut sink, _) = pipes(id, 0.);
         sink.chunk = 22;
-        exchange.begin(1, &payload).unwrap();
-        let mut frame = [0; 17];
-        layout.pack(&payload, &mut frame).unwrap();
-        if let Some((index, value)) = corrupt {
-            frame[index] = value;
-        }
-        let reply = [1u32.to_le_bytes().as_slice(), &frame].concat();
-        assert!(!exchange.poll(&mut sink, &mut &reply[..20]).unwrap());
+        exchange.begin(id, expected).unwrap();
+        let mut frame = Vec::new();
+        reply::send(&mut frame, id, expected, true).unwrap();
+        assert_eq!(frame.len(), reply::BOUNDED_HEADER + expected.len());
+        let mut input = frame.as_slice();
+        assert!(!exchange.poll(&mut sink, &mut input).unwrap());
         assert_eq!(exchange.take(&mut sink).unwrap(), None);
-        let result = exchange.poll(&mut sink, &mut &reply[20..]);
-        if corrupt.is_some() {
-            assert_eq!(result, Err(NativeBackingRefusal::InvalidOutput));
-            assert_eq!(exchange.take(&mut sink).unwrap(), None);
-            assert_eq!(sink.bytes.len(), 22);
-        } else {
-            assert_eq!(result, Ok(true));
-            let address = exchange.reply[4..].as_ptr();
-            let received = exchange.take(&mut sink).unwrap().unwrap();
-            assert_eq!(received, payload);
-            assert_eq!(received.as_ptr(), address);
-            assert_eq!(exchange.take(&mut sink).unwrap(), None);
-            assert_eq!(&sink.bytes[22..], b"C");
-        }
+        assert_eq!(input.len(), expected.len());
+        assert!(exchange.poll(&mut sink, &mut input).unwrap());
+        sink.blocked = true;
+        assert_eq!(exchange.take(&mut sink).unwrap(), None);
+        sink.blocked = false;
+        let received = exchange.take(&mut sink).unwrap().unwrap();
+        assert_eq!(received, expected);
+        assert_eq!(received.as_ptr(), address);
+        assert_eq!(exchange.take(&mut sink).unwrap(), None);
+        assert_eq!(&sink.bytes[22..], b"C");
+    }
+    for wrong in [wide.as_slice(), &0i64.to_le_bytes()] {
+        let mut exchange = Exchange::prepare(layout).unwrap();
+        let mut sink = Vec::new();
+        exchange.begin(1, &payload).unwrap();
+        let mut frame = Vec::new();
+        reply::send(&mut frame, 1, wrong, true).unwrap();
+        let mut input = frame.as_slice();
+        assert!(!exchange.poll(&mut sink, &mut input).unwrap());
+        assert_eq!(
+            exchange.poll(&mut sink, &mut input),
+            Err(NativeBackingRefusal::InvalidOutput)
+        );
+        assert_eq!(exchange.take(&mut sink).unwrap(), None);
+        assert_eq!(sink.len(), 22);
     }
 }
 
@@ -329,6 +340,19 @@ fn borrowed_mixed_ports_share_one_prepared_envelope_and_revoke_clears_both_frame
         exchange.begin_parts(4, &[&integer]),
         Err(NativeBackingRefusal::InvalidInput)
     );
+    let payload = [0xa5; 12];
+    for wrong in [
+        &[&payload[..]][..],
+        &[&payload[..4], &payload[4..]],
+        &[&payload[..7], &payload[7..]],
+        &[&payload[..8], &payload[8..], &[]],
+    ] {
+        assert_eq!(
+            exchange.begin_parts(4, wrong),
+            Err(NativeBackingRefusal::InvalidInput)
+        );
+        assert!(exchange.request.iter().all(|&v| v == 0));
+    }
     exchange.begin_parts(4, &[&integer, &scalar]).unwrap();
     assert_eq!(&exchange.request[5..13], &integer);
     assert_eq!(&exchange.request[13..], &scalar);
@@ -344,4 +368,26 @@ fn borrowed_mixed_ports_share_one_prepared_envelope_and_revoke_clears_both_frame
         exchange.begin_parts(5, &[&integer, &scalar]),
         Err(NativeBackingRefusal::Protocol)
     );
+}
+
+#[test]
+fn every_output_must_match_before_acknowledging_a_single_input() {
+    for second in [-0.0f32, 0.0f32] {
+        let mut exchange = Exchange::prepare(Layout::Duplicate).unwrap();
+        let value = (-0.0f32).to_le_bytes();
+        exchange.begin(7, &value).unwrap();
+        let mut sink = Vec::new();
+        let bytes = [7u32.to_le_bytes(), value, second.to_le_bytes()].concat();
+        let mut source = bytes.as_slice();
+        let result = exchange.poll(&mut sink, &mut source);
+        if second.is_sign_negative() {
+            assert_eq!(result, Ok(true));
+            assert_eq!(exchange.take(&mut sink).unwrap(), Some(&bytes[4..]));
+            assert_eq!(sink.last(), Some(&b'C'));
+        } else {
+            assert_eq!(result, Err(NativeBackingRefusal::InvalidOutput));
+            assert_eq!(exchange.take(&mut sink).unwrap(), None);
+            assert_eq!(sink.len(), 9);
+        }
+    }
 }

@@ -44,7 +44,9 @@ fn optional_reference(value: &Value) -> Option<conduit_core::BoundedResourceRef>
 fn public_selected_owner_commits_exact_reference_and_occupied_retry_preserves_state() {
     let fixture = Fixture::new(true);
     success(fixture.configure());
-    let first = success(fixture.owner(&commands(Some(JSON))));
+    let mut create = commands(Some(JSON));
+    create[1]["expected_current"] = json!("absent");
+    let first = success(fixture.owner(&create));
     let committed = result(&first);
     assert_eq!(committed["completion"], "published");
     assert_eq!(optional_reference(&committed["initial_current"]), None);
@@ -91,7 +93,42 @@ fn public_selected_owner_commits_exact_reference_and_occupied_retry_preserves_st
     }
     let old_state = state_files(&fixture.root.join("body-state"));
     assert!(!old_state.is_empty(), "actual Body State was not persisted");
-    let second = success(fixture.owner(&commands(Some(JSON))));
+    // A stale comparison must fail before the snapshot operation can even
+    // encounter the already occupied file. Explicit invalid values must
+    // never deserialize as the backward-compatible omitted condition.
+    let mut attempts = vec![json!({"operation":"plan"})];
+    for condition in [
+        Value::Null,
+        json!("unconditional"),
+        json!({"exact":[]}),
+        json!({"exact":vec![1u8; 1025]}),
+        json!("absent"),
+        json!({"exact":committed["initial_current"]}),
+    ] {
+        let mut request = create[1].clone();
+        request["expected_current"] = condition;
+        attempts.push(request);
+    }
+    attempts.push(json!({"operation":"close"}));
+    let replies = success(fixture.owner(&attempts));
+    let refusals: Vec<_> = replies
+        .iter()
+        .filter(|v| v["schema"] == "conduit.body/owner-refusal@1")
+        .map(|v| v["message"].as_str().unwrap())
+        .collect();
+    assert_eq!(refusals.len(), 6, "{refusals:?}");
+    assert!(
+        refusals[4..].iter().all(|m| m.contains("StaleRecovery")),
+        "{refusals:?}"
+    );
+    assert!(!replies
+        .iter()
+        .any(|v| v["schema"] == "conduit.body/residence-result@1"));
+    assert_eq!(state_files(&fixture.root.join("body-state")), old_state);
+    assert_eq!(fixture.stored_files().len(), original.len());
+    let mut retry = commands(Some(JSON));
+    retry[1]["expected_current"] = json!({"exact":committed["committed_current"]});
+    let second = success(fixture.owner(&retry));
     assert_eq!(
         state_files(&fixture.root.join("body-state")),
         old_state,

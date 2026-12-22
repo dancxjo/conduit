@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+mod capture_source;
+pub use capture_source::{FiniteCaptureSource, QualifiedRecognitionInterval};
 mod pcm_stream;
 mod playback_projection;
 #[path = "hosted_microphone/provider_discovery.rs"]

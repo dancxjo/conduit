@@ -4,6 +4,11 @@ use crate::{FaceControlKind, PatchbayGraph, PlanDocument, PlayDocument};
 use conduit_face::{FaceIconKey, FacePropertyValue};
 
 use crate::portable_projection::ContentBuilder;
+#[path = "portable_graph_projection/model.rs"]
+mod model;
+#[cfg(test)]
+#[path = "portable_graph_projection/plan_test_support.rs"]
+pub(crate) mod plan_test_support;
 #[path = "portable_graph_projection/signs.rs"]
 mod signs;
 use signs::append_play;
@@ -269,6 +274,7 @@ fn append_gear_plan(
         placement,
         &plan.exact.fragments,
     );
+    model::append(content, subject, placement);
     crate::portable_vector_search_projection::append_vector_search_realization(
         content, subject, gear, placement,
     );

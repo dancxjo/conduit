@@ -234,3 +234,56 @@ impl PlaybackEchoEvidence {
         }
     }
 }
+
+impl RecognitionInterval {
+    pub(in crate::hosted_microphone) fn capture_clock(self) -> u64 {
+        self.clock
+    }
+}
+
+#[test]
+fn qualification_preserves_interval_and_refuses_a_replacement_producer() {
+    use crate::hosted_microphone::FiniteCaptureSource;
+    use conduit_core::bind_active_play;
+    let source = |boot: &str| {
+        let play = bind_active_play(&"plan".into(), &"host".into(), &boot.into(), 1);
+        FiniteCaptureSource::bind(&play, &"capture".into()).unwrap()
+    };
+    let original = source("original");
+    let next = source("next");
+    let interval = RecognitionInterval {
+        clock: original.clock(),
+        first: 42,
+        frames: 1600,
+        clip_bytes: 3300,
+        clip_sha256: [3; 32],
+    };
+    let bound = original.qualify(interval).unwrap();
+    assert_eq!(next.qualify(interval), None);
+    for other in [
+        RecognitionInterval {
+            first: 43,
+            ..interval
+        },
+        RecognitionInterval {
+            frames: 1599,
+            ..interval
+        },
+        RecognitionInterval {
+            clip_bytes: 3301,
+            ..interval
+        },
+        RecognitionInterval {
+            clip_sha256: [4; 32],
+            ..interval
+        },
+    ] {
+        assert_ne!(bound, original.qualify(other).unwrap());
+    }
+    let restarted = RecognitionInterval {
+        clock: next.clock(),
+        ..interval
+    };
+    assert_ne!(bound, next.qualify(restarted).unwrap());
+    assert_eq!(format!("{bound:?}"), "QualifiedRecognitionInterval(..)");
+}

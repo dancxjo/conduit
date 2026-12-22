@@ -107,6 +107,26 @@ fn incompatible_initialization_and_specialization_are_not_capacity_upgrades() {
 }
 
 #[test]
+fn exact_approval_cannot_promote_step_state_into_play_state() {
+    let (source, _, retained, _) = candidates();
+    let mut fragment = source.fragments[0].clone();
+    assert_eq!(fragment.states[0].lifetime, StateLifetime::Step);
+    fragment.states[0].lifetime = StateLifetime::Play;
+    let destination = common::seal(fragment);
+    assert!(verify_plan(&destination));
+    let approval = StateContinuityApproval {
+        source_plan: source.plan_id.clone(),
+        destination_plan: destination.plan_id.clone(),
+        state: retained.source_state.clone(),
+        maximum_value_bytes: destination.fragments[0].states[0].maximum_value_bytes,
+    };
+    assert_eq!(
+        seal_state_continuity(&source, &destination, retained, &approval),
+        Err(StateContinuityRefusal::ContractMismatch)
+    );
+}
+
+#[test]
 fn smaller_destination_refuses_a_value_that_fit_the_source() {
     let mut source_fragment = common::fragment();
     source_fragment.states[0].maximum_value_bytes = 2;

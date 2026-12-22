@@ -97,6 +97,7 @@ impl PreparedNativeModel {
         protocol::send_bootstrap(
             &mut deadline.io(&mut input),
             &Bootstrap {
+                reply_format: protocol::ReplyFormat::BoundedV1,
                 profile,
                 grant,
                 graph_sha256: layout.graph_digest(),
@@ -113,14 +114,7 @@ impl PreparedNativeModel {
         ledger.validate(grant)?;
         // The kernel's stopped-at-ready process map, not a declared byte count,
         // verifies the exact backing and domain spans before this object exists.
-        let observed = Snapshot::capture(guard.child.id())?.ledger(
-            layout,
-            ledger.fixed_io_span,
-            ledger.execution_stack_span,
-        )?;
-        if observed != ledger {
-            return Err(NativeBackingRefusal::InvalidLedger);
-        }
+        Snapshot::capture(guard.child.id())?.verify_ledger(layout.backing_profile(), &ledger)?;
         let mut prepared_input = deadline.io(&mut input);
         prepared_input
             .write_all(b"G")
@@ -159,16 +153,8 @@ impl PreparedNativeModel {
         if self.failed {
             return Err(NativeBackingRefusal::ProviderLost);
         }
-        let observed = Snapshot::capture(self.child.id())?.ledger(
-            self.layout,
-            self.ledger.fixed_io_span,
-            self.ledger.execution_stack_span,
-        )?;
-        if observed == self.ledger {
-            Ok(())
-        } else {
-            Err(NativeBackingRefusal::InvalidLedger)
-        }
+        Snapshot::capture(self.child.id())?
+            .verify_ledger(self.layout.backing_profile(), &self.ledger)
     }
     pub fn resource(&self) -> &ImportedOnnxResource {
         &self.resource

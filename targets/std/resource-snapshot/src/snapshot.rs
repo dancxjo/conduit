@@ -251,6 +251,14 @@ impl<'a> PreparedFileSnapshot<'a> {
         }
         let bytes = self.record.publication(authority, content)?;
         self.attempted = true;
+        // A duplicate must not leave a fresh private inode next to an
+        // already published generation. Check only the selected name, after
+        // authorization. The non-replacing link remains the commit fence.
+        match self.directory.open(self.published.cstr(), libc::O_PATH) {
+            Ok(_) => return Err(FileSnapshotRefusal::PublishedNameExists),
+            Err(e) if e.raw_os_error() == Some(libc::ENOENT) => {}
+            Err(e) => return Err(failure(IoStage::CreateCandidate, false, e)),
+        }
         let candidate = self
             .directory
             .open(

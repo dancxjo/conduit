@@ -136,6 +136,22 @@ pub(super) fn check(
         }
         return Ok(CheckedExpressionType::semantic(conduit_core::TEXT_INFO_ID));
     }
+    if let Some(call) = crate::expression_float::FiniteFloatCall::from_name(&name.text) {
+        let [argument] = arguments else {
+            return Err(diagnostic(
+                span,
+                "finite float intrinsic requires exactly one value",
+            ));
+        };
+        let source = check_argument(argument, None)?;
+        if source.value_kind().map(|kind| kind.as_str()) != Some(call.source_kind()) {
+            return Err(diagnostic(
+                argument.span(),
+                "finite float intrinsic requires its exact input Type",
+            ));
+        }
+        return Ok(CheckedExpressionType::semantic(conduit_core::F64_INFO_ID));
+    }
     if let Some(target) = integer_widening_target(&name.text) {
         if arguments.len() != 1 {
             return Err(diagnostic(
@@ -474,6 +490,7 @@ pub(crate) fn is_intrinsic(name: &str) -> bool {
     crate::expression_inverse_trigonometry::function(name).is_some()
         || crate::expression_trigonometry::function(name).is_some()
         || name == crate::expression_angle_reference::CALL
+        || crate::expression_float::FiniteFloatCall::from_name(name).is_some()
         || integer_widening_target(name).is_some()
         || matches!(
             name,

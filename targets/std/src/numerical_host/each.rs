@@ -6,7 +6,10 @@ impl StdHost {
         activation: &conduit_plot::ExpandedActivation,
         child: &ExpandedCanonicalPlot,
     ) -> Result<(), String> {
-        let conduit_plot::ActivationSyntax::Each { maximum_items } = activation.mode else {
+        let conduit_plot::ActivationSyntax::Each {
+            maximum_items: conduit_plot::ActivationCapacity::Exact(maximum_items),
+        } = activation.mode
+        else {
             return Err("numerical Fore supports an authored Each activation".into());
         };
         if activation.selected_checked_plot_id != child.checked_plot_id

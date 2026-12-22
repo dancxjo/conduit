@@ -140,65 +140,83 @@ impl PreparedPlan {
 }
 
 pub fn verify_prepared_plan(prepared: &PreparedPlan, plan: &Plan) -> bool {
-    if !verify_plan(plan)
-        || prepared.plan_id != plan.plan_id
-        || prepared.receipts.len() != plan.fragments.len()
-    {
-        return false;
-    }
-    if !prepared
-        .receipts
-        .iter()
-        .zip(&plan.fragments)
-        .all(|(receipt, fragment)| receipt_matches_fragment(receipt, fragment))
-    {
-        return false;
-    }
     let expected = plan
         .activation_preparations
         .iter()
         .map(|binding| binding.child_fragments.len())
         .sum::<usize>();
-    prepared.subordinate_receipts.len() == expected
-        && plan.activation_preparations.iter().all(|binding| {
-            let selected = plan.activations.iter().find_map(|entry| match entry {
-                crate::PlannedActivationEntry::Unary(v)
-                    if v.activation_id == binding.activation_id =>
-                {
-                    Some(v.selected_plan.as_ref())
-                }
-                crate::PlannedActivationEntry::Fold(v)
-                    if v.activation_id == binding.activation_id =>
-                {
-                    Some(v.selected_plan.as_ref())
-                }
-                crate::PlannedActivationEntry::Scan(v)
-                    if v.activation_id == binding.activation_id =>
-                {
-                    Some(v.selected_plan.as_ref())
-                }
-                _ => None,
-            });
-            selected.is_some_and(|selected| {
-                binding.child_fragments.iter().all(|child| {
-                    let fragment = selected
-                        .fragments
-                        .iter()
-                        .find(|fragment| fragment.fragment_id == child.fragment_id);
-                    fragment.is_some_and(|fragment| {
-                        prepared
-                            .subordinate_receipts
-                            .iter()
-                            .filter(|(activation, receipt)| {
-                                activation == &binding.activation_id
-                                    && receipt_matches_fragment(receipt, fragment)
-                            })
+    parent_preparation_matches(prepared, plan)
+        && prepared.subordinate_receipts.len() == expected
+        && plan
+            .activation_preparations
+            .iter()
+            .all(|binding| activation_receipts_match(prepared, plan, &binding.activation_id))
+}
+
+/// Verify the parent reservations and one still-owned activation handoff.
+/// Other activations may have already transferred their own reservations.
+pub fn verify_prepared_activation(
+    prepared: &PreparedPlan,
+    plan: &Plan,
+    activation_id: &str,
+) -> bool {
+    parent_preparation_matches(prepared, plan)
+        && activation_receipts_match(prepared, plan, activation_id)
+}
+
+fn parent_preparation_matches(prepared: &PreparedPlan, plan: &Plan) -> bool {
+    verify_plan(plan)
+        && prepared.plan_id == plan.plan_id
+        && prepared.receipts.len() == plan.fragments.len()
+        && prepared
+            .receipts
+            .iter()
+            .zip(&plan.fragments)
+            .all(|(receipt, fragment)| receipt_matches_fragment(receipt, fragment))
+}
+
+fn activation_receipts_match(prepared: &PreparedPlan, plan: &Plan, activation_id: &str) -> bool {
+    let Some(binding) = plan
+        .activation_preparations
+        .iter()
+        .find(|binding| binding.activation_id == activation_id)
+    else {
+        return false;
+    };
+    let selected = plan.activations.iter().find_map(|entry| match entry {
+        crate::PlannedActivationEntry::Unary(v) if v.activation_id == activation_id => {
+            Some(v.selected_plan.as_ref())
+        }
+        crate::PlannedActivationEntry::Fold(v) if v.activation_id == activation_id => {
+            Some(v.selected_plan.as_ref())
+        }
+        crate::PlannedActivationEntry::Scan(v) if v.activation_id == activation_id => {
+            Some(v.selected_plan.as_ref())
+        }
+        _ => None,
+    });
+    let receipts = || {
+        prepared
+            .subordinate_receipts
+            .iter()
+            .filter(|(id, _)| id == activation_id)
+            .map(|(_, receipt)| receipt)
+    };
+    selected.is_some_and(|selected| {
+        receipts().count() == binding.child_fragments.len()
+            && binding.child_fragments.iter().all(|child| {
+                selected
+                    .fragments
+                    .iter()
+                    .find(|fragment| fragment.fragment_id == child.fragment_id)
+                    .is_some_and(|fragment| {
+                        receipts()
+                            .filter(|receipt| receipt_matches_fragment(receipt, fragment))
                             .count()
                             == 1
                     })
-                })
             })
-        })
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

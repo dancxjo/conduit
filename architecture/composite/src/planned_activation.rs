@@ -5,7 +5,7 @@ use crate::{
     KernelCompositeDefinitionError, KernelCompositeHost,
 };
 use conduit_core::{
-    semantic_digest, verify_prepared_plan, HostPreparationRefusal, Plan, PlanId,
+    semantic_digest, verify_prepared_activation, HostPreparationRefusal, Plan, PlanId,
     PlanPreparationHost, PlannedActivationEntry, PreparedFragmentReceipt, PreparedPlan,
 };
 
@@ -238,7 +238,7 @@ fn preparation_identity(
     prepared: &PreparedPlan,
     activation_id: &str,
 ) -> Result<[u8; 32], PlannedActivationCompositeError> {
-    if !verify_prepared_plan(prepared, outer) {
+    if !verify_prepared_activation(prepared, outer, activation_id) {
         return Err(PlannedActivationCompositeError::StaleOrSubstitutedHandoff);
     }
     let selected = match activation(outer, activation_id)

@@ -21,6 +21,12 @@ enum PrimitiveBytes<'a> {
     Inline([u8; 16]),
 }
 
+/// Locals use inline fixed-width bytes even when they cannot use the integer tape.
+pub(super) fn supports_inline_local(kind: PrimitiveInfoKind) -> bool {
+    super::scalar_tape::supported(kind)
+        || matches!(kind, PrimitiveInfoKind::F32 | PrimitiveInfoKind::F64)
+}
+
 impl<'a> PrimitiveValue<'a> {
     pub(super) fn borrowed(kind: PrimitiveInfoKind, encoded: &'a [u8]) -> Result<Self, Refusal> {
         if encoded.len() > MAXIMUM_STRUCTURED_LEAF_BYTES {

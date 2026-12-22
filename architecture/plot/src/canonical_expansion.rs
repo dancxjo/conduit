@@ -214,6 +214,9 @@ fn instantiate_gear(
     let mut child_path = path.to_vec();
     child_path.push(instance_name.to_string());
     if let Some(activation) = &gear.activation {
+        let maximum_items = startup::activation_capacity(activation.mode.capacity(), environment)?;
+        let mut mode = activation.mode.clone();
+        mode.specialize_capacity(maximum_items);
         let initial_accumulator = activation
             .initial_accumulator
             .as_ref()
@@ -298,10 +301,10 @@ fn instantiate_gear(
             inputs: vec![input.clone()],
             outputs: vec![output.clone()],
             semantic_contract: match &activation.mode {
-                crate::ActivationSyntax::Each { maximum_items } => conduit_core::flow_each_activation_contract(&activation.input_contract, &activation.output_contract, activation.abnormal_contract.as_ref(), input.port_id.clone(), output.port_id.clone(), *maximum_items),
-                crate::ActivationSyntax::Select { maximum_items } => conduit_core::flow_select_activation_contract(&activation.input_contract, activation.abnormal_contract.as_ref(), input.port_id.clone(), output.port_id.clone(), *maximum_items),
-                crate::ActivationSyntax::Fold { maximum_items, .. } => conduit_core::flow_fold_activation_contract(&activation.input_contract, activation.accumulator_contract.as_ref().expect("checked fold accumulator contract"), initial_accumulator_bytes.clone().expect("expanded fold initial bytes"), activation.abnormal_contract.as_ref(), input.port_id.clone(), output.port_id.clone(), conduit_core::port_id("accumulator"), conduit_core::port_id("item"), conduit_core::port_id("combined"), *maximum_items),
-                crate::ActivationSyntax::Scan { maximum_items, .. } => conduit_core::flow_scan_activation_contract(&activation.input_contract, activation.accumulator_contract.as_ref().expect("checked scan accumulator contract"), initial_accumulator_bytes.clone().expect("expanded scan initial bytes"), activation.abnormal_contract.as_ref(), input.port_id.clone(), output.port_id.clone(), conduit_core::port_id("accumulator"), conduit_core::port_id("item"), conduit_core::port_id("combined"), *maximum_items),
+                crate::ActivationSyntax::Each { .. } => conduit_core::flow_each_activation_contract(&activation.input_contract, &activation.output_contract, activation.abnormal_contract.as_ref(), input.port_id.clone(), output.port_id.clone(), maximum_items),
+                crate::ActivationSyntax::Select { .. } => conduit_core::flow_select_activation_contract(&activation.input_contract, activation.abnormal_contract.as_ref(), input.port_id.clone(), output.port_id.clone(), maximum_items),
+                crate::ActivationSyntax::Fold { .. } => conduit_core::flow_fold_activation_contract(&activation.input_contract, activation.accumulator_contract.as_ref().expect("checked fold accumulator contract"), initial_accumulator_bytes.clone().expect("expanded fold initial bytes"), activation.abnormal_contract.as_ref(), input.port_id.clone(), output.port_id.clone(), conduit_core::port_id("accumulator"), conduit_core::port_id("item"), conduit_core::port_id("combined"), maximum_items),
+                crate::ActivationSyntax::Scan { .. } => conduit_core::flow_scan_activation_contract(&activation.input_contract, activation.accumulator_contract.as_ref().expect("checked scan accumulator contract"), initial_accumulator_bytes.clone().expect("expanded scan initial bytes"), activation.abnormal_contract.as_ref(), input.port_id.clone(), output.port_id.clone(), conduit_core::port_id("accumulator"), conduit_core::port_id("item"), conduit_core::port_id("combined"), maximum_items),
             },
             terminal_transductions: Vec::new(),
             resource_ports: Vec::new(),
@@ -319,7 +322,7 @@ fn instantiate_gear(
         activations.push(ExpandedActivation {
             activation_id,
             owner_gear_id: gear_id.clone(),
-            mode: activation.mode.clone(),
+            mode,
             selected_plot: activation.selected_plot.clone(),
             selected_checked_plot_id: child.checked_plot_id.clone(),
             input: activation.input.clone(),

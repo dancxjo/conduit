@@ -21,7 +21,7 @@ impl Layout {
 }
 
 impl TensorRegions {
-    fn new(input_bytes: usize, output_bytes: usize) -> Result<Self, R> {
+    pub(super) fn new(input_bytes: usize, output_bytes: usize) -> Result<Self, R> {
         if input_bytes == 0 || output_bytes == 0 {
             return Err(R::UnsupportedProfile);
         }

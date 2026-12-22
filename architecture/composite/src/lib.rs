@@ -55,6 +55,8 @@ pub use planned_activation::*;
 pub use seeded_state::SeededStateBack;
 
 mod kernel_each_back;
+mod kernel_fold_back;
 mod kernel_scan_back;
 pub use kernel_each_back::KernelEachBack;
+pub use kernel_fold_back::KernelFoldBack;
 pub use kernel_scan_back::KernelScanBack;

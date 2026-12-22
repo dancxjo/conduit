@@ -51,6 +51,20 @@ impl BackingLedger {
         let regions = layout
             .tensor_regions()
             .map_err(|_| NativeBackingRefusal::InvalidLedger)?;
+        self.validate_for(grant, layout.backing_profile(), regions)
+    }
+
+    // The caller supplies local planned geometry, never a peer-provided size.
+    pub(super) fn validate_for(
+        &self,
+        grant: NativeBackingGrant,
+        profile: &str,
+        regions: super::regions::TensorRegions,
+    ) -> Result<(), NativeBackingRefusal> {
+        grant.validate()?;
+        if self.profile != profile {
+            return Err(NativeBackingRefusal::InvalidLedger);
+        }
         let (_, io_bytes, stack_bytes) =
             charge_private_spans(&[self.fixed_io_span, self.execution_stack_span])?;
         if self.fixed_io_span.role != BackingRole::FixedIo
