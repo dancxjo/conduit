@@ -21,7 +21,7 @@ use super::flow_gate_back::FlowGateScalarBack;
 use super::flow_join_by_key_back::FlowJoinByKeyBack;
 use super::flow_pressure_backs::FlowPressureBack;
 use super::flow_state_backs::{FlowTeeScalarBack, StateLatestScalarBack};
-use super::flow_zip_back::FlowZipBack;
+use super::flow_zip_back::{FlowZipBack, FlowZipExactBack};
 use super::generated_speech_commit_back::GeneratedSpeechCommitBack;
 use super::house_prompt_back::HousePromptBack;
 use super::http::{HttpClientBack, HttpServerBack};
@@ -168,6 +168,7 @@ pub(super) enum InstalledBack {
     TodoCheckpoint(crate::todo_checkpoint_call::TodoCheckpointBack),
     TodoCheckpointRead(crate::todo_checkpoint_read_call::TodoCheckpointReadBack),
     FlowZip(FlowZipBack),
+    FlowZipExact(FlowZipExactBack),
     FlowMergeText(conduit_composite::FlowMergeFiniteBack),
     FlowCollect(Box<FlowCollectBack>),
     FlowTraverse(Box<FlowTraverseBack>),

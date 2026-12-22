@@ -317,6 +317,7 @@ installed_step_dispatch!(
     TodoCheckpoint,
     TodoCheckpointRead,
     FlowZip,
+    FlowZipExact,
     FlowMergeText,
     FlowGateScalar,
     FlowFirst,

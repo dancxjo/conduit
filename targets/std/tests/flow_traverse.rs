@@ -1,23 +1,11 @@
 //! Authoring checks for exact finite traversal and source reductions.
-use conduit_composite::{BoundedFoldAdmission, BoundedFoldState};
 use conduit_core::*;
-use conduit_planner::{
-    default_expanded_placements, plan_expanded_authoring_with_activations,
-    plan_expanded_authoring_with_options, ConnectionQueueLimits, ForeBoundaryKey, PlanningOptions,
-};
 use conduit_plot::{
     check_syntax_document, expand_canonical_plot_for_authoring, parse_syntax_document,
-    CanonicalBackCatalog, ExpandedAuthoringPlot, PortableExpressionProgram, ProfileCatalog,
-    StartupCatalog,
+    ProfileCatalog, StartupCatalog,
 };
-use conduit_std_host::flow_activation::{
-    install_planned_activation, standard_child_registry, PreparedValuePairFactory,
-    StdActivationHost,
-};
-use conduit_std_host::{
-    ExternalForeDelivery, ExternalForeInput, ExternalForeOutputAdapter, StdHost, TimerAdapter,
-};
-use std::collections::BTreeMap;
+use conduit_std_host::{flow_activation::PreparedValuePairFactory, ExternalForeInput, StdHost};
+mod common_numeric_fold;
 
 #[test]
 fn one_authored_bridge_expands_against_exact_sizes() {
@@ -131,268 +119,41 @@ fn same_source_reduction_runs_at_three_and_sixty_four_items() {
         let pair =
             PreparedValuePairFactory::new(&accumulator, &accumulator_type, &item, &item_type)
                 .unwrap();
-        let connection_bytes = pair.offer().limits.max_queue_bytes;
         let mut advertisement = StdHost::new().advertisement().clone();
-        advertisement.capabilities.push(traversal_offer);
-        let mut std_host = StdHost::from_advertisement(advertisement.clone()).unwrap();
-        advertisement.capabilities.push(pair.offer().clone());
-        for gear in &combine.expanded.gears {
-            if gear.kind_id.as_str() == conduit_semantic_catalog::VALUE_PAIR_KIND {
-                continue;
-            }
-            let ConfigurationValue::Text(encoded) = &gear.configuration[0].value else {
-                panic!("authored arithmetic");
-            };
-            let program = PortableExpressionProgram::from_canonical_hex(encoded).unwrap();
-            let offer = conduit_std_offers::pure_expression_local_offer(&program).unwrap();
-            if !advertisement
-                .capabilities
-                .iter()
-                .any(|known| known.capability_id == offer.capability_id)
-            {
-                advertisement.capabilities.push(offer);
-            }
-        }
-        // The fold owner is driven by the receipt-backed composite API below.
-        // This fixture offer names that boundary and does not advertise a production
-        // parent-kernel Fold Back.
-        let mut coordinator = conduit_semantic_catalog::flow_fold_semantic_contract(
-            &item,
-            &accumulator,
-            &0_i64.to_le_bytes(),
-            None,
-            count,
-        )
-        .unwrap();
-        coordinator.inputs[0].port_id = port_id("item");
-        coordinator.outputs[0].port_id = port_id("combined");
-        coordinator.semantic_laws = flow_fold_activation_contract(
-            &item,
-            &accumulator,
-            0_i64.to_le_bytes().to_vec(),
-            None,
-            port_id("item"),
-            port_id("combined"),
-            port_id("accumulator"),
-            port_id("item"),
-            port_id("combined"),
-            count,
-        )
-        .laws;
-        coordinator.shorthand = Some((
-            coordinator.inputs[0].port_id.clone(),
-            coordinator.outputs[0].port_id.clone(),
-        ));
-        coordinator.limits.max_queue_bytes = connection_bytes;
-        advertisement.capabilities.push(
-            BackOfferBuilder::new(
-                coordinator,
-                Back {
-                    capability_id: "fixture/fold-coordinator@1".into(),
-                    execution_profile_id: "fixture/fold-coordinator@1".into(),
-                    implementation_id: "fixture/fold-coordinator@1".into(),
-                    artifact_id: "fixture/fold-coordinator@1".into(),
-                    host_calls: vec![],
-                    resource_requirements: vec![],
-                    authority_requirements: vec![],
-                },
-            )
-            .build(),
-        );
-        let checked_fold = authored
-            .expanded
-            .gears
-            .iter()
-            .find(|gear| gear.kind_id.as_str() == "flow/fold")
-            .unwrap();
-        let offered_fold = advertisement.capabilities.last().unwrap();
-        assert_eq!(
-            checked_fold.kind_contract_revision,
-            offered_fold.kind_contract_revision
-        );
-        assert_eq!(
-            checked_fold.semantic_contract,
-            offered_fold.semantic_contract
-        );
-        assert_eq!(checked_fold.inputs, offered_fold.inputs);
-        assert_eq!(checked_fold.outputs, offered_fold.outputs);
-        let hosts = [advertisement];
-        let placements = default_expanded_placements(&authored.expanded, &hosts).unwrap();
-        let plan = plan_expanded_authoring_with_activations(
+        advertisement.capabilities.push(traversal_offer.clone());
+        let fold = common_numeric_fold::prepare_fold(
             &checked,
-            &authored,
             &profiles,
-            &CanonicalBackCatalog::new(),
-            &hosts,
-            &placements,
-            &["conduit.base/local@1".into()],
-            options(connection_bytes),
-            &boundaries(&authored),
-        )
-        .unwrap();
-        let [PlannedActivationEntry::Fold(activation)] = plan.activations.as_slice() else {
-            panic!("one exact Fold");
-        };
-        let mut registry = standard_child_registry().unwrap();
-        registry.install(pair).unwrap();
-        let fragment = &plan.fragments[0];
-        let mut activation_host = StdActivationHost::new(
-            PreparationHostIdentity {
-                host_id: fragment.host_id.clone(),
-                boot_id: fragment.boot_id.clone(),
-                offer_generation: fragment.offer_generation,
-            },
-            registry,
+            &authored,
+            &combine,
+            advertisement,
+            pair,
         );
-        let mut prepared = prepare_plan_on_hosts(&plan, &mut [&mut activation_host]).unwrap();
-        let mut fold = install_planned_activation(
-            &plan,
-            &mut prepared,
-            &activation.activation_id,
-            &mut activation_host,
-        )
-        .unwrap()
-        .into_fold()
-        .unwrap();
-
-        let host = [std_host.advertisement().clone()];
-        let placements = default_expanded_placements(&traversal.expanded, &host).unwrap();
-        let traverse_plan = plan_expanded_authoring_with_options(
-            &traversal,
-            &host,
-            &placements,
-            &["conduit.base/local@1".into()],
-            options(1024),
-            &boundaries(&traversal),
-        )
-        .unwrap();
         let samples = (0..i32::from(count))
             .map(|index| index - 33)
             .collect::<Vec<_>>();
-        let items = samples
-            .iter()
-            .map(|value| {
-                StructuredInfoValue::leaf(item_type.clone(), value.to_le_bytes().to_vec()).unwrap()
-            })
-            .collect();
-        let value = if let StructuredInfoTypeShape::Nominal { representation, .. } =
-            collection.shape()
-        {
-            let payload = StructuredInfoValue::collection(representation.clone(), items).unwrap();
-            StructuredInfoValue::nominal(collection.clone(), payload).unwrap()
-        } else {
-            StructuredInfoValue::collection(collection.clone(), items).unwrap()
-        };
         let inputs = [ExternalForeInput {
             front_port_id: "vector".into(),
             track: ConnectionTrack::Payload,
-            bytes: value.canonical_bytes().unwrap(),
+            bytes: vector_value(collection, &item_type, &samples),
         }];
-        let mut outputs = Outputs(Vec::new());
-        std_host
-            .run_external_plot_to(
-                traverse_plan.fragments[0].clone(),
-                &inputs,
-                &mut outputs,
-                &mut std::io::sink(),
-                &mut NoTimer,
-            )
-            .unwrap();
-        assert_eq!(outputs.0.len(), usize::from(count));
-        for (output, sample) in outputs.0.into_iter().zip(&samples) {
+        let outputs =
+            common_numeric_fold::run_producer(&traversal, vec![traversal_offer], 1024, &inputs);
+        assert_eq!(outputs.len(), usize::from(count));
+        for (output, sample) in outputs.iter().zip(&samples) {
             assert_eq!(&*output.bytes, &sample.to_le_bytes());
-            let item = ValuePayload {
-                value_kind: output.value_kind.clone(),
-                encoded: output.bytes.to_vec(),
-            };
-            assert_eq!(fold.admit(&item).unwrap(), BoundedFoldAdmission::Accepted);
-            assert!((0..256).any(|_| matches!(fold.step().unwrap(), BoundedFoldState::Idle)));
         }
-        assert!(fold.final_value().unwrap().is_none());
-        fold.close_input().unwrap();
-        let total = fold.final_value().unwrap().unwrap();
+        let total = common_numeric_fold::finish_fold(fold, outputs);
         let reference = samples
             .iter()
             .map(|&sample| scale * i64::from(sample).pow(2))
             .sum::<i64>();
-        assert_eq!(total.encoded, reference.to_le_bytes());
-        assert!(fold.final_value().unwrap().is_none());
-    }
-}
-
-fn options(bytes: u32) -> PlanningOptions<'static> {
-    static BASES: BTreeMap<(GearId, GearId), BaseImplementationId> = BTreeMap::new();
-    static LINES: BTreeMap<(GearId, GearId), Vec<LineId>> = BTreeMap::new();
-    PlanningOptions {
-        connection_bases: &BASES,
-        line_candidates: &LINES,
-        connection_item_capacity: 1,
-        connection_byte_capacity: bytes,
-        authority_grants: &[],
-        protected_resource_grants: &[],
-        line_offers: &[],
-    }
-}
-
-fn boundaries(
-    authored: &ExpandedAuthoringPlot,
-) -> BTreeMap<ForeBoundaryKey, ConnectionQueueLimits> {
-    authored
-        .front
-        .inputs()
-        .iter()
-        .chain(authored.front.outputs())
-        .map(|port| {
-            let bound = authored
-                .front
-                .value_contracts()
-                .iter()
-                .find(|entry| match &entry.location {
-                    FrontValueLocation::Input(id) => {
-                        port.direction == PortDirection::Input && id == &port.port_id
-                    }
-                    FrontValueLocation::Output(id) => {
-                        port.direction == PortDirection::Output && id == &port.port_id
-                    }
-                    _ => false,
-                })
-                .unwrap()
-                .contract
-                .maximum_bytes;
-            (
-                ForeBoundaryKey {
-                    direction: port.direction,
-                    front_port_id: port.port_id.clone(),
-                    track: ConnectionTrack::Payload,
-                },
-                ConnectionQueueLimits {
-                    item_capacity: 1,
-                    byte_capacity: bound,
-                },
-            )
-        })
-        .collect()
-}
-
-struct NoTimer;
-
-impl TimerAdapter for NoTimer {
-    fn wait(&mut self, _: std::time::Duration) {
-        panic!("finite arithmetic has no timer");
-    }
-}
-
-struct Outputs(Vec<ExternalForeDelivery>);
-
-impl ExternalForeOutputAdapter for Outputs {
-    fn deliver(&mut self, output: ExternalForeDelivery) -> Result<(), String> {
-        self.0.push(output);
-        Ok(())
+        assert_eq!(total, reference);
     }
 }
 
 #[test]
-fn paired_dot_source_requires_matching_exact_shapes() {
+fn paired_dot_runs_at_two_sizes_and_refuses_mismatched_shapes() {
     const DOT: &str = include_str!("../../../semantics/ai/finite_integer_dot.conduit");
     let left = StructuredInfoType::leaf(kind_id("value/i32")).unwrap();
     let scalar = CheckedValueContract::new(kind_id("value/i32"), 4, vec![]).unwrap();
@@ -427,11 +188,10 @@ fn paired_dot_source_requires_matching_exact_shapes() {
             &mut profiles,
         )
         .unwrap();
-        conduit_semantic_catalog::install_flow_zip_exact_kind(
+        conduit_semantic_catalog::install_flow_zip_bounded_exact_kind(
             &scalar,
             &left,
-            &scalar,
-            &left,
+            count,
             &mut startup,
             &mut profiles,
         )
@@ -447,7 +207,52 @@ fn paired_dot_source_requires_matching_exact_shapes() {
         .unwrap();
         let offset = DOT.find("\n\n").unwrap();
         let (imports, definitions) = DOT.split_at(offset);
-        let source = format!("{imports}\n{declaration}{definitions}\nplot fixture/dot (\n >> left: Vector <= 1024B\n >> right: Vector <= 1024B\n total: I64 <= 8B >>\n) {{\n dot: numeric/dot(samples = Vector, capacity = {count})\n left >> dot.left\n right >> dot.right\n dot.result >> total\n}}\n");
+        let exact = conduit_std_offers::flow_zip_exact_offer(&scalar, &left, &scalar, &left, count)
+            .unwrap();
+        let paired_bytes = exact
+            .semantic_contract
+            .value_contracts()
+            .iter()
+            .find(|port| matches!(&port.location, FrontValueLocation::Output(_)))
+            .unwrap()
+            .contract
+            .maximum_bytes;
+        let source = format!(
+            "{imports}\n{declaration}{definitions}
+plot fixture/dot (
+ >> left: Vector <= 1024B
+ >> right: Vector <= 1024B
+ total: I64 <= 8B >>
+) {{
+ dot: numeric/dot(samples = Vector, capacity = {count})
+ left >> dot.left
+ right >> dot.right
+ dot.result >> total
+}}
+plot fixture/pairs (
+ >> left: Vector <= 1024B
+ >> right: Vector <= 1024B
+ paired: IntegerPair...| <= {paired_bytes}B >>
+) {{
+ left-elements: flow/traverse()
+ right-elements: flow/traverse()
+ zip: flow/zip/exact()
+ left >> left-elements.collection
+ right >> right-elements.collection
+ left-elements.values >> zip.left
+ right-elements.values >> zip.right
+ zip.paired >> paired
+}}
+plot fixture/dot-fold (
+ >> paired: IntegerPair...| <= 256B
+ total: I64 <= 8B >>
+) {{
+ fold: fold(0, maximum-items = {count}) numeric/combine-product()
+ paired >> fold.item
+ fold.combined >> total
+}}
+"
+        );
         let checked = check_syntax_document(&parse_syntax_document(&source), &startup).unwrap();
         let expanded =
             expand_canonical_plot_for_authoring(&checked, "fixture/dot", &profiles).unwrap();
@@ -465,8 +270,79 @@ fn paired_dot_source_requires_matching_exact_shapes() {
             1
         );
 
-        let malformed = source.replace(">> right: Vector", ">> right: Other");
+        let producer =
+            expand_canonical_plot_for_authoring(&checked, "fixture/pairs", &profiles).unwrap();
+        let reducer =
+            expand_canonical_plot_for_authoring(&checked, "fixture/dot-fold", &profiles).unwrap();
+        let combine =
+            expand_canonical_plot_for_authoring(&checked, "numeric/combine-product", &profiles)
+                .unwrap();
+        let traversal = conduit_std_offers::flow_traverse_offer(collection, 1024, &scalar).unwrap();
+        let connection_bytes = exact.limits.max_queue_bytes;
+        let pair =
+            PreparedValuePairFactory::new(&accumulator, &accumulator_type, &paired, &integer_pair)
+                .unwrap();
+        let fold = common_numeric_fold::prepare_fold(
+            &checked,
+            &profiles,
+            &reducer,
+            &combine,
+            StdHost::new().advertisement().clone(),
+            pair,
+        );
+        let a = (0..i32::from(count)).map(|i| i - 31).collect::<Vec<_>>();
+        let b = (0..i32::from(count))
+            .map(|i| 7 - (i % 11))
+            .collect::<Vec<_>>();
+        let inputs = [
+            ExternalForeInput {
+                front_port_id: "left".into(),
+                track: ConnectionTrack::Payload,
+                bytes: vector_value(collection, &left, &a),
+            },
+            ExternalForeInput {
+                front_port_id: "right".into(),
+                track: ConnectionTrack::Payload,
+                bytes: vector_value(collection, &left, &b),
+            },
+        ];
+        let outputs = common_numeric_fold::run_producer(
+            &producer,
+            vec![traversal, exact],
+            connection_bytes,
+            &inputs,
+        );
+        assert_eq!(outputs.len(), usize::from(count));
+        let reference = a
+            .iter()
+            .zip(&b)
+            .map(|(&x, &y)| i64::from(x) * i64::from(y))
+            .sum::<i64>();
+        assert_eq!(common_numeric_fold::finish_fold(fold, outputs), reference);
+
+        let malformed = source.replacen(">> right: Vector", ">> right: Other", 1);
         let checked = check_syntax_document(&parse_syntax_document(&malformed), &startup).unwrap();
         assert!(expand_canonical_plot_for_authoring(&checked, "fixture/dot", &profiles).is_err());
     }
+}
+
+fn vector_value(
+    collection: &StructuredInfoType,
+    item_type: &StructuredInfoType,
+    samples: &[i32],
+) -> Vec<u8> {
+    let items = samples
+        .iter()
+        .map(|value| {
+            StructuredInfoValue::leaf(item_type.clone(), value.to_le_bytes().to_vec()).unwrap()
+        })
+        .collect();
+    let value = if let StructuredInfoTypeShape::Nominal { representation, .. } = collection.shape()
+    {
+        let payload = StructuredInfoValue::collection(representation.clone(), items).unwrap();
+        StructuredInfoValue::nominal(collection.clone(), payload).unwrap()
+    } else {
+        StructuredInfoValue::collection(collection.clone(), items).unwrap()
+    };
+    value.canonical_bytes().unwrap()
 }

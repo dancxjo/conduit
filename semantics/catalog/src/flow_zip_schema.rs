@@ -71,6 +71,16 @@ pub fn flow_zip_schema_semantic_contract(
     kind.kind_contract_revision =
         conduit_core::KindIdentity::from(alloc::format!("conduit.flow/zip-schema-{suffix}@1"));
 
+    attach_schemas(&mut kind, left_type, right_type)?;
+    kind.validate()
+        .map_err(|_| "invalid canonical flow/zip schema Kind")?;
+    Ok(kind)
+}
+pub(super) fn attach_schemas(
+    kind: &mut Kind,
+    left_type: &StructuredInfoType,
+    right_type: &StructuredInfoType,
+) -> Result<(), &'static str> {
     for (key, ty) in [("left-schema", left_type), ("right-schema", right_type)] {
         kind.startup_parameters
             .push(conduit_core::FrontStartupParameter {
@@ -86,10 +96,9 @@ pub fn flow_zip_schema_semantic_contract(
             },
         });
     }
-    kind.validate()
-        .map_err(|_| "invalid canonical flow/zip schema Kind")?;
-    Ok(kind)
+    Ok(())
 }
+
 /// Opaque legacy pairing has no configuration. Typed pairing requires both
 /// schemas exactly once; unknown or partial fields never become opaque fallback.
 pub fn flow_zip_prepared_schemas(

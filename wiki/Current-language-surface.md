@@ -390,6 +390,11 @@ encoded element. The receiving activation still admits its own finite count.
 The [integer squared-norm example](../semantics/ai/finite_numeric_reductions.conduit)
 uses this conversion and an I64 fold over widened I32 samples. Arithmetic that
 exceeds the I64 range refuses through the checked expression Back.
+The [integer dot-product example](../semantics/ai/finite_integer_dot.conduit)
+uses that traversal on both vectors, then applies bounded exact zip and an I64
+fold. Both vectors share the exact collection Type. The zip waits for both
+inputs to close and refuses an unmatched value or an exhausted pair limit.
+Products and accumulation are checked I64 operations in arrival order.
 
 The predicate/combine declarations in the checking fixtures are contract
 fixtures, not complete useful algorithms. Their execution is proved separately
