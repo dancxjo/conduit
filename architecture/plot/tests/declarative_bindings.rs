@@ -63,3 +63,37 @@ fn definitions_keep_the_same_checked_identity_and_explicit_cord_mapping() {
         );
     }
 }
+
+#[test]
+fn definitions_and_legacy_bindings_produce_the_same_filter_program() {
+    const SOURCE: &str = include_str!("../../../semantics/audio/dsp/one-pole.conduit");
+    let legacy = SOURCE
+        .replace(
+            "previous = !.reset ? .history : 0;",
+            "let previous = !.reset ? .history : 0",
+        )
+        .replace("low = (.sample", "let low = (.sample")
+        .replace("/ 16384;", "/ 16384")
+        .replace(
+            "difference = .sample - low;",
+            "let difference = .sample - low",
+        )
+        .replace("OnePoleOutcome.samples({", "in OnePoleOutcome.samples({");
+    assert_ne!(
+        parse_syntax_document(SOURCE).source_document_id(),
+        parse_syntax_document(&legacy).source_document_id()
+    );
+    let programs = [SOURCE, &legacy].map(|source| {
+        let syntax = parse_syntax_document(source);
+        assert_eq!(syntax.round_trip(), source);
+        let checked = check_syntax_document(&syntax, &StartupCatalog::new()).unwrap();
+        let expanded =
+            expand_canonical_plot_for_authoring(&checked, "dsp/one-pole", &ProfileCatalog::new())
+                .unwrap();
+        let [gear] = expanded.expanded.gears.as_slice() else {
+            panic!("one filter Gear");
+        };
+        gear.configuration.clone()
+    });
+    assert_eq!(programs[0], programs[1]);
+}
