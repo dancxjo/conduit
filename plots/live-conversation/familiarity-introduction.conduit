@@ -8,6 +8,7 @@ type IntroductionAction =
 type IntroductionEvidence = {
     action: IntroductionAction
     session_current: Boolean
+    owner_current: Boolean
     private_view: Boolean
     participant_bound: Boolean
     name_valid: Boolean
@@ -27,7 +28,9 @@ plot familiarity-introduction (
     let entry = .interaction_revision == .entry_revision
     let reviewed = .same_proposal && .participant_bound &&
         .interaction_revision > .entry_revision
-    let valid = .private_view && .name_valid
+    # Entry and confirmation must still refer to the reviewed owner state.
+    # A decline has no write effect and remains available after a change.
+    let valid = .owner_current && .private_view && .name_valid
     in !.session_current ? IntroductionDecision.refused : (
         .action >> ? {
             [IntroductionAction.decline] >> IntroductionDecision.declined
