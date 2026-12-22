@@ -65,32 +65,6 @@ pub fn install_flow_singleton_kind(
         .insert_kind(kind)
         .map_err(|error| alloc::format!("{error:?}"))
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn exact_schema_and_value_extent_survive_explicit_temporal_lift() {
-        let schema = StructuredInfoType::leaf(kind_id("value/u64")).unwrap();
-        let value = CheckedValueContract::new(kind_id("value/u64"), 8, vec![]).unwrap();
-        let kind = flow_singleton_semantic_contract(&value, &schema).unwrap();
-        kind.validate().unwrap();
-        assert_eq!(kind.inputs[0].temporal, PortTemporal::Value);
-        assert_eq!(
-            kind.outputs[0].temporal,
-            PortTemporal::Flow { closes: true }
-        );
-        assert!(kind
-            .value_contracts()
-            .iter()
-            .all(|contract| contract.contract == value));
-        assert!(flow_singleton_semantic_contract(
-            &value,
-            &StructuredInfoType::leaf(kind_id("value/u8")).unwrap()
-        )
-        .is_err());
-    }
-}
-
 /// A singleton specialization whose retained schema travels in the Plan.
 pub fn flow_singleton_configured_contract(
     value: &CheckedValueContract,
@@ -146,4 +120,30 @@ pub fn install_flow_singleton_configured_kind(
     profile
         .insert_kind(kind)
         .map_err(|error| alloc::format!("{error:?}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn exact_schema_and_value_extent_survive_explicit_temporal_lift() {
+        let schema = StructuredInfoType::leaf(kind_id("value/u64")).unwrap();
+        let value = CheckedValueContract::new(kind_id("value/u64"), 8, vec![]).unwrap();
+        let kind = flow_singleton_semantic_contract(&value, &schema).unwrap();
+        kind.validate().unwrap();
+        assert_eq!(kind.inputs[0].temporal, PortTemporal::Value);
+        assert_eq!(
+            kind.outputs[0].temporal,
+            PortTemporal::Flow { closes: true }
+        );
+        assert!(kind
+            .value_contracts()
+            .iter()
+            .all(|contract| contract.contract == value));
+        assert!(flow_singleton_semantic_contract(
+            &value,
+            &StructuredInfoType::leaf(kind_id("value/u8")).unwrap()
+        )
+        .is_err());
+    }
 }
