@@ -149,7 +149,16 @@ impl NativeSession {
                     } else {
                         width
                     };
-                    let shape = [extent as i64];
+                    let dimensions = [extent as i64];
+                    let rank = if is_output {
+                        layout.output_rank()
+                    } else {
+                        layout.rank()
+                    };
+                    let shape = dimensions
+                        .get(..rank)
+                        .ok_or(NativeBackingRefusal::UnsupportedProfile)?;
+                    let element = signature::element(layout, port);
                     let range = layout.active_range(port, extent);
                     let offset = regions.offset(
                         index >= MAX_PORTS,
@@ -164,16 +173,12 @@ impl NativeSession {
                             region,
                             range.len(),
                             shape.as_ptr(),
-                            if is_output {
-                                layout.output_rank()
-                            } else {
-                                layout.rank()
-                            },
-                            signature::element(layout, port),
+                            shape.len(),
+                            element,
                             slot,
                         ),
                     )?;
-                    storage::verify(api, *slot, region, range.len())?;
+                    storage::verify(api, *slot, region, range.len(), element, shape)?;
                 }
                 bindings.push(Bindings { input, output });
             }
