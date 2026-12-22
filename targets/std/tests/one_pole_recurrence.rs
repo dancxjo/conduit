@@ -1,5 +1,7 @@
 //! Feed sample commands into an initialized scan around the exact Q14 equation.
 use conduit_core::*;
+#[path = "common_acoustic_timed/boundary.rs"]
+mod boundary;
 mod common_source_recurrence;
 #[path = "common_acoustic_timed/partition_kernel.rs"]
 mod kernel;
@@ -72,13 +74,17 @@ fn decode(bytes: &[u8]) -> (String, Vec<i32>) {
     (tag.into(), fields)
 }
 
-#[test]
-fn one_pole_scan_retains_history_across_commands_and_held_outputs() {
+fn filter_source() -> String {
     let (types, equation) = OWNER.split_once("plot dsp/one-pole (").unwrap();
     let equation = equation.replace("...|", "");
-    let source = format!(
+    format!(
         "with data/pair/paired as PolePair\n{types}\n{RECURRENCE}\nplot pole/equation ({equation}"
-    );
+    )
+}
+
+#[test]
+fn one_pole_scan_retains_history_across_commands_and_held_outputs() {
+    let source = filter_source();
     for (initial, blocks, gap, hold) in [
         (0, &[5][..], 0, 1),
         (0, &[1, 2, 2][..], 3, 4),
@@ -133,4 +139,74 @@ fn one_pole_scan_retains_history_across_commands_and_held_outputs() {
             history = low;
         }
     }
+}
+
+#[test]
+fn cancelling_scan_play_invalidates_held_output() {
+    use conduit_composite::{
+        KernelCompositeError, KernelCompositeSignStorage, KernelCompositeStatus,
+    };
+    use conduit_kernel::{scheduler::RemoteIngressOutcome, KernelEventKind};
+
+    let fixture = common_source_recurrence::prepare(
+        &filter_source(),
+        "PoleMessage",
+        "pole/scan",
+        "pole/combine",
+        "state(samples({low: 0, high: 0, history: 0, remaining: 8}))",
+    );
+    let input = &fixture.front.inputs()[0];
+    let output = &fixture.front.outputs()[0];
+    let item = ValuePayload {
+        value_kind: input.value_kind.clone(),
+        encoded: command(&fixture.ty, 12000, false, false),
+    };
+    let mut captured = ValuePayload {
+        value_kind: output.value_kind.clone(),
+        encoded: Vec::with_capacity(32768),
+    };
+    let mut play = boundary::prepare(
+        fixture.plan,
+        &fixture.front,
+        &fixture.registry,
+        KernelCompositeSignStorage {
+            additional_local_items: 256,
+            additional_remote_items: 128,
+        },
+    );
+
+    let (_, allocation) = kernel::allocation_probe::observe(|| {
+        play.start().unwrap();
+        assert_eq!(
+            play.admit_input(&input.port_id, 0, &item).unwrap(),
+            RemoteIngressOutcome::Accepted { sequence: 0 }
+        );
+        let held = (0..5000).find_map(|_| {
+            play.step().unwrap();
+            play.output_into(&output.port_id, &mut captured).unwrap()
+        });
+        assert_eq!(held, Some(0));
+        play.cancel().unwrap();
+        assert_eq!(play.step().unwrap(), KernelCompositeStatus::Cancelled);
+        assert!(play.cancellation_failures().is_empty());
+        assert!(matches!(
+            play.admit_input(&input.port_id, 1, &item),
+            Err(KernelCompositeError::InvalidLifecycle)
+        ));
+        assert!(matches!(
+            play.complete_output(&output.port_id, 0),
+            Err(KernelCompositeError::InvalidLifecycle)
+        ));
+        assert!(play.output_into(&output.port_id, &mut captured).is_err());
+    });
+    assert_eq!((allocation.allocations, allocation.reallocations), (0, 0));
+    let signs = play.signs();
+    assert_eq!(
+        signs
+            .values()
+            .flatten()
+            .filter(|sign| sign.kind == KernelEventKind::RunCancelled)
+            .count(),
+        1
+    );
 }
