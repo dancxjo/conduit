@@ -148,6 +148,8 @@ def cue_pcm(question):
 
 cues = [] if participant else [cue_pcm(q) for q in prompts]
 print('cue frames', [len(c) // 2 for c in cues], flush=True)
+if args.authorize_dialogue_audio:
+    print('synthetic cue SHA256', [hashlib.sha256(c).hexdigest() for c in cues], flush=True)
 recog = H / '.local/share/conduit/pete-forebrain-recognition'
 
 def audit(pcm):
@@ -250,6 +252,19 @@ def check_return(turn, index, start, end, reference):
     transcript = audit(array.array('h', (int(v * scale) for v in values)).tobytes())
     markers = capitals if context_trial or readdress else ['pete', 'worth', 'ice', 'water', 'dense', 'density', 'float']
     print('acoustic markers', turn, index, [w for w in markers if w in transcript], flush=True)
+
+
+def inspect_unanswered(ordinal, first, last):
+    # A refusal has no playback to trigger check_segments. Keep the same
+    # five-second capture bound and never inspect a participant here.
+    with lock:
+        first = max(first, last - 50)
+        offset = count - len(recent)
+        if not offset <= first < last <= count:
+            print('unavailable cue window', ordinal + 1, flush=True)
+            return
+        captured = b''.join(list(recent)[first - offset:last - offset])
+    print('aligned cue thirds', ordinal + 1, cue_scores(cues[ordinal], captured), flush=True)
 
 
 def play_cue(i):
@@ -464,6 +479,8 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                             active = None
                         if reopen:
                             assert (participant or readdress or resident) and opened and not replied
+                            if args.authorize_dialogue_audio:
+                                inspect_unanswered(ordinal, listen_start, cursor)
                             assert args.authorize_dialogue_participant or reopens < 2
                             reopens += 1
                         else:
