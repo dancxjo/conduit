@@ -151,6 +151,7 @@ fn value(syntax: &ExpressionSyntax) -> Result<Value, String> {
         | ExpressionSyntax::Projection { .. }
         | ExpressionSyntax::Unary { .. }
         | ExpressionSyntax::Binary { .. }
+        | ExpressionSyntax::Binding { .. }
         | ExpressionSyntax::Conditional { .. }
         | ExpressionSyntax::Tuple { .. }
         | ExpressionSyntax::SemanticCall { .. } => {

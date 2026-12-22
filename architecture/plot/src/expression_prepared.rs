@@ -15,7 +15,7 @@ mod native_u64;
 mod quantity_profile;
 mod resource_reference;
 mod scalar_tape;
-use evaluate::evaluate_node;
+use evaluate::{evaluate_node, Local};
 pub use native_u64::PreparedNativeU64Expression;
 pub use scalar_tape::{
     generate_static_scalar_expression, ScalarTapeInstruction, ScalarTapeOperation,
@@ -177,6 +177,11 @@ enum PreparedOperation {
         left: Box<PreparedNode>,
         right: Box<PreparedNode>,
     },
+    Binding {
+        initializer: Box<PreparedNode>,
+        body: Box<PreparedNode>,
+    },
+    Local(u16),
     Conditional {
         condition: Box<PreparedNode>,
         when_true: Box<PreparedNode>,
@@ -314,19 +319,36 @@ impl PreparedPortableExpressionEvaluator {
     }
 
     fn prepare(program: ProgramView<'_>, input: PreparedInput) -> Result<Self, Refusal> {
+        Self::prepare_scoped(program, input, &[])
+    }
+
+    fn prepare_scoped(
+        program: ProgramView<'_>,
+        input: PreparedInput,
+        locals: &[conduit_core::StructuredInfoType],
+    ) -> Result<Self, Refusal> {
         let capacity = quantity_profile::output_capacity(
             program.root,
             program.input_type,
             program.input_maximum_bytes,
             input.quantity_profile(),
         )?;
-        Self::prepare_with_output_capacity(program, input, capacity)
+        Self::prepare_with_scoped_capacity(program, input, capacity, locals)
     }
 
     fn prepare_with_output_capacity(
         program: ProgramView<'_>,
         input: PreparedInput,
         capacity: usize,
+    ) -> Result<Self, Refusal> {
+        Self::prepare_with_scoped_capacity(program, input, capacity, &[])
+    }
+
+    fn prepare_with_scoped_capacity(
+        program: ProgramView<'_>,
+        input: PreparedInput,
+        capacity: usize,
+        locals: &[conduit_core::StructuredInfoType],
     ) -> Result<Self, Refusal> {
         let (input_contract, output_contract, body) =
             crate::expression_program::value_contract::boundary(program.root);
@@ -347,7 +369,8 @@ impl PreparedPortableExpressionEvaluator {
             StructuredInfoTypeShape::Leaf(_) | StructuredInfoTypeShape::Nominal { .. }
                 if leaf_kind(program.output_type).is_ok() =>
             {
-                let root = prepare_node(program.root, program.input_type, &input)?;
+                let root =
+                    prepare::prepare_scoped(program.root, program.input_type, &input, locals)?;
                 if root.kind != leaf_kind(program.output_type)? {
                     return Err(Refusal::InvalidProgram);
                 }
@@ -366,7 +389,9 @@ impl PreparedPortableExpressionEvaluator {
                     .transpose()?,
                 }
             }
-            _ => PreparedRoot::Structured(PreparedStructuredExpression::new(program, &input)?),
+            _ => PreparedRoot::Structured(PreparedStructuredExpression::new(
+                program, &input, locals,
+            )?),
         };
         Ok(Self {
             root,
@@ -376,84 +401,6 @@ impl PreparedPortableExpressionEvaluator {
             output_value_contract,
             output: Vec::with_capacity(capacity),
         })
-    }
-
-    pub fn evaluate(&mut self, input: &[u8]) -> Result<&[u8], Refusal> {
-        if let Some(contract) = &self.input_value_contract {
-            contract
-                .validate(input)
-                .map_err(Refusal::InputValueConstraint)?;
-        }
-        if self
-            .input_maximum_bytes
-            .is_some_and(|maximum| input.len() > maximum as usize)
-        {
-            return Err(Refusal::InvalidInput);
-        }
-        let mut primitive_bytes = input;
-        let primitive_input = match &self.input {
-            PreparedInput::ResourceReference(_) => {
-                resource_reference::validate(input)?;
-                None
-            }
-            PreparedInput::Primitive {
-                kind,
-                info_kind,
-                nominal_type,
-                ..
-            } => {
-                if let Some(expected) = nominal_type {
-                    primitive_bytes = nominal::input_payload(input, expected)?;
-                }
-                quantity_profile::validate_input(
-                    info_kind,
-                    primitive_bytes,
-                    self.input.quantity_profile(),
-                )?;
-                Some(*kind)
-            }
-            PreparedInput::Structured(expected, _) => {
-                let validated = conduit_core::validate_canonical_structured_value(input)
-                    .map_err(|_| Refusal::InvalidInput)?;
-                if validated.type_bytes() != expected.as_ref() {
-                    return Err(Refusal::InvalidInput);
-                }
-                None
-            }
-        };
-        self.output.clear();
-        match &mut self.root {
-            PreparedRoot::ResourceReference(root) => root.evaluate(input, &mut self.output)?,
-            PreparedRoot::Primitive { node, nominal_type } => {
-                let value = evaluate_node(node, primitive_bytes, primitive_input)?;
-                if let Some(value_type) = nominal_type {
-                    nominal::append_output(&mut self.output, value_type, &value)?;
-                } else {
-                    if value.length > self.output.capacity() {
-                        return Err(Refusal::InvalidProgram);
-                    }
-                    self.output.extend_from_slice(value.as_slice());
-                }
-            }
-            PreparedRoot::ScalarTape { tape, nominal_type } => {
-                let value = tape.evaluate(primitive_bytes, primitive_input)?;
-                if let Some(value_type) = nominal_type {
-                    nominal::append_output(&mut self.output, value_type, &value)?;
-                } else {
-                    if value.length > self.output.capacity() {
-                        return Err(Refusal::InvalidProgram);
-                    }
-                    self.output.extend_from_slice(value.as_slice());
-                }
-            }
-            PreparedRoot::Structured(root) => root.evaluate(input, &mut self.output)?,
-        }
-        if let Some(contract) = &self.output_value_contract {
-            contract
-                .validate(&self.output)
-                .map_err(Refusal::OutputValueConstraint)?;
-        }
-        Ok(&self.output)
     }
 
     // Immutable after preparation. Structured children compare against this

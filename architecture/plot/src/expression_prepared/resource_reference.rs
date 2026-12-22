@@ -19,11 +19,11 @@ impl PreparedReference {
             return Err(Refusal::InvalidProgram);
         }
         Ok(Self {
-            expression: PreparedStructuredExpression::new(program, input)?,
+            expression: PreparedStructuredExpression::new(program, input, &[])?,
         })
     }
     pub(super) fn evaluate(&mut self, input: &[u8], output: &mut Vec<u8>) -> Result<(), Refusal> {
-        self.expression.evaluate(input, output)?;
+        self.expression.evaluate(input, output, None)?;
         validate(output)
     }
 }

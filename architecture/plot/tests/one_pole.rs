@@ -224,3 +224,63 @@ fn invalid_operands_exhaustion_and_cancellation_refuse_without_hidden_growth() {
     assert_eq!((count.allocations, count.reallocations), (0, 0));
     assert_eq!(e.output_capacity(), capacity);
 }
+
+#[test]
+fn checked_samples_arm_retains_one_weighted_sum_and_one_difference() {
+    use conduit_plot::{BinaryOperator, PortableExpressionNode, PortableExpressionOperation as Op};
+
+    fn work(node: &PortableExpressionNode, counts: &mut [usize; 4]) {
+        match &node.operation {
+            Op::Binding { initializer, body } => {
+                counts[0] += 1;
+                work(initializer, counts);
+                work(body, counts);
+            }
+            Op::Binary {
+                operator,
+                left,
+                right,
+                ..
+            } => {
+                match operator {
+                    BinaryOperator::Multiply => counts[1] += 1,
+                    BinaryOperator::Divide => counts[2] += 1,
+                    BinaryOperator::Subtract => counts[3] += 1,
+                    _ => (),
+                }
+                work(left, counts);
+                work(right, counts);
+            }
+            Op::Conditional {
+                condition,
+                when_true,
+                when_false,
+            } => {
+                work(condition, counts);
+                work(when_true, counts);
+                work(when_false, counts);
+            }
+            Op::Projection { value, .. }
+            | Op::Unary { operand: value, .. }
+            | Op::Variant { payload: value, .. }
+            | Op::ValueContract { value, .. } => work(value, counts),
+            Op::Record(fields) => {
+                for (_, field) in fields {
+                    work(field, counts);
+                }
+            }
+            Op::Input
+            | Op::Literal(_)
+            | Op::CanonicalLiteral(_)
+            | Op::Constant(_)
+            | Op::Local(_) => (),
+            other => panic!("unexpected one-pole operation {other:?}"),
+        }
+    }
+
+    let mut counts = [0; 4];
+    work(&program().root, &mut counts);
+    // Three bindings, two weighted products, one Q14 division, and the
+    // coefficient, high-pass difference and remaining-budget subtractions.
+    assert_eq!(counts, [3, 2, 1, 3]);
+}

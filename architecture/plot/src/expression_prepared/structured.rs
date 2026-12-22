@@ -1,6 +1,6 @@
 //! Allocation-stable construction of anonymous structured expression results.
 
-use super::{PreparedInput, PreparedPortableExpressionEvaluator, ProgramView, Refusal};
+use super::{Local, PreparedInput, PreparedPortableExpressionEvaluator, ProgramView, Refusal};
 use crate::{PortableExpressionNode, PortableExpressionOperation, PortableExpressionProgram};
 use alloc::{boxed::Box, string::String, vec::Vec};
 use conduit_core::{StructuredInfoType, StructuredInfoTypeShape};
@@ -24,6 +24,11 @@ enum PreparedShape {
         tag: String,
         payload: Box<PreparedChild>,
     },
+    Binding {
+        kind: conduit_core::PrimitiveInfoKind,
+        initializer: Box<PreparedChild>,
+        body: Box<PreparedChild>,
+    },
     Conditional {
         condition: Box<PreparedChild>,
         when_true: Box<PreparedChild>,
@@ -46,9 +51,16 @@ enum ChildEvaluator {
 }
 impl ChildEvaluator {
     fn evaluate(&mut self, input: &[u8]) -> Result<&[u8], Refusal> {
+        self.evaluate_scoped(input, None)
+    }
+    fn evaluate_scoped(
+        &mut self,
+        input: &[u8],
+        locals: Option<&Local<'_>>,
+    ) -> Result<&[u8], Refusal> {
         match self {
             Self::Constant { encoded, .. } => Ok(encoded),
-            Self::Dynamic(evaluator) => evaluator.evaluate(input),
+            Self::Dynamic(evaluator) => evaluator.evaluate_scoped(input, locals),
         }
     }
     fn output_bytes(&self) -> &[u8] {
@@ -76,9 +88,14 @@ impl PreparedStructuredExpression {
     pub(super) fn new(
         program: ProgramView<'_>,
         prepared_input: &PreparedInput,
+        locals: &[StructuredInfoType],
     ) -> Result<Self, Refusal> {
         super::structured_contract::validate(program)?;
-        if let Some(tape) = tape::StructuredTape::prepare(program, prepared_input) {
+        let tape = locals
+            .is_empty()
+            .then(|| tape::StructuredTape::prepare(program, prepared_input))
+            .flatten();
+        if let Some(tape) = tape {
             return Ok(Self {
                 type_prefix: program
                     .output_type
@@ -122,7 +139,7 @@ impl PreparedStructuredExpression {
                     .map(|(index, value)| {
                         Ok(PreparedField {
                             name: alloc::format!("item-{index:05}"),
-                            value: child(program, value, prepared_input)?,
+                            value: child_scoped(program, value, prepared_input, locals)?,
                         })
                     })
                     .collect::<Result<Vec<_>, Refusal>>()?;
@@ -134,7 +151,7 @@ impl PreparedStructuredExpression {
                     .map(|(name, value)| {
                         Ok(PreparedField {
                             name: name.clone(),
-                            value: child(program, value, prepared_input)?,
+                            value: child_scoped(program, value, prepared_input, locals)?,
                         })
                     })
                     .collect::<Result<Vec<_>, Refusal>>()?;
@@ -144,7 +161,7 @@ impl PreparedStructuredExpression {
             PortableExpressionOperation::Collection(values) => PreparedShape::Collection(
                 values
                     .iter()
-                    .map(|value| child(program, value, prepared_input))
+                    .map(|value| child_scoped(program, value, prepared_input, locals))
                     .collect::<Result<Vec<_>, _>>()?,
             ),
             PortableExpressionOperation::Variant { tag, payload } => {
@@ -161,7 +178,31 @@ impl PreparedStructuredExpression {
                 }
                 PreparedShape::Variant {
                     tag: tag.clone(),
-                    payload: Box::new(child(program, payload, prepared_input)?),
+                    payload: Box::new(child_scoped(program, payload, prepared_input, locals)?),
+                }
+            }
+            PortableExpressionOperation::Binding { initializer, body } => {
+                let kind = super::leaf_kind(&initializer.value_type)?;
+                if !matches!(
+                    initializer.value_type.shape(),
+                    StructuredInfoTypeShape::Leaf(_)
+                ) || !super::scalar_tape::supported(kind)
+                    || locals.len() >= conduit_core::MAXIMUM_STRUCTURED_INFO_DEPTH
+                    || &body.value_type != program.output_type
+                {
+                    return Err(Refusal::InvalidProgram);
+                }
+                let mut nested = locals.to_vec();
+                nested.push(initializer.value_type.clone());
+                PreparedShape::Binding {
+                    kind,
+                    initializer: Box::new(child_scoped(
+                        program,
+                        initializer,
+                        prepared_input,
+                        locals,
+                    )?),
+                    body: Box::new(child_scoped(program, body, prepared_input, &nested)?),
                 }
             }
             PortableExpressionOperation::Conditional {
@@ -178,9 +219,14 @@ impl PreparedStructuredExpression {
                     return Err(Refusal::InvalidProgram);
                 }
                 PreparedShape::Conditional {
-                    condition: Box::new(child(program, condition, prepared_input)?),
-                    when_true: Box::new(child(program, when_true, prepared_input)?),
-                    when_false: Box::new(child(program, when_false, prepared_input)?),
+                    condition: Box::new(child_scoped(program, condition, prepared_input, locals)?),
+                    when_true: Box::new(child_scoped(program, when_true, prepared_input, locals)?),
+                    when_false: Box::new(child_scoped(
+                        program,
+                        when_false,
+                        prepared_input,
+                        locals,
+                    )?),
                 }
             }
             _ => {
@@ -198,11 +244,25 @@ impl PreparedStructuredExpression {
         })
     }
 
-    pub(super) fn evaluate(&mut self, input: &[u8], output: &mut Vec<u8>) -> Result<(), Refusal> {
+    pub(super) fn evaluate(
+        &mut self,
+        input: &[u8],
+        output: &mut Vec<u8>,
+        locals: Option<&Local<'_>>,
+    ) -> Result<(), Refusal> {
         match &mut self.shape {
             PreparedShape::Tape(tape) => {
                 append(output, &self.type_prefix)?;
                 return tape.evaluate(input, output);
+            }
+            PreparedShape::Binding {
+                kind,
+                initializer,
+                body,
+            } => {
+                let initial = initializer.evaluator.evaluate_scoped(input, locals)?;
+                let local = Local::new(locals, *kind, initial)?;
+                return append(output, body.evaluator.evaluate_scoped(input, Some(&local))?);
             }
             PreparedShape::Input => return append(output, input),
             PreparedShape::Constant(bytes) => return append(output, bytes),
@@ -220,17 +280,18 @@ impl PreparedStructuredExpression {
             when_false,
         } = &mut self.shape
         {
-            let selected = match condition.evaluator.evaluate(input)? {
+            let selected = match condition.evaluator.evaluate_scoped(input, locals)? {
                 [1] => when_true,
                 [0] => when_false,
                 _ => return Err(Refusal::InvalidProgram),
             };
-            append(output, selected.evaluator.evaluate(input)?)?;
+            append(output, selected.evaluator.evaluate_scoped(input, locals)?)?;
             return Ok(());
         }
         append(output, &self.type_prefix)?;
         match &mut self.shape {
             PreparedShape::Input
+            | PreparedShape::Binding { .. }
             | PreparedShape::Tape(_)
             | PreparedShape::Constant(_)
             | PreparedShape::Selected(_)
@@ -242,20 +303,20 @@ impl PreparedStructuredExpression {
                 push_len(output, fields.len())?;
                 for field in fields {
                     push_text(output, &field.name)?;
-                    field.value.append_node(input, output)?;
+                    field.value.append_scoped(input, output, locals)?;
                 }
             }
             PreparedShape::Collection(values) => {
                 push(output, 1)?;
                 push_len(output, values.len())?;
                 for value in values {
-                    value.append_node(input, output)?;
+                    value.append_scoped(input, output, locals)?;
                 }
             }
             PreparedShape::Variant { tag, payload } => {
                 push(output, 3)?;
                 push_text(output, tag)?;
-                payload.append_node(input, output)?;
+                payload.append_scoped(input, output, locals)?;
             }
             PreparedShape::Conditional { .. } => {
                 unreachable!("conditional handled before canonical prefix")
@@ -267,7 +328,16 @@ impl PreparedStructuredExpression {
 
 impl PreparedChild {
     fn append_node(&mut self, input: &[u8], output: &mut Vec<u8>) -> Result<(), Refusal> {
-        self.evaluator.evaluate(input)?;
+        self.append_scoped(input, output, None)
+    }
+
+    fn append_scoped(
+        &mut self,
+        input: &[u8],
+        output: &mut Vec<u8>,
+        locals: Option<&Local<'_>>,
+    ) -> Result<(), Refusal> {
+        self.evaluator.evaluate_scoped(input, locals)?;
         let encoded = self.evaluator.output_bytes();
         match &self.output {
             ChildOutput::Leaf => {
@@ -294,6 +364,15 @@ fn child(
     node: &PortableExpressionNode,
     prepared_input: &PreparedInput,
 ) -> Result<PreparedChild, Refusal> {
+    child_scoped(program, node, prepared_input, &[])
+}
+
+fn child_scoped(
+    program: ProgramView<'_>,
+    node: &PortableExpressionNode,
+    prepared_input: &PreparedInput,
+    locals: &[StructuredInfoType],
+) -> Result<PreparedChild, Refusal> {
     let child = ProgramView {
         input_maximum_bytes: program.input_maximum_bytes,
         input_type: program.input_type,
@@ -315,10 +394,13 @@ fn child(
     };
     let evaluator = match constant_child(node) {
         Some(constant) => constant,
-        None => ChildEvaluator::Dynamic(Box::new(PreparedPortableExpressionEvaluator::prepare(
-            child,
-            prepared_input.clone(),
-        )?)),
+        None => ChildEvaluator::Dynamic(Box::new(
+            PreparedPortableExpressionEvaluator::prepare_scoped(
+                child,
+                prepared_input.clone(),
+                locals,
+            )?,
+        )),
     };
     if let Some(expected) = expected_prefix {
         if evaluator.output_type_prefix() != Some(expected.as_slice()) {

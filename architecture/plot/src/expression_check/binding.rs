@@ -19,7 +19,44 @@ pub(super) fn infer_binding(
         immutable_values: &values,
         ..*context
     };
-    infer(body, expected, &nested, node_types)
+    let result = infer(body, expected, &nested, node_types)?;
+    if !references(body, &name.text) {
+        return refuse(name.span, "unused runtime binding");
+    }
+    Ok(result)
+}
+
+fn references(syntax: &ExpressionSyntax, name: &str) -> bool {
+    use ExpressionSyntax as E;
+    match syntax {
+        E::Atomic(value) => value.text == name,
+        E::Projection { value, .. }
+        | E::Unary { operand: value, .. }
+        | E::Variant { payload: value, .. } => references(value, name),
+        E::Binary { left, right, .. }
+        | E::Binding {
+            initializer: left,
+            body: right,
+            ..
+        } => references(left, name) || references(right, name),
+        E::Conditional {
+            condition,
+            when_true,
+            when_false,
+            ..
+        } => {
+            references(condition, name)
+                || references(when_true, name)
+                || references(when_false, name)
+        }
+        E::Tuple { values, .. }
+        | E::Collection { values, .. }
+        | E::SemanticCall {
+            arguments: values, ..
+        } => values.iter().any(|value| references(value, name)),
+        E::Record { fields, .. } => fields.iter().any(|field| references(&field.value, name)),
+        E::TypedGlyphLiteral(_) | E::Input(_) => false,
+    }
 }
 
 #[cfg(test)]
@@ -48,6 +85,7 @@ mod tests {
             ("(let flag = later let later = . in flag)", "later"),
             ("(let flag = . let flag = . in flag)", "flag"),
             ("(let flag = . in flag) || flag", "flag"),
+            ("(let flag = . in .)", "flag"),
         ] {
             let syntax = crate::pure_expression::parse(source, source, 0).unwrap();
             let error = check_expression(&syntax, &context).unwrap_err();
@@ -77,7 +115,15 @@ mod tests {
         assert_eq!(program.canonical_hex().unwrap(), hex);
         let mut decoded = PortableExpressionProgram::from_canonical_hex(&hex).unwrap();
         assert_eq!(decoded, program);
-        assert!(crate::PreparedPortableExpressionEvaluator::new(&decoded).is_err());
+        let mut prepared = crate::PreparedPortableExpressionEvaluator::new(&decoded).unwrap();
+        assert_eq!(
+            prepared.evaluate(&0_i32.to_le_bytes()).unwrap(),
+            0_i32.to_le_bytes()
+        );
+        assert_eq!(
+            prepared.evaluate(&8_i32.to_le_bytes()).unwrap(),
+            10_i32.to_le_bytes()
+        );
         assert_eq!(
             decoded.evaluate(&0_i32.to_le_bytes()).unwrap(),
             0_i32.to_le_bytes()
