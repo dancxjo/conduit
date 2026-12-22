@@ -1,6 +1,4 @@
 use super::*;
-#[path = "tests/reply_window.rs"]
-mod reply_window;
 
 #[path = "../../../../semantics/face/tests/common/mod.rs"]
 pub(super) mod common;
@@ -723,7 +721,7 @@ fn spoken_reader_names_finite_text_choices_and_refuses_unoffered_value() {
         .any(|clause| clause.contains("Choose one of:")));
 }
 
-fn receipt(packet: &SpokenSegment) -> SpokenAudioReceipt {
+pub(super) fn receipt(packet: &SpokenSegment) -> SpokenAudioReceipt {
     SpokenAudioReceipt {
         stream_identity: packet.segment.stream_identity.clone(),
         sequence: packet.segment.sequence,

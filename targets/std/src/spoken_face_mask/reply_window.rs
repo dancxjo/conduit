@@ -33,6 +33,17 @@ impl SpokenReplyWindow {
     }
 
     fn check_source(&self, face: &Face, show: &MaskShow) -> Result<(), SpokenFaceRefusal> {
+        if let Some(packet) = &self.preview {
+            if face.revision < packet.face_revision
+                || (face.revision == packet.face_revision
+                    && face.identity.as_str() != packet.face_id)
+            {
+                return Err(SpokenFaceRefusal::StaleFace);
+            }
+            if face.revision == packet.face_revision && show.show_id.as_str() != packet.show_id {
+                return Err(SpokenFaceRefusal::StaleShow);
+            }
+        }
         let old = self.reader.face();
         let prior = self.reader.show();
         if face.revision < old.revision
@@ -69,19 +80,24 @@ impl SpokenReplyWindow {
         let Some(position) = self.reader.pending.as_ref().and_then(|p| p.chat_reply) else {
             return Ok(None);
         };
-        // Use the ordinary reader's selection and segmentation rules without
-        // changing its cursor or issuing any acoustic acknowledgement.
-        let mut next = SpokenFaceSession::new(face.clone(), show.clone())?;
-        next.turn = self.reader.turn;
-        next.reply_cursor = Some(committed_chat::ReplyCursor::Consumed(position));
-        let Some(successor) = next.begin_next_body_reply_for_turn(face, show, &self.identity)?
+        let rows = conduit_chat::committed_chat_replies_for_turn(face, &self.identity)
+            .map_err(|_| SpokenFaceRefusal::InvalidValue)?;
+        let Some(row) = rows
+            .into_iter()
+            .find(|row| (*row.turn(), *row.index()) > (position.turn, position.index))
         else {
             return Ok(None);
         };
-        if successor.turn != position.turn || position.index.checked_add(1) != Some(successor.index)
-        {
+        if *row.turn() != position.turn || position.index.checked_add(1) != Some(*row.index()) {
             return Err(SpokenFaceRefusal::ChatReplyOutOfOrder);
         }
+        let mut next = SpokenFaceSession::new(face.clone(), show.clone())?;
+        next.turn = self.reader.turn;
+        next.begin_message(row.text().clone());
+        next.chat_reply = Some(ChatReplyPosition {
+            turn: *row.turn(),
+            index: *row.index(),
+        });
         self.preview = next.next_segment_up_to(self.maximum)?;
         Ok(self.preview.clone())
     }
@@ -145,3 +161,7 @@ impl SpokenReplyWindow {
             .command(face, show, ReaderCommand::Stop, sequence)
     }
 }
+
+#[cfg(test)]
+#[path = "tests/reply_window.rs"]
+mod tests;
