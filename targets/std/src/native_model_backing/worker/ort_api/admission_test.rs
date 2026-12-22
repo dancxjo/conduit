@@ -80,7 +80,23 @@ pub(super) fn admit(graph: Vec<u8>, cpu: &NativeCpuProfile) -> ImportedOnnxResou
         adapter_artifact_identity: runtime.adapter_artifact_identity.clone(),
         runtime: runtime.clone(),
         execution_profile: "proof/frozen-cpu@1".into(),
-        checkpoint: ImportedCheckpointIdentity::from_resource(&model),
+        // Pin semantic identity separately from the graph digest. An edited
+        // signature or sidecar must not certify its own replacement.
+        checkpoint: ImportedCheckpointIdentity {
+            descriptor: [
+                114, 173, 14, 232, 46, 86, 223, 117, 83, 99, 26, 32, 240, 141, 243, 251, 18, 109,
+                253, 254, 50, 112, 186, 56, 224, 25, 106, 112, 197, 166, 10, 177,
+            ],
+            graph: GRAPH,
+            signature: [
+                209, 195, 108, 132, 96, 237, 221, 114, 173, 11, 67, 30, 64, 136, 174, 15, 172, 129,
+                223, 2, 88, 78, 24, 186, 127, 83, 2, 7, 179, 35, 137, 45,
+            ],
+            sidecar: [
+                110, 69, 173, 205, 20, 19, 139, 150, 150, 194, 215, 131, 100, 200, 107, 240, 108,
+                147, 158, 84, 185, 126, 225, 2, 171, 208, 57, 27, 255, 190, 184, 25,
+            ],
+        },
         minimum_ir: 8,
         maximum_ir: 8,
         opsets: vec![ImportedOpsetRange {
@@ -106,6 +122,15 @@ pub(super) fn admit(graph: Vec<u8>, cpu: &NativeCpuProfile) -> ImportedOnnxResou
             "proof/frozen-cpu@1",
         )
     };
+    let mut changed = profile.clone();
+    changed.checkpoint.signature[0] ^= 1;
+    assert!(matches!(
+        check(&changed),
+        Err(ImportedBackRefusal::Signature)
+    ));
+    changed.checkpoint.signature = profile.checkpoint.signature;
+    changed.checkpoint.sidecar[0] ^= 1;
+    assert!(matches!(check(&changed), Err(ImportedBackRefusal::Sidecar)));
     let mut incomplete = profile.clone();
     incomplete
         .operators
@@ -114,7 +139,6 @@ pub(super) fn admit(graph: Vec<u8>, cpu: &NativeCpuProfile) -> ImportedOnnxResou
         matches!(check(&incomplete),Err(ImportedBackRefusal::UnsupportedOperator(op)) if op.name=="RandomNormalLike")
     );
     let receipt = check(&profile).unwrap();
-    eprintln!("checkpoint {:?}",receipt.checkpoint());
     assert_eq!(receipt.checkpoint().graph, GRAPH);
     model
 }
