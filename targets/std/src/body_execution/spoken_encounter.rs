@@ -17,6 +17,7 @@ pub enum EncounterRefusal {
     NameChanged,
     NoPlay,
     WrongFace,
+    StaleObservation,
     Mask(crate::spoken_face_mask::SpokenFaceRefusal),
 }
 
@@ -50,6 +51,7 @@ impl AddressBinding {
 pub struct OwnerEncounter<F> {
     binding: AddressBinding,
     follow: F,
+    last_admitted: Option<u64>,
 }
 
 impl OwnerEncounter<PreparedSpokenFollowUp> {
@@ -66,6 +68,7 @@ impl OwnerEncounter<PreparedSpokenFollowUp> {
         let names = AddressSet::for_person(given, &evidence.friendly_name, aliases)
             .map_err(EncounterRefusal::Names)?;
         Ok(Self {
+            last_admitted: None,
             binding: AddressBinding {
                 body: evidence.body_id.clone(),
                 full: evidence.friendly_name.clone(),
@@ -83,6 +86,7 @@ impl OwnerEncounter<PreparedSpokenFollowUp> {
     ) -> Result<OwnerEncounter<ActiveSpokenFollowUp>, EncounterRefusal> {
         let play = self.binding.current(session)?;
         Ok(OwnerEncounter {
+            last_admitted: None,
             binding: self.binding,
             follow: self.follow.bind(play.clone()),
         })

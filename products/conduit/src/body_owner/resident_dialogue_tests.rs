@@ -16,13 +16,50 @@ enum Route {
 #[derive(Default)]
 pub(super) struct Dialogue {
     observation: u64,
-    routes: [Option<Route>; 4],
-    observed: [[u8; 32]; 6],
+    routes: [Option<Route>; 6],
+    audit_file: Option<std::fs::File>,
     reply: Option<reply::Readout>,
     draining: bool,
 }
 
 impl Dialogue {
+    pub(super) fn finish_deadline(&self, lab: &room::Output) {
+        assert!(
+            !self.draining && self.reply.is_none(),
+            "deadline interrupted a reply"
+        );
+        eprintln!(
+            "Resident service deadline after {} drained replies",
+            lab.turn - 1
+        );
+        if std::env::var_os("CONDUIT_PROOF_ROOM_AUDIT").is_some() {
+            assert_eq!(lab.turn, 7, "expected six drains and another listen");
+            self.audit(true);
+        }
+    }
+
+    fn audit(&self, renewal: bool) {
+        // The independent stimulus audit is retrospective. No cue
+        // or expected route participates in dispatch or playback.
+        if self.audit_file.is_some() {
+            use Route::{Chat, Reading};
+
+            let count = usize::try_from(self.observation).unwrap();
+            let scheduled = if renewal { 9 } else { 6 };
+            assert!((scheduled..=scheduled + 8).contains(&count));
+            assert_eq!(self.routes[..4], [Reading, Chat, Reading, Chat].map(Some));
+            if renewal {
+                assert_eq!(self.routes[4..], [Reading, Reading].map(Some));
+            }
+        }
+    }
+
+    fn record_route(&mut self, turn: u64, route: Route) {
+        if let Some(slot) = self.routes.get_mut(turn as usize - 1) {
+            *slot = Some(route);
+        }
+    }
+
     pub(super) fn progress(
         &mut self,
         owner: &mut Owner,
@@ -36,19 +73,8 @@ impl Dialogue {
                 return false;
             }
             self.draining = false;
-            if lab.turn == lab.last {
-                // The independent stimulus audit is retrospective. No cue
-                // or expected route participates in dispatch or playback.
-                if let Some(path) = std::env::var_os("CONDUIT_PROOF_ROOM_AUDIT") {
-                    use std::io::Write;
-                    use Route::{Chat, Reading};
-                    std::fs::File::create_new(path)
-                        .unwrap()
-                        .write_all(self.observed.as_flattened())
-                        .unwrap();
-                    assert_eq!(self.observation, 6);
-                    assert_eq!(self.routes, [Reading, Chat, Reading, Chat].map(Some));
-                }
+            if lab.final_reply() {
+                self.audit(false);
                 return true;
             }
             lab.turn += 1;
@@ -85,16 +111,23 @@ impl Dialogue {
                 },
             )
             .unwrap();
-        if std::env::var_os("CONDUIT_PROOF_ROOM_AUDIT").is_some() {
-            if let Some(slot) = self.observed.get_mut((self.observation - 1) as usize) {
-                if let Some(bytes) = turn.user_event() {
-                    let event = conduit_tongues::decode_recognition_event(bytes).unwrap();
-                    if let Some(message) = conduit_tongues::committed_user_message(&event).unwrap()
-                    {
-                        *slot = phrase_digest(&message.text);
-                    }
+        if let Some(path) = std::env::var_os("CONDUIT_PROOF_ROOM_AUDIT") {
+            use std::io::Write;
+
+            // Keep a bounded prefix even when the observer stops at a refusal.
+            // No expected text or cue positions enter the owner.
+            assert!(self.observation <= 17);
+            let mut digest = [0; 32];
+            if let Some(bytes) = turn.user_event() {
+                let event = conduit_tongues::decode_recognition_event(bytes).unwrap();
+                if let Some(message) = conduit_tongues::committed_user_message(&event).unwrap() {
+                    digest = phrase_digest(&message.text);
                 }
             }
+            self.audit_file
+                .get_or_insert_with(|| std::fs::File::create_new(path).unwrap())
+                .write_all(&digest)
+                .unwrap();
         }
         match route {
             OwnerSpokenRoute::PerceptionOnly => {
@@ -103,7 +136,7 @@ impl Dialogue {
                 eprintln!("Observation {} remained perception only", self.observation);
             }
             OwnerSpokenRoute::Reading(_) => {
-                self.routes[lab.turn as usize - 1] = Some(Route::Reading);
+                self.record_route(lab.turn, Route::Reading);
                 let reading = reader.take_text_readout().unwrap().unwrap();
                 assert_eq!(reading.show_id, show.show_id.as_str());
                 assert_eq!(reading.face_revision, face.revision);
@@ -118,7 +151,7 @@ impl Dialogue {
                 eprintln!("Resident reading {}", lab.turn);
             }
             OwnerSpokenRoute::Chat(pending) => {
-                self.routes[lab.turn as usize - 1] = Some(Route::Chat);
+                self.record_route(lab.turn, Route::Chat);
                 let identity = pending.action().message().turn_identity.clone();
                 let receipt = owner.apply_runtime_chat_action(show, pending).unwrap();
                 assert_eq!(receipt["turn_identity"], identity);

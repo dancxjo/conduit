@@ -245,6 +245,32 @@ pub(super) fn read_property(
             .unwrap()
             .current_follow_up
     );
+    // A new reader for the same Show cannot replay an admitted reading.
+    // Its future timestamp must neither expire nor extend the encounter.
+    for replay in [sequence, sequence - 1] {
+        let mut refreshed = SpokenFaceSession::new(face.clone(), show.clone()).unwrap();
+        assert!(matches!(
+            current.route(
+                &owner.session,
+                &mut refreshed,
+                SpokenObservation {
+                    face,
+                    show,
+                    turn: &turn,
+                    sequence: replay,
+                    now: Instant::now() + std::time::Duration::from_secs(60),
+                }
+            ),
+            Err(host::body_execution::spoken_encounter::EncounterRefusal::StaleObservation)
+        ));
+        assert!(refreshed.take_text_readout().unwrap().is_none());
+    }
+    assert!(
+        current
+            .turn(&owner.session, Instant::now())
+            .unwrap()
+            .current_follow_up
+    );
     if let Some(lab) = output {
         let readout = reader.take_text_readout().unwrap().unwrap();
         assert_eq!(readout.show_id, show.show_id.as_str());

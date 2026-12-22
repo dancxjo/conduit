@@ -77,7 +77,15 @@ explicit audio authorization, the compiled `committed_chat_face_stream`
 test executable and a Tongues bundle containing the release
 `probe/target/release/tongues-ryan-worker` and its ORT library in `ort/`.
 Use the Rust worker source in the same proof directory and the pinned
-Tongues revision in the README. The foreground fixture runs on Forebrain,
+Tongues revision in the README. The observer in `room_voice.py` counts
+completed requests across cues and replies. After 32 it closes input,
+requires a successful exit and prepares a fresh worker on the next request
+within the original time budget. A truncated or abandoned stream ends the
+session. A device-free Forebrain check rendered 34 requests through Ryan
+Medium and verified clean handoff before request 33. This exercises the
+external observer only.
+
+The foreground fixture runs on Forebrain,
 with the installed Ryan Medium and Whisper Tiny English assets, local
 Gemma 3, passwordless SSH to Motherbrain, exclusive USB capture and
 playback, and the specified Forebrain mixer setting. It temporarily raises
@@ -582,6 +590,14 @@ observer. Choose exactly one mode.
   reading, Chat, reading and Chat. The observer checks the full name,
   civil minute format and topic words. These checks do not grade the
   explanation or verify each word acoustically.
+- `--authorize-renewal-audio` extends the synthetic dialogue. After
+  the fourth reply drains, the observer waits 32 seconds from the next
+  listen. An unaddressed time question must stay perception only. A fresh
+  address must elicit Pete’s full name, and an immediate time question
+  without another address must receive the local clock reading. Allow a
+  125-second service budget and up to 145 seconds of external capture for
+  this mode. Preparation precedes capture. The sixth drain must open
+  another listen. Only a clean service deadline may end this trial.
 - `--authorize-dialogue-participant` is for a consenting person present
   at the equipment. No synthetic prompts or expected route checks run.
   Wait for the listening notice and start with an address. Allow the
@@ -590,12 +606,18 @@ observer. Choose exactly one mode.
   reference audio, print reply clauses or enroll the speaker. Recognized
   conversational input can reach the selected local model.
 
-Both use the same owner encounter. The selected Mask decides whether
+- `--authorize-listening-participant` requires a consenting participant
+  present throughout. It uses the same participant privacy restrictions,
+  with no reply count. The 15-minute owner service budget includes speech.
+  The external recorder has a 920-second safety limit. If the deadline
+  interrupts a reply, the trial fails instead of counting an extra drain.
+
+All four modes use the same owner encounter. The selected Mask decides whether
 an observation stays perception only, reads the Face or submits to the
 resident Chat Fore. Participant listening reopens after each perception-only
 result within the service budget. The synthetic sequence sends each
 prompt once and fails on an unexpected reopening.
-The 65-second owner service budget includes listening and playback.
+The service budget includes listening and playback. It defaults to 65 seconds.
 While waiting for a resident turn, the listener keeps the detector and
 bounded clip history across quiet periods. It checks owner shutdown
 between packets. This does not extend the semantic follow-up window.
@@ -735,3 +757,67 @@ instead continued the prior topic or echoed a previous answer. They
 were withdrawn. The controlled trial proves turn progression and
 closure, not factual grounding. The current scheduling summary alone
 does not establish which activity a person would recognize.
+
+### Two encounters during one restored Wake
+
+The extended physical trial on 22 December used Forebrain for synthetic
+prompts and Motherbrain USB for microphone capture and Ryan playback.
+All nine committed microphone observations matched the expected words
+after normalization. The independent decoder of the eighth digital cue
+disagreed. No expected words were supplied to the owner.
+
+Observations 1, 2 and 7 stayed perception only. The fourth reply drained
+before the 32-second pause. The next address elicited “My name is Pete
+Oakesworth.” The immediate unaddressed follow-up elicited “It is 12:11 PM.”
+Estimated acoustic onset for those last two answers was 1.17 s and 0.78 s.
+All ten reply segments had stronger forward than reversed correlation.
+That comparison cannot certify intelligibility or exclude all gaps.
+The temporary owner requested Lull after six replies. This exercises
+expiry and renewal within one Wake. Continuous installed listening,
+capture during speech for addressing, and speaker recognition remain open.
+
+### Listening after the last scheduled prompt
+
+The later deadline trial keeps the same encounter and reopens capture
+after every drain. The six expected answers are an observer assertion,
+not a service stop condition. A replayed or older admitted observation
+cannot extend the encounter through a new reader. Unaccepted Chat actions
+do not advance the admitted sequence.
+
+The first Tiny English trial reopened the microphone for 25.15 seconds
+but failed the final time question. A separate Base English trial produced
+a Chat request before the scheduled post-expiry address and stopped.
+The input cause is unknown. The observer now checks the launch boundary
+and cancels delayed stimuli when the test ends. To compare a different
+provider, select `--recognition-bundle` with a directory containing
+`whisper-cli`, `model.bin` and `coverage.bin` from
+`cargo xtask make host declare-whisper-language` for exactly those files.
+The independent decoder and owner use the same selected model. Fresh
+synthetic prompts vary between runs, so this is not a model benchmark.
+
+On 22 December the next Tiny English trial matched all nine microphone
+prompts and all nine direct decodes. The two clock replies began about
+1.02 and 0.85 seconds after the corresponding prompts. The observer
+measured another 28.12 seconds of open listening after the sixth drain.
+The owner retained a clean deadline and returned to Lull. No participant
+session or permanent installation was exercised.
+
+### Independent perceptions during a scheduled pause
+
+Two later runs stopped when the owner declined a microphone interval
+before the third cue launched. The synthetic observer now accounts for
+up to eight additional refused intervals ending before launch or after
+the last drain. It keeps the original stimulus pending and sends the next
+consecutive capture block. A reply before launch still fails. A refusal
+after launch cannot move an expected answer to another cue. The temporary
+audit records one digest per observation, including a zero digest for
+missing text, and compares scheduled positions without searching for a
+match. The participant path has no such audit.
+
+One run missed the renewed address after the first four replies. The
+following run matched all nine microphone prompts, including both
+addresses, even though the direct decoder heard “Hey P” on the second
+address. Ryan rendered six answers. The clock responses began an estimated
+0.96 and 0.86 seconds after the prompts, and listening continued for 29.02
+seconds after the final drain. No extra perception occurred in that passing
+run. It does not establish reliable recognition under interference.
