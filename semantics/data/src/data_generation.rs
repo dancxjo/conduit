@@ -1,7 +1,10 @@
 //! Finite append-only conformance realization for immutable data publication.
 
 mod tensor;
-pub use tensor::{PreparedTensorGenerationStore, TensorGenerationCandidate, TensorGenerationFill};
+pub use tensor::{
+    BoundedTensorGenerationFill, PreparedTensorGenerationStore, TensorGenerationCandidate,
+    TensorGenerationFill,
+};
 
 use alloc::vec::Vec;
 use conduit_core::{

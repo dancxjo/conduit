@@ -10,6 +10,8 @@ use conduit_plot::rust_binding::{BoundedBytes, BoundedSequence, NativeRustBindin
 mod allocation_probe;
 #[path = "model_numeric_policy/publication.rs"]
 mod publication;
+#[path = "model_numeric_policy/bounded_fill.rs"]
+mod bounded_fill;
 #[global_allocator]
 static ALLOCATOR: allocation_probe::Allocator = allocation_probe::Allocator;
 

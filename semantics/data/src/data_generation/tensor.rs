@@ -79,6 +79,16 @@ impl PreparedTensorGenerationStore {
         Ok(pending.finish()?)
     }
 
+    /// Reserve the full admitted ceiling before a producer with a dynamic
+    /// output shape starts. Only an explicit terminal item count can seal it.
+    pub fn begin_bounded_fill(
+        &mut self,
+        maximum_bytes: usize,
+    ) -> Result<BoundedTensorGenerationFill<'_>, DataGenerationRefusal> {
+        self.begin_fill(maximum_bytes)
+            .map(BoundedTensorGenerationFill)
+    }
+
     /// Reserve one unpublished slot. Dropping the fill cancels it without
     /// retaining bytes, issuing a reference or consuming a generation.
     pub fn begin_fill(
@@ -223,5 +233,46 @@ impl<'a> TensorGenerationFill<'a> {
             owner,
             new_total: self.new_total,
         })
+    }
+}
+
+/// A variable-size result in an exclusive, pre-admitted slot. The owner
+/// must correlate the producer's successful terminal and validate its shape
+/// and numeric policy before publication. Drop on failure or cancellation.
+#[must_use]
+pub struct BoundedTensorGenerationFill<'a>(TensorGenerationFill<'a>);
+
+impl<'a> BoundedTensorGenerationFill<'a> {
+    pub fn remaining(&self) -> usize {
+        self.0.remaining()
+    }
+
+    /// The offered slice may extend beyond the producer's final result.
+    /// Only the reported prefix contributes to the digest.
+    pub fn fill_next<E: From<DataGenerationRefusal>>(
+        &mut self,
+        budget: usize,
+        produce: impl FnOnce(&mut [u8]) -> Result<usize, E>,
+    ) -> Result<usize, E> {
+        self.0.fill_next(budget, produce)
+    }
+
+    /// A short write or EOF alone cannot establish success. The item count
+    /// from the terminal shape must match all accepted bytes exactly.
+    pub fn finish(
+        self,
+        items: u64,
+    ) -> Result<TensorGenerationCandidate<'a>, DataGenerationRefusal> {
+        let mut fill = self.0;
+        if items == 0
+            || items.checked_mul(fill.owner.element.byte_width()) != Some(fill.received as u64)
+        {
+            return Err(DataGenerationRefusal::ExtentMismatch);
+        }
+        let length = fill.received;
+        fill.slot().truncate(length);
+        fill.new_total = fill.owner.store.check_capacity(length)?;
+        fill.length = length;
+        fill.finish()
     }
 }
