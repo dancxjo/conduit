@@ -1,0 +1,119 @@
+//! Test-only checkpoint contract, independent of the production offer list.
+use super::{result_custody_test, NativeCpuProfile, GRAPH, SIZE};
+use conduit_ai::{imported_back_admission::*, imported_onnx::*, onnx_metadata::OnnxOperator, *};
+use conduit_core::*;
+use std::sync::Arc;
+
+const OPERATORS:&str="Add And Cast Ceil Clip Concat ConstantOfShape Conv ConvTranspose CumSum Div Equal Erf Exp Expand Gather GatherElements GatherND GreaterOrEqual LeakyRelu Less LessOrEqual MatMul Mul Neg NonZero Not Pad Pow RandomNormalLike Range ReduceMax ReduceMean ReduceSum Relu Reshape ScatterND Shape Sigmoid Slice Softmax Softplus Split Sqrt Squeeze Sub Tanh Transpose Unsqueeze Where";
+
+pub(super) fn admit(graph: Vec<u8>, cpu: &NativeCpuProfile) -> ImportedOnnxResource {
+    let signature = result_custody_test::signature();
+    let signature_identity = signature.semantic_digest().unwrap();
+    let binding = |semantic: &str, graph: &str| ImportedPortBinding {
+        semantic_port: semantic.into(),
+        graph_name: graph.into(),
+    };
+    let sidecar = OnnxSidecar {
+        graph_sha256: GRAPH,
+        graph_name: "torch_jit".into(),
+        signature_identity,
+        inputs: vec![
+            binding("tokens", "input"),
+            binding("length", "input_lengths"),
+            binding("scales", "scales"),
+        ],
+        outputs: vec![binding("waveform", "output")],
+    };
+    let bytes: Arc<[u8]> = graph.into();
+    let content = BoundedResourceRef {
+        identity: ResourceSemanticIdentity::from_digest(model_content_digest(&bytes)),
+        content_profile: ONNX_FORMAT_PROFILE.into(),
+        access_class: "proof/immutable-checkpoint".into(),
+        extent: ResourceExtent {
+            bytes: SIZE as u64,
+            items: None,
+        },
+        lifetime: ResourceLifetime {
+            version: ResourceVersionIdentity::from_digest(GRAPH),
+            expires_at: None,
+        },
+    };
+    let read = ResourceReferenceBinding {
+        identity: content.identity,
+        version: content.lifetime.version,
+        content_profile: content.content_profile.clone(),
+        access_class: content.access_class.clone(),
+        handle: "proof/installed-checkpoint".into(),
+        authority_contract: MODEL_READ_AUTHORITY.into(),
+        authority_grant: "proof/installed-checkpoint-read".into(),
+        maximum_bytes: SIZE as u64,
+        maximum_items: None,
+        availability: ResourceReferenceAvailability::Available,
+    };
+    let artifact = ModelArtifact {
+        architecture_profile: "proof/variable-result@1".into(),
+        format_profile: ONNX_FORMAT_PROFILE.into(),
+        precision_profile: "tensor/i64-f32@1".into(),
+        state_schema_version: 1,
+        signature_identity,
+        content,
+    };
+    let resource = AdmittedModelResource::adopt(artifact, signature, bytes, &read).unwrap();
+    let model =
+        ImportedOnnxResource::bind_with_inspection_budget(resource, &sidecar, SIZE).unwrap();
+    let runtime = ModelComputeRuntimeIdentity {
+        provider_name: "CPUExecutionProvider".into(),
+        runtime_name: "onnxruntime".into(),
+        runtime_version: "1.23.2".into(),
+        runtime_build_identity: cpu
+            .runtime_sha256
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect(),
+        adapter_artifact_identity: "proof/frozen-result-adapter@1".into(),
+        device_evidence: "linux-x86_64-glibc/cpu/sequential".into(),
+        precision_profile: "tensor/i64-f32@1".into(),
+    };
+    let profile = ExactImportedBackProfile {
+        profile_identity: "proof/variable-f32@1".into(),
+        implementation_identity: "proof/isolated-cpu@1".into(),
+        adapter_artifact_identity: runtime.adapter_artifact_identity.clone(),
+        runtime: runtime.clone(),
+        execution_profile: "proof/frozen-cpu@1".into(),
+        checkpoint: ImportedCheckpointIdentity::from_resource(&model),
+        minimum_ir: 8,
+        maximum_ir: 8,
+        opsets: vec![ImportedOpsetRange {
+            domain: String::new(),
+            minimum: 15,
+            maximum: 15,
+        }],
+        operators: OPERATORS
+            .split_ascii_whitespace()
+            .map(|name| OnnxOperator {
+                domain: String::new(),
+                name: name.into(),
+            })
+            .collect(),
+    };
+    let check = |p: &ExactImportedBackProfile| {
+        admit_imported_back(
+            &model,
+            p,
+            "proof/isolated-cpu@1",
+            "proof/frozen-result-adapter@1",
+            &runtime,
+            "proof/frozen-cpu@1",
+        )
+    };
+    let mut incomplete = profile.clone();
+    incomplete
+        .operators
+        .retain(|op| op.name != "RandomNormalLike");
+    assert!(
+        matches!(check(&incomplete),Err(ImportedBackRefusal::UnsupportedOperator(op)) if op.name=="RandomNormalLike")
+    );
+    let receipt = check(&profile).unwrap();
+    assert_eq!(receipt.checkpoint().graph, GRAPH);
+    model
+}

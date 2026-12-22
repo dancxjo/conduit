@@ -32,11 +32,11 @@ fn port(
     .unwrap()
 }
 
-pub(super) fn receive(mut pipe: UnixStream) {
+pub(super) fn signature() -> ModelSignature {
     use TensorAxisRole::{Batch, Channel, Feature, Time};
     let fixed = |n| ModelDimensionConstraint::fixed(n).unwrap();
     let bounded = |n| ModelDimensionConstraint::bounded(n, 1).unwrap();
-    let signature = ModelSignature::from_parts(
+    ModelSignature::from_parts(
         "proof/variable-result@1".into(),
         1,
         vec![ModelOperation::Infer],
@@ -62,8 +62,11 @@ pub(super) fn receive(mut pipe: UnixStream) {
             BYTES as u64,
         )],
     )
-    .unwrap();
-    let io = PreparedModelTensorIo::prepare(&signature).unwrap();
+    .unwrap()
+}
+pub(super) fn receive(mut pipe: UnixStream, signature: &ModelSignature) {
+    use TensorAxisRole::{Batch, Channel, Feature, Time};
+    let io = PreparedModelTensorIo::prepare(signature).unwrap();
     let axes = [Batch, Feature, Channel, Time].map(|role| TensorAxis {
         role,
         identity: None,

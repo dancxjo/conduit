@@ -41,8 +41,12 @@ impl Signature for Checkpoint {
     }
 }
 
+const SIZE: usize = 63_201_294;
+const GRAPH: [u8; 32] = [
+    171, 244, 194, 116, 134, 37, 100, 237, 100, 123, 160, 210, 196, 127, 142, 231, 201, 183, 23,
+    210, 123, 218, 217, 33, 145, 0, 235, 49, 13, 180, 4, 122,
+];
 fn checkpoint(maximum_calls: u16) -> (NativeCpuProfile, Vec<u8>) {
-    const SIZE: usize = 63_201_294;
     let mut graph = Vec::with_capacity(SIZE + 1);
     std::fs::File::open(std::env::var_os("CONDUIT_TEST_RYAN_GRAPH").unwrap())
         .unwrap()
@@ -50,10 +54,7 @@ fn checkpoint(maximum_calls: u16) -> (NativeCpuProfile, Vec<u8>) {
         .read_to_end(&mut graph)
         .unwrap();
     assert_eq!(graph.len(), SIZE);
-    assert_eq!(
-        format!("{:x}", Sha256::digest(&graph)),
-        "abf4c274862564ed647ba0d2c47f8ee7c9b717d27bdad9219100eb310db4047a"
-    );
+    assert_eq!(<[u8; 32]>::from(Sha256::digest(&graph)), GRAPH);
     assert_eq!(
         Layout::identify(&graph),
         Err(NativeBackingRefusal::IdentityMismatch)

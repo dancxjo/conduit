@@ -78,7 +78,7 @@ pub(super) fn receive_graph(
     Ok((layout, graph))
 }
 
-fn read_exact_graph(
+pub(super) fn read_exact_graph(
     reader: &mut impl Read,
     extent: usize,
     digest: [u8; 32],

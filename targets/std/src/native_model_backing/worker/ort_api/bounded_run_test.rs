@@ -3,6 +3,9 @@
 //! growth during the repeated runs. Neither substitutes for a Plan grant.
 use super::super::super::{open_cpu_session, storage};
 use super::*;
+use crate::native_model_backing::{protocol, NativeBackingGrant};
+#[path = "admission_test.rs"]
+mod admission_test;
 use crate::native_model_backing::worker::linux;
 use std::os::fd::{AsFd, OwnedFd};
 use NativeBackingRefusal::InvalidOutput;
@@ -174,7 +177,13 @@ fn child() -> ! {
     // The parent supplies a private full-duplex test socket as stdin.
     // File uses read/write, both already in the worker syscall set.
     let mut pipe = std::fs::File::from(std::io::stdin().as_fd().try_clone_to_owned().unwrap());
-    let (profile, graph) = checkpoint(6);
+    let bootstrap: protocol::Bootstrap = protocol::receive(&mut pipe).unwrap();
+    let profile = bootstrap.profile;
+    profile.validate().unwrap();
+    bootstrap.grant.validate().unwrap();
+    assert_eq!(profile.maximum_calls, 6);
+    assert_eq!(bootstrap.graph_sha256, GRAPH);
+    let graph = protocol::read_exact_graph(&mut pipe, SIZE, GRAPH).unwrap();
     let mut dst = vec![f32::NAN; LIMIT];
     // SAFETY: this process owns all native handles until immediate exit.
     unsafe {
@@ -202,7 +211,7 @@ fn child() -> ! {
         let private = snapshot.private_capacity().unwrap();
         eprintln!("before freeze private writable bytes={private}");
         assert!(
-            private <= 256 * 1024 * 1024,
+            private <= bootstrap.grant.maximum_private_bytes,
             "private mapping ceiling exceeded"
         );
         drop(snapshot);
@@ -248,9 +257,21 @@ fn installed_variable_results_under_worker_freeze() {
     if std::env::var_os(CHILD).is_some() {
         child()
     }
-    let (parent, peer) = std::os::unix::net::UnixStream::pair().unwrap();
+    let (profile, graph) = checkpoint(6);
+    let admitted = admission_test::admit(graph, &profile);
+    let bootstrap = protocol::Bootstrap {
+        reply_format: protocol::ReplyFormat::BoundedV1,
+        profile,
+        grant: NativeBackingGrant {
+            maximum_private_bytes: 256 * 1024 * 1024,
+            maximum_fixed_mapping_bytes: 512 * 1024 * 1024,
+        },
+        graph_sha256: admitted.metadata().sha256,
+    };
+    let (mut parent, peer) = std::os::unix::net::UnixStream::pair().unwrap();
     let timeout = Some(std::time::Duration::from_secs(30));
     parent.set_read_timeout(timeout).unwrap();
+    parent.set_write_timeout(timeout).unwrap();
     peer.set_read_timeout(timeout).unwrap();
     let mut process = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
@@ -265,11 +286,13 @@ fn installed_variable_results_under_worker_freeze() {
         .env("MALLOC_ARENA_MAX", "1")
         .env("MALLOC_MMAP_MAX_", "0")
         .env("MALLOC_TRIM_THRESHOLD_", "-1")
+        .env_remove("CONDUIT_TEST_RYAN_GRAPH")
         .env(CHILD, "1")
         .stdin(OwnedFd::from(peer))
         .spawn()
         .unwrap();
-    result_custody_test::receive(parent);
+    protocol::send_bootstrap(&mut parent, &bootstrap, admitted.resource().bytes()).unwrap();
+    result_custody_test::receive(parent, admitted.resource().signature());
     let status = process.wait().unwrap();
     assert_eq!(status.code(), Some(42), "{status}");
 }
