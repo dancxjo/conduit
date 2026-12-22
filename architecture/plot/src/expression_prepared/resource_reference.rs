@@ -1,4 +1,5 @@
 //! Opaque codec-owned resource references, never scalar or Text atoms.
+use super::evaluate::InvocationInput;
 use super::*;
 use conduit_core::{BoundedResourceRef, StructuredInfoType, RESOURCE_REFERENCE_INFO_ID};
 
@@ -22,7 +23,11 @@ impl PreparedReference {
             expression: PreparedStructuredExpression::new(program, input, &[])?,
         })
     }
-    pub(super) fn evaluate(&mut self, input: &[u8], output: &mut Vec<u8>) -> Result<(), Refusal> {
+    pub(super) fn evaluate(
+        &mut self,
+        input: InvocationInput<'_>,
+        output: &mut Vec<u8>,
+    ) -> Result<(), Refusal> {
         self.expression.evaluate(input, output, None)?;
         validate(output)
     }
