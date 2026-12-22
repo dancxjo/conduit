@@ -65,6 +65,63 @@ pub fn install_flow_singleton_kind(
         .insert_kind(kind)
         .map_err(|error| alloc::format!("{error:?}"))
 }
+/// A singleton specialization whose retained schema travels in the Plan.
+pub fn flow_singleton_configured_contract(
+    value: &CheckedValueContract,
+    schema: &StructuredInfoType,
+) -> Result<Kind, &'static str> {
+    let mut kind = flow_singleton_semantic_contract(value, schema)?;
+    let encoded = super::flow_zip_schema::encode(schema)?;
+    kind.kind_contract_revision = "conduit.flow/singleton-configured@1".into();
+    kind.startup_parameters.push(FrontStartupParameter {
+        name: "schema".into(),
+        value_type: kind_id(TEXT_INFO_ID),
+        has_default: true,
+    });
+    kind.configuration.push(KindConfigurationField {
+        key: "schema".into(),
+        default_value: ConfigurationValue::Text(encoded.clone()),
+        rule: KindConfigurationRule::TextOneOf {
+            values: vec![encoded],
+        },
+    });
+    Ok(kind)
+}
+
+pub fn flow_singleton_configured_schema(
+    configuration: &ConfigurationEntry,
+) -> Result<StructuredInfoType, &'static str> {
+    if configuration.key != "schema" {
+        return Err("singleton requires its exact schema configuration");
+    }
+    super::flow_zip_schema::decode(&configuration.value)
+}
+
+#[cfg(feature = "plot-catalog")]
+pub fn install_flow_singleton_configured_kind(
+    value: &CheckedValueContract,
+    schema: &StructuredInfoType,
+    startup: &mut conduit_plot::StartupCatalog,
+    profile: &mut conduit_plot::ProfileCatalog,
+) -> Result<(), alloc::string::String> {
+    let kind = flow_singleton_configured_contract(value, schema)?;
+    let ConfigurationValue::Text(encoded) = &kind.configuration[0].default_value else {
+        return Err("singleton schema must be canonical text".into());
+    };
+    startup.insert(conduit_plot::KindSignature {
+        kind: FLOW_SINGLETON_KIND.into(),
+        startup_parameters: vec![conduit_plot::StartupParameterSignature {
+            name: "schema".into(),
+            value_type: "Text".into(),
+            default: Some(alloc::format!(r#""{encoded}""#)),
+        }],
+    })?;
+    startup.insert_fore(FLOW_SINGLETON_KIND, kind.checked_front())?;
+    profile
+        .insert_kind(kind)
+        .map_err(|error| alloc::format!("{error:?}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

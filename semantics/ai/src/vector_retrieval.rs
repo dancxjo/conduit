@@ -143,6 +143,18 @@ impl Embedding {
         self.values().values_f32()
     }
 
+    /// Admit both Embeddings before exposing their operands to a cosine Plot.
+    pub fn cosine_operands<'a>(
+        &'a self,
+        other: &'a Self,
+    ) -> Result<(&'a FiniteEmbedding, &'a FiniteEmbedding), VectorRefusal> {
+        self.validate()?;
+        other.validate()?;
+        self.profile()
+            .compatibility(other.profile(), SimilarityMetric::CosineSimilarity)?;
+        Ok((self.values(), other.values()))
+    }
+
     pub fn validate(&self) -> Result<(), VectorRefusal> {
         self.profile().validate()?;
         self.values()

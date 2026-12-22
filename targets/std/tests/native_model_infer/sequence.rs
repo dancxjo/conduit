@@ -243,3 +243,83 @@ fn sequence_model(
         &[("input", "x", "y")],
     )
 }
+
+#[test]
+#[ignore = "explicit installed CPU ONNX Runtime required"]
+fn retained_sequence_uses_one_residence_across_active_widths() {
+    use conduit_std_host::hosted_native_model::prepare_retained_native_model;
+    let mut reader = None;
+    let (mut host, plan) = common::host_plan(
+        include_str!("../fixtures/model-sequence.conduit"),
+        |signature| {
+            let mut profile = fixture::profile();
+            profile.maximum_calls = 3;
+            let prepared = prepare_retained_native_model(
+                sequence_model(signature),
+                fixture::worker(),
+                profile,
+                fixture::grant(),
+            )
+            .unwrap();
+            assert!(prepared.output_reader("other").is_none());
+            reader = prepared.output_reader("input");
+            Box::new(prepared)
+        },
+    );
+    let inspection =
+        ImportedModelInspection::from_planned_gear(&plan.fragments[0].placements[0]).unwrap();
+    assert_eq!(
+        inspection.back_profile_identity,
+        "std/ort-cpu-retained-i64@1"
+    );
+    assert_eq!(
+        inspection.adapter_artifact_identity,
+        "adapter/std-ort-1.23.2-cpu-retained-i64@1"
+    );
+    let reader = reader.unwrap();
+    let mut retained = Vec::new();
+    for values in [&[i64::MIN, i64::MAX][..], &[-1], &[i64::MIN, i64::MAX]] {
+        let inputs = [ExternalForeInput {
+            front_port_id: "inputs".into(),
+            track: ConnectionTrack::Payload,
+            bytes: bundle(values).encode().unwrap(),
+        }];
+        let mut sink = allocation::Sink::new();
+        let mut probe = allocation::Probe::default();
+        let result = host.run_external_plot_to(
+            plan.fragments[0].clone(),
+            &inputs,
+            &mut sink,
+            &mut Vec::new(),
+            &mut probe,
+        );
+        allocation::stop();
+        let report = result.unwrap();
+        assert!(matches!(
+            report.observations.last().map(|entry| &entry.kind),
+            Some(ObservationKind::PlanTerminal {
+                disposition: TerminalDisposition::Completed
+            })
+        ));
+        assert_eq!((probe.phases, probe.calls, probe.bytes), (2, 0, 0));
+        assert_eq!(sink.calls, 1);
+        let result = NamedTensorBundle::decode(&sink.bytes[..sink.length]).unwrap();
+        let tensor = &result.get()[0].value;
+        let TensorBacking::Resource(reference) = &tensor.backing else {
+            panic!("expected retained tensor")
+        };
+        let bytes = values
+            .iter()
+            .flat_map(|value| value.to_le_bytes())
+            .collect::<Vec<_>>();
+        assert_eq!(tensor.dimensions.as_slice(), &[values.len() as u64]);
+        assert_eq!(tensor.content_digest, tensor_content_digest(&bytes));
+        assert_eq!(reference.extent.items, Some(values.len() as u64));
+        assert_eq!(reference.extent.bytes, bytes.len() as u64);
+        retained.push((reference.encode().unwrap(), bytes));
+        for (reference, expected) in &retained {
+            assert_eq!(reader.read(&host, reference).unwrap(), expected);
+        }
+    }
+    assert_ne!(retained[0].0, retained[2].0);
+}

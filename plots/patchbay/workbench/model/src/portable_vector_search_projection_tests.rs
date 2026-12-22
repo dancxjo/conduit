@@ -6,9 +6,7 @@ use conduit_core::{
     resource_offer, BaseImplementationId, BootId, CapabilityOffer, HostAdvertisement, HostId,
     HostProfileId, OfferGeneration, PROTOCOL_VERSION,
 };
-use conduit_face::{
-    Face, FaceAspect, FaceBasis, FaceDepth, FacePlace, FacePropertyValue, FaceRole, ProjectionItem,
-};
+use conduit_face::{FaceAspect, FacePropertyValue};
 use conduit_plot::{
     check_syntax_document, expand_canonical_plot, parse_syntax_document, ProfileCatalog,
     StartupCatalog,
@@ -17,9 +15,9 @@ use conduit_std_host::hosted_vector_index::{
     hosted_hnsw_vector_search_offer, HostedHnswProfile, HostedHnswProviderIdentity,
 };
 
+use crate::portable_graph_projection::plan_test_support::projected_property_names;
 use crate::portable_projection::ContentBuilder;
 use crate::PatchbayGraph;
-use patchbay_application::PatchbayNavigationProjection;
 
 const SOURCE: &str = "plot retrieval {\n search: retrieval/vector-search(4096, 8192, 1024, 8)\n}\n";
 const VECTOR_WORK_UNITS: u32 = 65_536;
@@ -65,87 +63,6 @@ fn plan(
         &[BaseImplementationId::from("conduit.base/local@1")],
     )
     .unwrap()
-}
-
-fn projected_property_names(
-    expanded: &conduit_plot::ExpandedCanonicalPlot,
-    plan: &conduit_core::Plan,
-    aspect: FaceAspect,
-) -> Vec<(String, FacePropertyValue)> {
-    let graph = PatchbayGraph::from_expanded(expanded).unwrap();
-    let mut content = ContentBuilder::new();
-    let body_subject =
-        content.subject_with_identity("body/vector-search", FaceRole::Body, "Vector search Body");
-    let plot = content.subject_with_identity(
-        format!("plot/{}", plan.checked_plot_id.as_str()),
-        FaceRole::Plot,
-        "Portable vector retrieval Plot",
-    );
-    content.contains(&body_subject, &plot);
-    crate::portable_graph_projection::append_exact_graph(
-        &plot,
-        &graph,
-        Some(
-            &crate::PlanDocument::from_plan(
-                crate::PatchbayRequestId::new("vector/face").unwrap(),
-                plan,
-            )
-            .unwrap(),
-        ),
-        None,
-        &mut content,
-    );
-    let body = conduit_body::Body::born(
-        plan.source_document_id.clone(),
-        plan.checked_plot_id.clone(),
-        1,
-        "sign/vector-search-born".into(),
-    )
-    .unwrap();
-    let face = Face::new(
-        1,
-        FaceBasis {
-            body_id: Some(body.body_id),
-            wake_id: None,
-            source_document_id: Some(plan.source_document_id.clone()),
-            checked_plot_id: Some(plan.checked_plot_id.clone()),
-            expanded_plot_id: Some(plan.expanded_plot_id.clone()),
-            plan_id: Some(plan.plan_id.clone()),
-            active_play_id: None,
-            sign_ids: Vec::new(),
-        },
-        content.subjects,
-        content.relationships,
-        content.properties,
-        content.text,
-    )
-    .unwrap();
-    let navigation = PatchbayNavigationProjection::for_embodied(&face).unwrap();
-    let gear = face
-        .subjects
-        .iter()
-        .find(|subject| subject.role == FaceRole::Gear)
-        .unwrap();
-    let mut cursor = navigation.cursor.clone();
-    cursor.place = FacePlace::Program;
-    cursor.aspect = aspect;
-    cursor.focus = Some(gear.identity.clone());
-    cursor.depth = FaceDepth::Exact;
-    navigation
-        .projection
-        .project(&face, &navigation.navigation, &cursor)
-        .unwrap()
-        .items
-        .iter()
-        .filter_map(|membership| match membership.item {
-            ProjectionItem::Property(index) => {
-                let property = &face.properties[usize::from(index)];
-                (property.subject == gear.identity)
-                    .then(|| (property.name.clone(), property.value.clone()))
-            }
-            _ => None,
-        })
-        .collect()
 }
 
 #[test]

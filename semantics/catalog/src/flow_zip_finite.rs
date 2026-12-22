@@ -100,7 +100,22 @@ fn install_pair_kind(
     .map_err(|error| alloc::format!("{error:?}"))?;
     startup.insert(conduit_plot::KindSignature {
         kind: kind.kind_id.as_str().into(),
-        startup_parameters: alloc::vec::Vec::new(),
+        startup_parameters: kind
+            .configuration
+            .iter()
+            .map(|field| {
+                let (value_type, literal) = match &field.default_value {
+                    ConfigurationValue::Text(value) => ("Text", alloc::format!(r#""{value}""#)),
+                    ConfigurationValue::U64(value) => ("Count", alloc::format!("{value}")),
+                    _ => return Err("unsupported pair configuration default"),
+                };
+                Ok(conduit_plot::StartupParameterSignature {
+                    name: field.key.clone(),
+                    value_type: value_type.into(),
+                    default: Some(literal),
+                })
+            })
+            .collect::<Result<_, &str>>()?,
     })?;
     startup.insert_fore(kind.kind_id.as_str(), kind.checked_front())?;
     startup.insert_structured_type(
@@ -227,6 +242,58 @@ pub fn install_flow_zip_exact_kind(
 ) -> Result<(), alloc::string::String> {
     let kind = flow_zip_exact_semantic_contract(left, left_type, right, right_type)
         .map_err(alloc::string::String::from)?;
+    install_pair_kind(kind, left, left_type, right, right_type, startup, profile)
+}
+
+/// Exact zip with canonical schemas and a finite pair limit funded before Play.
+pub fn flow_zip_bounded_exact_semantic_contract(
+    left: &CheckedValueContract,
+    left_type: &StructuredInfoType,
+    right: &CheckedValueContract,
+    right_type: &StructuredInfoType,
+    maximum_pairs: u16,
+) -> Result<Kind, &'static str> {
+    if maximum_pairs == 0 || usize::from(maximum_pairs) > MAXIMUM_STRUCTURED_COLLECTION_ITEMS {
+        return Err("exact zip needs a positive finite pair bound");
+    }
+    let mut kind = flow_zip_exact_semantic_contract(left, left_type, right, right_type)?;
+    kind.kind_contract_revision = KindIdentity::from("conduit.flow/zip-exact-bounded@1");
+    super::flow_zip_schema::attach_schemas(&mut kind, left_type, right_type)?;
+    kind.startup_parameters.push(FrontStartupParameter {
+        name: "maximum-pairs".into(),
+        value_type: kind_id(COUNT_INFO_ID),
+        has_default: true,
+    });
+    kind.configuration.push(KindConfigurationField {
+        key: "maximum-pairs".into(),
+        default_value: ConfigurationValue::U64(u64::from(maximum_pairs)),
+        rule: KindConfigurationRule::U64Range {
+            minimum: u64::from(maximum_pairs),
+            maximum: u64::from(maximum_pairs),
+        },
+    });
+    kind.validate()
+        .map_err(|_| "invalid bounded exact zip Kind")?;
+    Ok(kind)
+}
+
+#[cfg(feature = "plot-catalog")]
+pub fn install_flow_zip_bounded_exact_kind(
+    left: &CheckedValueContract,
+    left_type: &StructuredInfoType,
+    right: &CheckedValueContract,
+    right_type: &StructuredInfoType,
+    maximum_pairs: u16,
+    startup: &mut conduit_plot::StartupCatalog,
+    profile: &mut conduit_plot::ProfileCatalog,
+) -> Result<(), alloc::string::String> {
+    let kind = flow_zip_bounded_exact_semantic_contract(
+        left,
+        left_type,
+        right,
+        right_type,
+        maximum_pairs,
+    )?;
     install_pair_kind(kind, left, left_type, right, right_type, startup, profile)
 }
 

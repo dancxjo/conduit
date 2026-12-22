@@ -25,6 +25,7 @@ pub(crate) enum Layout {
     Scalar,
     Expand,
     Pair,
+    Duplicate,
     Mixed,
     Sequence,
 }
@@ -37,29 +38,36 @@ impl Layout {
             return Err(NativeBackingRefusal::IdentityMismatch);
         }
         let digest: [u8; 32] = Sha256::digest(graph).into();
+        Self::for_digest(digest)
+            .filter(|layout| layout.model_bytes() == graph.len())
+            .ok_or(NativeBackingRefusal::IdentityMismatch)
+    }
+    pub(super) fn for_digest(digest: [u8; 32]) -> Option<Self> {
         Self::ALL
             .into_iter()
-            .find(|layout| {
-                layout.model_bytes() == graph.len()
-                    && digest
-                        == match layout {
-                            Self::Scalar => super::profile::MODEL_SHA256,
-                            Self::Expand => [
-                                235, 54, 139, 79, 35, 96, 125, 166, 76, 181, 194, 170, 83, 193, 0,
-                                115, 168, 134, 67, 135, 127, 220, 193, 165, 110, 122, 194, 105, 99,
-                                41, 71, 193,
-                            ],
-                            Self::Pair => PAIR_DIGEST,
-                            Self::Mixed => MIXED_DIGEST,
-                            Self::Sequence => SEQUENCE_DIGEST,
-                        }
-            })
-            .ok_or(NativeBackingRefusal::IdentityMismatch)
+            .find(|layout| layout.graph_digest() == digest)
+    }
+    pub(super) fn graph_digest(self) -> [u8; 32] {
+        match self {
+            Self::Scalar => super::profile::MODEL_SHA256,
+            Self::Expand => [
+                235, 54, 139, 79, 35, 96, 125, 166, 76, 181, 194, 170, 83, 193, 0, 115, 168, 134,
+                67, 135, 127, 220, 193, 165, 110, 122, 194, 105, 99, 41, 71, 193,
+            ],
+            Self::Duplicate => [
+                212, 34, 41, 123, 211, 212, 238, 77, 30, 131, 191, 30, 207, 236, 170, 58, 255, 116,
+                192, 40, 83, 170, 174, 58, 228, 12, 193, 132, 216, 40, 109, 8,
+            ],
+            Self::Pair => PAIR_DIGEST,
+            Self::Mixed => MIXED_DIGEST,
+            Self::Sequence => SEQUENCE_DIGEST,
+        }
     }
     pub(crate) fn model_bytes(self) -> usize {
         match self {
             Self::Scalar => 77,
             Self::Expand => 101,
+            Self::Duplicate => 102,
             Self::Pair => 115,
             Self::Mixed => 116,
             Self::Sequence => 94,
@@ -71,12 +79,13 @@ impl Layout {
             Self::Expand => "std/linux-x86_64-glibc/ort-1.23.2-cpu-expand-f32@1",
             Self::Sequence => "std/linux-x86_64-glibc/ort-1.23.2-cpu-bounded-i64@1",
             Self::Mixed => "std/linux-x86_64-glibc/ort-1.23.2-cpu-mixed-pair@1",
+            Self::Duplicate => "std/linux-x86_64-glibc/ort-1.23.2-cpu-f32-duplicate@1",
             Self::Pair => "std/linux-x86_64-glibc/ort-1.23.2-cpu-f32-pair-swap@1",
         }
     }
     pub(crate) fn names(self) -> &'static [&'static str] {
         match self {
-            Self::Scalar | Self::Expand => &["scalar"],
+            Self::Duplicate | Self::Scalar | Self::Expand => &["scalar"],
             Self::Sequence => &["input"],
             Self::Pair | Self::Mixed => &["left", "right"],
         }
@@ -84,19 +93,21 @@ impl Layout {
     pub(crate) fn inputs(self) -> &'static [&'static CStr] {
         match self {
             Self::Scalar | Self::Expand | Self::Sequence => &[c"x"],
+            Self::Duplicate => &[c"a"],
             Self::Pair | Self::Mixed => &[c"a", c"b"],
         }
     }
     pub(crate) fn outputs(self) -> &'static [&'static CStr] {
         match self {
             Self::Scalar | Self::Expand | Self::Sequence => &[c"y"],
-            Self::Pair | Self::Mixed => &[c"c", c"d"],
+            Self::Duplicate | Self::Pair | Self::Mixed => &[c"c", c"d"],
         }
     }
     pub(crate) fn count(self) -> usize {
         self.names().len()
     }
-    pub(super) const ALL: [Self; 5] = [
+    pub(super) const ALL: [Self; 6] = [
+        Self::Duplicate,
         Self::Expand,
         Self::Scalar,
         Self::Pair,
@@ -106,7 +117,7 @@ impl Layout {
     pub(crate) fn elements(self) -> &'static [TensorElement] {
         use TensorElement::*;
         match self {
-            Self::Scalar | Self::Expand => &[F32],
+            Self::Duplicate | Self::Scalar | Self::Expand => &[F32],
             Self::Pair => &[F32, F32],
             Self::Mixed => &[I64, F32],
             Self::Sequence => &[I64],
@@ -127,10 +138,10 @@ impl Layout {
         }
     }
     pub(crate) fn output_bytes(self) -> usize {
-        self.payload_bytes(self.output_width(*self.widths().last().unwrap()))
+        self.output_payload_bytes(self.output_width(*self.widths().last().unwrap()))
     }
     pub(super) fn reply_bytes(self) -> usize {
-        self.output_bytes() + usize::from(self == Self::Sequence)
+        self.output_bytes() + if self == Self::Sequence { 4 } else { 0 }
     }
     pub(crate) fn output_rank(self) -> usize {
         usize::from(matches!(self, Self::Expand | Self::Sequence))
@@ -142,11 +153,36 @@ impl Layout {
         self.active_range(index, *self.widths().last().unwrap())
     }
     pub(crate) fn active_range(self, index: usize, width: usize) -> std::ops::Range<usize> {
-        let start: usize = self.elements()[..index]
+        Self::port_range(self.elements(), index, width)
+    }
+    pub(crate) fn output_names(self) -> &'static [&'static str] {
+        match self {
+            Self::Duplicate => &["left", "right"],
+            _ => self.names(),
+        }
+    }
+    pub(crate) fn output_elements(self) -> &'static [TensorElement] {
+        match self {
+            Self::Duplicate => &[TensorElement::F32; 2],
+            _ => self.elements(),
+        }
+    }
+    pub(crate) fn output_range(self, index: usize, width: usize) -> std::ops::Range<usize> {
+        Self::port_range(self.output_elements(), index, width)
+    }
+    pub(crate) fn output_payload_bytes(self, width: usize) -> usize {
+        self.output_range(self.outputs().len() - 1, width).end
+    }
+    fn port_range(
+        elements: &[TensorElement],
+        index: usize,
+        width: usize,
+    ) -> std::ops::Range<usize> {
+        let start: usize = elements[..index]
             .iter()
-            .map(|e| e.byte_width() as usize)
+            .map(|e| width * e.byte_width() as usize)
             .sum();
-        start..start + width * self.elements()[index].byte_width() as usize
+        start..start + width * elements[index].byte_width() as usize
     }
     pub(crate) fn bytes(self) -> usize {
         self.range(self.count() - 1).end
@@ -166,26 +202,41 @@ impl Layout {
     }
     // Fixed-size envelopes keep allocation and read bounds independent of the peer.
     // Only a prepared width may select a shorter prefix. Padding must be zero.
+    #[cfg(test)]
     pub(super) fn pack(self, payload: &[u8], frame: &mut [u8]) -> Result<(), NativeBackingRefusal> {
+        self.pack_parts(&[payload], frame)
+    }
+
+    /// The adapter has checked every named port. Copy its borrowed bytes
+    /// directly into the prepared envelope without a payload-sized temporary.
+    pub(super) fn pack_parts(
+        self,
+        parts: &[&[u8]],
+        frame: &mut [u8],
+    ) -> Result<(), NativeBackingRefusal> {
         if frame.len() != self.wire_bytes() {
             return Err(NativeBackingRefusal::Protocol);
         }
-        if payload.len() > frame.len() {
+        if parts.len() != self.inputs().len() {
             return Err(NativeBackingRefusal::InvalidInput);
         }
-        self.write_trailer(payload.len(), &mut frame[payload.len()..])?;
-        frame[..payload.len()].copy_from_slice(payload);
-        Ok(())
-    }
-    pub(super) fn write_trailer(
-        self,
-        bytes: usize,
-        trailer: &mut [u8],
-    ) -> Result<(), NativeBackingRefusal> {
-        let width = self.width_for(bytes)?;
-        if bytes.checked_add(trailer.len()) != Some(self.wire_bytes()) {
-            return Err(NativeBackingRefusal::Protocol);
+        // Aggregate bytes do not establish the boundary between typed ports.
+        // Select one specialization for the whole request before any writes.
+        let width = self
+            .widths()
+            .iter()
+            .copied()
+            .find(|&width| {
+                parts
+                    .iter()
+                    .enumerate()
+                    .all(|(index, part)| part.len() == self.active_range(index, width).len())
+            })
+            .ok_or(NativeBackingRefusal::InvalidInput)?;
+        for (index, part) in parts.iter().enumerate() {
+            frame[self.active_range(index, width)].copy_from_slice(part);
         }
+        let trailer = &mut frame[self.payload_bytes(width)..];
         trailer.fill(0);
         if self == Self::Sequence {
             *trailer.last_mut().ok_or(NativeBackingRefusal::Protocol)? = width as u8;
@@ -213,6 +264,7 @@ impl Layout {
     pub(super) fn source_index(self, output: usize) -> usize {
         match self {
             Self::Scalar | Self::Expand | Self::Mixed | Self::Sequence => output,
+            Self::Duplicate => 0,
             Self::Pair => 1 - output,
         }
     }

@@ -200,7 +200,7 @@ impl PreparedStructuredExpression {
                 if !matches!(
                     initializer.value_type.shape(),
                     StructuredInfoTypeShape::Leaf(_)
-                ) || !super::scalar_tape::supported(kind)
+                ) || !super::primitive::supports_inline_local(kind)
                     || locals.len() >= conduit_core::MAXIMUM_STRUCTURED_INFO_DEPTH
                     || &body.value_type != program.output_type
                 {

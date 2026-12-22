@@ -3,6 +3,8 @@
 use conduit_observatory::{build_report, render_text_report};
 use std::path::Path;
 
+mod arithmetic;
+
 const MAX_ARTIFACT_BYTES: usize = 8 * 1024 * 1024;
 const BODY_BIOGRAPHY_SCHEMA: &str = "conduit.body/biography-evidence@2";
 
@@ -24,7 +26,7 @@ fn inspect_plot(path: &Path) -> Result<String, String> {
     if source.syntax.plots.is_empty() {
         return Ok(type_view);
     }
-    let plot = source.expand_entry()?;
+    let plot = source.expand_entry_for_inspection()?;
     let mut rendered = format!(
         "Plot {}\nsource {}\nchecked {}\nexpanded {}\ngears {}\nconnections {}\nshared pools {}\n",
         plot.name,
@@ -44,6 +46,7 @@ fn inspect_plot(path: &Path) -> Result<String, String> {
     {
         rendered.push_str(&type_view);
     }
+    arithmetic::render(&plot, &mut rendered);
     Ok(rendered)
 }
 

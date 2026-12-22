@@ -1,6 +1,6 @@
 use crate::prelude::*;
 use conduit_core::{
-    verify_plan, verify_prepared_plan, ArtifactId, BootId, CapabilityLimits, CapabilityOffer,
+    verify_plan, verify_prepared_activation, ArtifactId, BootId, CapabilityLimits, CapabilityOffer,
     ExecutionProfileId, FailureReason, HostId, HostProfileId, ImplementationId, OfferGeneration,
     Plan, PlannedActivationEntry, PlannedActivationFront, PortDescriptor, PortDirection,
     PreparedPlan,
@@ -58,7 +58,7 @@ impl KernelCompositeDefinition {
         prepared: &PreparedPlan,
         activation_id: &str,
     ) -> Result<Self, KernelCompositeDefinitionError> {
-        if !verify_plan(outer) || !verify_prepared_plan(prepared, outer) {
+        if !verify_prepared_activation(prepared, outer, activation_id) {
             return Err(invalid("outer Plan or its exact preparation is stale"));
         }
         let entry = outer

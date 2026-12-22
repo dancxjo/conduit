@@ -27,12 +27,14 @@ pub(super) fn extent(
     let value = normalized
         .literal_value()
         .expect("normalization returns a literal");
-    if (!allow_zero && value == 0)
-        || usize::from(value) > conduit_core::MAXIMUM_STRUCTURED_COLLECTION_ITEMS
-    {
+    let minimum = u16::from(!allow_zero);
+    let maximum = conduit_core::MAXIMUM_STRUCTURED_COLLECTION_ITEMS;
+    if value < minimum || usize::from(value) > maximum {
         return Err(error(
             expression.span(),
-            "native collection extent exceeds its finite profile or is zero where forbidden".into(),
+            alloc::format!(
+                "collection extent evaluates to {value} items; use an extent in {minimum}..={maximum}"
+            ),
         ));
     }
     Ok(normalized)
@@ -69,14 +71,16 @@ fn evaluate(
         } => {
             let left = evaluate(left, bindings, depth + 1, nodes)?;
             let right = evaluate(right, bindings, depth + 1, nodes)?;
-            match operator {
-                Operator::Add => left.checked_add(right),
-                Operator::Multiply => left.checked_mul(right),
-            }
-            .ok_or_else(|| {
+            let (operator, result) = match operator {
+                Operator::Add => ("+", left.checked_add(right)),
+                Operator::Multiply => ("*", left.checked_mul(right)),
+            };
+            result.ok_or_else(|| {
                 error(
                     *operator_span,
-                    "native integer arithmetic overflows U16".into(),
+                    alloc::format!(
+                        "{left} {operator} {right} overflows U16; use operands whose result is in 0..=65535"
+                    ),
                 )
             })
         }

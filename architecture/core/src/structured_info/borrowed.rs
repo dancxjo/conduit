@@ -14,6 +14,7 @@ mod leaf_sequence;
 mod prepared;
 mod projection;
 pub use prepared::BorrowedStructuredValueValidator;
+pub use projection::CanonicalCollectionElements;
 mod record;
 mod shape_observation;
 

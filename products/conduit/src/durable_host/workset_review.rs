@@ -43,6 +43,10 @@ pub(crate) struct Proposal {
     /// This performs no journal recovery, equipment preparation, or adoption.
     #[arg(long)]
     check_complete_sources: bool,
+    /// Check per-Plot default placement against captured HostAdvertisement JSON.
+    /// Repeat in preference order. No live membership, authority or capacity proof.
+    #[arg(long, requires = "check_complete_sources", value_name = "FILE")]
+    placement_snapshot: Vec<PathBuf>,
     /// Remove one exact resident. Supply a Source as well to replace it.
     #[arg(long, required_unless_present = "source")]
     remove_checked_plot: Option<String>,
@@ -133,13 +137,16 @@ impl Proposal {
         )
         .map_err(|error| format!("workset review refused: {error:?}"))?;
         if self.check_complete_sources {
-            super::owner::review_sources(
+            let plots = super::owner::review_sources(
                 &self.state_dir,
                 &body.workset,
                 &proposal.proposed_workset,
                 self.remove_checked_plot.as_deref(),
                 checked_source.map(|(report, source)| (source, report.requested_entry)),
             )?;
+            if !self.placement_snapshot.is_empty() {
+                check_snapshots(&self.placement_snapshot, &plots)?;
+            }
             if installation_read::retained_body_for_review(&self.state_dir)? != *body {
                 return Err("workset review refused: StaleWorkset".into());
             }
@@ -170,6 +177,43 @@ impl Proposal {
             .project(&request)
             .map(|report| Some((report, source)))
             .map_err(|e| format!("Source check refused: {e:?}"))
+    }
+}
+
+// Snapshot evidence is local to review. Never include it in the proposal or
+// carry choices across the owner's independent preparation boundary.
+fn check_snapshots(
+    paths: &[PathBuf],
+    plots: &[conduit_plot::ExpandedCanonicalPlot],
+) -> Result<(), String> {
+    if !(1..=conduit_body::MAX_BODY_PARTS).contains(&paths.len()) {
+        return Err("placement snapshot count outside Body bounds".into());
+    }
+    let mut hosts = Vec::<conduit_core::HostAdvertisement>::with_capacity(paths.len());
+    for path in paths {
+        let bytes = bounded_read(path, 1024 * 1024)?;
+        let host: conduit_core::HostAdvertisement = serde_json::from_slice(&bytes)
+            .map_err(|e| format!("invalid placement snapshot: {e}"))?;
+        if hosts.iter().any(|other| other.host_id == host.host_id) {
+            return Err("duplicate Host in placement snapshots".into());
+        }
+        hosts.push(host);
+    }
+    let mut refusals = Vec::new();
+    for plot in plots {
+        if !plot.activations.is_empty() {
+            refusals.push(format!("{}: activation placement unsupported", plot.name));
+        } else if let Err(error) = conduit_planner::default_expanded_placements(plot, &hosts) {
+            refusals.push(format!("{}: {error:?}", plot.name));
+        }
+    }
+    if refusals.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "snapshot placement refused: {}",
+            refusals.join(", ")
+        ))
     }
 }
 

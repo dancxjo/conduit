@@ -5,6 +5,9 @@ use host::body_execution::spoken_encounter::OwnerEncounter;
 use host::body_execution::spoken_follow_up::PreparedSpokenFollowUp;
 use std::time::Instant;
 
+#[path = "familiarity_introduction_tests.rs"]
+mod familiarity_introduction;
+
 const FOLLOW: &str = include_str!("../../../../plots/live-conversation/follow-up.conduit");
 const ENCOUNTER: &str = include_str!("../../../../plots/live-conversation/encounter.conduit");
 
@@ -320,3 +323,8 @@ fn assert_unadmitted_stays_closed(
 
 #[path = "familiarity_display_tests.rs"]
 mod familiarity_display;
+
+#[path = "familiarity_query_tests.rs"]
+mod familiarity_query;
+#[path = "familiarity_sample_tests.rs"]
+mod familiarity_sample;

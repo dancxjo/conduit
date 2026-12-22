@@ -114,7 +114,12 @@ fn prepare(
         Some(&host_image),
     )
     .unwrap();
-    let installed = read_installation(&path).unwrap();
+    reopen(config, root)
+}
+
+fn reopen(config: StdHostConfig, root: &std::path::Path) -> StdHost {
+    let installed =
+        crate::durable_host::read_installation(&root.join("installation.json")).unwrap();
     installed
         .selected_host_configuration
         .as_ref()
@@ -204,7 +209,6 @@ fn run_residents(recorded: Option<(std::sync::mpsc::SyncSender<u64>, Receiver<Pr
     let weather = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     weather.set_nonblocking(true).unwrap();
     let host = prepare(config, &root, &weather);
-    let mailbox = host.body_conversation_context_source().unwrap();
     let mut owner = Owner::resume(host, retained.clone()).unwrap();
     owner.restore_execution(&root).unwrap();
     let plots = [
@@ -233,6 +237,30 @@ fn run_residents(recorded: Option<(std::sync::mpsc::SyncSender<u64>, Receiver<Pr
     let current = state::load(&root).unwrap().unwrap();
     assert_eq!(current.body_id, retained.body_id);
     assert_eq!(current.body.workset.len(), 3);
+    // For recorded input discard every prepared Back and the owner that
+    // committed the workset. Only retained Sources and selections survive.
+    if questions.recorded.is_some() {
+        let prior = owner.host.advertisement().clone();
+        drop(owner);
+        let config = StdHostConfig {
+            host_id: prior.host_id,
+            boot_id: "boot/recorded-resume".into(),
+            offer_generation: conduit_core::OfferGeneration(1),
+        };
+        let fresh = reopen(config, &root);
+        assert_ne!(fresh.advertisement().boot_id, prior.boot_id);
+        owner = crate::durable_host::owner::resume_service(fresh, &root).unwrap();
+        let resumed = owner.session.evidence();
+        assert_eq!(resumed.body_id, current.body_id);
+        assert_eq!(resumed.friendly_name, current.friendly_name);
+        assert_eq!(
+            resumed.body.workload_revision,
+            current.body.workload_revision
+        );
+        assert_eq!(resumed.body.workset, current.body.workset);
+        assert!(owner.session.realization().is_none());
+    }
+    let mailbox = owner.host.body_conversation_context_source().unwrap();
     let mut prepared = Some(encounter::prepare(&owner, "Pete", &["Buddy"]));
     let mut worker = owner.start_service_run(&root, 30_000, false, 0).unwrap();
     let until = Instant::now() + Duration::from_secs(40);

@@ -16,6 +16,14 @@ pub struct FlowSingletonBack {
     cancelled: bool,
 }
 impl FlowSingletonBack {
+    pub fn retained_backing_bytes(&self) -> Option<usize> {
+        let schema = match &self.validator {
+            Some(validator) => validator.retained_backing_bytes()?,
+            None => self.leaf.as_ref().map_or(0, |kind| kind.as_str().len()),
+        };
+        schema.checked_add(core::mem::size_of::<Self>())
+    }
+
     pub fn prepare(
         schema: &StructuredInfoType,
         maximum_bytes: u32,

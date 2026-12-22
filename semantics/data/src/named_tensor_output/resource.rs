@@ -27,7 +27,7 @@ impl PreparedTensorGenerationOutput {
         axes: &[TensorAxis],
     ) -> Result<Self, R> {
         if maximum_shape.is_empty()
-            || maximum_shape.len() > 8
+            || maximum_shape.len() > crate::MAXIMUM_TENSOR_RANK
             || maximum_shape.contains(&0)
             || axes.len() != maximum_shape.len()
         {
@@ -100,6 +100,29 @@ impl PreparedTensorGenerationOutput {
             resource,
             element,
         })
+    }
+
+    /// Derive only the bounded trailing dimension from sealed item custody.
+    /// A partial row cannot be rounded down or padded into a valid tensor.
+    pub fn write_extent(
+        &mut self,
+        candidate: &TensorGenerationCandidate<'_>,
+    ) -> Result<NamedTensorBundleView<'_>, R> {
+        let items = BoundedResourceRef::validate_encoded(candidate.encoded_reference())
+            .map_err(|_| R::Encoding)?
+            .extent
+            .items
+            .ok_or(R::MetadataMismatch)?;
+        let last = self.dimensions.len() - 1;
+        // Preparation checked every positive extent and the full product.
+        let prefix = self.dimensions[..last].iter().product::<u64>();
+        if !items.is_multiple_of(prefix) {
+            return Err(R::MetadataMismatch);
+        }
+        let mut shape = [0; crate::MAXIMUM_TENSOR_RANK];
+        shape[..last].copy_from_slice(&self.dimensions[..last]);
+        shape[last] = items / prefix;
+        self.write(candidate, &shape[..=last])
     }
 
     pub fn write(

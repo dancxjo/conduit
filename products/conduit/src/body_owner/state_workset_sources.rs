@@ -135,7 +135,7 @@ pub(in crate::durable_host) fn review_sources(
     desired: &BodyWorkset,
     removed: Option<&str>,
     candidate: Option<(String, String)>,
-) -> Result<(), String> {
+) -> Result<Vec<conduit_plot::ExpandedCanonicalPlot>, String> {
     let mut inventory = retained(root)?.ok_or("complete retained Source inventory is missing")?;
     inventory.validate_captured_bytes(current)?;
     if let Some(id) = removed {
@@ -172,8 +172,10 @@ pub(in crate::durable_host) fn review_sources(
         inventory.entries.push(SourceEntry { source, entry });
     }
     inventory.validate_captured_bytes(desired)?;
-    WorksetSources::expand_entries(inventory.entries, desired)?;
-    Ok(())
+    Ok(WorksetSources::expand_entries(inventory.entries, desired)?
+        .into_iter()
+        .map(|item| item.plot.expanded)
+        .collect())
 }
 
 pub(super) enum SourceUpdate<'a> {

@@ -25,6 +25,31 @@ pub struct FileDurableStateResidence {
     directory: PathBuf,
 }
 
+// Serialize cooperating Linux writers on the binding directory. The Current
+// inode is replaced by rename and the candidate must not be opened until
+// after admission. Readers still see either complete generation.
+#[cfg(target_os = "linux")]
+struct Publication(File);
+
+#[cfg(target_os = "linux")]
+impl Publication {
+    fn acquire(directory: File) -> Result<Self, DurableStateRefusal> {
+        directory.try_lock().map_err(|error| match error {
+            std::fs::TryLockError::WouldBlock => DurableStateRefusal::PublicationBusy,
+            std::fs::TryLockError::Error(_) => DurableStateRefusal::Lost,
+        })?;
+        Ok(Self(directory))
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for Publication {
+    fn drop(&mut self) {
+        // Release even when a fork temporarily shares this file description.
+        let _ = self.0.unlock();
+    }
+}
+
 mod installed;
 pub(crate) use installed::InstalledDurableStateHost;
 
@@ -48,6 +73,11 @@ impl FileDurableStateResidence {
         let directory = root.as_ref().join(hex(&key));
         fs::create_dir_all(&directory).map_err(|_| DurableStateRefusal::Lost)?;
         Ok(Self { binding, directory })
+    }
+
+    #[cfg(target_os = "linux")]
+    fn publication(&self) -> Result<Publication, DurableStateRefusal> {
+        Publication::acquire(File::open(&self.directory).map_err(|_| DurableStateRefusal::Lost)?)
     }
 
     pub fn binding(&self) -> &DurableStateBinding {
@@ -99,6 +129,8 @@ impl FileDurableStateResidence {
         if value.len() > self.binding.maximum_value_bytes as usize {
             return Err(DurableStateRefusal::ValueTooLarge);
         }
+        #[cfg(target_os = "linux")]
+        let _publication = self.publication()?;
         let value_digest = digest(value);
         if !requires_publication(self.read_current_generation()?, generation, value_digest)? {
             return Ok(receipt(generation, value_digest));
@@ -121,6 +153,8 @@ impl FileDurableStateResidence {
     ) -> Result<(), DurableStateRefusal> {
         use std::sync::atomic::{AtomicU64, Ordering};
 
+        #[cfg(target_os = "linux")]
+        let _publication = self.publication()?;
         static NEXT_IMPORT: AtomicU64 = AtomicU64::new(0);
         let encoded = encode_generation(&self.binding, generation, value)?;
         let (path, mut file) = loop {
