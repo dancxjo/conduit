@@ -16,6 +16,7 @@ enum Route {
 #[derive(Default)]
 pub(super) struct Dialogue {
     observation: u64,
+    previous_admission: Option<Instant>,
     routes: [Option<Route>; 6],
     audit_file: Option<std::fs::File>,
     reply: Option<reply::Readout>,
@@ -54,7 +55,13 @@ impl Dialogue {
         }
     }
 
-    fn record_route(&mut self, turn: u64, route: Route) {
+    fn record_route(&mut self, turn: u64, route: Route, observed: Instant) {
+        if let Some(previous) = self.previous_admission.replace(observed) {
+            eprintln!(
+                "Elapsed between admitted observations {turn}: {:?}",
+                observed.duration_since(previous)
+            );
+        }
         if let Some(slot) = self.routes.get_mut(turn as usize - 1) {
             *slot = Some(route);
         }
@@ -101,6 +108,7 @@ impl Dialogue {
         let show = mask.show().unwrap();
         let mut reader = SpokenFaceSession::new(face.clone(), show.clone()).unwrap();
         let turn = input.qualified_turn();
+        let observed = Instant::now();
         let route = encounter
             .route(
                 &owner.session,
@@ -110,7 +118,7 @@ impl Dialogue {
                     show,
                     turn: &turn,
                     sequence: self.observation,
-                    now: Instant::now(),
+                    now: observed,
                 },
             )
             .unwrap();
@@ -139,7 +147,7 @@ impl Dialogue {
                 eprintln!("Observation {} remained perception only", self.observation);
             }
             OwnerSpokenRoute::Reading(_) => {
-                self.record_route(lab.turn, Route::Reading);
+                self.record_route(lab.turn, Route::Reading, observed);
                 let reading = reader.take_text_readout().unwrap().unwrap();
                 assert_eq!(reading.show_id, show.show_id.as_str());
                 assert_eq!(reading.face_revision, face.revision);
@@ -157,7 +165,7 @@ impl Dialogue {
                 eprintln!("Resident reading {}", lab.turn);
             }
             OwnerSpokenRoute::Chat(pending) => {
-                self.record_route(lab.turn, Route::Chat);
+                self.record_route(lab.turn, Route::Chat, observed);
                 let identity = pending.action().message().turn_identity.clone();
                 let receipt = owner.apply_runtime_chat_action(show, pending).unwrap();
                 assert_eq!(receipt["turn_identity"], identity);

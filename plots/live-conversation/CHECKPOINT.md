@@ -590,12 +590,16 @@ observer. Choose exactly one mode.
   reading, Chat, reading and Chat. The observer checks the full name,
   civil minute format and topic words. These checks do not grade the
   explanation or verify each word acoustically.
-- `--authorize-renewal-audio` extends the synthetic dialogue. After
+- `--authorize-renewal-audio` extends the synthetic dialogue. The observer
+  waits 23 seconds after the sky explanation before asking for the time.
+  The half-duplex owner starts the authored follow-up window when it
+  reopens listening after the matching drain. Admission still starts
+  the window for callers that can keep listening during speech. After
   the fourth reply drains, the observer waits 32 seconds from the next
   listen. An unaddressed time question must stay perception only. A fresh
   address must elicit Pete’s full name, and an immediate time question
   without another address must receive the local clock reading. Allow a
-  125-second service budget and up to 145 seconds of external capture for
+  155-second service budget and up to 175 seconds of external capture for
   this mode. Preparation precedes capture. The sixth drain must open
   another listen. Only a clean service deadline may end this trial.
 - `--authorize-dialogue-participant` is for a consenting person present
