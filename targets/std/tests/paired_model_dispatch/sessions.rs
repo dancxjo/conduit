@@ -139,14 +139,41 @@ pub(super) fn worker(host: &mut StdHost, expected: &PoolRealizationEnvelope) {
         &pool.realization_envelope[usize::from(assignment.selection.selected_realization.unwrap())],
         expected
     );
+    let observe = |host: &StdHost, phase: &str| {
+        let ad = host.advertisement();
+        let ids = (0..expected.resources.len())
+            .map(|i| sign(ad, &format!("{phase}/{i}")))
+            .collect::<Vec<_>>();
+        host.observe_local_model_pool_realization(expected, sign(ad, phase), &ids)
+            .unwrap()
+            .resources
+    };
+    let before = observe(host, "before");
     let mut member = prepare(host, &plan, &assignment);
+    let held = observe(host, "held");
+    assert!(!held.is_empty());
+    assert_eq!(held.len(), expected.resources.len());
+    for ((prior, during), binding) in before.iter().zip(&held).zip(&expected.resources) {
+        assert_eq!(
+            during.unreserved_units + binding.units,
+            prior.unreserved_units
+        );
+        assert_eq!(prior.utilized_units + binding.units, during.utilized_units);
+    }
     for hello in [true, false] {
         let incoming: Frames = receive();
         emit(&send(member.sessions_mut(), hello));
         accept(member.sessions_mut(), &incoming, hello);
     }
     assert!(!member.operation_started());
+    exchange::worker(host, &mut member);
     host.release_local_model_pool_member(member).unwrap();
+    let after = observe(host, "released");
+    assert_eq!(before.len(), after.len());
+    for (prior, released) in before.iter().zip(after) {
+        assert_eq!(prior.unreserved_units, released.unreserved_units);
+        assert_eq!(prior.utilized_units, released.utilized_units);
+    }
     emit(&host.advertisement().host_id);
 }
 
@@ -155,6 +182,7 @@ pub(super) fn handshake(
     hosts: &[HostAdvertisement; 3],
     assignments: &[Assignment],
     mut workers: Option<&mut [StdHost; 2]>,
+    trigger: impl FnOnce(),
 ) {
     assert_eq!(assignments.len(), 2);
     let mut consumers = assignments
@@ -199,6 +227,8 @@ pub(super) fn handshake(
             accept(consumer, &incoming, hello);
         }
     }
+    trigger();
+    exchange::run(&mut consumers, &mut members, workers.as_deref_mut());
     if let Some(pair) = workers {
         for (host, member) in pair.iter_mut().zip(members) {
             host.release_local_model_pool_member(member).unwrap();
