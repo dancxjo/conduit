@@ -52,7 +52,11 @@ pub(super) fn append(content: &mut ContentBuilder, subject: &str, gear: &Planned
             ("inference-descriptor-id", model.checkpoint.descriptor),
             ("inference-admission-id", model.admission_identity),
         ] {
-            let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+            use std::fmt::Write;
+            let mut hex = String::with_capacity(64);
+            for byte in digest {
+                write!(hex, "{byte:02x}").expect("writing to String");
+            }
             identity(content, subject, name, &hex);
         }
     }
@@ -71,7 +75,19 @@ pub(super) fn append(content: &mut ContentBuilder, subject: &str, gear: &Planned
         for (index, port) in ports.iter().enumerate() {
             // from_planned_gear verified both length and ordered port identity.
             let graph = bindings.map(|map| map[index].graph_name.as_str());
-            text(content, subject, name, &describe(index, port, graph));
+            let row = describe(index, port, graph);
+            // Escaping arbitrary checkpoint labels can exceed the Face text bound.
+            // Never truncate a name into a different apparent correspondence.
+            if row.len() > conduit_face::MAX_FACE_TEXT_BYTES {
+                text(
+                    content,
+                    subject,
+                    "inference-status",
+                    "port description exceeds Face bound",
+                );
+                continue;
+            }
+            text(content, subject, name, &row);
         }
     }
 }

@@ -135,3 +135,21 @@ fn generic_model_does_not_invent_an_import_or_map() {
     assert!(!facts.iter().any(|(n, v)| n == "inference-graph"
         || matches!(v,FacePropertyValue::Text(t) if t.contains("graph="))));
 }
+
+#[test]
+fn mismatched_back_cannot_claim_the_checkpoint_correspondence() {
+    let (_, plan) = fixture(true);
+    let mut selected = plan.fragments[0].placements[0].clone();
+    selected.artifact_id = "other/adapter".into();
+    let mut content = ContentBuilder::new();
+    append(&mut content, "selected", &selected);
+    assert!(content
+        .properties
+        .iter()
+        .any(|p| p.name == "inference-status"
+            && p.value == FacePropertyValue::Text("invalid checkpoint correspondence".into())));
+    assert!(!content.properties.iter().any(|p| matches!(
+        p.name.as_str(),
+        "inference-graph" | "inference-graph-id" | "inference-input" | "inference-output"
+    )));
+}
