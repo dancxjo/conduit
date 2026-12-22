@@ -211,3 +211,22 @@ mod tests {
         assert!(substitute(&expected, &BTreeMap::new()).is_err());
     }
 }
+
+pub(super) fn activation_capacity(
+    capacity: &crate::ActivationCapacity,
+    environment: &BTreeMap<String, CanonicalStartupValue>,
+) -> Result<u16, CanonicalExpansionDiagnostic> {
+    let exact = match capacity {
+        crate::ActivationCapacity::Exact(value) => Some(*value),
+        crate::ActivationCapacity::Parameter(name) => match environment.get(name) {
+            Some(CanonicalStartupValue::Literal(value)) => value.parse::<u16>().ok(),
+            _ => None,
+        },
+    };
+    exact.filter(|count| *count > 0).ok_or_else(|| {
+        CanonicalExpansionDiagnostic::new(
+            "CND-FRM-062",
+            "activation capacity requires an exact positive U16 startup value".into(),
+        )
+    })
+}

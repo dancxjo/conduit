@@ -56,6 +56,16 @@ impl ExpandedCanonicalPlot {
         }
         let mut activation_ids = BTreeSet::new();
         for activation in &self.activations {
+            if !activation
+                .mode
+                .maximum_items()
+                .is_some_and(|count| count > 0)
+            {
+                return Err(CanonicalExpansionDiagnostic::new(
+                    "CND-FRM-062",
+                    "expanded activation has no exact positive item capacity".into(),
+                ));
+            }
             let owner = gears.get(&activation.owner_gear_id);
             let owner_matches = owner.is_some_and(|owner| {
                 let mut input = activation.input.clone();
@@ -409,7 +419,13 @@ pub(super) fn expanded_identity(
                 crate::ActivationSyntax::Scan { .. } => "activation-scan",
             },
         );
-        push(&mut canonical, &activation.mode.maximum_items().to_string());
+        match activation.mode.capacity() {
+            crate::ActivationCapacity::Exact(count) => push(&mut canonical, &count.to_string()),
+            crate::ActivationCapacity::Parameter(name) => {
+                push(&mut canonical, "capacity-parameter");
+                push(&mut canonical, name);
+            }
+        }
         push(&mut canonical, &activation.activation_id);
         push(&mut canonical, activation.owner_gear_id.as_str());
         push(&mut canonical, &activation.selected_plot);

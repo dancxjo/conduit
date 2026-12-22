@@ -374,7 +374,13 @@ scanner.combined >> accumulators
 - `select` calls a Boolean predicate and emits the retained original item through `selected` when true
 - `fold` and `scan` require two value inputs, `accumulator` and `item`, and one `combined` output; the fixtures use exact `U64 <= 28B` ports and an `initial: U64` parameter
 - `fold` returns one value on normal close; `scan` exposes the closing-flow progression
-- `maximum-items` is a positive exact `u16` admission bound, not an unbounded iterator
+- `maximum-items` is a positive exact `u16` admission bound. It accepts a literal or a declared `U16` startup parameter. A specialization binds the parameter before expansion admits the activation, so each expanded activation has one exact capacity.
+
+For example, a Plot with a startup parameter `capacity: U16` can write
+`fold(initial, maximum-items = capacity) integer/add()`. Specialize that Plot
+with `capacity = 3` or `capacity = 64`. The admitted capacity bounds the number
+of items the activation accepts over the Play. The closing flow supplies the
+actual count, and a fixed collection Type separately owns its exact length.
 
 The predicate/combine declarations in the checking fixtures are contract
 fixtures, not complete useful algorithms. Their execution is proved separately
