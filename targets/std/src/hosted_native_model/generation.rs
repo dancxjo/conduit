@@ -18,7 +18,7 @@ impl Generation {
         namespace: &[u8; 32],
     ) -> Result<Self, NativeBackingRefusal> {
         let bytes = layout.output_bytes();
-        let element = layout.elements()[0];
+        let element = layout.output_elements()[0];
         let maximum_items = bytes as u64 / element.byte_width();
         let name = namespace
             .iter()
@@ -37,7 +37,7 @@ impl Generation {
         )
         .map_err(|_| NativeBackingRefusal::BackingPreparation)?;
         let writer = PreparedTensorGenerationOutput::prepare(
-            layout.names()[0],
+            layout.output_names()[0],
             element,
             &[maximum_items],
             &[TensorAxis {
@@ -48,7 +48,10 @@ impl Generation {
         )
         .map_err(|_| NativeBackingRefusal::BackingPreparation)?;
         Ok(Self {
-            residence: crate::hosted_model_work::OutputResidence::new(layout.names()[0], store),
+            residence: crate::hosted_model_work::OutputResidence::new(
+                layout.output_names()[0],
+                store,
+            ),
             writer,
             layout,
         })
@@ -64,7 +67,7 @@ impl Generation {
     ) -> ModelComputeAdapterTerminal<'a> {
         let layout = self.layout;
         let candidate = match native.take_values(pending.token, |bytes| {
-            let items = bytes.len() as u64 / layout.elements()[0].byte_width();
+            let items = bytes.len() as u64 / layout.output_elements()[0].byte_width();
             let mut fill = self
                 .residence
                 .store
@@ -90,7 +93,7 @@ impl Generation {
         let Ok((candidate, items)) = candidate else {
             return ModelComputeAdapterTerminal::Failed;
         };
-        let Ok(view) = self.writer.write(&candidate, &[items]) else {
+        let Ok(view) = self.writer.write_extent(&candidate) else {
             return ModelComputeAdapterTerminal::Failed;
         };
         ModelComputeAdapterTerminal::Staged {
@@ -103,7 +106,7 @@ impl Generation {
                 consumed_work_units: items as _,
                 runtime: session.runtime(),
             },
-            port: layout.names()[0],
+            port: layout.output_names()[0],
             candidate,
         }
     }

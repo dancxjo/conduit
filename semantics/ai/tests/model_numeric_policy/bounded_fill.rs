@@ -122,7 +122,11 @@ fn dynamic_rank_four_output_excludes_unused_bytes_and_retains_numeric_policy() {
             assert!(writer
                 .write(&candidate, &[1, 1, 1, items as u64 + 1])
                 .is_err());
-            let view = writer.write(&candidate, &[1, 1, 1, items as u64]).unwrap();
+            let view = writer.write_extent(&candidate).unwrap();
+            assert_eq!(
+                view.values().next().unwrap().dimensions(),
+                &[1, 1, 1, items as u64]
+            );
             io.publish_tensor_output(&view, "output", candidate)
         });
         assert_eq!((storage.allocations, storage.reallocations), (0, 0));
@@ -140,4 +144,34 @@ fn dynamic_rank_four_output_excludes_unused_bytes_and_retains_numeric_policy() {
         (store.generation_count(), store.retained_bytes()),
         (2, (29_696 + 20_992) * 4)
     );
+}
+
+#[test]
+fn sealed_extent_must_cover_whole_rows_within_the_prepared_tail() {
+    let axes = [TensorAxisRole::Batch, TensorAxisRole::Feature].map(|role| TensorAxis {
+        role,
+        identity: None,
+        unit: None,
+    });
+    let mut writer =
+        PreparedTensorGenerationOutput::prepare("output", TensorElement::F32, &[2, 3], &axes)
+            .unwrap();
+    let mut store = store();
+    for items in [3, 8, 6, 2] {
+        let bytes = [0u8; 32];
+        let candidate = store.stage(&bytes[..items * 4]).unwrap();
+        let result = writer.write_extent(&candidate);
+        if items == 3 || items == 8 {
+            assert!(matches!(
+                result,
+                Err(NamedTensorOutputRefusal::MetadataMismatch)
+            ));
+        } else {
+            assert_eq!(
+                result.unwrap().values().next().unwrap().dimensions(),
+                &[2, items as u64 / 2]
+            );
+        }
+    }
+    assert_eq!(store.generation_count(), 0);
 }

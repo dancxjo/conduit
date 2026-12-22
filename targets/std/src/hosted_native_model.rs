@@ -237,7 +237,7 @@ fn prepare_selected(
 
 impl ModelComputeAdapter for NativeCpuModelAdapter {
     fn output_residence(&self, port: &str) -> Option<&crate::hosted_model_work::OutputResidence> {
-        if self.retired || self.layout.names() != [port] {
+        if self.retired || self.layout.output_names() != [port] {
             return None;
         }
         self.generation
