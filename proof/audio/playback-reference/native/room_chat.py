@@ -156,9 +156,9 @@ def play_cue(i):
     try:
         sp.run(mixer + ['--', '-9dB'], check=True)
         # Digital silence left the first ~200 ms at room-noise level on
-        # this speaker. Prime only the cue path at -52 dBFS with soft edges.
+        # this speaker. Prime only the cue path at -40 dBFS with soft edges.
         lead_in = array.array('h', (
-            round(80 * math.sin(2 * math.pi * 460 * k / 22050)
+            round(320 * math.sin(2 * math.pi * 460 * k / 22050)
                   * min(1, k / 400, (11024 - k) / 400))
             for k in range(11025)
         )).tobytes()

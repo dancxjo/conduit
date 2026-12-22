@@ -120,7 +120,7 @@ Ryan Back. Do not deploy this observer as a service.
 Three direct digital renders contained the opening “Why”. With silent
 padding, the first 100–200 ms measured near the room noise floor on
 Motherbrain. Even a second of digital silence failed to preserve the word.
-The Forebrain fixture now sends a ramped 460 Hz signal at about −52 dBFS
+The Forebrain fixture now sends a ramped 460 Hz signal at about −40 dBFS
 for 500 ms through the same ALSA stream before each cue. This only affects
 the test speaker. The detector allows a 650 ms pause after the vocative.
 
@@ -168,3 +168,10 @@ window and cannot establish time to first audible sound. All six words of
 the second question were recognized and all three answer segments drained.
 The microphone returned the surname marker and selected answer words.
 No personal enrollment or autonomous listening was involved.
+
+On shortening the follow-up silence window to 400 ms, one run at the
+earlier −52 dBFS cue lead-in missed “Why”. Two trials at −40 dBFS
+recovered the six words both from the endpoint and independently from
+the full microphone interval. The latter check also passed with 250 ms
+of extra trailing zeros. This does not isolate the cause of the miss.
+Keep the exact-word assertion when repeating the acoustic regression.
