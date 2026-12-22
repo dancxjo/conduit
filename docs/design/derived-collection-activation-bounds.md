@@ -20,6 +20,10 @@ per-child work and selected Backs independently. The coordinator still checks
 every admitted item and refuses excess input. Explicit positive integers and
 U16 startup parameters remain available where a different bound belongs to the
 algorithm. No callable, Type lookup or extent calculation runs during Play.
+`conduit expand --json` shows the authored bound's basis, checked maximum
+item count, and input and output bytes. `conduit inspect` on the sealed Plan
+artifact shows the resolved ceiling and the separately selected queue and
+concurrency limits.
 
 Ordinary one-input paired Fore and inline Cords already remove much of the
 naming ceremony. Multi-input expression bodies currently require the ordinary
