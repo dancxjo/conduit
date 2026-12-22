@@ -2,8 +2,9 @@
 
 use crate::{
     onnx_metadata::{
-        inspect_onnx_with_limit, inspected_onnx_operators, OnnxDimension, OnnxMetadata,
-        OnnxMetadataRefusal, OnnxOperator, OnnxPort, MAXIMUM_ONNX_BYTES,
+        inspect_onnx_with_branches, inspect_onnx_with_limit, inspected_onnx_operators,
+        OnnxDimension, OnnxMetadata, OnnxMetadataRefusal, OnnxOperator, OnnxPort,
+        MAXIMUM_ONNX_BYTES,
     },
     AdmittedModelResource, ModelDimensionConstraint, ModelPortConstraint, ModelValueConstraint,
 };
@@ -52,6 +53,7 @@ pub struct ImportedOnnxResource {
     metadata: OnnxMetadata,
     sidecar: OnnxSidecar,
     sidecar_identity: [u8; 32],
+    branch_inventory: Option<Vec<OnnxOperator>>,
 }
 
 impl ImportedOnnxResource {
@@ -68,6 +70,24 @@ impl ImportedOnnxResource {
         sidecar: &OnnxSidecar,
         maximum_graph_bytes: usize,
     ) -> Result<Self, ImportedOnnxRefusal> {
+        Self::bind_profile(resource, sidecar, Some(maximum_graph_bytes))
+    }
+
+    /// Inspect one level of single-output conditionals under the standard
+    /// graph byte ceiling. The distinct sidecar requires independent review
+    /// of the exact checkpoint, including both arms, by the selected Back.
+    pub fn bind_with_branches(
+        resource: AdmittedModelResource,
+        sidecar: &OnnxSidecar,
+    ) -> Result<Self, ImportedOnnxRefusal> {
+        Self::bind_profile(resource, sidecar, None)
+    }
+
+    fn bind_profile(
+        resource: AdmittedModelResource,
+        sidecar: &OnnxSidecar,
+        flat_byte_limit: Option<usize>,
+    ) -> Result<Self, ImportedOnnxRefusal> {
         use ImportedOnnxRefusal as R;
         if resource.artifact().format_profile != ONNX_FORMAT_PROFILE {
             return Err(R::Format);
@@ -79,9 +99,24 @@ impl ImportedOnnxResource {
         if signature.semantic_digest().map_err(|_| R::Signature)? != sidecar.signature_identity {
             return Err(R::Signature);
         }
-        let metadata =
-            inspect_onnx_with_limit(resource.bytes(), sidecar.graph_sha256, maximum_graph_bytes)
-                .map_err(R::Metadata)?;
+        let (metadata, branch_inventory, profile) = match flat_byte_limit {
+            Some(limit) => (
+                inspect_onnx_with_limit(resource.bytes(), sidecar.graph_sha256, limit)
+                    .map_err(R::Metadata)?,
+                None,
+                ONNX_SIDECAR_PROFILE,
+            ),
+            None => {
+                let (metadata, operators) =
+                    inspect_onnx_with_branches(resource.bytes(), sidecar.graph_sha256)
+                        .map_err(R::Metadata)?;
+                (
+                    metadata,
+                    Some(operators),
+                    "model/onnx-bounded-if-signature@1",
+                )
+            }
+        };
         if metadata.graph_name != sidecar.graph_name {
             return Err(R::GraphName);
         }
@@ -144,12 +179,13 @@ impl ImportedOnnxResource {
                 push_text(&mut bytes, &binding.graph_name);
             }
         }
-        let sidecar_identity = semantic_digest(ONNX_SIDECAR_PROFILE, &bytes);
+        let sidecar_identity = semantic_digest(profile, &bytes);
         Ok(Self {
             resource,
             metadata,
             sidecar: sidecar.clone(),
             sidecar_identity,
+            branch_inventory,
         })
     }
 
@@ -160,7 +196,10 @@ impl ImportedOnnxResource {
         &self.metadata
     }
     pub(crate) fn operators(&self) -> Result<Vec<OnnxOperator>, OnnxMetadataRefusal> {
-        inspected_onnx_operators(self.resource.bytes())
+        match &self.branch_inventory {
+            Some(operators) => Ok(operators.clone()),
+            None => inspected_onnx_operators(self.resource.bytes()),
+        }
     }
 
     /// Borrow the exact little-endian graph default by its semantic input name.

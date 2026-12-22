@@ -14,8 +14,17 @@ mod resource_fixture;
 mod signature_fixture;
 
 fn imported() -> ImportedOnnxResource {
+    bind_graph(fixture::model(&[]), ImportedOnnxResource::bind)
+}
+
+fn bind_graph(
+    graph: Vec<u8>,
+    bind: fn(
+        AdmittedModelResource,
+        &OnnxSidecar,
+    ) -> Result<ImportedOnnxResource, ImportedOnnxRefusal>,
+) -> ImportedOnnxResource {
     let signature = signature_fixture::signature();
-    let graph = fixture::model(&[]);
     let binding = |semantic: &str, graph: &str| ImportedPortBinding {
         semantic_port: semantic.into(),
         graph_name: graph.into(),
@@ -27,7 +36,7 @@ fn imported() -> ImportedOnnxResource {
         inputs: vec![binding("identifiers", "tokens"), binding("gain", "scale")],
         outputs: vec![binding("prediction", "result")],
     };
-    ImportedOnnxResource::bind(resource_fixture::resource(signature, graph), &sidecar).unwrap()
+    bind(resource_fixture::resource(signature, graph), &sidecar).unwrap()
 }
 fn profile(resource: &ImportedOnnxResource) -> ExactImportedBackProfile {
     ExactImportedBackProfile {
@@ -293,5 +302,61 @@ fn a_different_valid_structured_property_is_not_an_imported_inspection() {
     assert_eq!(
         ImportedModelInspection::from_property(&other),
         Err(ImportedInspectionRefusal::Schema)
+    );
+}
+
+#[test]
+fn conditional_checkpoint_requires_both_arm_operators_and_distinct_sidecar_review() {
+    use fixture::{bytes, model, number, port};
+    let flat = imported();
+    let reviewed = bind_graph(model(&[]), ImportedOnnxResource::bind_with_branches);
+    assert_eq!(flat.metadata(), reviewed.metadata());
+    assert_ne!(flat.sidecar_identity(), reviewed.sidecar_identity());
+    assert!(matches!(
+        admit(&reviewed, &profile(&flat)),
+        Err(ImportedBackRefusal::Sidecar)
+    ));
+    let arm = |name: &[u8], op: &[u8]| {
+        let body = [
+            bytes(1, &bytes(4, op)),
+            bytes(2, b"arm"),
+            bytes(12, &port("out", 1, number(1, 4))),
+        ]
+        .concat();
+        bytes(
+            5,
+            &[bytes(1, name), number(20, 5), bytes(6, &body)].concat(),
+        )
+    };
+    let node = [
+        bytes(1, b"condition"),
+        bytes(2, b"choice"),
+        bytes(4, b"If"),
+        arm(b"then_branch", b"Identity"),
+        arm(b"else_branch", b"Relu"),
+    ]
+    .concat();
+    let resource = bind_graph(
+        model(&bytes(1, &node)),
+        ImportedOnnxResource::bind_with_branches,
+    );
+    let mut p = profile(&resource);
+    let op = |name: &str| OnnxOperator {
+        domain: String::new(),
+        name: name.into(),
+    };
+    p.operators.extend([op("Identity"), op("If")]);
+    assert_eq!(
+        admit(&resource, &p).unwrap_err(),
+        ImportedBackRefusal::UnsupportedOperator(op("Relu"))
+    );
+    p.operators.push(op("Relu"));
+    let receipt = admit(&resource, &p).unwrap();
+    assert_eq!(
+        ImportedModelInspection::from_resource(&resource, &receipt)
+            .unwrap()
+            .checkpoint
+            .sidecar,
+        resource.sidecar_identity()
     );
 }
