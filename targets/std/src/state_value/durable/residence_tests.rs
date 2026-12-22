@@ -258,3 +258,35 @@ fn publication_excludes_other_writers_and_rechecks_the_winning_generation() {
     pending.commit(b"next").unwrap();
     assert_eq!(store.recover_value().unwrap().1.unwrap(), b"next");
 }
+
+#[test]
+fn state_precondition_detects_change_between_preparation_and_kernel_recovery() {
+    use crate::body_execution::StatePrecondition;
+    let root = tempfile::tempdir().unwrap();
+    let store = FileDurableStateResidence::open(root.path(), binding()).unwrap();
+    let open = || InstalledDurableStateHost::open(root.path(), binding()).unwrap();
+    let mut initial = open();
+    initial.require_current(StatePrecondition::Absent).unwrap();
+    store.commit(1, b"reviewed").unwrap();
+    assert_eq!(
+        initial.recover_metadata(),
+        Err(DurableStateRefusal::StaleRecovery)
+    );
+
+    let mut prepared = open();
+    prepared
+        .require_current(StatePrecondition::Exact(b"reviewed"))
+        .unwrap();
+    store.commit(2, b"withdrawn").unwrap();
+    store.commit(3, b"reviewed").unwrap();
+    assert_eq!(
+        prepared.recover_metadata(),
+        Err(DurableStateRefusal::StaleRecovery)
+    );
+    let mut current = open();
+    current
+        .require_current(StatePrecondition::Exact(b"reviewed"))
+        .unwrap();
+    let metadata = current.recover_metadata().unwrap().to_vec();
+    assert_eq!(current.recover_exact(&metadata).unwrap(), b"reviewed");
+}

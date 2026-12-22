@@ -288,3 +288,68 @@ fn wrong_valid_resolved_base_and_replaced_state_directory_refuse_before_play() {
     assert!(!result.timer.started());
     assert_eq!(residence::images(root.path()), before);
 }
+
+#[test]
+fn delayed_publication_requires_the_reviewed_current_before_play() {
+    use conduit_std_host::body_execution::StatePrecondition;
+    let root = qualification::directories();
+    let (mut host, selected, session, compiled) =
+        qualification::prepare(root.path(), "boot/seed", 1, None, 1);
+    let state = root.path().join("state");
+    let input = [execution::input(residence::JSON)];
+    let first = execution::run_guarded(
+        &mut host,
+        &session,
+        &state,
+        Some(&selected),
+        &input,
+        2,
+        2,
+        false,
+        Some(StatePrecondition::Absent),
+    );
+    let report = first.report.unwrap();
+    first.timer.assert_no_play_allocation();
+    let previous = body::retained(&session, report.report());
+    let expected = execution::expected(&compiled, Some(selected.reference()));
+    let stale = execution::expected(&compiled, Some(&residence::reference(9)));
+    let before = residence::images(root.path());
+    let (mut writer, next, play, _) =
+        qualification::prepare(root.path(), "boot/delayed", 2, Some(previous), 2);
+    for condition in [StatePrecondition::Absent, StatePrecondition::Exact(&stale)] {
+        let rejected = execution::run_guarded(
+            &mut writer,
+            &play,
+            &state,
+            Some(&next),
+            &input,
+            2,
+            2,
+            false,
+            Some(condition),
+        );
+        let error = rejected.report.err().unwrap();
+        assert!(error.contains("StaleRecovery"), "{error}");
+        assert!(!rejected.started && !rejected.timer.started());
+        assert!(rejected.output.values.is_empty());
+        assert_eq!(residence::images(root.path()), before);
+    }
+    let accepted = execution::run_guarded(
+        &mut writer,
+        &play,
+        &state,
+        Some(&next),
+        &input,
+        2,
+        2,
+        false,
+        Some(StatePrecondition::Exact(&expected)),
+    );
+    accepted.report.unwrap();
+    accepted.timer.assert_no_play_allocation();
+    assert_eq!(accepted.output.values[0].bytes.as_ref(), expected);
+    assert_eq!(
+        accepted.output.values[1].bytes.as_ref(),
+        execution::expected(&compiled, Some(next.reference()))
+    );
+}

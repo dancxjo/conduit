@@ -28,3 +28,6 @@ mod initializer_storage;
 
 #[path = "body_residence/directory_escape.rs"]
 mod directory_escape;
+
+#[path = "body_residence/process_loss.rs"]
+mod process_loss;
