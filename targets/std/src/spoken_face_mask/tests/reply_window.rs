@@ -121,6 +121,10 @@ fn failure_and_cancellation_discard_preview_and_never_advance() {
         );
         assert_eq!(window.dispatch(&face, &show).unwrap(), None);
         assert_eq!(
+            window.poll_dispatch(&face, &show),
+            Ok(SpokenReplyDispatch::Stopped)
+        );
+        assert_eq!(
             window.acknowledge(SpokenBatchDelivery::Completed(receipt(&next))),
             Err(SpokenFaceRefusal::SpeechReceipt)
         );
@@ -249,4 +253,50 @@ fn changed_split_row_cannot_inherit_the_acknowledged_prefix() {
         .unwrap();
     assert_eq!(done.completed_segments, 40);
     assert_eq!(done.produced_pcm_bytes, 512);
+}
+
+#[test]
+fn waiting_between_publications_is_not_final_drain() {
+    use SpokenReplyDispatch::*;
+    let mut state = chat();
+    let initial = state.face().unwrap();
+    let show = common::available_mask_show(&initial);
+    let mut window =
+        SpokenReplyWindow::new(initial.clone(), show.clone(), "turn/current", 64).unwrap();
+    assert_eq!(window.poll_dispatch(&initial, &show), Ok(Waiting));
+    append(&mut state, 0, "First.");
+    let first = state.face().unwrap();
+    let first_show = common::available_mask_show(&first);
+    let Batch(first_packet) = window.poll_dispatch(&first, &first_show).unwrap() else {
+        panic!()
+    };
+    window
+        .acknowledge(SpokenBatchDelivery::Completed(receipt(&first_packet)))
+        .unwrap();
+    assert_eq!(window.poll_dispatch(&first, &first_show), Ok(Waiting));
+    append(&mut state, 1, "Second.");
+    state.finish_body_reply_stream().unwrap();
+    let last = state.face().unwrap();
+    let last_show = common::available_mask_show(&last);
+    let Batch(last_packet) = window.poll_dispatch(&last, &last_show).unwrap() else {
+        panic!()
+    };
+    assert_eq!(last_packet.segments[0].segment.text, "Second.");
+    assert_eq!(
+        window.poll_dispatch(&last, &last_show),
+        Err(SpokenFaceRefusal::SpeechPressure)
+    );
+    assert_eq!(
+        window.acknowledge(SpokenBatchDelivery::Completed(receipt(&first_packet))),
+        Err(SpokenFaceRefusal::SpeechReceipt)
+    );
+    assert_eq!(
+        window.poll_dispatch(&last, &last_show),
+        Err(SpokenFaceRefusal::SpeechPressure)
+    );
+    window
+        .acknowledge(SpokenBatchDelivery::Completed(receipt(&last_packet)))
+        .unwrap();
+    assert_eq!(window.poll_dispatch(&last, &last_show), Ok(SourceClosed));
+    assert!(window.poll_dispatch(&first, &first_show).is_err());
 }
