@@ -102,6 +102,52 @@ fn select(
         .unwrap()
 }
 
+#[path = "../replan_common/expression.rs"]
+#[allow(dead_code)]
+mod installed;
+#[path = "../../../../plots/live-conversation/proof/introduction.rs"]
+mod proof;
+
+fn decide(
+    case: &mut installed::Case,
+    program: &conduit_plot::PortableExpressionProgram,
+    evidence: proof::Evidence<'_>,
+) -> String {
+    use conduit_core::{ConnectionTrack, StructuredInfoValue, StructuredInfoValueShape};
+    let mut output = installed::Outputs::default();
+    let input = conduit_std_host::ExternalForeInput {
+        front_port_id: "evidence".into(),
+        track: ConnectionTrack::Payload,
+        bytes: evidence.input(program),
+    };
+    let report = case
+        .host
+        .run_external_plot_to(
+            case.previous.fragments[0].clone(),
+            &[input],
+            &mut output,
+            &mut std::io::sink(),
+            &mut installed::NoTimer,
+        )
+        .unwrap();
+    assert!(matches!(
+        report.observations.last().map(|item| &item.kind),
+        Some(conduit_core::ObservationKind::PlanTerminal {
+            disposition: conduit_core::TerminalDisposition::Completed
+        })
+    ));
+    let [item] = output.0.as_slice() else {
+        panic!()
+    };
+    assert_eq!(item.front_port_id.as_str(), "decision");
+    assert_eq!(item.track, ConnectionTrack::Payload);
+    let value = StructuredInfoValue::from_canonical_bytes(&item.bytes).unwrap();
+    let StructuredInfoValueShape::Variant { tag, .. } = value.shape() else {
+        panic!()
+    };
+    tag.to_owned()
+}
+
 pub(super) struct Decisions {
     sessions: [(&'static str, Option<usize>, Option<String>); 3],
 }
@@ -125,6 +171,16 @@ impl Decisions {
     }
 }
 pub(super) fn exercise() -> Decisions {
+    let (mut case, program) = installed::case_for_source(
+        conduit_std_host::StdHostConfig {
+            host_id: "host/introduction".into(),
+            boot_id: "boot/introduction".into(),
+            offer_generation: conduit_core::OfferGeneration(1),
+        },
+        include_str!("../../../../plots/live-conversation/familiarity-introduction.conduit"),
+        "familiarity-introduction",
+        true,
+    );
     let (mut mask, mut output) = scanout::surface();
     let mut sessions = Vec::with_capacity(3);
     let mut stale = None;
@@ -141,7 +197,27 @@ pub(super) fn exercise() -> Decisions {
         assert_eq!(submitted.action_id, "review");
         assert_eq!(submitted.target, session);
         let proposed = std::str::from_utf8(&submitted.arguments[0].value).unwrap();
+        let evidence = |interaction: &FaceInteraction, same_proposal| proof::Evidence {
+            action: match interaction.action_id.as_str() {
+                "review" => "review",
+                "confirm" => "confirm",
+                "decline" => "decline",
+                _ => panic!(),
+            },
+            session_current: interaction.target == session,
+            private_view: true,
+            participant_bound: participant.is_some(),
+            name_valid: !proposed.trim().is_empty() && !proposed.chars().any(char::is_control),
+            same_proposal,
+            entry_revision: submitted.face_revision,
+            interaction_revision: interaction.face_revision,
+        };
+        assert_eq!(
+            decide(&mut case, &program, evidence(&submitted, false)),
+            "review_required"
+        );
         let review = form(session, revision + 1, Some(proposed));
+        let expected = review.identity.clone();
         mask.present(review, revision + 1, revision + 1, &mut output)
             .unwrap();
         assert!(mask.submit(request).is_err());
@@ -152,10 +228,15 @@ pub(super) fn exercise() -> Decisions {
         stale = Some(choice.clone());
         let accepted = mask.submit(choice).unwrap().interaction;
         assert_eq!(accepted.target, session);
-        if accepted.action_id == "confirm" {
+        let decision = decide(
+            &mut case,
+            &program,
+            evidence(&accepted, accepted.face_id == expected.as_str()),
+        );
+        if decision == "confirmed" {
             sessions.push((session, participant, Some(proposed.to_owned())));
         } else {
-            assert_eq!(accepted.action_id, "decline");
+            assert_eq!(decision, "declined");
             sessions.push((session, participant, None));
         }
     }
