@@ -121,7 +121,11 @@ pub(crate) fn check_document(
     checked_plots.sort_by(|left, right| left.name.cmp(&right.name));
     let source_sugar_expansions = pending_source_sugar_expansions
         .into_iter()
-        .chain(plots.iter().filter_map(expression_body_expansion))
+        .chain(
+            plots
+                .iter()
+                .filter_map(|plot| expression_body_expansion(plot, &glyph_notation_scope)),
+        )
         .map(|expansion| SourceSugarExpansion {
             checked_plot_id: checked_plots
                 .iter()

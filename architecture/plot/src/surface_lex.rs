@@ -193,9 +193,31 @@ pub(crate) fn top_level_positions_in_scope(
 
 pub(crate) fn delimiters_are_balanced(text: &str) -> bool {
     let mut delimiters = Vec::new();
+    scan_delimiters(text, &mut delimiters, None, |_| {}) && delimiters.is_empty()
+}
+
+/// Carry only open delimiters across lines. Quoted literals close on their own line.
+pub(crate) fn scan_delimiters(
+    text: &str,
+    delimiters: &mut Vec<char>,
+    scope: Option<&crate::GlyphNotationScope>,
+    mut newline: impl FnMut(usize),
+) -> bool {
     let mut quote = None;
     let mut escaped = false;
-    for character in text.chars() {
+    let mut offset = 0;
+    while offset < text.len() {
+        if quote.is_none() {
+            if let Some(literal) = scope.and_then(|scope| scope.scan_at(text, offset)) {
+                offset += literal.consumed_bytes;
+                continue;
+            }
+        }
+        let character = text[offset..].chars().next().unwrap();
+        if quote.is_none() && matches!(character, '\r' | '\n') {
+            newline(offset);
+        }
+        offset += character.len_utf8();
         if let Some(active) = quote {
             if character == active && !escaped {
                 quote = None;
@@ -212,7 +234,7 @@ pub(crate) fn delimiters_are_balanced(text: &str) -> bool {
             _ => {}
         }
     }
-    delimiters.is_empty() && quote.is_none()
+    quote.is_none()
 }
 
 pub(crate) fn is_name(text: &str) -> bool {

@@ -52,6 +52,7 @@ for the published product's exact release.
 | Decimal/hex/binary/octal literals and separators | [[Scalar literals|Plots-and-flow#systems-grade-scalar-expressions]] |
 | Text quoting, escapes, Unicode and source comments | [[Text and source spelling|Plots-and-flow#text-and-source-spelling]] |
 | Unary, arithmetic, comparison, equality, bitwise, shift and Boolean expressions | [[Complete expression Plots|Plots-and-flow#complete-expression-plots]] |
+| Multiline parenthesized expression bodies | [[Wrapped quantity expression|Current-language-surface#quantity-expressions-and-named-expression-inputs]] |
 | Pure expression Plot, input `.`, field and tuple projections | [[Expression Plot|Conduitese-by-example#a-pure-plot-with-a-default-parameter]] and [[structures|Types-and-state#anonymous-finite-structures]] |
 | Ternary evaluates one pure branch | [[Choice|Conduitese-by-example#choose-a-payload-bearing-variant]] |
 | Immutable local dependencies and record punning | [[Locals|Plots-and-flow#immutable-locals]] |
