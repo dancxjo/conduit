@@ -55,6 +55,12 @@ identifies `N` as the failing extent and prints the resolved count and the
 allowed range. Reversed sequence bounds identify the maximum expression and
 the minimum count it must admit. These failures occur during Source checking.
 
+Run `conduit expand <source.conduit> --json` to inspect checked Fore
+ports alongside the closed Type shapes and source spans. The port view
+lists its resolved Info kind, temporal mode, checked value byte bound and
+any explicit authored bound. Queue capacity, work and the selected Back
+are properties of a Plan.
+
 Patchbay's Cord inspection shows the authored Plot, line and column when
 the checked graph carries one exact source origin. The Patchbay Workbench
 opens the composite filter with its named child and exact input and output
