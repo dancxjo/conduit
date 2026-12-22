@@ -209,8 +209,9 @@ impl Owner {
         root: &Path,
         payload: Option<Vec<u8>>,
         maximum_millis: u64,
+        condition: Option<conduit_std_host::body_execution::StatePrecondition<'_>>,
     ) -> Result<ResidenceOutcome, String> {
-        self.run_selected_residence_with_receipt(root, payload, maximum_millis, None, |_, _| {
+        self.run_selected_residence_with_receipt(root, payload, maximum_millis, condition, None, |_, _| {
             Ok(None)
         })
     }
@@ -220,6 +221,7 @@ impl Owner {
         root: &Path,
         payload: Option<Vec<u8>>,
         maximum_millis: u64,
+        condition: Option<conduit_std_host::body_execution::StatePrecondition<'_>>,
         recording_recovery_digest: Option<[u8; 32]>,
         acceptance: impl FnOnce(&Self, &ResidenceOutcome) -> Result<Option<serde_json::Value>, String>,
     ) -> Result<ResidenceOutcome, String> {
@@ -318,7 +320,10 @@ impl Owner {
                             control: &control,
                             keyboard: None,
                         },
-                        worker_selection.execution(recording_recovery_digest),
+                        conduit_std_host::BodyExecutionResidence {
+                            state_precondition: condition,
+                            ..worker_selection.execution(recording_recovery_digest)
+                        },
                         &inputs,
                         &mut currents,
                         &mut output,

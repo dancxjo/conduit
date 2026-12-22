@@ -8,6 +8,7 @@ pub(crate) use controller::service_workset_tests::{
 };
 mod image;
 mod native_observation;
+mod residence_condition;
 mod retained_source;
 mod state;
 use conduit_body::ResidentPlot;
@@ -296,6 +297,8 @@ enum Request {
         maximum_millis: u64,
     },
     ResidenceRun {
+        #[serde(default)]
+        expected_current: residence_condition::ExpectedCurrent,
         json: Option<String>,
         maximum_millis: u64,
     },
@@ -432,12 +435,12 @@ pub(crate) fn run(source: &Path, directory: &Path, name: &str) -> Result<(), Str
                             #[cfg(not(target_os = "linux"))]
                             owner.plan_with_source(&canonical_source, &checked)?;
                         }
-                        Request::ResidenceRun { json, maximum_millis } => {
+                        Request::ResidenceRun { json, maximum_millis, expected_current } => {
                             if length > 16 * 1024 { return Err("residence request exceeds 16 KiB".into()); }
                             #[cfg(target_os = "linux")]
-                            emit(&owner.run_residence_json(&root, json, maximum_millis)?)?;
+                            emit(&owner.run_residence_json(&root, json, maximum_millis, expected_current)?)?;
                             #[cfg(not(target_os = "linux"))]
-                            { let _ = (json, maximum_millis); return Err("selected Body residence requires Linux".into()); }
+                            { let _ = (json, maximum_millis, expected_current); return Err("selected Body residence requires Linux".into()); }
                         }
                         Request::Run { maximum_millis } => {
                             #[cfg(target_os = "linux")]

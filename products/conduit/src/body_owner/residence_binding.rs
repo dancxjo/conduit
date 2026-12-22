@@ -29,6 +29,7 @@ impl Owner {
         root: &Path,
         json: Option<String>,
         maximum_millis: u64,
+        expected: super::super::residence_condition::ExpectedCurrent,
     ) -> Result<serde_json::Value, String> {
         let payload = json
             .map(|json| {
@@ -40,7 +41,8 @@ impl Owner {
                 Ok(json.into_bytes())
             })
             .transpose()?;
-        let outcome = self.run_selected_residence(root, payload, maximum_millis)?;
+        let condition = expected.checked(payload.is_some())?;
+        let outcome = self.run_selected_residence(root, payload, maximum_millis, condition)?;
         let (completion, reference) = match &outcome.completion {
             ResidenceCompletion::Published(reference) => {
                 ("published", Some(reference.encode().map_err(super::debug)?))
