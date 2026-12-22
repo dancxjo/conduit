@@ -72,6 +72,9 @@ impl Dialogue {
             if !lab.drained() {
                 return false;
             }
+            encounter
+                .resume_listening(&owner.session, self.observation, Instant::now())
+                .unwrap();
             self.draining = false;
             if lab.final_reply() {
                 self.audit(false);
@@ -142,6 +145,9 @@ impl Dialogue {
                 assert_eq!(reading.face_revision, face.revision);
                 assert!(!reading.clauses.is_empty());
                 assert!(reading.clauses.len() <= conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS);
+                encounter
+                    .wait_for_reply(&owner.session, self.observation)
+                    .unwrap();
                 lab.opening_result(true);
                 for (index, clause) in reading.clauses.iter().enumerate() {
                     lab.send(lab.turn, index.try_into().unwrap(), clause);
@@ -155,6 +161,9 @@ impl Dialogue {
                 let identity = pending.action().message().turn_identity.clone();
                 let receipt = owner.apply_runtime_chat_action(show, pending).unwrap();
                 assert_eq!(receipt["turn_identity"], identity);
+                encounter
+                    .wait_for_reply(&owner.session, self.observation)
+                    .unwrap();
                 lab.opening_result(true);
                 self.reply = Some(reply::Readout::new(identity));
                 eprintln!("Resident Chat {}", lab.turn);

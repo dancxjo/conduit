@@ -1,4 +1,4 @@
-# Age since the last admitted turn in this encounter.
+# Listening time since admission, or since capture reopened after a half-duplex reply.
 plot spoken-follow-up (
     >> elapsed: Duration
     current: Boolean >>

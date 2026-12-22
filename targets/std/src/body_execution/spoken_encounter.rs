@@ -94,6 +94,36 @@ impl OwnerEncounter<PreparedSpokenFollowUp> {
 }
 
 impl OwnerEncounter<ActiveSpokenFollowUp> {
+    /// Reserve the listening interval for the reply to this exact admission.
+    pub fn wait_for_reply(
+        &mut self,
+        session: &BodyLifecycleSession,
+        sequence: u64,
+    ) -> Result<(), EncounterRefusal> {
+        let play = self.binding.current(session)?;
+        if self.last_admitted != Some(sequence) {
+            return Err(EncounterRefusal::StaleObservation);
+        }
+        self.follow
+            .wait_for_reply(play)
+            .map_err(EncounterRefusal::FollowUp)
+    }
+
+    pub fn resume_listening(
+        &mut self,
+        session: &BodyLifecycleSession,
+        sequence: u64,
+        now: Instant,
+    ) -> Result<(), EncounterRefusal> {
+        let play = self.binding.current(session)?;
+        if self.last_admitted != Some(sequence) {
+            return Err(EncounterRefusal::StaleObservation);
+        }
+        self.follow
+            .resume_listening(play, now)
+            .map_err(EncounterRefusal::FollowUp)
+    }
+
     pub fn turn(
         &mut self,
         session: &BodyLifecycleSession,
