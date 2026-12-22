@@ -446,16 +446,43 @@ impl HostedLocalModelAdapter for OllamaLocalModelAdapter {
         placement: &PlannedGear,
         input: &[u8],
     ) -> LocalModelStreamStep {
-        if placement.kind_id.as_str() != conduit_ai::LLM_STREAM_GENERATE_KIND {
-            return LocalModelStreamStep::Terminal(super::ollama_stream::empty(
+        self.stream_step(placement, input, false)
+            .expect("blocking stream step always resolves")
+    }
+
+    fn poll_stream_step(
+        &mut self,
+        placement: &PlannedGear,
+        input: &[u8],
+    ) -> Option<LocalModelStreamStep> {
+        self.stream_step(placement, input, true)
+    }
+
+    fn cancel_stream(&mut self) {
+        self.active_stream = None;
+    }
+}
+
+impl OllamaLocalModelAdapter {
+    fn stream_step(
+        &mut self,
+        placement: &PlannedGear,
+        input: &[u8],
+        poll: bool,
+    ) -> Option<LocalModelStreamStep> {
+        if !matches!(
+            placement.kind_id.as_str(),
+            conduit_ai::LLM_STREAM_GENERATE_KIND | conduit_ai::LLM_STREAM_REPLIES_KIND
+        ) {
+            return Some(LocalModelStreamStep::Terminal(super::ollama_stream::empty(
                 conduit_ai::GeneratedTextFlowTerminal::ProviderLost,
-            ));
+            )));
         }
         if self.active_stream.is_none() {
             let Ok(input) = std::str::from_utf8(input) else {
-                return LocalModelStreamStep::Terminal(super::ollama_stream::empty(
+                return Some(LocalModelStreamStep::Terminal(super::ollama_stream::empty(
                     conduit_ai::GeneratedTextFlowTerminal::ProviderLost,
-                ));
+                )));
             };
             let maximum_output_bytes = configuration_count(placement, "maximum-output-bytes")
                 .unwrap_or(self.offer.limits.work.maximum_output_bytes())
@@ -473,24 +500,27 @@ impl HostedLocalModelAdapter for OllamaLocalModelAdapter {
                 maximum_output_bytes,
             ) {
                 Ok(session) => self.active_stream = Some(session),
-                Err(evidence) => return LocalModelStreamStep::Terminal(evidence),
+                Err(evidence) => return Some(LocalModelStreamStep::Terminal(evidence)),
             }
         }
-        let step = self
-            .active_stream
-            .as_mut()
-            .expect("stream was initialized")
-            .next();
-        match step {
+        let session = self.active_stream.as_mut().expect("stream was initialized");
+        #[cfg(unix)]
+        let step = if poll {
+            session.poll()?
+        } else {
+            session.next()
+        };
+        #[cfg(not(unix))]
+        let step = {
+            let _ = poll;
+            session.next()
+        };
+        Some(match step {
             super::ollama_stream::Step::Chunk(chunk) => LocalModelStreamStep::Chunk(chunk),
             super::ollama_stream::Step::Terminal(evidence) => {
                 self.active_stream = None;
                 LocalModelStreamStep::Terminal(evidence)
             }
-        }
-    }
-
-    fn cancel_stream(&mut self) {
-        self.active_stream = None;
+        })
     }
 }

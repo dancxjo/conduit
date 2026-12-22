@@ -74,6 +74,9 @@ impl<const PORTS: usize> StepBack<PORTS> for LocalModelBack {
                     // The final Host Call still owns the retained request.
                     // Clearing Back retention lets completion release it once.
                     self.input = None;
+                    if self.flow {
+                        return StepOutcome::Progress;
+                    }
                     self.stream_complete = true;
                     return StepOutcome::Complete;
                 }
@@ -91,6 +94,9 @@ impl<const PORTS: usize> StepBack<PORTS> for LocalModelBack {
                 }
                 _ => return step_fail(FailureCode::InvalidLifecycle, 5),
             }
+        }
+        if self.flow && self.stream && self.pending.is_some() {
+            return StepOutcome::Await;
         }
         if let Some(value) = io.input(PortId(0)) {
             if self.pending.is_some()
@@ -163,6 +169,7 @@ pub(super) fn validate(placement: &PlannedGear) -> Result<(), String> {
             | conduit_ai::LLM_INTERPRET_KIND
             | conduit_ai::LLM_PRESENT_KIND
             | conduit_ai::LLM_STREAM_GENERATE_KIND
+            | conduit_ai::LLM_STREAM_REPLIES_KIND
     ) || placement.kind_contract_revision != contract.kind_contract_revision
         || placement.execution_profile_id.as_str() != conduit_ai::LOCAL_MODEL_EXECUTION_PROFILE
         || placement.implementation_id.as_str() != conduit_ai::LOCAL_MODEL_IMPLEMENTATION
@@ -207,9 +214,26 @@ fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
     let maximum_output_bytes =
         u32::try_from(configuration_count(placement, "maximum-output-bytes")?)
             .map_err(|_| "local-model output bound does not fit the kernel".to_string())?;
+    if placement.kind_id.as_str() == conduit_ai::LLM_STREAM_REPLIES_KIND {
+        let event_bytes = conduit_ai::MAXIMUM_GENERATED_REPLY_EVENT_BYTES as u32;
+        return Ok(BackBudget {
+            value_items: 4,
+            value_bytes: maximum_input_bytes
+                .checked_mul(2)
+                .and_then(|bytes| bytes.checked_add(2 * event_bytes))
+                .ok_or("reply stream value budget overflow")?,
+            host_requests: 2 * conduit_ai::MAXIMUM_GENERATED_REPLY_EVENTS + 1,
+            sign_items: 64,
+            maximum_value_bytes: maximum_input_bytes.max(event_bytes),
+        });
+    }
     Ok(BackBudget {
         value_items: if placement.kind_id.as_str() == conduit_ai::LLM_STREAM_GENERATE_KIND {
             conduit_ai::MAXIMUM_GENERATED_TEXT_CHUNKS as u16
+        } else if placement.kind_id.as_str() == conduit_ai::LLM_GENERATE_FLOW_KIND {
+            // One in-flight input can coexist with the next queued input and
+            // the current provider result.
+            2
         } else {
             1
         },
@@ -217,6 +241,10 @@ fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
             maximum_output_bytes.saturating_add(
                 (conduit_ai::MAXIMUM_GENERATED_TEXT_CHUNKS as u32).saturating_mul(128),
             )
+        } else if placement.kind_id.as_str() == conduit_ai::LLM_GENERATE_FLOW_KIND {
+            maximum_output_bytes
+                .checked_add(maximum_input_bytes)
+                .ok_or("local-model Flow value budget overflow")?
         } else {
             maximum_output_bytes
         },
@@ -247,9 +275,15 @@ fn prepare(
         pending: None,
         next_request: 0,
         closed: false,
-        flow: placement.kind_id.as_str() == conduit_ai::LLM_GENERATE_FLOW_KIND,
+        flow: matches!(
+            placement.kind_id.as_str(),
+            conduit_ai::LLM_GENERATE_FLOW_KIND | conduit_ai::LLM_STREAM_REPLIES_KIND
+        ),
         emitted: false,
-        stream: placement.kind_id.as_str() == conduit_ai::LLM_STREAM_GENERATE_KIND,
+        stream: matches!(
+            placement.kind_id.as_str(),
+            conduit_ai::LLM_STREAM_GENERATE_KIND | conduit_ai::LLM_STREAM_REPLIES_KIND
+        ),
         stream_complete: false,
         input: None,
     }))

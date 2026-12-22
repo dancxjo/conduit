@@ -1,13 +1,17 @@
 //! Checkpoint-local names bound to existing semantic model ports during preparation.
 
 use crate::{
-    onnx_metadata::{inspect_onnx, OnnxDimension, OnnxMetadata, OnnxMetadataRefusal, OnnxPort},
+    onnx_metadata::{
+        inspect_inline_onnx, inspect_inline_onnx_operators, inspect_onnx, inspect_onnx_operators,
+        OnnxDimension, OnnxMetadata, OnnxMetadataRefusal, OnnxOperator, OnnxPort,
+    },
     AdmittedModelResource, ModelDimensionConstraint, ModelPortConstraint, ModelValueConstraint,
 };
 use alloc::{string::String, vec::Vec};
 use conduit_core::semantic_digest;
 
 pub const ONNX_FORMAT_PROFILE: &str = "model/onnx@1";
+pub const INLINE_ONNX_FORMAT_PROFILE: &str = "model/onnx-inline-attributes@1";
 pub const ONNX_SIDECAR_PROFILE: &str = "model/onnx-bounded-signature@1";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,9 +60,11 @@ impl ImportedOnnxResource {
         sidecar: &OnnxSidecar,
     ) -> Result<Self, ImportedOnnxRefusal> {
         use ImportedOnnxRefusal as R;
-        if resource.artifact().format_profile != ONNX_FORMAT_PROFILE {
-            return Err(R::Format);
-        }
+        let inspect = match resource.artifact().format_profile.as_str() {
+            ONNX_FORMAT_PROFILE => inspect_onnx,
+            INLINE_ONNX_FORMAT_PROFILE => inspect_inline_onnx,
+            _ => return Err(R::Format),
+        };
         let signature = resource.signature();
         if signature.operations.get().as_slice() != [crate::ModelOperation::Infer] {
             return Err(R::Signature);
@@ -66,7 +72,7 @@ impl ImportedOnnxResource {
         if signature.semantic_digest().map_err(|_| R::Signature)? != sidecar.signature_identity {
             return Err(R::Signature);
         }
-        let metadata = inspect_onnx(resource.bytes(), sidecar.graph_sha256).map_err(R::Metadata)?;
+        let metadata = inspect(resource.bytes(), sidecar.graph_sha256).map_err(R::Metadata)?;
         if metadata.graph_name != sidecar.graph_name {
             return Err(R::GraphName);
         }
@@ -102,6 +108,14 @@ impl ImportedOnnxResource {
             sidecar: sidecar.clone(),
             sidecar_identity,
         })
+    }
+
+    pub(crate) fn operators(&self) -> Result<Vec<OnnxOperator>, OnnxMetadataRefusal> {
+        let inspect = match self.resource.artifact().format_profile.as_str() {
+            INLINE_ONNX_FORMAT_PROFILE => inspect_inline_onnx_operators,
+            _ => inspect_onnx_operators,
+        };
+        inspect(self.resource.bytes(), self.metadata.sha256)
     }
 
     pub fn resource(&self) -> &AdmittedModelResource {

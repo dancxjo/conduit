@@ -23,6 +23,7 @@ use std::{collections::BTreeMap, path::PathBuf, sync::mpsc};
 mod cadenced;
 mod capture_evidence;
 mod clock;
+mod committed_input;
 mod model;
 mod output;
 mod planning;
@@ -39,8 +40,11 @@ pub(super) struct StdCognitionArgs {
     #[arg(long)]
     serial_path: Option<PathBuf>,
     /// One human utterance per episode, in order.
-    #[arg(long, required = true)]
+    #[arg(long, required_unless_present = "committed_message")]
     utterance: Vec<String>,
+    /// One canonical committed Tongues user message file per episode, in order.
+    #[arg(long, conflicts_with = "utterance")]
+    committed_message: Vec<PathBuf>,
     /// Retain reflected utterances for recall within this Play.
     #[arg(long)]
     retain: bool,
@@ -63,8 +67,11 @@ const RESUMABLE_SOURCE: &str =
     include_str!("../../../../plots/pete-cognition-resumable/main.conduit");
 const CREATE_SOURCE: &str = "pete/cognition-create";
 
-pub(super) fn run(args: StdCognitionArgs, dry_run: bool) -> Result<(), String> {
+pub(super) fn run(mut args: StdCognitionArgs, dry_run: bool) -> Result<(), String> {
     args.model.validate()?;
+    if !args.committed_message.is_empty() {
+        args.utterance = committed_input::read(&args.committed_message)?;
+    }
     if !(1..=16).contains(&args.utterance.len())
         || args
             .utterance

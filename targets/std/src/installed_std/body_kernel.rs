@@ -29,10 +29,14 @@ use creche_route::CrecheRoute;
 mod clock_observation;
 mod data_text;
 mod fore_route;
+mod local_generation;
 mod parsec_acknowledged_map;
 mod parsec_sources;
 mod parsec_terminal_owner;
+mod playback;
 mod scalar_math;
+mod wav_artifact;
+mod whisper_clip;
 pub(crate) use parsec_terminal_owner::QualifiedParsecInstruction;
 mod each_route;
 mod scan_route;
@@ -49,10 +53,25 @@ mod host_calls;
 #[path = "body_kernel/preparation.rs"]
 mod materialization;
 pub(crate) mod memory;
+mod microphone_clip;
 pub(crate) mod native_source;
 mod startup;
 
 pub(crate) struct BodyKernel<'a> {
+    playback_sessions: playback::Sessions,
+    whisper_clip: Option<whisper_clip::Session<'a>>,
+    local_generation: Option<local_generation::Session<'a>>,
+    conversation: host_calls::conversation::Conversation<'a>,
+    #[cfg(all(feature = "native-model-backing", target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    ryan: host_calls::ryan::Sessions,
+    generated_speech: host_calls::generated_speech::Commits,
+    recognition_commits: host_calls::recognition_commit::Commits,
+    microphone_clip: Option<microphone_clip::Session<'a>>,
+    speech_windows: host_calls::speech_window::Windows,
+    wav_artifacts: Vec<(
+        conduit_kernel::NodeId,
+        crate::hosted_wav_artifact::WavArtifactSession,
+    )>,
     startup_outputs: Vec<(
         conduit_kernel::NodeId,
         crate::hosted_audio::startup_chime::PreparedChimeOutput,

@@ -67,6 +67,7 @@ impl BodyLiveForeQueue {
         Ok(Self {
             plan_id: fragment.plan_id.clone(),
             fragment_id: Some(fragment.fragment_id.clone()),
+            peer: None,
             port: (**port).clone(),
             maximum_items,
             control,

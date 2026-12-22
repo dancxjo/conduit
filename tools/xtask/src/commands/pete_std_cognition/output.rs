@@ -20,6 +20,9 @@ impl ExternalForeOutputAdapter for EpisodeOutput {
             self.acknowledge();
             return Ok(());
         }
+        if delivery.front_port_id.as_str() != "episodes" {
+            return Err("unexpected Pete output port".into());
+        }
         let episode = conduit_chat::EpisodeRecord::decode(&delivery.bytes)
             .map_err(|error| format!("decode Pete episode: {error:?}"))?;
         if let Some(archive) = &mut self.archive {
@@ -35,6 +38,28 @@ impl ExternalForeOutputAdapter for EpisodeOutput {
         self.delivered_episode = *episode.episode();
         self.acknowledge();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unexpected_port_cannot_advance_episode_acknowledgement() {
+        let mut output = EpisodeOutput::new(None, None, None, 4);
+        let delivery = ExternalForeDelivery::new(
+            "unexpected".into(),
+            conduit_core::ConnectionTrack::Payload,
+            conduit_core::kind_id("fixture/episode"),
+            0,
+            Vec::<u8>::new(),
+        );
+        assert_eq!(
+            output.deliver(delivery).unwrap_err(),
+            "unexpected Pete output port"
+        );
+        assert_eq!(output.acknowledged_episode(), 4);
     }
 }
 

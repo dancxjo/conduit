@@ -17,7 +17,9 @@ pub(super) struct BodyChatPromptBack {
     next_request: u32,
     queued_human: Option<ValueRef>,
     emit_human: bool,
+    context_ready: bool,
     closed: [bool; 3],
+    close_with_messages: bool,
 }
 
 impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
@@ -29,16 +31,22 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
             match (outcome.disposition, outcome.output, outcome.failure) {
                 (HostCallDisposition::Completed, Some(output), None) => {
                     if self.queued_human.is_some() {
-                        if !io.output_ready(PortId(0)) || !io.output_ready(PortId(1)) {
+                        if !io.output_ready(PortId(0))
+                            || (self.emit_human && !io.output_ready(PortId(1)))
+                        {
                             return StepOutcome::Await;
                         }
                         let human = self.queued_human.expect("queued human message");
                         io.consume_host_completion()
                             .expect("observed Body Chat prompt completion");
+                        io.consume(PortId(0))
+                            .expect("borrowed Body Chat human message");
                         io.send(PortId(0), output.value)
                             .expect("ready Body Chat prompt output");
-                        io.send(PortId(1), human)
-                            .expect("ready Body Chat human-message output");
+                        if self.emit_human {
+                            io.send(PortId(1), human)
+                                .expect("ready Body Chat human-message output");
+                        }
                         self.queued_human = None;
                     } else {
                         if !io.output_ready(PortId(2)) {
@@ -56,6 +64,7 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
                     io.consume_host_completion()
                         .expect("observed Body Chat state completion");
                     self.pending = None;
+                    self.context_ready = true;
                     return StepOutcome::Progress;
                 }
                 (HostCallDisposition::Denied, _, _) => {
@@ -65,7 +74,10 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
                 _ => return step_fail(FailureCode::HostCallFailed, 3),
             }
         }
-        for port in 0..3_u16 {
+        for port in [2, 1, 0] {
+            if port != 2 && !self.context_ready {
+                continue;
+            }
             let id = PortId(port);
             let Some(value) = io.input(id) else {
                 continue;
@@ -83,12 +95,16 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
                 return step_fail(FailureCode::IdentityCapacityExhausted, 6);
             };
             if port == 0 {
-                self.queued_human =
-                    Some(io.take_input(id).expect("present Body Chat human message"));
+                self.queued_human = Some(
+                    io.borrow_input_for_call(id)
+                        .expect("present Body Chat human message"),
+                );
             } else {
                 io.consume(id).expect("present Body Chat state input");
             }
-            io.request_host_call(request, HostCallId(port), input)
+            // Operation IDs follow canonical contract order, independent of port order.
+            let operation = HostCallId([1, 2, 0][usize::from(port)]);
+            io.request_host_call(request, operation, input)
                 .expect("Body Chat prompt Host Call");
             self.next_request = next;
             self.pending = Some(request);
@@ -100,14 +116,14 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
                 io.consume_closed(id)
                     .expect("observed Body Chat input closure");
                 self.closed[usize::from(port)] = true;
-                return StepOutcome::Progress;
+                return if port == 0 && self.close_with_messages {
+                    StepOutcome::Complete
+                } else {
+                    StepOutcome::Progress
+                };
             }
         }
         StepOutcome::Await
-    }
-
-    fn retains_host_call_input(&self, _request: RequestId, value: ValueRef) -> bool {
-        self.queued_human == Some(value)
     }
 
     fn cancel(&mut self) {
@@ -121,7 +137,18 @@ const fn step_fail(code: FailureCode, detail: u16) -> StepOutcome {
     StepOutcome::Fail(Failure { code, detail })
 }
 
-impl BodyChatPromptBack {}
+impl BodyChatPromptBack {
+    pub(super) fn select_routes(
+        &mut self,
+        fragment: &conduit_plan_lowering::lowering::LoweredPlanFragment,
+        node: conduit_kernel::NodeId,
+    ) {
+        let response = conduit_kernel::CordEndpoint::local(node, PortId(1));
+        self.close_with_messages = !fragment.cords.iter().any(|cord| cord.spec.sink == response);
+        let human = conduit_kernel::CordEndpoint::local(node, PortId(1));
+        self.emit_human = fragment.cords.iter().any(|cord| cord.spec.source == human);
+    }
+}
 
 pub(super) struct BodyChatPromptHost {
     state: Option<conduit_chat::BodyChatPromptState>,
@@ -129,7 +156,7 @@ pub(super) struct BodyChatPromptHost {
 }
 
 impl BodyChatPromptHost {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             state: None,
             output: Vec::with_capacity(conduit_chat::MAXIMUM_BODY_CHAT_PROMPT_BYTES),
@@ -236,8 +263,10 @@ fn prepare(
         pending: None,
         next_request: 0,
         queued_human: None,
-        emit_human: false,
+        emit_human: true,
+        context_ready: false,
         closed: [false; 3],
+        close_with_messages: false,
     }))
 }
 

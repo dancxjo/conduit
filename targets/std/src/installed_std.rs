@@ -115,6 +115,7 @@ mod measurement_plot_back;
 pub(crate) use measurement_plot_back::tests::plan as measurement_plan_fixture;
 mod math_host;
 mod microphone_clip_back;
+mod microphone_pcm_back;
 mod microphone_host;
 mod midi_input_back;
 mod midi_output_back;
@@ -125,6 +126,8 @@ mod native_speech_back;
 mod navigation_backs;
 mod pacing_backs;
 mod pattern_comparison_back;
+mod pcm_conversion_host;
+mod playback_host;
 mod pcm_profile_conversion_back;
 mod preparation;
 mod prepared_host_calls;
@@ -178,6 +181,7 @@ mod recurrence_back;
 mod recurrence_codec;
 mod recurrence_encoding;
 mod remote_fragment_kernel;
+pub(crate) use remote_fragment_kernel::RemoteLocalGeneration;
 mod render_demand_back;
 mod rhythm_compare_back;
 pub(super) mod rhythm_compare_host;
@@ -185,8 +189,11 @@ mod robotics_backs;
 mod robotics_effect;
 mod sequence_normalization_back;
 mod simple_face_host;
+mod speech_endpoint_back;
 mod speech_recognition_adapter_back;
-mod speech_synthesis_back;
+#[cfg(all(feature = "native-model-backing", target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+mod ryan_speech_host;
+pub(crate) mod speech_synthesis_back;
 mod speech_synthesis_host;
 mod spoken_mask_backs;
 mod state_select_back;
@@ -2645,10 +2652,10 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                         host.push(input)?;
                         None
                     } else {
-                        Some(host.close()?)
+                        Some(host.finish_window()?)
                     };
                 let output = completion
-                    .map(|encoded| scheduler.store_host_value(&encoded))
+                    .map(|encoded| scheduler.store_host_value(encoded))
                     .transpose()
                     .map_err(|error| format!("store speech-window output: {error:?}"))?
                     .map(|value| {

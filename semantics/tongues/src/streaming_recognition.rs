@@ -121,10 +121,28 @@ pub fn decode_recognition_event(
     }
     let event: speaking::StreamEvent =
         serde_json::from_slice(encoded).map_err(|_| StreamingRecognitionRefusal::InvalidEvent)?;
-    if encode_recognition_event(&event)? != encoded {
+    if !matches_canonical_json(&event, encoded) {
         return Err(StreamingRecognitionRefusal::InvalidEvent);
     }
     Ok(event)
+}
+
+pub(super) fn matches_canonical_json(value: &impl serde::Serialize, bytes: &[u8]) -> bool {
+    let mut comparison = CanonicalEventBytes(Some(bytes));
+    serde_json::to_writer(&mut comparison, value).is_ok() && comparison.0 == Some(&[])
+}
+
+struct CanonicalEventBytes<'a>(Option<&'a [u8]>);
+
+impl std::io::Write for CanonicalEventBytes<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 = self.0.and_then(|remaining| remaining.strip_prefix(bytes));
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 /// Crosses the Conduit Body boundary only for an immutable recognition commit
@@ -136,15 +154,69 @@ pub fn committed_user_message(
     let Some((segment_id, text)) = speaking::committed_recognition_segment(event) else {
         return Ok(None);
     };
-    if text.is_empty() || text.len() > MAXIMUM_RECOGNIZED_TEXT_BYTES {
+    if !valid_committed_text(text) {
         return Err(StreamingRecognitionRefusal::InvalidEvent);
     }
     Ok(Some(CommittedUserMessage {
-        turn_identity: format!("tongues/{}/turn", segment_id.0),
+        turn_identity: format!(
+            "{TURN_IDENTITY_PREFIX}{}{TURN_IDENTITY_SUFFIX}",
+            segment_id.0
+        ),
         role: "user".into(),
         source: "committed-external-speech".into(),
         text: text.into(),
     }))
+}
+
+/// Prepared storage for the canonical user message projected from a Tongues event.
+pub struct PreparedRecognitionCommit {
+    message: CommittedUserMessage,
+}
+
+impl PreparedRecognitionCommit {
+    pub fn prepare() -> Self {
+        Self {
+            message: CommittedUserMessage {
+                turn_identity: String::with_capacity(MAXIMUM_TURN_IDENTITY_BYTES),
+                role: "user".into(),
+                source: "committed-external-speech".into(),
+                text: String::with_capacity(MAXIMUM_RECOGNIZED_TEXT_BYTES),
+            },
+        }
+    }
+
+    pub fn encode_event_into<'a>(
+        &mut self,
+        event: &speaking::StreamEvent,
+        output: &'a mut [u8],
+    ) -> Result<Option<&'a [u8]>, StreamingRecognitionRefusal> {
+        let Some((segment_id, text)) = speaking::committed_recognition_segment(event) else {
+            return Ok(None);
+        };
+        if !valid_committed_text(text)
+            || segment_id.0.len()
+                > MAXIMUM_TURN_IDENTITY_BYTES
+                    - TURN_IDENTITY_PREFIX.len()
+                    - TURN_IDENTITY_SUFFIX.len()
+        {
+            return Err(StreamingRecognitionRefusal::InvalidEvent);
+        }
+        self.message.turn_identity.clear();
+        self.message.turn_identity.push_str(TURN_IDENTITY_PREFIX);
+        self.message.turn_identity.push_str(&segment_id.0);
+        self.message.turn_identity.push_str(TURN_IDENTITY_SUFFIX);
+        self.message.text.clear();
+        self.message.text.push_str(text);
+        encode_committed_user_message_into(&self.message, output).map(Some)
+    }
+}
+
+const MAXIMUM_TURN_IDENTITY_BYTES: usize = 256;
+const TURN_IDENTITY_PREFIX: &str = "tongues/";
+const TURN_IDENTITY_SUFFIX: &str = "/turn";
+
+fn valid_committed_text(text: &str) -> bool {
+    !text.is_empty() && text.len() <= MAXIMUM_RECOGNIZED_TEXT_BYTES
 }
 
 pub fn project_committed_turn_text(
@@ -153,9 +225,8 @@ pub fn project_committed_turn_text(
     if message.role != "user"
         || message.source != "committed-external-speech"
         || message.turn_identity.is_empty()
-        || message.turn_identity.len() > 256
-        || message.text.is_empty()
-        || message.text.len() > MAXIMUM_RECOGNIZED_TEXT_BYTES
+        || message.turn_identity.len() > MAXIMUM_TURN_IDENTITY_BYTES
+        || !valid_committed_text(&message.text)
     {
         return Err(StreamingRecognitionRefusal::InvalidEvent);
     }
@@ -172,6 +243,25 @@ pub fn encode_committed_user_message(
         return Err(StreamingRecognitionRefusal::BoundExceeded);
     }
     Ok(encoded)
+}
+
+/// Serialize into caller-owned storage without growing it.
+pub fn encode_committed_user_message_into<'a>(
+    message: &CommittedUserMessage,
+    output: &'a mut [u8],
+) -> Result<&'a [u8], StreamingRecognitionRefusal> {
+    project_committed_turn_text(message)?;
+    let capacity = output.len().min(MAXIMUM_COMMITTED_USER_MESSAGE_BYTES);
+    let mut remaining = &mut output[..capacity];
+    serde_json::to_writer(&mut remaining, message).map_err(|error| {
+        if error.io_error_kind() == Some(std::io::ErrorKind::WriteZero) {
+            StreamingRecognitionRefusal::BoundExceeded
+        } else {
+            StreamingRecognitionRefusal::InvalidEvent
+        }
+    })?;
+    let length = capacity - remaining.len();
+    Ok(&output[..length])
 }
 
 pub fn project_encoded_committed_turn_text(

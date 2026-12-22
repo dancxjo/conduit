@@ -23,6 +23,7 @@ mod body_time_step;
 mod evidence;
 mod vision;
 mod voice;
+pub(crate) use voice::RemoteLocalGeneration;
 
 fn semantic_data_refusal(detail: u16) -> HostCallOutcome {
     HostCallOutcome {
@@ -62,6 +63,7 @@ pub struct RemoteValueTransfer {
 
 mod host_work;
 mod microphone;
+mod microphone_pcm;
 mod worker_text;
 pub use host_work::{RemoteHostWork, RemoteHostWorkRef};
 
@@ -72,6 +74,7 @@ pub struct InstalledRemoteFragment {
     lowered: LoweredPlanFragment,
     placements: Vec<conduit_core::PlannedGear>,
     whisper_languages: super::whisper_language::WhisperLanguages,
+    pending_whisper_window: Option<voice::PendingWhisperWindow>,
     sessions: RemoteCordSessions,
     text_output_buffer: Vec<u8>,
     model_output_buffer: Vec<u8>,
@@ -83,6 +86,16 @@ pub struct InstalledRemoteFragment {
         Vec<Option<super::speech_recognition_adapter_back::SpeechResultToEventStreamHost>>,
     generated_speech_commit_hosts:
         Vec<Option<super::generated_speech_commit_back::GeneratedSpeechCommitHost>>,
+    #[cfg(all(
+        feature = "native-model-backing",
+        target_os = "linux",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    ))]
+    ryan: super::ryan_speech_host::Sessions,
+    playback: super::playback_host::Sessions,
+    microphone_capture: Option<microphone::RemoteCapture>,
+    microphone_pcm_capture: Option<super::microphone_host::pcm::PcmCapture>,
     body_chat_prompt_hosts: Vec<Option<super::body_chat_prompt_back::BodyChatPromptHost>>,
     vision_tracker: Option<crate::vision_tracker::LocalVisionTracker>,
     vision_request_sequence: u64,
@@ -117,6 +130,37 @@ impl InstalledRemoteFragment {
         play_sequence: u64,
         retention: RemoteSignRetention,
     ) -> Result<Self, String> {
+        Self::prepare_with_host_providers(
+            advertisement,
+            fragment,
+            play_sequence,
+            retention,
+            None,
+            #[cfg(all(
+                feature = "native-model-backing",
+                target_os = "linux",
+                target_arch = "x86_64",
+                target_env = "gnu"
+            ))]
+            None,
+        )
+    }
+
+    pub(crate) fn prepare_with_host_providers(
+        advertisement: &HostAdvertisement,
+        fragment: &PlanFragment,
+        play_sequence: u64,
+        retention: RemoteSignRetention,
+        selected_playback: Option<&crate::hosted_audio::HostedPlaybackSelection>,
+        #[cfg(all(
+            feature = "native-model-backing",
+            target_os = "linux",
+            target_arch = "x86_64",
+            target_env = "gnu"
+        ))]
+        ryan: Option<&crate::native_model_backing::ryan_provider::RyanBodyProvider>,
+    ) -> Result<Self, String> {
+        super::microphone_pcm_back::require_live_for_standing_capture(fragment)?;
         if advertisement.host_id != fragment.host_id || advertisement.boot_id != fragment.boot_id {
             return Err("remote fragment preparation requires its exact host and Boot".into());
         }
@@ -129,6 +173,43 @@ impl InstalledRemoteFragment {
         let whisper_languages =
             super::whisper_language::WhisperLanguages::prepare(fragment, &lowered.identity)?;
         let sessions = RemoteCordSessions::prepare(fragment, &lowered)?;
+        #[cfg(all(
+            feature = "native-model-backing",
+            target_os = "linux",
+            target_arch = "x86_64",
+            target_env = "gnu"
+        ))]
+        let ryan = voice::prepare_ryan_sessions(fragment, &lowered, ryan)?;
+        #[cfg(not(all(
+            feature = "native-model-backing",
+            target_os = "linux",
+            target_arch = "x86_64",
+            target_env = "gnu"
+        )))]
+        if fragment.placements.iter().any(|placement| {
+            placement.implementation_id.as_str() == conduit_std_offers::RYAN_STREAM_IMPLEMENTATION
+        }) {
+            return Err("remote Ryan provider is unavailable on this Host".into());
+        }
+
+        let playback = fragment
+            .placements
+            .iter()
+            .filter(|placement| {
+                placement.implementation_id.as_str()
+                    == conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION
+            })
+            .map(|placement| {
+                let node = lowered
+                    .identity
+                    .node_for_placement(&placement.placement_id)
+                    .ok_or("remote playback placement has no exact lowered node")?;
+                Ok((
+                    node,
+                    super::audio_play_back::prepare_session(placement, selected_playback)?,
+                ))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
 
         let mut value_items = 0_u16;
         let mut value_bytes = 0_u32;
@@ -175,7 +256,7 @@ impl InstalledRemoteFragment {
             #[cfg(target_os = "linux")]
             None,
         )?;
-        let drivers =
+        let mut drivers =
             preparation::prepare_operations(fragment, &lowered, &mut values, &play, None, None)?;
         let mut tables = KernelTables::prepare(&[&lowered])?;
         tables.bind_fusions(fragment, &lowered)?;
@@ -193,6 +274,13 @@ impl InstalledRemoteFragment {
             remote_sign_bytes,
         )
         .map_err(|error| format!("remote fragment Sign store: {error:?}"))?;
+        for node in &lowered.nodes {
+            if let Some(super::InstalledBack::BodyChatPrompt(prompt)) =
+                drivers.get_mut(usize::from(node.node.0))
+            {
+                prompt.select_routes(&lowered, node.node);
+            }
+        }
         let scheduler = tables.install(drivers, values, signs)?;
         let recognized_turn_commit_hosts =
             super::recognized_turn_commit_back::prepare_hosts(fragment);
@@ -227,6 +315,7 @@ impl InstalledRemoteFragment {
             lowered,
             placements: fragment.placements.clone(),
             whisper_languages,
+            pending_whisper_window: None,
             sessions,
             text_output_buffer: Vec::with_capacity(super::contract::MAX_TEXT_BYTES as usize),
             model_output_buffer: Vec::with_capacity(
@@ -236,6 +325,16 @@ impl InstalledRemoteFragment {
             speech_window_hosts,
             speech_result_stream_hosts,
             generated_speech_commit_hosts,
+            #[cfg(all(
+                feature = "native-model-backing",
+                target_os = "linux",
+                target_arch = "x86_64",
+                target_env = "gnu"
+            ))]
+            ryan,
+            playback,
+            microphone_capture: None,
+            microphone_pcm_capture: None,
             body_chat_prompt_hosts,
             vision_tracker,
             vision_request_sequence: 0,
@@ -258,6 +357,40 @@ impl InstalledRemoteFragment {
     pub fn next_host_request(&mut self) -> Option<HostCallRequest> {
         self.scheduler.next_host_request()
     }
+    pub(crate) fn single_playback_lifecycle(
+        &self,
+    ) -> Option<crate::hosted_audio::PlaybackLifecycle> {
+        let [(_, playback)] = self.playback.as_slice() else {
+            return None;
+        };
+        Some(playback.lifecycle())
+    }
+
+    pub(crate) fn single_playback_drained_bursts(&self) -> u32 {
+        match self.playback.as_slice() {
+            [(_, playback)] => playback.drained_bursts(),
+            _ => 0,
+        }
+    }
+
+    pub fn playback_reports(&self) -> Vec<crate::hosted_audio::PlaybackReport> {
+        self.playback
+            .iter()
+            .map(|(_, session)| session.report())
+            .collect()
+    }
+
+    pub(crate) fn retire_playback(&mut self) -> Result<(), String> {
+        self.retire_playback_reports().map(drop)
+    }
+
+    pub(crate) fn retire_playback_reports(
+        &mut self,
+    ) -> Result<Vec<crate::hosted_audio::PlaybackReport>, String> {
+        let (reports, failure) = super::playback_host::retire(std::mem::take(&mut self.playback));
+        failure.map_or(Ok(reports), Err)
+    }
+
     pub fn complete_host_call(
         &mut self,
         request: HostCallRequest,
@@ -278,6 +411,18 @@ impl InstalledRemoteFragment {
             .iter()
             .find(|operation| operation.node == request.node && operation.call == request.call)
             .ok_or_else(|| "remote host request has no lowered contract identity".to_string())?;
+        if super::playback_host::supports(operation) {
+            super::playback_host::complete(
+                operation,
+                request,
+                &mut self.scheduler,
+                &mut self.playback,
+            )?;
+            return Ok(true);
+        }
+        if super::pcm_conversion_host::complete(operation, request, &mut self.scheduler)? {
+            return Ok(true);
+        }
         let contract = operation.contract_id.as_str();
         let maximum_output_bytes = operation.binding.maximum_output_bytes;
         let input = self
@@ -352,10 +497,10 @@ impl InstalledRemoteFragment {
                 host.push(input)?;
                 None
             } else {
-                Some(host.close()?)
+                Some(host.finish_window()?)
             };
             let output = output
-                .map(|bytes| self.scheduler.store_host_value(&bytes))
+                .map(|bytes| self.scheduler.store_host_value(bytes))
                 .transpose()
                 .map_err(|error| format!("store remote speech-window output: {error:?}"))?
                 .map(|value| BoundedValueRef::new(value, maximum_output_bytes))
@@ -696,6 +841,8 @@ impl InstalledRemoteFragment {
             .map_err(|error| format!("read remote std abnormal terminal: {error:?}"))
     }
     pub fn cancel(&mut self) -> Result<(), String> {
+        self.retire_microphone_capture();
+        self.pending_whisper_window.take();
         self.pending_body_context = None;
         for host in self.speech_window_hosts.iter_mut().flatten() {
             host.cancel();

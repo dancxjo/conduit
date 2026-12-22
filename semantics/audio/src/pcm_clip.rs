@@ -1,6 +1,8 @@
 //! Canonical finite PCM clip composed from exact contiguous PCM frames.
 
-use crate::{PcmClipProfile, PcmFrameHeader, PCM_FRAME_HEADER_ENCODED_LEN};
+use crate::{
+    PcmClipProfile, PcmFrameHeader, MAXIMUM_PCM_FRAMES_PER_BLOCK, PCM_FRAME_HEADER_ENCODED_LEN,
+};
 use alloc::vec::Vec;
 
 pub const AUDIO_PCM_CLIP_INFO_ID: &str = "audio/pcm-clip@1";
@@ -62,6 +64,77 @@ pub fn encode_pcm_clip(frames: &[&[u8]]) -> Result<Vec<u8>, PcmClipError> {
         encoded.extend_from_slice(frame);
     }
     Ok(encoded)
+}
+
+/// Encode one contiguous PCM extent into caller-owned clip storage.
+/// The header supplies the profile and starting clock position. The payload
+/// determines the total frame count and is split at the maximum block size.
+pub fn encode_contiguous_pcm_clip_into(
+    first_frame: PcmFrameHeader,
+    pcm: &[u8],
+    output: &mut [u8],
+) -> Result<usize, PcmClipError> {
+    if first_frame.discontinuity() {
+        return Err(PcmClipError::Discontinuity);
+    }
+    let start_frame = first_frame.start_frame();
+    let sample_bytes = usize::from(first_frame.representation().bytes_per_sample())
+        * usize::from(first_frame.layout().channels());
+    if pcm.is_empty() {
+        return Err(PcmClipError::Empty);
+    }
+    if !pcm.len().is_multiple_of(sample_bytes) {
+        return Err(PcmClipError::MalformedFrame);
+    }
+    let frame_count = u32::try_from(pcm.len() / sample_bytes)
+        .ok()
+        .filter(|count| *count <= MAXIMUM_PCM_CLIP_FRAMES)
+        .ok_or(PcmClipError::BoundExceeded)?;
+    start_frame
+        .checked_add(u64::from(frame_count))
+        .ok_or(PcmClipError::FrameCountOverflow)?;
+    let block_bytes = usize::from(MAXIMUM_PCM_FRAMES_PER_BLOCK) * sample_bytes;
+    let block_count = pcm.len().div_ceil(block_bytes);
+    if block_count > MAXIMUM_PCM_CLIP_BLOCKS {
+        return Err(PcmClipError::TooManyBlocks);
+    }
+    let block_overhead = 4 + PCM_FRAME_HEADER_ENCODED_LEN;
+    let bytes = HEADER_BYTES + pcm.len() + block_count * block_overhead;
+    if bytes > MAXIMUM_PCM_CLIP_BYTES || bytes > output.len() {
+        return Err(PcmClipError::BoundExceeded);
+    }
+    // Validate profile scalar bounds before writing any part of the clip.
+    let make_header = |count, start| {
+        PcmFrameHeader::new(
+            first_frame.representation(),
+            first_frame.sample_rate_hz(),
+            first_frame.layout(),
+            count,
+            first_frame.clock_id(),
+            start,
+            false,
+        )
+        .map_err(|_| PcmClipError::MalformedFrame)
+    };
+    make_header(1, start_frame)?;
+    output[..8].copy_from_slice(MAGIC);
+    output[8..10].copy_from_slice(&(block_count as u16).to_le_bytes());
+    output[10..HEADER_BYTES].copy_from_slice(&frame_count.to_le_bytes());
+
+    let mut offset = HEADER_BYTES;
+    let mut cursor = start_frame;
+    for block in pcm.chunks(block_bytes) {
+        let count = (block.len() / sample_bytes) as u16;
+        let header = make_header(count, cursor)?;
+        let encoded_length = (PCM_FRAME_HEADER_ENCODED_LEN + block.len()) as u32;
+        output[offset..offset + 4].copy_from_slice(&encoded_length.to_le_bytes());
+        output[offset + 4..offset + block_overhead].copy_from_slice(&header.encode());
+        let end = offset + block_overhead + block.len();
+        output[offset + block_overhead..end].copy_from_slice(block);
+        offset = end;
+        cursor += u64::from(count);
+    }
+    Ok(bytes)
 }
 
 /// An immutable, fully validated clip borrowed from admitted input storage.
@@ -275,6 +348,7 @@ fn validate_sequence<'a>(
 mod tests {
     use super::*;
     use crate::{PcmChannelLayout, PcmSampleRepresentation};
+    use alloc::vec;
 
     fn frame(start: u64, samples: &[i16]) -> Vec<u8> {
         let payload = samples
@@ -293,6 +367,26 @@ mod tests {
         .unwrap()
         .encode_frame(&payload)
         .unwrap()
+    }
+
+    #[test]
+    fn contiguous_writer_matches_canonical_clip_with_a_short_final_block() {
+        let block = MAXIMUM_PCM_FRAMES_PER_BLOCK as usize;
+        let first = frame(20, &vec![19; block]);
+        let last = frame(20 + block as u64, &[-9]);
+        let canonical = encode_pcm_clip(&[&first, &last]).unwrap();
+        let (header, first_samples) = PcmFrameHeader::decode_frame(&first).unwrap();
+        let (_, last_samples) = PcmFrameHeader::decode_frame(&last).unwrap();
+        let pcm = [first_samples, last_samples].concat();
+        let mut output = vec![0xaa; canonical.len()];
+        let short = output.len() - 1;
+        assert_eq!(
+            encode_contiguous_pcm_clip_into(header, &pcm, &mut output[..short]),
+            Err(PcmClipError::BoundExceeded)
+        );
+        assert!(output.iter().all(|byte| *byte == 0xaa));
+        let length = encode_contiguous_pcm_clip_into(header, &pcm, &mut output).unwrap();
+        assert_eq!(&output[..length], canonical);
     }
 
     #[test]

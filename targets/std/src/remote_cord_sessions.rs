@@ -6,8 +6,8 @@ use conduit_plan_lowering::lowering::{
     LoweredPlanFragment, LoweredRemoteEndpoint, RemoteCordDirection,
 };
 use conduit_wire::{
-    encode_session_frame_into, SessionBinding, SessionMachine, SessionMessage, SessionRole,
-    WireError,
+    decode_session_frame, encode_session_frame_into, SessionBinding, SessionMachine,
+    SessionMessage, SessionRole, WireError,
 };
 
 const MAXIMUM_REMOTE_ENDPOINTS: usize = 16;
@@ -49,6 +49,21 @@ impl RemoteCordSession {
             self.binding.limits.maximum_payload_bytes,
             self.binding.attachment.limits.maximum_frame_bytes,
         )
+    }
+
+    /// Decode within this Cord's admitted bounds and validate the exact
+    /// inbound session before exposing a borrowed payload to its owner.
+    pub fn admit_inbound_encoded<'a>(
+        &mut self,
+        input: &'a [u8],
+    ) -> Result<SessionMessage<'a>, WireError> {
+        let frame = decode_session_frame(
+            input,
+            self.binding.limits.maximum_payload_bytes,
+            self.binding.attachment.limits.maximum_frame_bytes,
+        )?;
+        self.machine.admit_inbound(frame)?;
+        Ok(frame.message)
     }
 
     /// Encode this exact session's Hello without cloning its borrowed identities.

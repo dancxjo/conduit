@@ -153,8 +153,10 @@ mod speech_commit;
 pub use speech_commit::*;
 #[cfg(feature = "speech")]
 mod espeak_speech;
+mod ryan_speech;
 #[cfg(feature = "speech")]
 pub use espeak_speech::*;
+pub use ryan_speech::*;
 #[cfg(feature = "speech")]
 mod speech_synthesis;
 #[cfg(feature = "speech")]

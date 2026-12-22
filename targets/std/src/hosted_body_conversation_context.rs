@@ -132,6 +132,19 @@ impl BodyConversationContextSource {
             .lost = true;
     }
 
+    pub(crate) fn matches_wake(&self, wake: &conduit_body::Wake) -> bool {
+        let state = self
+            .shared
+            .lock()
+            .expect("Body context source lock poisoned");
+        let body: [u8; 32] = Sha256::digest(wake.body_id.as_str().as_bytes()).into();
+        let wake_digest: [u8; 32] = Sha256::digest(wake.wake_id.as_str().as_bytes()).into();
+        !state.lost
+            && state.basis.body_sha256 == body
+            && state.basis.wake_sha256 == wake_digest
+            && state.basis.wake_sequence == wake.wake_sequence
+    }
+
     pub(crate) fn poll_after<T>(
         &self,
         delivered: Option<[u8; 32]>,

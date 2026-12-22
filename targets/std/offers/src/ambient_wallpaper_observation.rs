@@ -20,6 +20,7 @@ pub fn ambient_wallpaper_source_offer() -> Result<CapabilityOffer, String> {
             include_str!("../../src/ambient_wallpaper/observation.rs"),
             include_str!("../../src/ambient_wallpaper/selection_wire.rs"),
             include_str!("../../src/selected_native_source/worker.rs"),
+            include_str!("../../src/selected_native_source/worker/linux_thread.rs"),
             include_str!("../../src/selected_native_source/selection.rs"),
             include_str!("../../src/installed_std/body_kernel/native_source.rs"),
             include_str!("../../../../semantics/catalog/src/ambient_display.rs"),

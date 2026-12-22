@@ -138,6 +138,26 @@ fn seeded_cadenced_resumable_play_emits_checkpoint_and_bounded_instruction_reque
             .unwrap();
         assert_eq!(context.instruction(), expected);
     }
+    let first = conduit_ai::decode_generation_context(&requests[0])
+        .unwrap()
+        .unwrap();
+    let second = conduit_ai::decode_generation_context(&requests[1])
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        first.question().as_deref(),
+        Some("The hallway label is COPPER KITE.")
+    );
+    assert_eq!(
+        second.question().as_deref(),
+        Some("What was the hallway label?")
+    );
+    let first_facts: serde_json::Value = serde_json::from_str(first.data()).unwrap();
+    let second_facts: serde_json::Value = serde_json::from_str(second.data()).unwrap();
+    assert_eq!(first_facts["remembered_facts"], serde_json::json!([]));
+    assert!(second_facts["remembered_facts"]
+        .as_array()
+        .is_some_and(|facts| !facts.is_empty()));
     println!(
         "CONDUIT_PLOT_EVIDENCE={}",
         serde_json::json!({

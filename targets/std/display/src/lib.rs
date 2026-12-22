@@ -145,6 +145,19 @@ impl PixelTarget for Scanout<'_> {
     fn format(&self) -> DisplayFormat {
         self.surface.format()
     }
+    fn write_span(&mut self, x: u32, y: u32, pixels: &[u32]) -> Result<(), DisplayError> {
+        if pixels.is_empty() {
+            return Ok(());
+        }
+        if !self.live || !self.initialized.is_live() {
+            return Err(DisplayError::Lost);
+        }
+        let result = self.surface.write_span(x, y, pixels);
+        if result.is_err() {
+            self.lose();
+        }
+        result
+    }
     fn write_pixel(&mut self, x: u32, y: u32, pixel: u32) -> Result<(), DisplayError> {
         if !self.live || !self.initialized.is_live() {
             return Err(DisplayError::Lost);

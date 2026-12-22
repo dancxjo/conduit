@@ -82,5 +82,8 @@ conduit-thermostat-plot = { path = "../../plots/thermostat/model" }
 
 conduit-browser-patchbay-workbench = { path = "../../targets/browser/patchbay-workbench" }
 
+[target.'cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))'.dependencies]
+conduit-std-host = { path = "../../targets/std", features = ["native-model-backing"] }
+
 [dev-dependencies]
 libc = "0.2"

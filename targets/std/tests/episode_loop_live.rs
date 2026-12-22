@@ -4,32 +4,28 @@
 mod common;
 
 use common::*;
-use conduit_ai::LocalModelKindProfile;
 use conduit_core::TerminalDisposition;
 use conduit_kernel::KernelEventKind;
-use conduit_std_host::{
-    hosted_local_model::{HostedLocalModelAdapter, OllamaDiscovery},
-    RunControl,
-};
+use conduit_std_host::RunControl;
+
+#[path = "../../../tools/xtask/tests/experience_episode_loop/live_model.rs"]
+mod live_model;
 
 #[test]
-#[ignore = "requires a running loopback Ollama with gemma3:1b already installed"]
+#[ignore = "requires the selected installed loopback Ollama model"]
 fn installed_ollama_episode_loop_recalls_the_hallway_switch_label() {
     let follow_up = (
         "obs/2",
         "What is the exact label on the hallway light switch?",
         false,
     );
-    let adapter = OllamaDiscovery::discover_at("http://127.0.0.1:11434", "gemma3:1b")
-        .unwrap()
-        .initialize(2048, vec![LocalModelKindProfile::GenerateFlow])
-        .unwrap();
+    let adapter = live_model::ollama_episode_model();
     let implementation = format!(
         "{}/{}",
         conduit_ai::LOCAL_MODEL_IMPLEMENTATION,
         adapter.offer().identity.model_content_identity,
     );
-    let mut harness = harness_with_model(Box::new(adapter));
+    let mut harness = harness_with_model(adapter);
     let mut collector = Collector::default();
     let report = run(
         &mut harness,

@@ -106,6 +106,18 @@ impl<'a> BodyKernel<'a> {
                     return Err("Body keyboard has no admitted adapter".into());
                 }
             } else if !super::super::measurement_plot_back::supports(operation)
+                && !host_calls::pcm_conversion::supports(operation)
+                && !host_calls::committed_turn::supports(operation)
+                && !(funding.is_none() && host_calls::speech_window::supports(operation))
+                && !(funding.is_none() && whisper_clip::supports(operation))
+                && !(funding.is_none() && local_generation::supports(operation))
+                && !(funding.is_none() && host_calls::conversation::supports(operation))
+                && !(funding.is_none() && microphone_clip::supports(operation))
+                && !(funding.is_none() && host_calls::recognition_commit::supports(operation))
+                && !(funding.is_none() && host_calls::generated_speech::supports(operation))
+                && !(funding.is_none() && host_calls::supports_ryan(operation))
+                && !(funding.is_none() && wav_artifact::supports(operation))
+                && !(funding.is_none() && playback::supports(operation))
                 && !scalar_math::supports(operation)
                 && !timer(&operation.contract_id)
                 && !typed_record_codec(&operation.contract_id)
@@ -285,6 +297,9 @@ impl<'a> BodyKernel<'a> {
                         &mut values,
                     )?
                 };
+                if let InstalledBack::BodyChatPrompt(prompt) = &mut drivers[usize::from(node.node.0)] {
+                    prompt.select_routes(part, node.node);
+                }
             }
         }
         if each.iter().any(|each| each.back.is_some()) {
@@ -404,10 +419,25 @@ impl<'a> BodyKernel<'a> {
                 startup_gates.push(source.gate.clone());
             }
         }
+        let generated_speech = host_calls::generated_speech::prepare(
+            &fragments,
+            lowered.partitions.iter().map(|partition| &partition.identity),
+        )?;
         let scheduler = tables.install(drivers, values, signs)?;
         let residences =
             residence::BodyResidences::prepare(&fragments, &lowered.partitions, residence)?;
         Ok(Self {
+            playback_sessions: Vec::new(),
+            whisper_clip: None,
+            local_generation: None,
+            conversation: host_calls::conversation::Conversation::prepare(&operations),
+            microphone_clip: None,
+            #[cfg(all(feature = "native-model-backing", target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+            ryan: Vec::new(),
+            generated_speech,
+            recognition_commits: host_calls::recognition_commit::prepare(&operations),
+            speech_windows: host_calls::speech_window::prepare(&lowered.partitions),
+            wav_artifacts: Vec::new(),
             startup_outputs: Vec::new(),
             startup_receipts: Vec::new(),
             startup_gates,

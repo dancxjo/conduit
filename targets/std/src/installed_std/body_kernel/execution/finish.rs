@@ -113,8 +113,18 @@ impl BodyKernel<'_> {
             |driver| matches!(driver,InstalledBack::BodyEach(each) if each.cancellation_failed()),
         );
         let each_output_completion_failed = self.scheduler.drivers().iter().any(|driver| matches!(driver,InstalledBack::BodyEach(each) if each.output_completion_failed()));
+        let (playback, playback_cleanup_error) = playback::retire(self.playback_sessions);
+        let playback_cleanup_failed = playback_cleanup_error.is_some();
+        if let Some(error) = playback_cleanup_error {
+            cleanup_failure = Some(match cleanup_failure {
+                Some(previous) => format!("{previous}; {error}"),
+                None => error,
+            });
+        }
         let (fore_deliveries, fore_pending_output) = self.fore.into_custody();
         BodyKernelResult {
+            playback,
+            playback_cleanup_failed,
             startup_chimes: self.startup_receipts,
             terminal,
             failure,

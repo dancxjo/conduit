@@ -192,13 +192,52 @@ impl StdHost {
             .poll_body_conversation_context(self.body_conversation_context.as_ref())
     }
 
-    /// Complete only the existing microphone operation using this Host's selected adapter.
-    pub fn complete_remote_microphone_host_call(
+    /// Start a planned finite capture without holding up playback or Line work.
+    pub fn begin_remote_microphone_host_call(
         &mut self,
         fragment: &mut AdmittedRemoteFragment,
         request: HostCallRequest,
         cancelled: impl FnMut() -> bool,
     ) -> Result<bool, String> {
+        self.check_remote_microphone_owner(fragment)?;
+        fragment.runtime.begin_microphone_provider_host_call(
+            request, self.microphone.as_mut(), cancelled,
+        )
+    }
+
+    /// Complete the admitted capture when its selected provider has a result.
+    /// Returns false while no result is ready.
+    pub fn poll_remote_microphone_host_call(
+        &mut self,
+        fragment: &mut AdmittedRemoteFragment,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<bool, String> {
+        self.check_remote_microphone_owner(fragment)?;
+        fragment.runtime.poll_microphone_provider_host_call(self.microphone.as_mut(), cancelled)
+    }
+
+    /// Run a finite capture to completion for synchronous callers.
+    pub fn complete_remote_microphone_host_call(
+        &mut self,
+        fragment: &mut AdmittedRemoteFragment,
+        request: HostCallRequest,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<bool, String> {
+        if !self.begin_remote_microphone_host_call(fragment, request, &mut cancelled)? {
+            return Ok(false);
+        }
+        while fragment.runtime.microphone_capture_pending() {
+            if !self.poll_remote_microphone_host_call(fragment, &mut cancelled)? {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+        Ok(true)
+    }
+
+    fn check_remote_microphone_owner(
+        &self,
+        fragment: &AdmittedRemoteFragment,
+    ) -> Result<(), String> {
         let advertisement = self.advertisement();
         if fragment.identity.host_id != advertisement.host_id
             || fragment.identity.boot_id != advertisement.boot_id
@@ -209,11 +248,7 @@ impl StdHost {
                     .into(),
             );
         }
-        fragment.runtime.complete_microphone_provider_host_call(
-            request,
-            self.microphone.as_mut(),
-            cancelled,
-        )
+        Ok(())
     }
 
     pub fn complete_remote_voice_host_call<F>(
@@ -225,12 +260,43 @@ impl StdHost {
     where
         F: Fn() -> bool + Copy,
     {
+        self.check_remote_voice_owner(fragment)?;
         fragment.runtime.complete_voice_provider_host_call(
             request,
             self.speech_recognition.as_mut(),
             self.local_model.as_deref_mut(),
             cancelled,
         )
+    }
+
+    pub(crate) fn begin_remote_whisper_window(
+        &mut self,
+        fragment: &mut AdmittedRemoteFragment,
+        request: HostCallRequest,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<bool, String> {
+        self.check_remote_voice_owner(fragment)?;
+        fragment.runtime.begin_whisper_window(request, self.speech_recognition.as_mut(), cancelled)
+    }
+
+    pub(crate) fn poll_remote_whisper_window(
+        &mut self,
+        fragment: &mut AdmittedRemoteFragment,
+        cancelled: bool,
+    ) -> Result<(), String> {
+        self.check_remote_voice_owner(fragment)?;
+        fragment.runtime.poll_whisper_window(self.speech_recognition.as_mut(), cancelled)
+    }
+
+    fn check_remote_voice_owner(&self, fragment: &AdmittedRemoteFragment) -> Result<(), String> {
+        let advertisement = self.advertisement();
+        if fragment.identity.host_id != advertisement.host_id
+            || fragment.identity.boot_id != advertisement.boot_id
+            || fragment.offer_generation != advertisement.offer_generation
+        {
+            return Err("remote voice fragment belongs to another Host, Boot, or offer generation".into());
+        }
+        Ok(())
     }
 
     pub fn complete_remote_vision_host_call(
@@ -246,9 +312,27 @@ impl StdHost {
         )
     }
 
+    /// Check the selected Host offers and reservations on a disposable ledger.
+    /// This does not allocate an active Play identity or open a provider.
+    pub fn preflight_remote_fragment(&self, fragment: &PlanFragment) -> Result<(), String> {
+        let mut ledger = self.kernel_resources.clone();
+        ledger.prepare_and_reserve(self.advertisement(), fragment)?;
+        Ok(())
+    }
+
     pub fn prepare_remote_fragment(
         &mut self,
         fragment: &PlanFragment,
+    ) -> Result<AdmittedRemoteFragment, String> {
+        self.prepare_remote_fragment_with_retention(fragment, crate::RemoteSignRetention::default())
+    }
+
+    /// Prepare admitted provider sessions and reserve finite history for this
+    /// fragment before its first payload is offered to a Line.
+    pub fn prepare_remote_fragment_with_retention(
+        &mut self,
+        fragment: &PlanFragment,
+        retention: crate::RemoteSignRetention,
     ) -> Result<AdmittedRemoteFragment, String> {
         let advertisement = self.advertisement().clone();
         let reservation = self
@@ -261,10 +345,14 @@ impl StdHost {
                 return Err(error);
             }
         };
-        let runtime = match InstalledRemoteFragment::prepare(
+        let runtime = match InstalledRemoteFragment::prepare_with_host_providers(
             &advertisement,
             fragment,
             play.identity().play_sequence,
+            retention,
+            self.playback.as_ref(),
+            #[cfg(all(feature = "native-model-backing", target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+            self.ryan_body_voice.as_ref(),
         ) {
             Ok(runtime) => runtime,
             Err(error) => {
@@ -312,6 +400,9 @@ impl StdHost {
             .reservation
             .take()
             .ok_or_else(|| "remote fragment reservation was already released".to_string())?;
-        self.kernel_resources.release(reservation)
+        fragment.runtime.retire_microphone_capture();
+        let playback = fragment.runtime.retire_playback();
+        self.kernel_resources.release(reservation)?;
+        playback
     }
 }

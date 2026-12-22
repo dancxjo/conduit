@@ -77,9 +77,28 @@ pub fn audio_convert_pcm_profile_contract() -> StandardKindContract {
     }
 }
 
+pub fn audio_convert_pcm_stream_contract() -> StandardKindContract {
+    let mut contract = audio_convert_pcm_profile_contract();
+    contract.kind_id = kind_id(AUDIO_CONVERT_PCM_STREAM_KIND);
+    contract.plain_name = "Convert PCM stream".to_string();
+    contract.example = "convert: audio/convert-pcm-stream".to_string();
+    for port in contract.inputs.iter_mut().chain(&mut contract.outputs) {
+        port.temporal = PortTemporal::Flow { closes: true };
+    }
+    contract
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pcm_conversion_accepts_and_emits_closing_flows() {
+        let contract = audio_convert_pcm_stream_contract();
+        for port in contract.inputs.iter().chain(&contract.outputs) {
+            assert_eq!(port.temporal, PortTemporal::Flow { closes: true });
+        }
+    }
 
     #[test]
     fn continuous_playback_separates_stream_lifetime_from_finite_queue_work() {

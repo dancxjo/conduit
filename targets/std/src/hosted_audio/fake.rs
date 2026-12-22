@@ -130,6 +130,12 @@ impl FakePlaybackSession {
         Ok(())
     }
 
+    pub(super) fn drain_burst(&mut self) -> Result<(), PlaybackFailure> {
+        self.drain()?;
+        self.lifecycle = PlaybackLifecycle::Drained;
+        Ok(())
+    }
+
     pub(crate) const fn lifecycle(&self) -> PlaybackLifecycle {
         self.lifecycle
     }

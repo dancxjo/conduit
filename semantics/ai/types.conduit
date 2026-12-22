@@ -1395,6 +1395,7 @@ type ModelTextRefusal =
 type LocalModelKindProfile =
     generate
     | stream_generate
+    | stream_replies
     | generate_flow
     | classify_finite_labels
     | extract_validated_info

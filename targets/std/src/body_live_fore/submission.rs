@@ -13,6 +13,19 @@ impl BodyLiveForeQueue {
             conduit_semantic_catalog::TextEdit::decode(canonical)
                 .map_err(|error| format!("document edit representation: {error:?}"))?;
         }
+        if self.port.value_kind.as_str() == conduit_audio::AUDIO_PCM_INFO_ID {
+            conduit_audio::PcmFrameHeader::decode_frame(canonical)
+                .map_err(|error| format!("live Fore PCM representation: {error:?}"))?;
+        }
+        if self.port.value_kind.as_str() == conduit_audio::AUDIO_PCM_CLIP_INFO_ID {
+            conduit_audio::PcmClipView::decode(canonical)
+                .map_err(|error| format!("live Fore PCM clip: {error:?}"))?;
+        }
+        if self.port.value_kind.as_str() == conduit_tongues::CHAT_MESSAGE_VALUE_KIND {
+            let mut text = [0; conduit_tongues::MAXIMUM_RECOGNIZED_TEXT_BYTES];
+            conduit_tongues::project_committed_turn_into(canonical, &mut text)
+                .map_err(|error| format!("live Fore committed speech: {error:?}"))?;
+        }
         if let Some(contract) = &self.port.value_contract {
             contract
                 .validate(canonical)

@@ -29,6 +29,7 @@ impl WhisperLanguages {
                 placement.kind_id.as_str(),
                 conduit_tongues::SPEECH_RECOGNIZE_KIND
                     | conduit_tongues::SPEECH_RECOGNIZE_CLIP_KIND
+                    | conduit_tongues::SPEECH_RECOGNIZE_WINDOWS_KIND
             ) {
                 continue;
             }
@@ -41,11 +42,7 @@ impl WhisperLanguages {
             if slot.is_some() {
                 return Err("recognition Language node is duplicated".into());
             }
-            let request = crate::hosted_language::admit(placement)
-                .map_err(|error| format!("recognition Language preparation: {error:?}"))?;
-            let coverage = crate::hosted_language::coverage(placement)
-                .map_err(|error| format!("recognition declaration preparation: {error:?}"))?;
-            *slot = Some(PreparedWhisperLanguage { request, coverage });
+            *slot = Some(PreparedWhisperLanguage::prepare(placement)?);
         }
         Ok(Self(prepared))
     }
@@ -61,6 +58,27 @@ impl WhisperLanguages {
     }
 }
 
+impl PreparedWhisperLanguage {
+    pub(super) fn prepare(placement: &conduit_core::PlannedGear) -> Result<Self, String> {
+        let request = crate::hosted_language::admit(placement)
+            .map_err(|error| format!("recognition Language preparation: {error:?}"))?;
+        let coverage = crate::hosted_language::coverage(placement)
+            .map_err(|error| format!("recognition declaration preparation: {error:?}"))?;
+        Ok(Self { request, coverage })
+    }
+
+    pub(super) fn request(&self) -> &LanguageRequest {
+        &self.request
+    }
+
+    pub(super) fn validate_provider(
+        &self,
+        adapter: &crate::hosted_speech_recognition::WhisperSpeechAdapter,
+    ) -> Result<(), crate::hosted_speech_recognition::WhisperFailure> {
+        adapter.validate_language_declaration(&self.coverage)
+    }
+}
+
 pub(super) fn execute(
     adapter: Option<&mut crate::hosted_speech_recognition::WhisperSpeechAdapter>,
     language: &PreparedWhisperLanguage,
@@ -70,10 +88,35 @@ pub(super) fn execute(
 ) -> Result<Vec<u8>, crate::hosted_speech_recognition::WhisperFailure> {
     let adapter =
         adapter.ok_or(crate::hosted_speech_recognition::WhisperFailure::MissingProvider)?;
-    adapter.validate_language_declaration(&language.coverage)?;
-    if contract == conduit_std_offers::WHISPER_CLIP_SPEECH_OPERATION {
-        super::whisper_speech_back::execute_clip(Some(adapter), input, &language.request, cancelled)
-    } else {
-        super::whisper_speech_back::execute(Some(adapter), input, &language.request, cancelled)
+    language.validate_provider(adapter)?;
+    match contract {
+        conduit_std_offers::WHISPER_CLIP_SPEECH_OPERATION => {
+            super::whisper_speech_back::execute_clip(
+                Some(adapter),
+                input,
+                &language.request,
+                cancelled,
+            )
+        }
+        _ => {
+            super::whisper_speech_back::execute(Some(adapter), input, &language.request, cancelled)
+        }
     }
+}
+
+pub(super) fn execute_window(
+    adapter: Option<&mut crate::hosted_speech_recognition::WhisperSpeechAdapter>,
+    language: &PreparedWhisperLanguage,
+    input: &[u8],
+    cancelled: impl FnMut() -> bool,
+) -> Result<Option<Vec<u8>>, crate::hosted_speech_recognition::WhisperFailure> {
+    let result = execute(
+        adapter,
+        language,
+        conduit_std_offers::WHISPER_CLIP_SPEECH_OPERATION,
+        input,
+        cancelled,
+    )?;
+    conduit_tongues::recognition_result_to_window_event(&result)
+        .map_err(|_| crate::hosted_speech_recognition::WhisperFailure::OutputOverflow)
 }

@@ -30,7 +30,14 @@ impl crate::StdHost {
             conduit_std_offers::MICROPHONE_CAPTURE_RESOURCE_CLASS,
             1,
         );
-        let capability = adapter.offer();
+        let mut capabilities = vec![adapter.offer()];
+        if adapter.implementation_id()
+            == conduit_std_offers::CONVERTED_MICROPHONE_CLIP_IMPLEMENTATION
+        {
+            capabilities.push(conduit_std_offers::converted_microphone_clip_sequence_offer());
+            capabilities.push(conduit_std_offers::converted_microphone_pcm_offer());
+            capabilities.push(conduit_std_offers::standing_microphone_pcm_offer());
+        }
         let observation = adapter.observation();
         let base_id = conduit_core::HostBaseId::from(observation.base_identity.clone());
         let mut registry = self.base_registry.clone();
@@ -52,7 +59,7 @@ impl crate::StdHost {
                 mechanism_family: conduit_core::HostBaseKindId::from("std.base/alsa-microphone@1"),
                 enforcement_class: conduit_core::BaseEnforcementClass::Cooperative,
                 lifecycle: conduit_core::BaseLifecycle::Ready,
-                capabilities: vec![capability],
+                capabilities,
                 resources: vec![resource],
             })
             .map_err(|error| format!("std microphone Base registration: {error:?}"))?;
@@ -79,21 +86,71 @@ impl crate::StdHost {
         &self,
         grant_id: &str,
     ) -> Result<conduit_core::AuthorityGrant, String> {
-        if self.microphone.is_none() {
-            return Err("std Host has no selected microphone resource".into());
-        }
+        let adapter = self
+            .microphone
+            .as_ref()
+            .ok_or("std Host has no selected microphone resource")?;
+        self.microphone_grant_for(grant_id, adapter.implementation_id())
+    }
+
+    pub fn microphone_clip_sequence_authority_grant(
+        &self,
+        grant_id: &str,
+    ) -> Result<conduit_core::AuthorityGrant, String> {
+        self.microphone_grant_for(
+            grant_id,
+            conduit_std_offers::MICROPHONE_CLIP_SEQUENCE_IMPLEMENTATION,
+        )
+    }
+
+    pub fn microphone_pcm_authority_grant(
+        &self,
+        grant_id: &str,
+    ) -> Result<conduit_core::AuthorityGrant, String> {
+        self.microphone_grant_for_kind(
+            grant_id,
+            conduit_semantic_catalog::MICROPHONE_PCM_SOURCE_KIND,
+        )
+    }
+
+    pub fn standing_microphone_pcm_authority_grant(
+        &self,
+        grant_id: &str,
+    ) -> Result<conduit_core::AuthorityGrant, String> {
+        self.microphone_grant_for_kind(
+            grant_id,
+            conduit_semantic_catalog::MICROPHONE_STANDING_PCM_SOURCE_KIND,
+        )
+    }
+
+    fn microphone_grant_for_kind(
+        &self,
+        grant_id: &str,
+        kind: &str,
+    ) -> Result<conduit_core::AuthorityGrant, String> {
+        self.microphone_grant_matching(grant_id, |offer| offer.kind_id.as_str() == kind)
+    }
+
+    fn microphone_grant_for(
+        &self,
+        grant_id: &str,
+        implementation: &str,
+    ) -> Result<conduit_core::AuthorityGrant, String> {
+        self.microphone_grant_matching(grant_id, |offer| {
+            offer.implementation.implementation_id.as_str() == implementation
+        })
+    }
+
+    fn microphone_grant_matching(
+        &self,
+        grant_id: &str,
+        matches: impl Fn(&conduit_core::CapabilityOffer) -> bool,
+    ) -> Result<conduit_core::AuthorityGrant, String> {
         let capability = self
             .advertisement
             .capabilities
             .iter()
-            .find(|offer| {
-                offer.implementation.implementation_id.as_str()
-                    == self
-                        .microphone
-                        .as_ref()
-                        .expect("selected microphone")
-                        .implementation_id()
-            })
+            .find(|offer| matches(offer))
             .ok_or_else(|| "selected microphone capability is not advertised".to_string())?;
         let requirement = capability
             .authority_requirements

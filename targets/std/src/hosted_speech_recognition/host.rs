@@ -36,7 +36,14 @@ impl crate::StdHost {
                 mechanism_family: "std.base/whisper-process@1".into(),
                 enforcement_class: conduit_core::BaseEnforcementClass::Cooperative,
                 lifecycle: conduit_core::BaseLifecycle::Ready,
-                capabilities: vec![adapter.clip_offer()],
+                capabilities: vec![
+                    adapter.clip_offer(),
+                    adapter.windows_offer(),
+                    conduit_std_offers::speech_window_to_clip_std_offer(),
+                    conduit_std_offers::speech_endpoint_offer(),
+                    conduit_std_offers::speech_result_to_event_stream_std_offer(),
+                    conduit_std_offers::recognized_turn_commit_offer(),
+                ],
                 resources: vec![conduit_core::resource_offer(
                     "std/whisper-process",
                     conduit_std_offers::WHISPER_PROCESS_RESOURCE_CLASS,

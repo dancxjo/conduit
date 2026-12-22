@@ -9,6 +9,9 @@ use conduit_audio::{PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation};
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
+use std::time::Instant;
+
+mod burst;
 
 const MAXIMUM_TOTAL_BLOCKS: usize =
     conduit_semantic_catalog::AUDIO_PLAY_ALSA_MAXIMUM_BLOCKS as usize;
@@ -34,6 +37,9 @@ struct Queue {
     input_closed: bool,
     stop_requested: bool,
     failure: Option<PlaybackFailure>,
+    device_lifecycle: PlaybackLifecycle,
+    drained_bursts: u32,
+    last_enqueue: Option<Instant>,
     #[cfg(test)]
     hold_clock: bool,
     #[cfg(test)]
@@ -68,6 +74,9 @@ impl StagedPlaybackSession {
                 input_closed: false,
                 stop_requested: false,
                 failure: None,
+                device_lifecycle: PlaybackLifecycle::ResolvedAvailable,
+                drained_bursts: 0,
+                last_enqueue: None,
                 #[cfg(test)]
                 hold_clock: false,
                 #[cfg(test)]
@@ -77,9 +86,16 @@ impl StagedPlaybackSession {
         ));
         let worker_shared = Arc::clone(&shared);
         let device = Box::new(PlaybackSession::resolved_direct(selection.clone()));
+        let bursts = selection.delivery_mode == super::PlaybackDeliveryMode::BoundedBursts;
         let worker = thread::Builder::new()
             .name("conduit-bounded-speech-playback".into())
-            .spawn(move || clock_device(worker_shared, device))
+            .spawn(move || {
+                if bursts {
+                    burst::clock_bursts(worker_shared, device)
+                } else {
+                    clock_device(worker_shared, device)
+                }
+            })
             .map_err(|error| format!("cannot admit spoken playback worker: {error}"))?;
         Ok(Self {
             selection,
@@ -160,6 +176,7 @@ impl StagedPlaybackSession {
         };
         block.bytes[..encoded.len()].copy_from_slice(encoded);
         queue.blocks.push_back(block);
+        queue.last_enqueue = Some(Instant::now());
         queue.queued_frames += u32::from(header.frame_count);
         if queue.queued_frames >= SPOKEN_START_FRAMES {
             queue.started = true;
@@ -211,7 +228,7 @@ impl StagedPlaybackSession {
         report.backend = if report.backend == "deterministic-playback-fixture@1" {
             "deterministic-bounded-speech-fixture@1"
         } else {
-            "alsa-aplay-bounded-speech@1"
+            self.backend()
         };
         report.controlled_staging_bytes = SPOKEN_QUEUE_BYTES;
         report.timing_class = "finite-staged-hosted-best-effort";
@@ -222,19 +239,37 @@ impl StagedPlaybackSession {
     pub(super) fn lifecycle(&self) -> PlaybackLifecycle {
         self.report
             .as_ref()
-            .map_or(PlaybackLifecycle::ResolvedAvailable, |report| {
-                report.lifecycle
+            .map(|report| report.lifecycle)
+            .unwrap_or_else(|| {
+                self.shared
+                    .0
+                    .lock()
+                    .map_or(PlaybackLifecycle::ProviderLost, |queue| {
+                        queue.device_lifecycle
+                    })
             })
+    }
+
+    pub(super) fn drained_bursts(&self) -> u32 {
+        self.shared.0.lock().map_or(0, |queue| queue.drained_bursts)
     }
 
     pub(super) fn report(&self) -> PlaybackReport {
         self.report.clone().unwrap_or_else(|| {
             let mut report = super::AlsaAplaySession::resolved(self.selection.clone()).report();
-            report.backend = "alsa-aplay-bounded-speech@1";
+            report.backend = self.backend();
             report.controlled_staging_bytes = SPOKEN_QUEUE_BYTES;
             report.timing_class = "finite-staged-hosted-best-effort";
             report
         })
+    }
+
+    fn backend(&self) -> &'static str {
+        if self.selection.delivery_mode == super::PlaybackDeliveryMode::BoundedBursts {
+            "alsa-aplay-bounded-bursts@1"
+        } else {
+            "alsa-aplay-bounded-speech@1"
+        }
     }
 }
 
@@ -283,13 +318,17 @@ fn clock_device(shared: Shared, mut device: Box<PlaybackSession>) -> WorkerResul
             }
         };
         if let Some(block) = next {
-            if let Err(failure) = device.write_frame(&block.bytes[..usize::from(block.length)]) {
-                let (lock, ready) = &*shared;
-                if let Ok(mut queue) = lock.lock() {
+            let result = device.write_frame(&block.bytes[..usize::from(block.length)]);
+            let (lock, ready) = &*shared;
+            if let Ok(mut queue) = lock.lock() {
+                queue.device_lifecycle = device.lifecycle();
+                if let Err(failure) = result {
                     queue.failure = Some(failure);
-                    ready.notify_all();
                 }
-                return (device, Err(failure));
+                ready.notify_all();
+            }
+            if result.is_err() {
+                return (device, result);
             }
         }
     }
@@ -381,6 +420,76 @@ mod tests {
         session.stop().unwrap();
         assert_eq!(session.report().metrics.blocks_committed, 0);
         assert_eq!(session.drain(), Err(PlaybackFailure::InvalidLifecycle));
+    }
+
+    #[test]
+    fn live_staged_lifecycle_tracks_device_commit_before_join() {
+        let mut session =
+            StagedPlaybackSession::prepare(selection(FakePlaybackBehavior::Success)).unwrap();
+        let shared = Arc::clone(&session.shared);
+        let (lock, ready) = &*shared;
+        lock.lock().unwrap().hold_clock = true;
+        let frames = u64::from(PERIOD_FRAMES);
+        let lead_blocks = u64::from(SPOKEN_START_FRAMES).div_ceil(frames);
+        for index in 0..lead_blocks {
+            session.write_frame(&frame_at(index * frames)).unwrap();
+        }
+        assert_eq!(session.lifecycle(), PlaybackLifecycle::ResolvedAvailable);
+
+        let mut queue = lock.lock().unwrap();
+        queue.hold_clock = false;
+        ready.notify_all();
+        let (queue, timeout) = ready
+            .wait_timeout_while(queue, std::time::Duration::from_secs(5), |queue| {
+                queue.device_lifecycle == PlaybackLifecycle::ResolvedAvailable
+                    && queue.failure.is_none()
+            })
+            .unwrap();
+        assert!(!timeout.timed_out());
+        drop(queue);
+        assert!(matches!(
+            session.lifecycle(),
+            PlaybackLifecycle::FirstFrameCommitted | PlaybackLifecycle::Active
+        ));
+        session.drain().unwrap();
+        assert_eq!(
+            session.report().metrics.blocks_committed,
+            lead_blocks as u32
+        );
+    }
+
+    #[test]
+    fn idle_burst_drains_without_closing_the_pcm_flow() {
+        let mut session = StagedPlaybackSession::prepare(
+            selection(FakePlaybackBehavior::Success).with_bounded_playback_bursts(),
+        )
+        .unwrap();
+        let shared = Arc::clone(&session.shared);
+        session.write_frame(&frame()).unwrap();
+        let (lock, ready) = &*shared;
+        let (queue, timeout) = ready
+            .wait_timeout_while(
+                lock.lock().unwrap(),
+                std::time::Duration::from_secs(5),
+                |queue| queue.device_lifecycle != PlaybackLifecycle::Drained,
+            )
+            .unwrap();
+        assert!(!timeout.timed_out());
+        assert!(queue.blocks.is_empty());
+        drop(queue);
+
+        session
+            .write_frame(&frame_at(u64::from(PERIOD_FRAMES)))
+            .unwrap();
+        session.drain().unwrap();
+        let report = session.report();
+        assert_eq!(report.lifecycle, PlaybackLifecycle::StoppedClosed);
+        assert_eq!(
+            report.metrics.frames_committed,
+            2 * u64::from(PERIOD_FRAMES)
+        );
+        assert_eq!(report.metrics.underruns, 0);
+        assert_eq!(session.drained_bursts(), 2);
     }
 
     #[test]

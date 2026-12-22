@@ -78,6 +78,7 @@ use super::logic_backs::{
 use super::math_backs::{MATH_CLAMP_FACTORY, MATH_DEADBAND_FACTORY, MATH_SCALE_FACTORY};
 use super::microphone_clip_back::{
     CONVERTED_FACTORY as CONVERTED_MICROPHONE_CLIP_FACTORY, FACTORY as MICROPHONE_CLIP_FACTORY,
+    SEQUENCE_FACTORY as MICROPHONE_CLIP_SEQUENCE_FACTORY,
 };
 use super::midi_input_back::MIDI_INPUT_FACTORY;
 use super::midi_output_back::MIDI_OUTPUT_FACTORY;
@@ -212,6 +213,7 @@ use super::vision_experience_back::FACTORY as VISION_EXPERIENCE_FACTORY;
 use super::wav_artifact_back::FACTORY as WAV_ARTIFACT_FACTORY;
 use super::whisper_speech_back::{
     CLIP_FACTORY as WHISPER_CLIP_SPEECH_FACTORY, FACTORY as WHISPER_SPEECH_FACTORY,
+    WINDOWS_FACTORY as WHISPER_WINDOWS_FACTORY,
 };
 use conduit_core::ImplementationId;
 

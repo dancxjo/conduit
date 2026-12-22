@@ -266,6 +266,21 @@ impl NativeWebSocketLine {
         Ok(length)
     }
 
+    /// Poll buffered and socket data without waiting for another network frame.
+    /// Restore blocking mode before the caller sends an acknowledgment.
+    pub(crate) fn poll_binary(&mut self, output: &mut [u8]) -> Result<usize, NativeWebSocketError> {
+        self.socket
+            .get_ref()
+            .set_nonblocking(true)
+            .map_err(|error| NativeWebSocketError::Transport(error.kind()))?;
+        let result = self.receive_binary(output);
+        self.socket
+            .get_ref()
+            .set_nonblocking(false)
+            .map_err(|error| NativeWebSocketError::Transport(error.kind()))?;
+        result
+    }
+
     /// Consume one bounded binary message while the transport retains it.
     /// The borrow cannot escape the callback. Framing, disconnect and message
     /// limits are identical to `receive_binary`; no caller-buffer copy occurs.

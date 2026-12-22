@@ -158,6 +158,8 @@ impl Drop for LiveForeTerminalGuard<'_> {
 
 #[derive(Debug)]
 pub struct BodyRunReport {
+    pub playback: Vec<crate::hosted_audio::PlaybackReport>,
+    pub playback_cleanup_failed: bool,
     pub play: BodyPlayIdentity,
     /// Historical lifecycle record at start, not a current liveness claim.
     pub wake_at_start: Wake,

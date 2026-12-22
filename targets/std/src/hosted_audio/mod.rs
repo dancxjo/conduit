@@ -46,6 +46,7 @@ pub const SPOKEN_QUEUE_BYTES: u32 = staged::SPOKEN_QUEUE_STORAGE_BYTES;
 enum PlaybackDeliveryMode {
     Direct,
     BoundedSpeech,
+    BoundedBursts,
 }
 
 /// Exact PCM profile of the reviewed direct ALSA hardware adapter. Device
@@ -123,6 +124,12 @@ impl HostedPlaybackSelection {
         self
     }
 
+    /// Stage a finite burst before opening ALSA and drain it before the next.
+    pub fn with_bounded_playback_bursts(mut self) -> Self {
+        self.delivery_mode = PlaybackDeliveryMode::BoundedBursts;
+        self
+    }
+
     pub fn pool_id(&self) -> ResourcePoolId {
         ResourcePoolId::from(playback_identity::endpoint(self, "std/audio/alsa/"))
     }
@@ -172,6 +179,7 @@ impl HostedPlaybackSelection {
                 match self.delivery_mode {
                     PlaybackDeliveryMode::Direct => "alsa-aplay-direct-hw@1",
                     PlaybackDeliveryMode::BoundedSpeech => "alsa-aplay-bounded-speech@1",
+                    PlaybackDeliveryMode::BoundedBursts => "alsa-aplay-bounded-bursts@1",
                 },
             ),
             label(
@@ -181,11 +189,18 @@ impl HostedPlaybackSelection {
                     PlaybackDeliveryMode::BoundedSpeech => {
                         "start-after-60000-queued-frames-or-input-close"
                     }
+                    PlaybackDeliveryMode::BoundedBursts => {
+                        "seal-burst-at-60000-frames-pressure-150ms-idle-or-input-close"
+                    }
                 },
             ),
             label(
                 AUDIO_DRAIN_POLICY_CHARACTERISTIC,
-                "drain-on-input-close-stop-on-cancel",
+                if self.delivery_mode == PlaybackDeliveryMode::BoundedBursts {
+                    "drain-each-sealed-burst-stop-on-cancel"
+                } else {
+                    "drain-on-input-close-stop-on-cancel"
+                },
             ),
             label(
                 AUDIO_TIMING_CLASS_CHARACTERISTIC,
@@ -195,7 +210,9 @@ impl HostedPlaybackSelection {
                 AUDIO_CONTROLLED_STAGING_BYTES_CHARACTERISTIC,
                 match self.delivery_mode {
                     PlaybackDeliveryMode::Direct => 0,
-                    PlaybackDeliveryMode::BoundedSpeech => u64::from(SPOKEN_QUEUE_BYTES),
+                    PlaybackDeliveryMode::BoundedSpeech | PlaybackDeliveryMode::BoundedBursts => {
+                        u64::from(SPOKEN_QUEUE_BYTES)
+                    }
                 },
             ),
         ]);
@@ -259,7 +276,7 @@ pub(crate) enum PlaybackSession {
 
 impl PlaybackSession {
     pub(crate) fn resolved(selection: HostedPlaybackSelection) -> Result<Self, String> {
-        if selection.delivery_mode == PlaybackDeliveryMode::BoundedSpeech {
+        if selection.delivery_mode != PlaybackDeliveryMode::Direct {
             return staged::StagedPlaybackSession::prepare(selection).map(Self::Staged);
         }
         Ok(Self::resolved_direct(selection))
@@ -291,6 +308,15 @@ impl PlaybackSession {
         }
     }
 
+    fn drain_burst(&mut self) -> Result<(), PlaybackFailure> {
+        match self {
+            Self::Alsa(session) => session.drain_burst(),
+            #[cfg(test)]
+            Self::Fake(session) => session.drain_burst(),
+            Self::Staged(_) => Err(PlaybackFailure::InvalidLifecycle),
+        }
+    }
+
     pub(crate) fn stop(&mut self) -> Result<(), PlaybackFailure> {
         match self {
             Self::Alsa(session) => session.stop(),
@@ -306,6 +332,13 @@ impl PlaybackSession {
             #[cfg(test)]
             Self::Fake(session) => session.lifecycle(),
             Self::Staged(session) => session.lifecycle(),
+        }
+    }
+
+    pub(crate) fn drained_bursts(&self) -> u32 {
+        match self {
+            Self::Staged(session) => session.drained_bursts(),
+            _ => 0,
         }
     }
 

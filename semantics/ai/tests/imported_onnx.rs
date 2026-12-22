@@ -153,3 +153,37 @@ fn semantic_dtype_rank_and_dimension_must_match_the_import() {
         );
     }
 }
+
+#[test]
+fn attributed_graph_requires_the_explicit_inline_artifact_profile() {
+    let signature = signature();
+    let attribute = [
+        fixture::bytes(1, b"axis"),
+        fixture::number(20, 2),
+        fixture::number(3, 1),
+    ]
+    .concat();
+    let node = [fixture::bytes(4, b"Gather"), fixture::bytes(5, &attribute)].concat();
+    let graph = fixture::model_with_versions(8, 18, &fixture::bytes(1, &node));
+    let mut binding = sidecar(&signature);
+    binding.graph_sha256 = Sha256::digest(&graph).into();
+    assert_eq!(
+        ImportedOnnxResource::bind(
+            resource_fixture::resource(signature.clone(), graph.clone()),
+            &binding
+        )
+        .err(),
+        Some(ImportedOnnxRefusal::Metadata(
+            onnx_metadata::OnnxMetadataRefusal::Unsupported
+        )),
+    );
+    let admitted = ImportedOnnxResource::bind(
+        resource_fixture::resource_with_format(signature, graph, INLINE_ONNX_FORMAT_PROFILE),
+        &binding,
+    )
+    .unwrap();
+    assert_eq!(
+        admitted.resource().artifact().format_profile,
+        INLINE_ONNX_FORMAT_PROFILE
+    );
+}

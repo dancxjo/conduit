@@ -1,6 +1,36 @@
 //! Exact installed Host Call dispatch, preserving the existing selected handlers.
 use super::*;
+pub(super) mod committed_turn;
+pub(super) mod conversation;
 mod file_effects;
+pub(super) mod generated_speech;
+pub(super) use crate::installed_std::pcm_conversion_host as pcm_conversion;
+pub(super) mod recognition_commit;
+#[cfg(all(
+    feature = "native-model-backing",
+    target_os = "linux",
+    target_arch = "x86_64",
+    target_env = "gnu"
+))]
+pub(super) mod ryan;
+pub(super) mod speech_window;
+
+pub(super) fn supports_ryan(operation: &LoweredHostCall) -> bool {
+    cfg!(all(
+        feature = "native-model-backing",
+        target_os = "linux",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    )) && operation.contract_id.as_str() == conduit_std_offers::RYAN_STREAM_OPERATION
+        && operation.maximum_in_flight == 1
+        && operation
+            .target_kind
+            .as_ref()
+            .is_some_and(|kind| kind.as_str() == conduit_audio::AUDIO_PCM_INFO_ID)
+        && operation.binding.maximum_input_bytes
+            == conduit_tongues::MAXIMUM_ENCODED_SPEAKABLE_SEGMENT_BYTES as u32
+        && operation.binding.maximum_output_bytes == conduit_std_offers::RYAN_PCM_BLOCK_BYTES
+}
 impl BodyKernel<'_> {
     pub(super) fn perform_patchbay_request(
         &mut self,
@@ -85,6 +115,97 @@ impl BodyKernel<'_> {
         }
         if scalar_math::complete(operation, request, &mut self.scheduler)? {
             return Ok(());
+        }
+        if pcm_conversion::complete(operation, request, &mut self.scheduler)? {
+            return Ok(());
+        }
+        if committed_turn::supports(operation) {
+            return committed_turn::complete(operation, request, &mut self.scheduler);
+        }
+        if speech_window::supports(operation) {
+            return speech_window::complete(
+                operation,
+                request,
+                &mut self.scheduler,
+                &mut self.speech_windows,
+            );
+        }
+        #[cfg(all(
+            feature = "native-model-backing",
+            target_os = "linux",
+            target_arch = "x86_64",
+            target_env = "gnu"
+        ))]
+        if supports_ryan(operation) {
+            return ryan::complete(
+                operation,
+                request,
+                &mut self.scheduler,
+                &mut self.ryan,
+                || control.stop_requested() || external_cancel(),
+            );
+        }
+        if generated_speech::supports(operation) {
+            return generated_speech::complete(
+                operation,
+                request,
+                &mut self.scheduler,
+                &mut self.generated_speech,
+            );
+        }
+        if recognition_commit::supports(operation) {
+            return recognition_commit::complete(
+                operation,
+                request,
+                &mut self.scheduler,
+                &mut self.recognition_commits,
+            );
+        }
+        if microphone_clip::supports(operation) {
+            return microphone_clip::begin(
+                operation,
+                request,
+                &mut self.scheduler,
+                self.microphone_clip.as_mut(),
+                || control.stop_requested() || external_cancel(),
+            );
+        }
+        if conversation::supports(operation) {
+            return self
+                .conversation
+                .execute(operation, request, &mut self.scheduler);
+        }
+        if local_generation::supports(operation) {
+            return self
+                .local_generation
+                .as_mut()
+                .ok_or("Body local generation has no prepared session")?
+                .begin(operation, request, &mut self.scheduler);
+        }
+        if whisper_clip::supports(operation) {
+            return whisper_clip::begin(
+                operation,
+                request,
+                &mut self.scheduler,
+                self.whisper_clip.as_mut(),
+                || control.stop_requested() || external_cancel(),
+            );
+        }
+        if wav_artifact::supports(operation) {
+            return wav_artifact::complete(
+                operation,
+                request,
+                &mut self.scheduler,
+                &mut self.wav_artifacts,
+            );
+        }
+        if playback::supports(operation) {
+            return playback::complete(
+                operation,
+                request,
+                &mut self.scheduler,
+                &mut self.playback_sessions,
+            );
         }
         if super::super::measurement_plot_back::complete(operation, request, &mut self.scheduler)? {
             return Ok(());

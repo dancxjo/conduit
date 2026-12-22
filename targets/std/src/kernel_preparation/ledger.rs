@@ -42,7 +42,9 @@ impl KernelResourceLedger {
 
     pub(crate) fn require_available(&self) -> Result<(), String> {
         if self.retirement_hold.is_some() {
-            return Err("Host quarantined: Creche platform retirement is uncertain".into());
+            return Err(
+                "Host quarantined: selected platform resource retirement is uncertain".into(),
+            );
         }
         Ok(())
     }

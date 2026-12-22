@@ -9,6 +9,7 @@ use crate::{LlmDeterminismProfile, LlmImplementationControl, LlmTerminalOutcome,
 
 pub const LLM_GENERATE_KIND: &str = "llm/generate";
 pub const LLM_STREAM_GENERATE_KIND: &str = "llm/generate-stream";
+pub const LLM_STREAM_REPLIES_KIND: &str = "llm/generate-reply-stream";
 pub const PROVIDER_LOSS_AS_RESULT_PARAMETER: &str = "provider-loss-as-result";
 pub const LLM_GENERATE_FLOW_KIND: &str = "llm/generate-flow";
 pub const LLM_CLASSIFY_KIND: &str = "llm/classify";
@@ -25,7 +26,7 @@ pub const MAXIMUM_LLM_CONTEXT_ITEMS: u64 = 128;
 pub const MAXIMUM_LLM_OUTPUT_BYTES: u64 = 65_536;
 pub const MAXIMUM_LLM_WORK_UNITS: u64 = 1_000_000;
 pub const MAXIMUM_LLM_HISTORY_ITEMS: u64 = 64;
-pub const MAXIMUM_LLM_CATALOG_KINDS: usize = 11;
+pub const MAXIMUM_LLM_CATALOG_KINDS: usize = 12;
 
 pub const GENERATION_REQUEST_VALUE_KIND: &str = "llm/generation-request@1";
 pub const GENERATED_RESULT_VALUE_KIND: &str = "llm/generated-result@1";
@@ -190,6 +191,11 @@ pub fn llm_semantic_catalog() -> [LlmSemanticContract; MAXIMUM_LLM_CATALOG_KINDS
         contract(LLM_JUDGE_KIND, JUDGMENT_REQUEST, JUDGMENT_RESULT),
         present_contract(),
         stream_contract(),
+        flow_contract(
+            LLM_STREAM_REPLIES_KIND,
+            GENERATION_REQUEST_VALUE_KIND,
+            crate::GENERATED_REPLY_EVENT_VALUE_KIND,
+        ),
     ]
 }
 

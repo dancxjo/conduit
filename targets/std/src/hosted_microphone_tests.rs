@@ -257,7 +257,7 @@ fn cancellation_kills_and_reaps_the_provider() {
 fn authorized_microphone_clip_runs_through_whisper_in_one_plan_play() {
     let _process = microphone_process();
     let microphone_script = format!(
-        "#!/bin/sh\nif [ \"$2\" = -l ]; then printf '{}'; exit 0; fi\ndd if=/dev/zero bs=320 count=1 2>/dev/null\n",
+        "#!/bin/sh\nif [ \"$2\" = -l ]; then printf '{}'; exit 0; fi\nprintf '\\001'; dd if=/dev/zero bs=319 count=1 2>/dev/null\n",
         listing().replace('\n', "\\n")
     );
     let (microphone_root, microphone_executable) = fixture(&microphone_script, "plan-microphone");
@@ -478,3 +478,201 @@ mod provider_drift;
 
 #[path = "hosted_microphone_tests/pipe_deadline.rs"]
 mod pipe_deadline;
+
+fn pcm_stream_fixture(script: &str, suffix: &str) -> (PathBuf, AlsaMicrophoneAdapter) {
+    let (root, discovery) = parsed_fixture(script, suffix);
+    let selected = discovery.observations[0].clone();
+    let adapter = discovery
+        .initialize(
+            &selected,
+            MicrophoneLimits {
+                capture_milliseconds: 1,
+                timeout: Duration::from_secs(3),
+            },
+        )
+        .unwrap();
+    (root, adapter)
+}
+
+#[test]
+fn pcm_stream_holds_exact_carriers_until_acknowledged() {
+    let _process = microphone_process();
+    let (root, mut adapter) = pcm_stream_fixture(
+        "#!/bin/sh\ndd if=/dev/zero bs=32 count=1 2>/dev/null\n",
+        "pcm-stream",
+    );
+    let mut stream = adapter.begin_pcm_stream(17, 6, || false).unwrap();
+    let mut first = [0; conduit_audio::PCM_FRAME_HEADER_ENCODED_LEN + 12];
+    let mut repeat = first;
+    let mut extents = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(4);
+    loop {
+        assert!(Instant::now() < deadline);
+        match stream.poll(false).unwrap() {
+            MicrophoneStreamStatus::Waiting => std::thread::sleep(Duration::from_millis(1)),
+            MicrophoneStreamStatus::Complete => break,
+            MicrophoneStreamStatus::Ready(header) => {
+                let length = stream.write_next(&mut first).unwrap().unwrap();
+                assert_eq!(
+                    stream.poll(false).unwrap(),
+                    MicrophoneStreamStatus::Ready(header)
+                );
+                assert_eq!(stream.write_next(&mut repeat).unwrap(), Some(length));
+                assert_eq!(&first[..length], &repeat[..length]);
+                let (decoded, bytes) =
+                    conduit_audio::PcmFrameHeader::decode_frame(&first[..length]).unwrap();
+                assert_eq!(decoded, header);
+                assert_eq!(header.clock_id(), 17);
+                assert!(bytes.iter().all(|&byte| byte == 0));
+                extents.push((header.start_frame(), header.frame_count()));
+                assert!(stream.acknowledge(header));
+                assert!(!stream.acknowledge(header));
+            }
+        }
+    }
+    assert_eq!(extents, [(0, 6), (6, 6), (12, 4)]);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn pcm_stream_cancellation_revokes_unadmitted_audio() {
+    let _process = microphone_process();
+    let (root, mut adapter) = pcm_stream_fixture(
+        "#!/bin/sh\ndd if=/dev/zero bs=32 count=1 2>/dev/null\n",
+        "pcm-stream-cancel",
+    );
+    let mut stream = adapter.begin_pcm_stream(19, 6, || false).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(4);
+    let header = loop {
+        assert!(Instant::now() < deadline);
+        if let MicrophoneStreamStatus::Ready(header) = stream.poll(false).unwrap() {
+            break header;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    assert_eq!(stream.poll(true), Err(MicrophoneFailure::Cancelled));
+    assert_eq!(stream.poll(false), Err(MicrophoneFailure::Cancelled));
+    assert_eq!(stream.write_next(&mut []), Ok(None));
+    assert!(!stream.acknowledge(header));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn pcm_stream_reports_short_capture_without_a_normal_end() {
+    let _process = microphone_process();
+    let (root, mut adapter) = pcm_stream_fixture(
+        "#!/bin/sh\ndd if=/dev/zero bs=12 count=1 2>/dev/null\n",
+        "pcm-stream-short",
+    );
+    let mut stream = adapter.begin_pcm_stream(21, 6, || false).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(4);
+    loop {
+        assert!(Instant::now() < deadline);
+        match stream.poll(false) {
+            Ok(MicrophoneStreamStatus::Waiting) => std::thread::sleep(Duration::from_millis(1)),
+            Ok(MicrophoneStreamStatus::Ready(header)) => assert!(stream.acknowledge(header)),
+            Err(MicrophoneFailure::ShortCapture) => break,
+            other => panic!("unexpected short-capture status: {other:?}"),
+        }
+    }
+    assert_eq!(stream.poll(false), Err(MicrophoneFailure::ShortCapture));
+    assert_eq!(stream.write_next(&mut []), Ok(None));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn pcm_stream_reuses_bounded_storage_and_preserves_samples_across_reads() {
+    let _process = microphone_process();
+    let (root, discovery) = parsed_fixture(
+        "#!/bin/sh\ncat \"$(dirname \"$0\")/samples.pcm\"\n",
+        "pcm-rolling-storage",
+    );
+    let frames = 3_200_u64;
+    let samples: Vec<_> = (0..frames)
+        .flat_map(|frame| (frame as i16).to_le_bytes())
+        .collect();
+    fs::write(root.join("samples.pcm"), &samples).unwrap();
+    let selected = discovery.observations[0].clone();
+    let mut adapter = discovery
+        .initialize(
+            &selected,
+            MicrophoneLimits {
+                capture_milliseconds: 200,
+                timeout: Duration::from_secs(3),
+            },
+        )
+        .unwrap();
+    let mut stream = adapter.begin_pcm_stream(23, 311, || false).unwrap();
+    stream.mark_initial_gap();
+    let mut carrier = [0; conduit_audio::PCM_FRAME_HEADER_ENCODED_LEN + 622];
+    let mut received = 0;
+    let deadline = Instant::now() + Duration::from_secs(4);
+    loop {
+        assert!(Instant::now() < deadline);
+        match stream.poll(false).unwrap() {
+            MicrophoneStreamStatus::Waiting => std::thread::sleep(Duration::from_millis(1)),
+            MicrophoneStreamStatus::Complete => break,
+            MicrophoneStreamStatus::Ready(header) => {
+                assert_eq!(header.start_frame(), received as u64 / 2);
+                assert_eq!(header.discontinuity(), received == 0);
+                let length = stream.write_next(&mut carrier).unwrap().unwrap();
+                let (_, payload) = conduit_audio::PcmFrameHeader::decode_frame(&carrier[..length]).unwrap();
+                assert_eq!(payload, &samples[received..received + payload.len()]);
+                received += payload.len();
+                assert!(stream.acknowledge(header));
+            }
+        }
+    }
+    assert_eq!(received, samples.len());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn capture_overrun_refuses_both_clips_and_staged_stream_audio() {
+    let _process = microphone_process();
+    let (clip_root, mut adapter) = pcm_stream_fixture(
+        "#!/bin/sh\ndd if=/dev/zero bs=32 count=1 2>/dev/null\nprintf 'overrun!!! (at least 1.000 ms long)\n' >&2\n",
+        "pcm-overrun-clip",
+    );
+    assert_eq!(
+        adapter.capture(|| false),
+        Err(MicrophoneFailure::CaptureDiscontinuity)
+    );
+    assert!(adapter.take_receipt().is_none());
+    fs::remove_dir_all(clip_root).unwrap();
+
+    let (root, mut adapter) = pcm_stream_fixture(
+        r#"#!/bin/sh
+dd if=/dev/zero bs=12 count=1 2>/dev/null
+while [ ! -f "$(dirname "$0")/overrun" ]; do sleep 0.01; done
+printf 'overrun!!! (at least 1.000 ms long)\n' >&2
+exit 1
+"#,
+        "pcm-overrun-held",
+    );
+    let mut stream = adapter.begin_pcm_stream(27, 6, || false).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(4);
+    let header = loop {
+        assert!(Instant::now() < deadline);
+        if let MicrophoneStreamStatus::Ready(header) = stream.poll(false).unwrap() {
+            break header;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    fs::write(root.join("overrun"), b"").unwrap();
+    loop {
+        assert!(Instant::now() < deadline);
+        match stream.poll(false) {
+            Ok(MicrophoneStreamStatus::Ready(repeat)) => assert_eq!(repeat, header),
+            Err(MicrophoneFailure::CaptureDiscontinuity) => break,
+            other => panic!("unexpected overrun status: {other:?}"),
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(stream.write_next(&mut []), Ok(None));
+    assert!(!stream.acknowledge(header));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[path = "hosted_microphone_tests/standing.rs"]
+mod standing;

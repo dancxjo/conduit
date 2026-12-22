@@ -1,12 +1,12 @@
 //! Checked catalogs and recursive backs of the installed browser profile.
 use super::{linguistics, quantity_output};
 use conduit_core::{CapabilityOffer, PortTemporal};
-use std::cell::RefCell;
+use std::cell::OnceCell;
 type InstalledCatalogs = (conduit_plot::StartupCatalog, conduit_plot::ProfileCatalog);
 thread_local! {
-    // Exactly four immutable installed face profiles. Document-local
-    // declarations/selectors mutate only independent copies returned below.
-    static INSTALLED_CATALOGS: RefCell<Vec<(FaceProfile, InstalledCatalogs)>> = const { RefCell::new(Vec::new()) };
+    // Only installed contracts are shared. Each caller receives an independent
+    // copy for its selected Face, document declarations and selectors.
+    static COMMON_CATALOGS: OnceCell<Result<InstalledCatalogs, String>> = const { OnceCell::new() };
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FaceProfile {
@@ -22,21 +22,32 @@ pub(crate) fn catalogs(
 }
 
 pub(crate) fn catalogs_for_face(face: FaceProfile) -> Result<InstalledCatalogs, String> {
-    if let Some(catalogs) = INSTALLED_CATALOGS.with(|cache| {
-        cache
-            .borrow()
-            .iter()
-            .find(|(profile, _)| *profile == face)
-            .map(|(_, catalogs)| catalogs.clone())
-    }) {
-        return Ok(catalogs);
+    let (mut startup, mut profile) =
+        COMMON_CATALOGS.with(|cache| cache.get_or_init(build_common_catalogs).clone())?;
+    match face {
+        FaceProfile::Annotation => linguistics::install_face_catalogs(&mut startup, &mut profile)?,
+        FaceProfile::Quantity => {
+            quantity_output::install_catalogs(&mut startup, &mut profile)?;
+            startup.insert_value_kind_alias(
+                "Scalar",
+                conduit_core::kind_id(conduit_core::SCALAR_INFO_ID),
+            )?;
+            startup.insert_value_kind_alias(
+                "Quantity",
+                conduit_core::kind_id(conduit_core::QUANTITY_INFO_ID),
+            )?;
+        }
+        FaceProfile::PatternComparison => {
+            super::comparison_face::install_catalogs(&mut startup, &mut profile)?;
+        }
+        FaceProfile::NormalizedDurations => {
+            super::normalized_face::install_catalogs(&mut startup, &mut profile)?;
+        }
     }
-    let catalogs = build_catalogs_for_face(face)?;
-    INSTALLED_CATALOGS.with(|cache| cache.borrow_mut().push((face, catalogs.clone())));
-    Ok(catalogs)
+    Ok((startup, profile))
 }
 
-fn build_catalogs_for_face(face: FaceProfile) -> Result<InstalledCatalogs, String> {
+fn build_common_catalogs() -> Result<InstalledCatalogs, String> {
     let mut startup = conduit_plot::StartupCatalog::new();
     let mut profile = conduit_plot::ProfileCatalog::new();
     conduit_body_make::stem_runtime_catalog::install_stem_catalogs(&mut startup, &mut profile)?;
@@ -73,21 +84,7 @@ fn build_catalogs_for_face(face: FaceProfile) -> Result<InstalledCatalogs, Strin
     conduit_semantic_catalog::install_resource_snapshot_catalogs(&mut startup, &mut profile)?;
     conduit_semantic_catalog::install_signal_garden_catalog(&mut startup, &mut profile)?;
     conduit_semantic_catalog::install_indicator_face_catalog(&mut startup, &mut profile)?;
-    match face {
-        FaceProfile::Annotation => linguistics::install_catalogs(&mut startup, &mut profile)?,
-        FaceProfile::Quantity => {
-            conduit_language::install_linguistics_catalogs(&mut startup, &mut profile)?;
-            quantity_output::install_catalogs(&mut startup, &mut profile)?;
-        }
-        FaceProfile::PatternComparison => {
-            conduit_language::install_linguistics_catalogs(&mut startup, &mut profile)?;
-            super::comparison_face::install_catalogs(&mut startup, &mut profile)?;
-        }
-        FaceProfile::NormalizedDurations => {
-            conduit_language::install_linguistics_catalogs(&mut startup, &mut profile)?;
-            super::normalized_face::install_catalogs(&mut startup, &mut profile)?;
-        }
-    }
+    conduit_language::install_linguistics_catalogs(&mut startup, &mut profile)?;
     conduit_semantic_catalog::install_value_primitive_catalogs(&mut startup, &mut profile)?;
     conduit_semantic_catalog::install_body_startup_catalogs(&mut startup, &mut profile)?;
     conduit_semantic_catalog::install_math_catalogs(&mut startup, &mut profile)?;
@@ -156,16 +153,6 @@ fn build_catalogs_for_face(face: FaceProfile) -> Result<InstalledCatalogs, Strin
         startup_parameters: conduit_semantic_catalog::data_label_startup_signature(),
     })?;
     conduit_semantic_catalog::install_bool_face_catalog(&mut profile)?;
-    if face == FaceProfile::Quantity {
-        startup.insert_value_kind_alias(
-            "Scalar",
-            conduit_core::kind_id(conduit_core::SCALAR_INFO_ID),
-        )?;
-        startup.insert_value_kind_alias(
-            "Quantity",
-            conduit_core::kind_id(conduit_core::QUANTITY_INFO_ID),
-        )?;
-    }
     let startup = conduit_plot::checked_physical_catalog_for_document(
         &conduit_plot::parse_syntax_document(""),
         &startup,

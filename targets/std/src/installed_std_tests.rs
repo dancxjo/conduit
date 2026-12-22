@@ -20,6 +20,7 @@ mod final_normalized_pattern_conformance;
 mod gate_conformance;
 mod graphics_conformance;
 mod image_text_conformance;
+mod pete_conversation;
 mod input_semantics_conformance;
 mod instrument_conformance;
 mod json_conformance;

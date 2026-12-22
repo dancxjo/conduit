@@ -14,6 +14,8 @@ use crate::{SpeakableSegment, SpeechCommitReason, SpeechCommitRefusal, SpeechRec
 
 pub const SPEECH_COMMIT_KIND: &str = "speech/commit-generated-text";
 pub const SPEECH_COMMIT_REVISION: &str = "conduit.speech/commit-generated-text@2";
+pub const SPEECH_REPLY_COMMIT_KIND: &str = "speech/commit-generated-replies";
+pub const SPEECH_REPLY_STREAM_COMMIT_KIND: &str = "speech/commit-generated-reply-stream";
 pub const SPEAKABLE_TEXT_VALUE_KIND: &str = "speech/speakable-text@1";
 pub const MAXIMUM_PENDING_SPEECH_BYTES: usize = 1_024;
 pub const MAXIMUM_SPEAKABLE_SEGMENT_BYTES: usize = 1_024;
@@ -140,11 +142,19 @@ impl StreamingSpeechCommitter {
     }
 
     pub fn close(&mut self) -> Result<Vec<SpeakableSegment>, SpeechCommitRefusal> {
+        let committed = self.finish_turn();
+        self.closed = true;
+        committed
+    }
+
+    /// Flush a complete reply while retaining the shared playback sequence,
+    /// digest, and segment budget for subsequent replies.
+    pub fn finish_turn(&mut self) -> Result<Vec<SpeakableSegment>, SpeechCommitRefusal> {
         if self.closed {
             return Err(SpeechCommitRefusal::AlreadyClosed);
         }
         let segments = self.segmenter.finish();
-        self.closed = true;
+        self.segmenter = speaking::StreamingSegmenter::default();
         self.wrap(segments, SpeechCommitReason::FinalFlush)
     }
 
@@ -240,6 +250,37 @@ pub fn speech_commit_semantic_contract() -> conduit_core::Kind {
                     vec![],
                 )
                 .expect("finite speech commitment text"),
+            },
+        ]));
+    kind
+}
+
+/// Each input value is one complete model reply, so its last phrase can be
+/// committed without waiting for the conversation Flow to close.
+pub fn speech_reply_commit_semantic_contract() -> conduit_core::Kind {
+    let mut kind = speech_commit_semantic_contract();
+    kind.kind_id = kind_id(SPEECH_REPLY_COMMIT_KIND);
+    kind.kind_contract_revision = KindIdentity::from("conduit.speech/commit-generated-replies@1");
+    kind
+}
+
+pub fn speech_reply_stream_commit_semantic_contract() -> conduit_core::Kind {
+    let mut contract = speech_commit_contract();
+    contract.kind_id = kind_id(SPEECH_REPLY_STREAM_COMMIT_KIND);
+    contract.kind_contract_revision =
+        KindIdentity::from("conduit.speech/commit-generated-reply-stream@1");
+    contract.inputs[0].value_kind = kind_id(conduit_ai::GENERATED_REPLY_EVENT_VALUE_KIND);
+    let mut kind = contract.into_semantic_capability_contract();
+    kind.semantic_laws
+        .push(conduit_core::KindSemanticLaw::ValueContracts(vec![
+            conduit_core::FrontValueContract {
+                location: conduit_core::FrontValueLocation::Input(port_id("generated")),
+                contract: conduit_core::CheckedValueContract::new(
+                    kind_id(conduit_ai::GENERATED_REPLY_EVENT_VALUE_KIND),
+                    conduit_ai::MAXIMUM_GENERATED_REPLY_EVENT_BYTES as u32,
+                    vec![],
+                )
+                .expect("finite generated reply event"),
             },
         ]));
     kind

@@ -55,6 +55,7 @@ fn operation_pulls_one_block_only_after_each_emit_commits() {
         next_request: 0,
         emitted_blocks: 0,
         maximum_blocks: 2,
+        maximum_block_bytes: conduit_std_offers::SPEECH_PCM_BLOCK_BYTES,
         streaming: false,
         input_closed: false,
         started: false,
@@ -88,6 +89,7 @@ fn operation_refuses_a_provider_block_beyond_the_admitted_count() {
         next_request: 3,
         emitted_blocks: 2,
         maximum_blocks: 2,
+        maximum_block_bytes: conduit_std_offers::SPEECH_PCM_BLOCK_BYTES,
         streaming: false,
         input_closed: false,
         started: true,
@@ -112,6 +114,7 @@ fn streaming_operation_synthesizes_ordered_segments_until_input_closes() {
         next_request: 0,
         emitted_blocks: 0,
         maximum_blocks: 4,
+        maximum_block_bytes: conduit_std_offers::SPEECH_PCM_BLOCK_BYTES,
         streaming: true,
         input_closed: false,
         started: false,
@@ -175,4 +178,135 @@ fn fake_provider_emits_three_canonical_contiguous_profile_blocks() {
         assert_eq!(payload.len(), 8);
     }
     assert_eq!(host.execute(&[0]).unwrap(), None);
+}
+
+#[test]
+fn ryan_plan_seals_voice_custody_and_limits_before_back_preparation() {
+    use conduit_core::{
+        authority_grant, kind_id, resource_offer, BaseImplementationId, ResourceAccessMode,
+        ResourceContentOffer, ResourceContentRequirement, ResourceRetention,
+        ResourceSemanticIdentity, ResourceSharing, ResourceVersionIdentity,
+    };
+    use conduit_planner::{
+        default_expanded_placements, plan_expanded_authoring_with_options, PlanningOptions,
+    };
+    use conduit_plot::{
+        check_syntax_document, expand_canonical_plot_for_authoring, parse_syntax_document,
+        ProfileCatalog, StartupCatalog,
+    };
+    use conduit_std_offers::{ryan_streaming_offer, RYAN_CONTENT_PROFILE, RYAN_RESOURCE_CLASS};
+    use std::collections::BTreeMap;
+
+    let content = ResourceContentRequirement {
+        identity: ResourceSemanticIdentity::from_digest([3; 32]),
+        version: ResourceVersionIdentity::from_digest([7; 32]),
+        content_profile: kind_id(RYAN_CONTENT_PROFILE),
+        maximum_bytes: 80 * 1024 * 1024,
+        maximum_items: 4,
+        retention: ResourceRetention::Boot,
+        sharing: ResourceSharing::ImmutableReadMany,
+        access: ResourceAccessMode::ReadPublished,
+        generation_slots: 1,
+        reader_leases: 1,
+        publication_slots: 0,
+        sensitive: false,
+    };
+    let offer = ryan_streaming_offer(content.clone());
+    let mut host = crate::StdHost::new().advertisement().clone();
+    let mut resource = resource_offer("test/ryan-provider", RYAN_RESOURCE_CLASS, 1);
+    resource.content = Some(ResourceContentOffer {
+        contract: content,
+        owner_host: host.host_id.clone(),
+        owner_boot: host.boot_id.clone(),
+        base_id: "test/ryan-base".into(),
+        residence_profile: kind_id("std/test-ryan-local-files@1"),
+    });
+    let grant = authority_grant(
+        "test/ryan-worker",
+        &offer.authority_requirements[0],
+        host.host_id.clone(),
+        host.boot_id.clone(),
+        offer.capability_id.clone(),
+    );
+    host.capabilities
+        .retain(|existing| existing.kind_id != offer.kind_id);
+    host.capabilities.push(offer);
+    host.resources.push(resource);
+    let source = r#"plot ryan (
+        >> parts: SpeakableText...|
+        pcm: PcmFrames...| >>
+    ) {
+        voice: speech/synthesize-stream(language-request = { language: "language/english", variety: none(empty), variety_policy: language_sufficient(empty) }, maximum-output-bytes = 131072, maximum-audio-millis = 6000, maximum-segments = 2)
+        parts >> voice.text
+        voice.audio >> pcm
+    }"#;
+    let mut startup = StartupCatalog::new();
+    let mut profiles = ProfileCatalog::new();
+    conduit_tongues::install_speech_synthesis_catalog(&mut startup, &mut profiles).unwrap();
+    conduit_semantic_catalog::install_sound_catalogs(&mut startup, &mut profiles).unwrap();
+    startup
+        .insert_value_kind_alias(
+            "SpeakableText",
+            kind_id(conduit_tongues::SPEAKABLE_TEXT_VALUE_KIND),
+        )
+        .unwrap();
+    let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
+    let authored = expand_canonical_plot_for_authoring(&checked, "ryan", &profiles).unwrap();
+    let hosts = [host];
+    let placements = default_expanded_placements(&authored.expanded, &hosts).unwrap();
+    let boundaries = [
+        (conduit_core::PortDirection::Input, "parts", 2048),
+        (
+            conduit_core::PortDirection::Output,
+            "pcm",
+            conduit_std_offers::RYAN_PCM_BLOCK_BYTES,
+        ),
+    ]
+    .into_iter()
+    .map(|(direction, name, byte_capacity)| {
+        (
+            conduit_planner::ForeBoundaryKey {
+                direction,
+                front_port_id: name.into(),
+                track: conduit_core::ConnectionTrack::Payload,
+            },
+            conduit_planner::ConnectionQueueLimits {
+                item_capacity: 1,
+                byte_capacity,
+            },
+        )
+    })
+    .collect();
+    let plan = plan_expanded_authoring_with_options(
+        &authored,
+        &hosts,
+        &placements,
+        &[BaseImplementationId::from("conduit.base/local@1")],
+        PlanningOptions {
+            connection_bases: &BTreeMap::new(),
+            line_candidates: &BTreeMap::new(),
+            connection_item_capacity: 1,
+            connection_byte_capacity: 2048,
+            authority_grants: &[grant],
+            protected_resource_grants: &[],
+            line_offers: &[],
+        },
+        &boundaries,
+    )
+    .unwrap();
+    let exact = &plan.fragments[0].placements[0];
+    let factory = crate::installed_std::catalog::factory(&exact.implementation_id).unwrap();
+    let budget = (factory.budget)(exact).unwrap();
+    assert!(budget.host_requests > 2);
+    let mut wrong_boot = exact.clone();
+    wrong_boot.resources[0].content.as_mut().unwrap().owner_boot = "boot/stale".into();
+    assert!((factory.budget)(&wrong_boot).is_err());
+    let mut excessive = exact.clone();
+    excessive
+        .configuration
+        .iter_mut()
+        .find(|entry| entry.key == "maximum-output-bytes")
+        .unwrap()
+        .value = ConfigurationValue::U64(u64::from(conduit_tongues::MAXIMUM_STREAM_PCM_BYTES) + 2);
+    assert!((factory.budget)(&excessive).is_err());
 }

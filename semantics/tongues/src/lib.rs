@@ -19,7 +19,11 @@ pub use generated::{
 
 mod analysis;
 mod analysis_math;
+mod committed_turn_projection;
 mod contract;
+mod endpoint_contract;
+mod endpoint_pcm;
+mod energy_endpoint;
 #[cfg(feature = "speech")]
 mod execution;
 mod house_conversation;
@@ -44,9 +48,17 @@ mod specimen;
 mod speech_commit;
 mod speech_recognition;
 mod streaming_recognition;
+mod waveform_pcm;
 
 pub use analysis::*;
+pub use committed_turn_projection::{
+    addressed_turn_to_text_semantic_contract, project_committed_turn_into,
+    ADDRESSED_TURN_TO_TEXT_KIND, TURN_ADDRESS_KEY,
+};
 pub use contract::*;
+pub use endpoint_contract::{speech_endpoint_contract, SPEECH_ENDPOINT_KIND};
+pub use endpoint_pcm::*;
+pub use energy_endpoint::{EnergyEndpoint, EnergyEndpointReason};
 #[cfg(feature = "speech")]
 pub use execution::*;
 pub use house_conversation::*;
@@ -66,3 +78,4 @@ pub use specimen::*;
 pub use speech_commit::*;
 pub use speech_recognition::*;
 pub use streaming_recognition::*;
+pub use waveform_pcm::{PreparedWaveformPcm, WaveformPcmRefusal};

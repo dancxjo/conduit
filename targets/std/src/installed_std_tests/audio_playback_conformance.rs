@@ -79,6 +79,207 @@ fn fragment(host: &StdHost, with_authority: bool) -> Result<conduit_core::PlanFr
 }
 
 #[test]
+fn ordinary_body_plays_and_closes_exact_selected_fixture() {
+    std::thread::Builder::new()
+        .stack_size(4 * 1024 * 1024)
+        .spawn(check_body_playback)
+        .unwrap()
+        .join()
+        .unwrap_or_else(|error| std::panic::resume_unwind(error));
+}
+
+fn check_body_playback() {
+    use crate::body_execution::{BodyForeOutputAdapter, BodyRunRequest};
+    use crate::{ExternalForeDelivery, ExternalForeInput};
+    use conduit_audio::{
+        encode_pcm_clip, PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation,
+    };
+    use conduit_core::{ConnectionTrack, PortDirection};
+    use conduit_planner::{ConnectionQueueLimits, ForeBoundaryKey, PlanningOptions};
+    use conduit_plot::{
+        check_syntax_document, expand_canonical_plot_for_authoring, parse_syntax_document,
+        ProfileCatalog, StartupCatalog,
+    };
+
+    struct NoOutput;
+    impl BodyForeOutputAdapter for NoOutput {
+        fn deliver(&mut self, _: &ExternalForeDelivery) -> Result<(), String> {
+            Err("selected fixture has no external output".into())
+        }
+    }
+    use conduit_body::{Body, BodyPlan, BodyPlotPlan, ResidentPlot};
+
+    let mut host = host(FakePlaybackBehavior::Success);
+    let source = "plot play (
+        >> clip: PcmClip
+    ) {
+        unpack: audio/clip-to-frames
+        sink: audio/play
+        clip >> unpack.clip
+        unpack.pcm >> sink.audio
+    }.";
+    let mut startup = StartupCatalog::new();
+    let mut profiles = ProfileCatalog::new();
+    conduit_semantic_catalog::install_sound_catalogs(&mut startup, &mut profiles).unwrap();
+    let document = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
+    let plot = expand_canonical_plot_for_authoring(&document, "play", &profiles).unwrap();
+    let hosts = [host.advertisement().clone()];
+    let placements = conduit_planner::default_expanded_placements(&plot.expanded, &hosts).unwrap();
+    let grants = [host
+        .playback_authority_grant("grant/body-playback")
+        .unwrap()];
+    let plan = conduit_planner::plan_expanded_authoring_with_options(
+        &plot,
+        &hosts,
+        &placements,
+        &[BaseImplementationId::from("conduit.base/local@1")],
+        PlanningOptions {
+            connection_bases: &BTreeMap::new(),
+            line_candidates: &BTreeMap::new(),
+            connection_item_capacity: 1,
+            connection_byte_capacity: 65536,
+            authority_grants: &grants,
+            protected_resource_grants: &[],
+            line_offers: &[],
+        },
+        &BTreeMap::from([(
+            ForeBoundaryKey {
+                direction: PortDirection::Input,
+                front_port_id: "clip".into(),
+                track: ConnectionTrack::Payload,
+            },
+            ConnectionQueueLimits {
+                item_capacity: 1,
+                byte_capacity: conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32,
+            },
+        )]),
+    )
+    .unwrap();
+    let selected = host.playback.as_ref().unwrap();
+    let id = host.advertisement().host_id.clone();
+    let plan = conduit_planner::seal_exact_plan_with_selected_realizations(
+        plan,
+        &hosts,
+        &[selected.realization_advertisement(id.clone())],
+        &[selected.resource_observation(id, "sign/body-speaker-ready".into())],
+    )
+    .unwrap();
+    let block = PcmFrameHeader::new(
+        PcmSampleRepresentation::Signed16LittleEndian,
+        48000,
+        PcmChannelLayout::StereoLeftRight,
+        16,
+        crate::hosted_audio::SOURCE_CLOCK_ID,
+        0,
+        false,
+    )
+    .unwrap()
+    .encode_frame(&[1; 64])
+    .unwrap();
+    let inputs = [ExternalForeInput {
+        front_port_id: "clip".into(),
+        track: ConnectionTrack::Payload,
+        bytes: encode_pcm_clip(&[&block]).unwrap(),
+    }];
+    let resident = ResidentPlot::new(
+        plan.source_document_id.clone(),
+        plan.checked_plot_id.clone(),
+    );
+    let body = Body::born(
+        plan.source_document_id.clone(),
+        plan.checked_plot_id.clone(),
+        1,
+        "sign/body-playback-born".into(),
+    )
+    .unwrap();
+    let (_, wake) = body.wake(2, "sign/body-playback-wake".into()).unwrap();
+    let plan = BodyPlan::seal(
+        &wake,
+        vec![BodyPlotPlan {
+            plot: resident,
+            plan,
+        }],
+    )
+    .unwrap();
+    let control = RunControl::default();
+    let request = || BodyRunRequest {
+        wake: &wake,
+        plan: &plan,
+        control: &control,
+        keyboard: None,
+    };
+    let mut absent = StdHost::from_advertisement(host.advertisement().clone()).unwrap();
+    let error = absent
+        .run_body_plan_with_fore_to_with_start(
+            request(),
+            &inputs,
+            false,
+            &mut NoOutput,
+            &mut std::io::sink(),
+            &mut RecordingTimer { waits: Vec::new() },
+            |_, _| panic!("unattached playback must fail before Body Play publication"),
+        )
+        .err()
+        .expect("unattached playback must refuse");
+    assert!(
+        error.contains("no exact selected hosted playback resource"),
+        "{error}"
+    );
+
+    let report = host
+        .run_body_plan_with_fore_to_with_start(
+            request(),
+            &inputs,
+            false,
+            &mut NoOutput,
+            &mut std::io::sink(),
+            &mut RecordingTimer { waits: Vec::new() },
+            |_, _| Ok(()),
+        )
+        .unwrap();
+    assert_eq!(report.terminal, TerminalDisposition::Completed);
+    assert!(!report.playback_cleanup_failed);
+    let [playback] = report.playback.as_slice() else {
+        panic!("one selected fixture receipt");
+    };
+    assert_eq!(playback.lifecycle, PlaybackLifecycle::StoppedClosed);
+    assert!(playback.metrics.frames_committed > 0);
+    assert_eq!(playback.metrics.discontinuities, 0);
+
+    let mut unable_to_close = self::host(FakePlaybackBehavior::CloseFailure);
+    let stop = RunControl::default();
+    let stopped = unable_to_close
+        .run_body_plan_with_fore_to_with_start(
+            BodyRunRequest {
+                control: &stop,
+                ..request()
+            },
+            &inputs,
+            false,
+            &mut NoOutput,
+            &mut std::io::sink(),
+            &mut RecordingTimer { waits: Vec::new() },
+            |_, _| {
+                stop.request_stop(RunControlRequestId::new("stop/body-playback").unwrap())
+                    .unwrap();
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert!(matches!(
+        stopped.terminal,
+        TerminalDisposition::Cancelled { .. }
+    ));
+    assert!(stopped.playback_cleanup_failed);
+    assert!(stopped.cleanup_failure.unwrap().contains("CloseFailed"));
+    assert!(unable_to_close
+        .kernel_resources
+        .require_available()
+        .unwrap_err()
+        .contains("quarantined"));
+}
+
+#[test]
 fn exact_grant_and_resource_run_bounded_specimen_through_production_kernel() {
     let mut host = host(FakePlaybackBehavior::Success);
     let fragment = fragment(&host, true).unwrap();

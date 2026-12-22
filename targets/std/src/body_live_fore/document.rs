@@ -79,6 +79,7 @@ impl BodyLiveForeQueue {
         Ok(Self {
             plan_id: plan.plan_id.clone(),
             fragment_id: None,
+            peer: None,
             port: edit.clone(),
             maximum_items: 1,
             control,
@@ -167,6 +168,7 @@ impl BodyLiveForeQueue {
         Ok(Self {
             plan_id: plan.plan_id.clone(),
             fragment_id: None,
+            peer: None,
             port: port.clone(),
             maximum_items: maximum_edits,
             control,

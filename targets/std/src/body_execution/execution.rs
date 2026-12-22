@@ -277,6 +277,24 @@ impl StdHost {
             )?;
         } else {
             kernel.prepare_startup_outputs(&request.plan.plots, self.playback.as_ref())?;
+            kernel.prepare_playback(&request.plan.plots, self.playback.as_ref())?;
+            kernel.prepare_wav_artifacts(
+                &request.plan.plots,
+                &prospective_play,
+                self.wav_artifact.as_ref(),
+            )?;
+        }
+        if funded.is_none() {
+            #[cfg(all(feature = "native-model-backing", target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+            kernel.prepare_ryan(&request.plan.plots, self.ryan_body_voice.as_ref())?;
+            kernel.prepare_conversation(request.wake, self.body_conversation_context.as_ref())?;
+            kernel.prepare_local_generation(
+                &request.plan.plots,
+                prospective_play.active_play_id.as_str(),
+                self.local_model.as_deref_mut(),
+            )?;
+            kernel.prepare_whisper_clip(&request.plan.plots, self.speech_recognition.as_mut())?;
+            kernel.prepare_microphone_clip(&request.plan.plots, self.microphone.as_mut())?;
         }
         kernel.prepare_input_origin(&self.advertisement, request.plan, &prospective_play)?;
         if let Some(terminal) = &terminal {
@@ -428,6 +446,8 @@ impl StdHost {
                 queue.mark_play_terminal();
             }
             Ok(BodyRunReport {
+                playback: result.playback,
+                playback_cleanup_failed: result.playback_cleanup_failed,
                 startup_chimes: result.startup_chimes,
                 play,
                 wake_at_start,
@@ -464,6 +484,13 @@ impl StdHost {
                     vec![format!("Creche retirement quarantined: {error}")],
                 );
             }
+        }
+        if result
+            .as_ref()
+            .is_ok_and(|report| report.playback_cleanup_failed)
+        {
+            self.kernel_resources.quarantine_retirement(reservations);
+            return result;
         }
         let mut release_errors = Vec::new();
         for reservation in reservations {

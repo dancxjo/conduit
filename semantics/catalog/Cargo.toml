@@ -31,6 +31,7 @@ conduit-plan-lowering = { path = "../../architecture/plan-lowering" }
 conduit-planner = { path = "../../architecture/planner" }
 
 [features]
+hosted-ambient-catalog-cache = ["conduit-ambient-display/hosted-catalog-cache"]
 kernel-step = ["dep:conduit-kernel"]
 prepared-expression-session = ["kernel-step", "conduit-kernel/alloc"]
 default = ["plot-catalog"]

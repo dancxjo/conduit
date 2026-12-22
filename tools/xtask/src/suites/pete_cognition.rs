@@ -2,6 +2,8 @@
 use crate::process::Step;
 
 pub const STEPS: &[Step] = &[
+    Step::new("pete-cognition.conversation-plot", "Check Pete's portable microphone-to-speech Plot", "cargo",
+        &["test", "--locked", "-p", "conduit-std-host", "--lib", "pete_conversation"]),
     Step::new("pete-cognition.operator-clock", "Check prepared Linux clock domains and coherent operator capture", "cargo",
         &["test", "--locked", "-p", "xtask", "--bin", "xtask", "commands::pete_std_cognition::"]),
     Step::new("pete-cognition.model-context", "Check bounded instruction and evidence separation", "cargo",
@@ -53,6 +55,7 @@ pub const LIVE: &[Step] = &[
             "--",
             "--ignored",
             "--nocapture",
+            "--test-threads=1",
         ],
     ),
     Step::new(
@@ -71,6 +74,7 @@ pub const LIVE: &[Step] = &[
             "--",
             "--ignored",
             "--nocapture",
+            "--test-threads=1",
         ],
     ),
 ];

@@ -1,6 +1,8 @@
 //! Terminal facts moved out of the one ordinary kernel; no new execution.
 use super::*;
 pub(crate) struct BodyKernelResult {
+    pub playback: Vec<crate::hosted_audio::PlaybackReport>,
+    pub playback_cleanup_failed: bool,
     pub startup_chimes: Vec<crate::body_execution::StartupChimeCallReceipt>,
     pub terminal: TerminalDisposition,
     pub failure: Option<String>,

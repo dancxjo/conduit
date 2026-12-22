@@ -12,11 +12,14 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod committed_speech;
 mod document;
 mod face_interaction;
 mod fragment;
 mod numerical;
 mod parsec;
+mod paired;
+mod pcm;
 mod submission;
 mod waiting;
 
@@ -45,6 +48,7 @@ pub struct BodyLiveForeStatus {
 pub struct BodyLiveForeQueue {
     plan_id: PlanId,
     fragment_id: Option<conduit_core::FragmentId>,
+    peer: Option<Box<BodyLiveForeQueue>>,
     port: PlannedForePort,
     maximum_items: u16,
     control: RunControl,
@@ -69,6 +73,40 @@ struct QueueState {
 }
 
 impl BodyLiveForeQueue {
+    fn bounded_local_flow(
+        plan: &Plan,
+        port: &PlannedForePort,
+        control: RunControl,
+        queue_slots: usize,
+        maximum_items: u16,
+    ) -> Self {
+        Self {
+            plan_id: plan.plan_id.clone(),
+            fragment_id: None,
+            peer: None,
+            port: port.clone(),
+            maximum_items,
+            control,
+            initial: None,
+            wait_timeout: None,
+            state: Arc::new(Mutex::new(QueueState {
+                slots: (0..queue_slots)
+                    .map(|_| Vec::with_capacity(port.byte_capacity as usize))
+                    .collect(),
+                free: (0..queue_slots).collect(),
+                queued: VecDeque::with_capacity(queue_slots),
+                submitted: 0,
+                kernel_admitted: 0,
+                close_requested: false,
+                kernel_closed: false,
+                play_terminal: false,
+                play_started: false,
+                started_at: None,
+                idle_stop: None,
+            })),
+        }
+    }
+
     /// Admit a queue for the exact sealed local Todo Flow before Play. Its
     /// finite slots are allocated here, never while advancing the scheduler.
     pub fn for_todo_plan(
@@ -117,6 +155,7 @@ impl BodyLiveForeQueue {
         Ok(Self {
             plan_id: plan.plan_id.clone(),
             fragment_id: None,
+            peer: None,
             port: (*port).clone(),
             maximum_items,
             control,
@@ -193,6 +232,7 @@ impl BodyLiveForeQueue {
         Ok(Self {
             plan_id: plan.plan_id.clone(),
             fragment_id: None,
+            peer: None,
             port: (*port).clone(),
             maximum_items,
             control,
@@ -293,6 +333,7 @@ impl BodyLiveForeQueue {
         Ok(Self {
             plan_id: plan.plan_id.clone(),
             fragment_id: None,
+            peer: None,
             port: (*command).clone(),
             maximum_items: 1,
             control,
@@ -359,31 +400,6 @@ impl BodyLiveForeQueue {
             kernel_closed: state.kernel_closed,
             play_terminal: state.play_terminal,
         }
-    }
-
-    pub(crate) fn mark_play_terminal(&self) {
-        let mut state = self.state.lock().expect("live Fore queue lock poisoned");
-        state.play_terminal = true;
-        drop(state);
-        self.control.signal_activity();
-    }
-
-    pub(crate) fn mark_play_started(&self) {
-        let mut state = self.state.lock().expect("live Fore queue lock poisoned");
-        state.play_started = true;
-        state.started_at = Some(Instant::now());
-        drop(state);
-        self.control.signal_activity();
-    }
-
-    pub(crate) fn matches_plan(&self, plan: &Plan, control: &RunControl) -> bool {
-        self.plan_id == plan.plan_id
-            && self.control.same_source(control)
-            && plan.fragments.len() == 1
-            && plan.fragments[0]
-                .fore_ports
-                .iter()
-                .any(|port| port == &self.port)
     }
 
     pub(crate) fn maximum_items(&self) -> u16 {

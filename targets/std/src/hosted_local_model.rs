@@ -116,6 +116,14 @@ pub trait HostedLocalModelAdapter: Send {
     }
 
     fn cancel_stream(&mut self) {}
+
+    fn poll_stream_step(
+        &mut self,
+        placement: &PlannedGear,
+        input: &[u8],
+    ) -> Option<LocalModelStreamStep> {
+        Some(self.execute_stream_step(placement, input))
+    }
 }
 
 pub(crate) fn resource_offers(

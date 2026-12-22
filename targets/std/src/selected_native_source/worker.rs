@@ -4,9 +4,15 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc, Condvar, Mutex, TryLockError,
     },
-    thread::JoinHandle,
     time::{Duration, Instant},
 };
+#[cfg(target_os = "linux")]
+#[path = "worker/linux_thread.rs"]
+mod linux_thread;
+#[cfg(target_os = "linux")]
+use linux_thread::Thread as JoinHandle;
+#[cfg(not(target_os = "linux"))]
+use std::thread::JoinHandle;
 pub const NATIVE_SOURCE_WORKER_PROFILE: &str = "conduit.std/linux-native-source-one-slot@1";
 const CONTROL_ALLOWANCE: u32 = 64 * 1024;
 pub const MAXIMUM_REQUEST_BYTES: usize = 1536;
@@ -139,6 +145,9 @@ struct Control {
 }
 pub(super) struct NativeWorker {
     control: Arc<Control>,
+    #[cfg(target_os = "linux")]
+    thread: Option<JoinHandle>,
+    #[cfg(not(target_os = "linux"))]
     thread: Option<JoinHandle<()>>,
     budget: NativeWorkerBudget,
     observation: Option<WorkerBackingObservation>,
@@ -174,15 +183,19 @@ impl NativeWorker {
             cancellation_overdue: AtomicBool::new(false),
         });
         let child = Arc::clone(&control);
-        let thread = match std::thread::Builder::new()
+        #[cfg(target_os = "linux")]
+        let spawned = JoinHandle::spawn(budget, move |stack| serve(child, budget, charged, stack));
+        #[cfg(not(target_os = "linux"))]
+        let spawned = std::thread::Builder::new()
             .stack_size(budget.requested_stack_bytes as usize)
             .spawn(move || serve(child, budget, charged))
-        {
+            .map_err(|_| WorkerFailure::Lost);
+        let thread = match spawned {
             Ok(v) => v,
-            Err(_) => {
+            Err(error) => {
                 return Err((
                     control.state.lock().unwrap().provider.take().unwrap(),
-                    WorkerFailure::Lost,
+                    error,
                 ))
             }
         };
@@ -352,8 +365,17 @@ fn lock_error<T>(error: TryLockError<T>) -> WorkerFailure {
         TryLockError::Poisoned(_) => WorkerFailure::Poisoned,
     }
 }
-fn serve(control: Arc<Control>, budget: NativeWorkerBudget, charged: u32) {
-    let observed = stack_observation(charged).and_then(|value| {
+fn serve(
+    control: Arc<Control>,
+    budget: NativeWorkerBudget,
+    charged: u32,
+    #[cfg(target_os = "linux")] stack: linux_thread::StackWitness,
+) {
+    #[cfg(target_os = "linux")]
+    let observation = linux_thread::observation(charged, stack);
+    #[cfg(not(target_os = "linux"))]
+    let observation = stack_observation(charged);
+    let observed = observation.and_then(|value| {
         if value
             .stack_bytes
             .checked_add(value.guard_bytes)
@@ -437,32 +459,6 @@ fn serve(control: Arc<Control>, budget: NativeWorkerBudget, charged: u32) {
     }
     control.exited.store(true, Ordering::Release);
     control.changed.notify_all();
-}
-#[cfg(target_os = "linux")]
-fn stack_observation(charged: u32) -> Result<WorkerBackingObservation, WorkerFailure> {
-    let mut attributes = std::mem::MaybeUninit::<libc::pthread_attr_t>::uninit();
-    // SAFETY: pthread writes this thread's initialized attribute object. Its
-    // observed mapping is read-only metadata and destroyed exactly once.
-    unsafe {
-        if libc::pthread_getattr_np(libc::pthread_self(), attributes.as_mut_ptr()) != 0 {
-            return Err(WorkerFailure::Profile);
-        }
-        let mut attributes = attributes.assume_init();
-        let mut address = std::ptr::null_mut();
-        let mut bytes = 0;
-        let mut guard = 0;
-        let valid = libc::pthread_attr_getstack(&attributes, &mut address, &mut bytes) == 0
-            && libc::pthread_attr_getguardsize(&attributes, &mut guard) == 0;
-        libc::pthread_attr_destroy(&mut attributes);
-        if !valid || address.is_null() || bytes == 0 {
-            return Err(WorkerFailure::Profile);
-        }
-        Ok(WorkerBackingObservation {
-            stack_bytes: bytes,
-            guard_bytes: guard,
-            charged_bytes: charged,
-        })
-    }
 }
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[path = "worker/macos_stack.rs"]

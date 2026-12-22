@@ -13,6 +13,19 @@ pub const SPEECH_WINDOW_PUSH_OPERATION: &str = "conduit.host/speech-window-push@
 pub const SPEECH_WINDOW_CLOSE_OPERATION: &str = "conduit.host/speech-window-close@1";
 pub const SPEECH_RESULT_TO_EVENT_OPERATION: &str = "conduit.host/speech-result-to-event-stream@1";
 
+pub const SPEECH_ENDPOINT_IMPLEMENTATION: &str = "std/speech-endpoint-windows@1";
+
+pub fn speech_endpoint_offer() -> CapabilityOffer {
+    offer(
+        conduit_tongues::speech_endpoint_contract(),
+        "std-speech-endpoint-windows-v1",
+        "std/speech-endpoint-kernel@1",
+        SPEECH_ENDPOINT_IMPLEMENTATION,
+        "conduit-std-host/speech-endpoint-windows@1",
+        Vec::new(),
+    )
+}
+
 pub fn speech_window_to_clip_std_offer() -> CapabilityOffer {
     offer(
         conduit_tongues::speech_window_to_clip_semantic_contract(),
@@ -22,19 +35,19 @@ pub fn speech_window_to_clip_std_offer() -> CapabilityOffer {
         "conduit-std-host/speech-window-to-clip@1",
         vec![
             HostCallRequirement {
+                contract_id: HostCallContractId::from(SPEECH_WINDOW_CLOSE_OPERATION),
+                target_kind: Some(kind_id(conduit_tongues::SPEECH_WINDOW_TO_CLIP_KIND)),
+                maximum_in_flight: 1,
+                maximum_input_bytes: 1,
+                maximum_output_bytes: conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32,
+            },
+            HostCallRequirement {
                 contract_id: HostCallContractId::from(SPEECH_WINDOW_PUSH_OPERATION),
                 target_kind: Some(kind_id(conduit_audio::AUDIO_PCM_INFO_ID)),
                 maximum_in_flight: 1,
                 maximum_input_bytes: conduit_audio::MAXIMUM_PCM_FRAME_BYTES
                     + conduit_audio::PCM_FRAME_HEADER_ENCODED_LEN as u32,
                 maximum_output_bytes: 0,
-            },
-            HostCallRequirement {
-                contract_id: HostCallContractId::from(SPEECH_WINDOW_CLOSE_OPERATION),
-                target_kind: Some(kind_id(conduit_tongues::SPEECH_WINDOW_TO_CLIP_KIND)),
-                maximum_in_flight: 1,
-                maximum_input_bytes: 1,
-                maximum_output_bytes: conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32,
             },
         ],
     )

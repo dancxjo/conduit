@@ -56,6 +56,29 @@ pub fn whisper_clip_speech_offer() -> CapabilityOffer {
     )
 }
 
+pub const WHISPER_WINDOWS_IMPLEMENTATION: &str = "std/whisper-recognition-windows@1";
+pub const WHISPER_WINDOWS_OPERATION: &str = "conduit.host/whisper-recognition-window@1";
+
+pub fn whisper_windows_offer() -> CapabilityOffer {
+    offer(
+        conduit_tongues::speech_window_flow_recognition_contract(),
+        Identity {
+            capability: "speech-recognize-windows-whisper-s16le-16000-mono",
+            profile: "std/whisper-recognition-windows-hosted@1",
+            implementation: WHISPER_WINDOWS_IMPLEMENTATION,
+            artifact: "conduit-std-host/whisper-recognition-windows@1",
+        },
+        HostCallRequirement {
+            contract_id: HostCallContractId::from(WHISPER_WINDOWS_OPERATION),
+            target_kind: Some(kind_id(conduit_tongues::RECOGNITION_EVENT_VALUE_KIND)),
+            maximum_in_flight: 1,
+            maximum_input_bytes: conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32,
+            maximum_output_bytes: conduit_tongues::MAXIMUM_RECOGNITION_EVENT_BYTES as u32,
+        },
+        vec![resource_requirement(WHISPER_PROCESS_RESOURCE_CLASS, 1)],
+    )
+}
+
 pub const RECOGNITION_TO_TEXT_STD_PROFILE: &str = "std/recognition-to-text-hosted@1";
 pub const RECOGNITION_TO_TEXT_STD_IMPLEMENTATION: &str = "std/recognition-to-text@1";
 pub const RECOGNITION_TO_TEXT_STD_ARTIFACT: &str = "conduit-std-host/recognition-to-text@1";
@@ -100,6 +123,23 @@ pub fn committed_turn_to_text_std_offer() -> CapabilityOffer {
         },
         Vec::new(),
     )
+}
+
+pub fn addressed_turn_to_text_std_offer() -> CapabilityOffer {
+    use conduit_core::{Back, BackOfferBuilder};
+    BackOfferBuilder::new(
+        conduit_tongues::addressed_turn_to_text_semantic_contract(),
+        Back {
+            capability_id: "std-addressed-turn-to-text-v1".into(),
+            execution_profile_id: RECOGNITION_TO_TEXT_STD_PROFILE.into(),
+            implementation_id: RECOGNITION_TO_TEXT_STD_IMPLEMENTATION.into(),
+            artifact_id: RECOGNITION_TO_TEXT_STD_ARTIFACT.into(),
+            host_calls: Vec::new(),
+            resource_requirements: Vec::new(),
+            authority_requirements: Vec::new(),
+        },
+    )
+    .build()
 }
 
 #[derive(Clone, Copy)]

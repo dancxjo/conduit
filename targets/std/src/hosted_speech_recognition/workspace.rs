@@ -2,7 +2,7 @@
 use super::WhisperFailure;
 use std::{
     fs,
-    io::Read,
+    io::{Read, Write},
     path::{Path, PathBuf},
 };
 
@@ -59,6 +59,47 @@ pub(super) fn read_transcript(path: &Path, text_limit: u16) -> Result<String, Wh
         return Err(WhisperFailure::OutputOverflow);
     }
     String::from_utf8(bytes).map_err(|_| WhisperFailure::ReadFailed)
+}
+
+pub(super) fn write_wav<'a>(
+    path: &Path,
+    payload_len: u32,
+    blocks: impl IntoIterator<Item = &'a [u8]>,
+) -> Result<(), WhisperFailure> {
+    let riff_len = payload_len
+        .checked_add(36)
+        .ok_or(WhisperFailure::AudioOverflow)?;
+    let mut file = fs::File::create(path).map_err(|_| WhisperFailure::InvalidProvider)?;
+    file.write_all(b"RIFF")
+        .map_err(|_| WhisperFailure::InvalidProvider)?;
+    file.write_all(&riff_len.to_le_bytes())
+        .map_err(|_| WhisperFailure::InvalidProvider)?;
+    file.write_all(b"WAVEfmt \x10\0\0\0\x01\0\x01\0")
+        .map_err(|_| WhisperFailure::InvalidProvider)?;
+    file.write_all(&16_000_u32.to_le_bytes())
+        .map_err(|_| WhisperFailure::InvalidProvider)?;
+    file.write_all(&32_000_u32.to_le_bytes())
+        .map_err(|_| WhisperFailure::InvalidProvider)?;
+    file.write_all(&2_u16.to_le_bytes())
+        .map_err(|_| WhisperFailure::InvalidProvider)?;
+    file.write_all(&16_u16.to_le_bytes())
+        .map_err(|_| WhisperFailure::InvalidProvider)?;
+    file.write_all(b"data")
+        .map_err(|_| WhisperFailure::InvalidProvider)?;
+    file.write_all(&payload_len.to_le_bytes())
+        .map_err(|_| WhisperFailure::InvalidProvider)?;
+    let mut remaining = payload_len as usize;
+    for block in blocks {
+        remaining = remaining
+            .checked_sub(block.len())
+            .ok_or(WhisperFailure::AudioOverflow)?;
+        file.write_all(block)
+            .map_err(|_| WhisperFailure::InvalidProvider)?;
+    }
+    if remaining != 0 {
+        return Err(WhisperFailure::InvalidPcm);
+    }
+    Ok(())
 }
 
 #[cfg(all(test, unix))]

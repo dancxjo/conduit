@@ -88,29 +88,24 @@ const fn step_fail(code: FailureCode, detail: u16) -> StepOutcome {
 impl RecognizedTurnCommitBack {}
 
 pub(super) struct RecognizedTurnCommitHost {
+    commit: conduit_tongues::PreparedRecognitionCommit,
     output: Vec<u8>,
 }
 
 impl RecognizedTurnCommitHost {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
-            output: Vec::with_capacity(conduit_tongues::MAXIMUM_COMMITTED_USER_MESSAGE_BYTES),
+            commit: conduit_tongues::PreparedRecognitionCommit::prepare(),
+            output: vec![0; conduit_tongues::MAXIMUM_COMMITTED_USER_MESSAGE_BYTES],
         }
     }
 
     pub(super) fn execute(&mut self, input: &[u8]) -> Result<Option<&[u8]>, String> {
         let event = conduit_tongues::decode_recognition_event(input)
             .map_err(|error| format!("decode Tongues recognition event: {error:?}"))?;
-        let message = conduit_tongues::committed_user_message(&event)
-            .map_err(|error| format!("project Tongues recognition commit: {error:?}"))?;
-        self.output.clear();
-        if let Some(message) = message {
-            self.output = conduit_tongues::encode_committed_user_message(&message)
-                .map_err(|error| format!("encode committed Body turn: {error:?}"))?;
-            Ok(Some(&self.output))
-        } else {
-            Ok(None)
-        }
+        self.commit
+            .encode_event_into(&event, &mut self.output)
+            .map_err(|error| format!("encode committed Body turn: {error:?}"))
     }
 }
 
@@ -182,6 +177,7 @@ mod tests {
     #[test]
     fn only_tongues_committed_recognition_emits_a_body_turn() {
         let mut host = RecognizedTurnCommitHost::new();
+        let prepared_output = host.output.as_ptr();
         let partial = StreamEvent::PartialHypothesis {
             role: TextRole::Recognition,
             segment_id: SegmentId("turn-1".into()),
@@ -199,12 +195,25 @@ mod tests {
             speaker_id: None,
             confidence: None,
         };
+        let expected = conduit_tongues::committed_user_message(&committed)
+            .unwrap()
+            .unwrap();
+        let committed = encoded(committed);
+        let mut noncanonical = committed.clone();
+        noncanonical.push(b' ');
+        assert!(host.execute(&noncanonical).is_err());
+
         let output = host
-            .execute(&encoded(committed))
+            .execute(&committed)
             .unwrap()
             .expect("committed Body message");
         let message: conduit_tongues::CommittedUserMessage =
             serde_json::from_slice(output).unwrap();
         assert_eq!(message.text, "Hello there");
+        assert_eq!(
+            output,
+            conduit_tongues::encode_committed_user_message(&expected).unwrap()
+        );
+        assert_eq!(host.output.as_ptr(), prepared_output);
     }
 }

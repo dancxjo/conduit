@@ -233,6 +233,12 @@ impl AlsaAplaySession {
         Ok(())
     }
 
+    pub(super) fn drain_burst(&mut self) -> Result<(), PlaybackFailure> {
+        self.drain()?;
+        self.lifecycle = PlaybackLifecycle::Drained;
+        Ok(())
+    }
+
     fn open(&mut self) -> Result<(), PlaybackFailure> {
         if let Err(failure) = self.selection.verify_executable_identity() {
             self.lifecycle = PlaybackLifecycle::ProviderLost;

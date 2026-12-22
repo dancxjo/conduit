@@ -23,18 +23,21 @@ fn explicit_format_profiles_keep_one_endpoint_and_validate_real_alsa_options() {
             r#"#!/bin/sh
 [ "$1" = --capture ] || exit 40
 shift
+fatal=false
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --device) [ "$2" = '{device}' ] || exit 41 ;;
     --format) [ "$2" = S16_LE ] || exit 42 ;;
     --rate) [ "$2" = 16000 ] || exit 43 ;;
     --channels) [ "$2" = 1 ] || exit 44 ;;
+    --fatal-errors) fatal=true; shift; continue ;;
     --samples) [ "$2" = 16 ] || exit 45 ;;
     --file-type) [ "$2" = raw ] || exit 46 ;;
     *) exit 47 ;;
   esac
   shift 2
 done
+[ "$fatal" = true ] || exit 48
 dd if=/dev/zero bs=32 count=1 2>/dev/null
 "#
         );

@@ -1,4 +1,6 @@
 //! Shared exact microphone invocation for local and remote admitted Host Calls.
+pub(super) mod pcm;
+
 use crate::hosted_microphone::{AlsaMicrophoneAdapter, MicrophoneFailure};
 use conduit_kernel::{Failure, FailureCode, HostCallDisposition, HostCallOutcome};
 
@@ -8,15 +10,23 @@ pub(super) fn execute(
     adapter: Option<&mut AlsaMicrophoneAdapter>,
     cancelled: impl FnMut() -> bool,
 ) -> Result<Result<Vec<u8>, MicrophoneFailure>, String> {
+    let adapter = adapter.ok_or("microphone clip request has no initialized adapter")?;
+    validate_request(input, implementation_id, adapter)?;
+    Ok(adapter.capture_clip(cancelled))
+}
+
+pub(super) fn validate_request(
+    input: &[u8],
+    implementation_id: &str,
+    adapter: &AlsaMicrophoneAdapter,
+) -> Result<(), String> {
     if input != b"capture" {
         return Err("microphone clip capture request is not exact".into());
     }
-    let adapter =
-        adapter.ok_or_else(|| "microphone clip request has no initialized adapter".to_string())?;
     if adapter.implementation_id() != implementation_id {
         return Err("microphone implementation differs from the exact planned Back".into());
     }
-    Ok(adapter.capture_clip(cancelled))
+    Ok(())
 }
 
 pub(super) fn failure_outcome(error: MicrophoneFailure) -> HostCallOutcome {

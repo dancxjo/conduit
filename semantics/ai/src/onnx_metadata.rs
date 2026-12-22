@@ -1,7 +1,8 @@
 //! Bounded preparation-time ONNX signature inspection. No graph execution or I/O.
 //!
-//! The first profile excludes attributes, sparse tensors, local functions and
-//! training graphs. This prevents uninspected nested external tensor references.
+//! The default profile excludes attributes. The opt-in inline profile checks a
+//! bounded set of attribute payloads, including embedded tensors. Both refuse
+//! sparse tensors, functions, training graphs and external tensor data.
 
 use crate::{
     onnx_wire::{Fields, Value},
@@ -11,6 +12,9 @@ use alloc::{string::String, vec::Vec};
 use conduit_data::TensorElement;
 use sha2::{Digest, Sha256};
 
+mod inline_attributes;
+
+pub const MAXIMUM_INLINE_ONNX_BYTES: usize = 64 * 1024 * 1024;
 pub const MAXIMUM_ONNX_BYTES: usize = 16 * 1024 * 1024;
 pub const MAXIMUM_ONNX_FIELDS: usize = 65_536;
 
@@ -58,7 +62,25 @@ type Refusal = OnnxMetadataRefusal;
 /// Inspect only caller-supplied bytes; the digest is the raw file SHA-256.
 /// Successful inspection is not operator validation or execution admission.
 pub fn inspect_onnx(bytes: &[u8], expected_sha256: [u8; 32]) -> Result<OnnxMetadata, Refusal> {
-    if bytes.is_empty() || bytes.len() > MAXIMUM_ONNX_BYTES {
+    inspect(bytes, expected_sha256, false)
+}
+
+/// Check an IR 8-or-earlier graph whose reviewed profile admits inline numeric,
+/// string and embedded tensor attributes. This is preparation evidence only.
+pub fn inspect_inline_onnx(
+    bytes: &[u8],
+    expected_sha256: [u8; 32],
+) -> Result<OnnxMetadata, OnnxMetadataRefusal> {
+    inspect(bytes, expected_sha256, true)
+}
+
+fn inspect(bytes: &[u8], expected_sha256: [u8; 32], inline: bool) -> Result<OnnxMetadata, Refusal> {
+    let maximum = if inline {
+        MAXIMUM_INLINE_ONNX_BYTES
+    } else {
+        MAXIMUM_ONNX_BYTES
+    };
+    if bytes.is_empty() || bytes.len() > maximum {
         return Err(Refusal::ByteBound);
     }
     let sha256: [u8; 32] = Sha256::digest(bytes).into();
@@ -101,6 +123,9 @@ pub fn inspect_onnx(bytes: &[u8], expected_sha256: [u8; 32]) -> Result<OnnxMetad
         return Err(Refusal::MissingField);
     }
     let ir_version = ir.ok_or(Refusal::MissingField)?;
+    if inline && ir_version > 8 {
+        return Err(Refusal::Unsupported);
+    }
     let mut result = OnnxMetadata {
         sha256,
         ir_version,
@@ -112,14 +137,15 @@ pub fn inspect_onnx(bytes: &[u8], expected_sha256: [u8; 32]) -> Result<OnnxMetad
     let mut graph_name = None;
     visit(graph.ok_or(Refusal::MissingField)?, |field, value| {
         match field {
-            1 => visit(raw(value)?, |f, _| {
-                if matches!(f, 5 | 10) {
-                    Err(Refusal::Unsupported)
-                } else {
-                    Ok(())
-                }
+            1 => visit(raw(value)?, |f, v| match f {
+                5 if inline => inline_attributes::inspect(raw(v)?),
+                5 | 10 => Err(Refusal::Unsupported),
+                1..=7 => Ok(()),
+                _ if inline => Err(Refusal::Unsupported),
+                _ => Ok(()),
             })?,
             2 => set(&mut graph_name, text(value, false)?)?,
+            5 if inline => inline_attributes::inspect_tensor(raw(value)?)?,
             5 => visit(raw(value)?, |f, v| {
                 if f == 13 || (f == 14 && integer(v)? != 0) {
                     Err(Refusal::ExternalData)
@@ -286,6 +312,19 @@ pub fn inspect_onnx_operators(
 ) -> Result<Vec<OnnxOperator>, OnnxMetadataRefusal> {
     // Reuse every existing envelope, extent and nested-resource refusal.
     inspect_onnx(bytes, expected_sha256)?;
+    operator_inventory(bytes)
+}
+
+/// Exact operator inventory after bounded inline attribute inspection.
+pub fn inspect_inline_onnx_operators(
+    bytes: &[u8],
+    expected_sha256: [u8; 32],
+) -> Result<Vec<OnnxOperator>, OnnxMetadataRefusal> {
+    inspect_inline_onnx(bytes, expected_sha256)?;
+    operator_inventory(bytes)
+}
+
+fn operator_inventory(bytes: &[u8]) -> Result<Vec<OnnxOperator>, OnnxMetadataRefusal> {
     let mut graph = None;
     visit(bytes, |field, value| {
         if field == 7 {

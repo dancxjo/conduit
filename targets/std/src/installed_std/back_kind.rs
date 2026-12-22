@@ -37,6 +37,7 @@ use super::local_vision_back::LocalVisionBack;
 use super::logic_backs::{LogicCompareScalarBack, LogicNotBack, LogicSelectScalarBack};
 use super::math_backs::MathScalarBack;
 use super::microphone_clip_back::MicrophoneClipBack;
+use super::microphone_pcm_back::MicrophonePcmBack;
 use super::midi_input_back::MidiInputBack;
 use super::midi_output_back::MidiOutputBack;
 use super::model_text_back::ModelTextBack;
@@ -111,9 +112,11 @@ pub(super) enum InstalledBack {
     RecordedSpeech(super::recorded_speech_back::RecordedSpeechBack),
     WhisperSpeech(super::whisper_speech_back::WhisperSpeechBack),
     MicrophoneClip(MicrophoneClipBack),
+    MicrophonePcm(MicrophonePcmBack),
     AddressDetect(super::address_detect_back::AddressDetectBack),
     RecognitionText(super::recognition_text_back::RecognitionTextBack),
     RecognizedTurnCommit(RecognizedTurnCommitBack),
+    SpeechEndpoint(super::speech_endpoint_back::SpeechEndpointBack),
     SpeechWindowToClip(SpeechWindowToClipBack),
     SpeechResultToEventStream(SpeechResultToEventStreamBack),
     TypedState(Box<crate::state_value::TypedStateBack>),

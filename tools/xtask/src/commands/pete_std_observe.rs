@@ -35,6 +35,18 @@ pub struct PeteArgs {
 
 #[derive(Subcommand, Debug)]
 enum PeteProofCommand {
+    /// Export the selected Whisper, Ollama, and native Ryan offers.
+    ConversationCognitionOffers(super::pete_conversation_cognition::CognitionOffersArgs),
+    /// Serve the saved Pete cognition fragment during an attended conversation.
+    ConversationCognition(super::pete_conversation_cognition::ConversationCognitionArgs),
+    /// Export selected local ALSA Host offers using metadata only.
+    ConversationAudioOffers(super::pete_conversation_audio::AudioOffersArgs),
+    /// Drive both selected local ALSA fragments during an attended conversation.
+    ConversationAudio(super::pete_conversation_audio::ConversationAudioArgs),
+    /// Check the selected microphone and report frame counts without keeping audio.
+    ConversationMicCheck(super::pete_conversation_audio::MicrophoneCheckArgs),
+    /// Prepare the authored conversation from selected Hosts without opening devices.
+    ConversationPlan(super::pete_conversation_plan::ConversationPlanArgs),
     /// Run bounded utterances through Pete's ordinary cognition Play.
     #[command(name = "std-cognition")]
     Cognition(super::pete_std_cognition::StdCognitionArgs),
@@ -152,6 +164,22 @@ struct StartLocalOdometry {
 
 pub fn run(args: PeteArgs, opts: &GlobalOpts) -> Result<(), Box<dyn std::error::Error>> {
     match args.command {
+        PeteProofCommand::ConversationCognitionOffers(args) => {
+            super::pete_conversation_cognition::offers(args, opts)
+        }
+        PeteProofCommand::ConversationCognition(args) => {
+            super::pete_conversation_cognition::run(args, opts)
+        }
+        PeteProofCommand::ConversationAudioOffers(args) => {
+            super::pete_conversation_audio::offers(args, opts)
+        }
+        PeteProofCommand::ConversationAudio(args) => {
+            super::pete_conversation_audio::run(args, opts)
+        }
+        PeteProofCommand::ConversationMicCheck(args) => {
+            super::pete_conversation_audio::microphone_check(args, opts)
+        }
+        PeteProofCommand::ConversationPlan(args) => super::pete_conversation_plan::run(args, opts),
         PeteProofCommand::Cognition(args) => {
             Ok(super::pete_std_cognition::run(args, opts.dry_run)?)
         }

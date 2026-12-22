@@ -192,6 +192,46 @@ impl BodyKernel<'_> {
                         },
                     )
                     .map_err(|error| format!("Face contribution cancellation: {error:?}"))?;
+            } else if host_calls::conversation::supports(operation) {
+                self.conversation
+                    .cancel(operation, cancellation, &mut self.scheduler)?;
+            } else if local_generation::supports(operation) {
+                self.local_generation
+                    .as_mut()
+                    .ok_or("Body local generation cancellation has no prepared session")?
+                    .cancel(cancellation, &mut self.scheduler)?;
+            } else if whisper_clip::supports(operation) {
+                self.whisper_clip
+                    .as_mut()
+                    .ok_or("Body Whisper cancellation has no prepared session")?
+                    .cancel(cancellation)?;
+                self.scheduler
+                    .complete_host_call(
+                        cancellation.node,
+                        cancellation.request,
+                        HostCallOutcome {
+                            disposition: HostCallDisposition::Cancelled,
+                            output: None,
+                            failure: None,
+                        },
+                    )
+                    .map_err(|error| format!("Body Whisper cancellation: {error:?}"))?;
+            } else if microphone_clip::supports(operation) {
+                self.microphone_clip
+                    .as_mut()
+                    .ok_or("Body microphone cancellation has no prepared session")?
+                    .cancel(cancellation)?;
+                self.scheduler
+                    .complete_host_call(
+                        cancellation.node,
+                        cancellation.request,
+                        HostCallOutcome {
+                            disposition: HostCallDisposition::Cancelled,
+                            output: None,
+                            failure: None,
+                        },
+                    )
+                    .map_err(|error| format!("Body microphone cancellation: {error:?}"))?;
             } else if keyboard(&operation.contract_id) || button(&operation.contract_id) {
                 state.keys.cancel();
                 self.scheduler
@@ -215,6 +255,24 @@ impl BodyKernel<'_> {
             }
         }
         self.poll_native_source()?;
+        if !control.stop_requested() && !external_cancel() {
+            self.conversation.poll(&mut self.scheduler)?;
+        }
+        if let Some(session) = self.local_generation.as_mut() {
+            session.poll(&mut self.scheduler, || {
+                control.stop_requested() || external_cancel()
+            })?;
+        }
+        if let Some(session) = self.whisper_clip.as_mut() {
+            session.poll(&mut self.scheduler, || {
+                control.stop_requested() || external_cancel()
+            })?;
+        }
+        if let Some(session) = self.microphone_clip.as_mut() {
+            session.poll(&mut self.scheduler, || {
+                control.stop_requested() || external_cancel()
+            })?;
+        }
         while let Some(request) = self.scheduler.next_host_request() {
             self.clock_observations.capture_new(
                 self.scheduler.signs().events(),
@@ -300,7 +358,20 @@ impl BodyKernel<'_> {
                 }
             }
             SchedulerStatus::Idle => {
-                let pending_native = self.native_source_pending()
+                let pending_native = self
+                    .whisper_clip
+                    .as_ref()
+                    .is_some_and(whisper_clip::Session::is_pending)
+                    || self
+                        .local_generation
+                        .as_ref()
+                        .is_some_and(local_generation::Session::is_pending)
+                    || self
+                        .microphone_clip
+                        .as_ref()
+                        .is_some_and(microphone_clip::Session::is_pending)
+                    || self.conversation.is_pending()
+                    || self.native_source_pending()
                     || self
                         .face_contribution_routes
                         .iter()

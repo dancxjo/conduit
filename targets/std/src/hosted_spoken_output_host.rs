@@ -128,6 +128,9 @@ impl crate::StdHost {
                 1,
             ));
         }
+        advertisement
+            .capabilities
+            .push(conduit_std_offers::audio_convert_pcm_stream_offer());
         advertisement.resources.sort();
         crate::normalize_capability_offers(&mut advertisement.capabilities)?;
         let resources = self.kernel_resources.replacement_for(&advertisement)?;
@@ -256,6 +259,7 @@ impl crate::StdHost {
         advertisement.capabilities.extend([
             speech,
             conduit_std_offers::audio_convert_pcm_profile_offer(),
+            conduit_std_offers::audio_convert_pcm_stream_offer(),
         ]);
         advertisement
             .capabilities

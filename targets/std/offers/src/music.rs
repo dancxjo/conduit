@@ -44,13 +44,17 @@ pub const AUDIO_CONVERT_PCM_IMPLEMENTATION: &str =
 pub const AUDIO_CONVERT_PCM_ARTIFACT: &str = "conduit-std-host/pcm-profile-conversion@1";
 pub const AUDIO_CONVERT_PCM_OPERATION: &str = "conduit.host/pcm-profile-convert@1";
 pub const AUDIO_CONVERT_PCM_INPUT_MAXIMUM_BYTES: u32 = 131_072;
-pub const AUDIO_CONVERT_PCM_INPUT_FRAMES_PER_BLOCK: u16 = 25;
+pub const AUDIO_CONVERT_PCM_INPUT_FRAMES_PER_BLOCK: u16 = 100;
 pub const AUDIO_CONVERT_PCM_MAXIMUM_INPUT_BYTES: u32 = conduit_audio::PCM_FRAME_HEADER_ENCODED_LEN
     as u32
     + AUDIO_CONVERT_PCM_INPUT_FRAMES_PER_BLOCK as u32 * 2;
-pub const AUDIO_CONVERT_PCM_OUTPUT_FRAMES: u16 = 55;
+pub const AUDIO_CONVERT_PCM_OUTPUT_FRAMES: u16 =
+    ((AUDIO_CONVERT_PCM_INPUT_FRAMES_PER_BLOCK as u32 * 48_000).div_ceil(22_050)) as u16;
+const _: () = assert!(
+    AUDIO_CONVERT_PCM_OUTPUT_FRAMES <= conduit_semantic_catalog::AUDIO_PLAY_ALSA_PERIOD_FRAMES
+);
 pub const AUDIO_CONVERT_PCM_MAXIMUM_OUTPUT_BLOCKS: u16 = (AUDIO_CONVERT_PCM_INPUT_MAXIMUM_BYTES / 2)
-    .div_ceil(AUDIO_CONVERT_PCM_INPUT_FRAMES_PER_BLOCK as u32)
+    .div_ceil(crate::SPEECH_FRAMES_PER_BLOCK as u32)
     as u16;
 pub const AUDIO_CONVERT_PCM_MAXIMUM_OUTPUT_BYTES: u32 =
     conduit_audio::PCM_FRAME_HEADER_ENCODED_LEN as u32 + AUDIO_CONVERT_PCM_OUTPUT_FRAMES as u32 * 4;
@@ -212,12 +216,31 @@ pub fn audio_write_wav_artifact_offer() -> CapabilityOffer {
 }
 
 pub fn audio_convert_pcm_profile_offer() -> CapabilityOffer {
-    let contract = conduit_semantic_catalog::audio_convert_pcm_profile_contract();
+    pcm_conversion_offer(
+        conduit_semantic_catalog::audio_convert_pcm_profile_contract(),
+        conduit_semantic_catalog::AUDIO_CONVERT_PCM_PROFILE_REVISION,
+        "audio-convert-pcm-profile",
+    )
+}
+
+pub fn audio_convert_pcm_stream_offer() -> CapabilityOffer {
+    pcm_conversion_offer(
+        conduit_semantic_catalog::audio_convert_pcm_stream_contract(),
+        conduit_semantic_catalog::AUDIO_CONVERT_PCM_STREAM_REVISION,
+        "audio-convert-pcm-stream",
+    )
+}
+
+fn pcm_conversion_offer(
+    contract: conduit_semantic_catalog::StandardKindContract,
+    revision: &str,
+    capability: &str,
+) -> CapabilityOffer {
     conduit_semantic_catalog::realization_offer(
         contract,
-        conduit_semantic_catalog::AUDIO_CONVERT_PCM_PROFILE_REVISION,
+        revision,
         identity(
-            "audio-convert-pcm-profile",
+            capability,
             AUDIO_CONVERT_PCM_PROFILE,
             AUDIO_CONVERT_PCM_IMPLEMENTATION,
             AUDIO_CONVERT_PCM_ARTIFACT,
