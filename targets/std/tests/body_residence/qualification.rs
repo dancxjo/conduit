@@ -170,7 +170,7 @@ fn fresh_process_recovery() {
     )
     .expect("same Body recovers its exact committed reference");
     assert_eq!(
-        super::readback::read(root, body, recovered),
+        super::readback::read(root, body, recovered, 11).0,
         residence::JSON
     );
 }

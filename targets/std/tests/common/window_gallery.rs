@@ -3,7 +3,10 @@ use conduit_ai::*;
 use conduit_core::*;
 use conduit_std_host as host;
 use host::{
-    hosted_vector_search::snapshot::{ExactVectorManifest, ExactVectorSnapshot},
+    hosted_vector_search::snapshot::{
+        ExactVectorChange, ExactVectorManifest, ExactVectorSnapshot, PreparedPagedRevision,
+        SnapshotRefusal,
+    },
     json_snapshot_file::SelectedJsonSnapshotResidence,
 };
 #[path = "gallery_search.rs"]
@@ -57,7 +60,7 @@ pub(super) fn verify([a, b, repeat]: [Vec<f32>; 3]) {
             .collect::<Vec<_>>()
     };
     const PRODUCER: &str = "CONDUIT_TEST_TONE_PRODUCER_ROOT";
-    const COMMITTED: i32 = 73;
+    const STAGED: i32 = 73;
     let producer = std::env::var_os(PRODUCER);
     let temporary = producer.is_none().then(|| tempfile::tempdir().unwrap());
     let root = match &temporary {
@@ -76,6 +79,34 @@ pub(super) fn verify([a, b, repeat]: [Vec<f32>; 3]) {
         let (w, p) = storage(s.reference(), "producer", true);
         s.publish(&w, &p).unwrap();
     };
+    let deletion = |m: &ExactVectorManifest, boot: &str| {
+        let selections: Vec<_> = m.pages().iter().map(|r| storage(r, boot, false)).collect();
+        let auth = VectorIndexAuthorization {
+            authority_identity: "proof/remove".into(),
+            authority: VectorIndexAuthority {
+                query: false,
+                delete: true,
+                insert: false,
+                upsert: false,
+                maintain: false,
+            },
+        };
+        let handle = VectorIndexState::new(c.clone(), vec![auth.clone()])
+            .unwrap()
+            .handle(&auth.authority_identity)
+            .unwrap();
+        PreparedPagedRevision::prepare(
+            &c,
+            m.root().reference(),
+            m,
+            &selections,
+            auth,
+            &handle,
+            "remove/0".into(),
+            ExactVectorChange::Delete("tone/0"),
+        )
+        .unwrap()
+    };
     if producer.is_some() {
         std::fs::create_dir(&snapshots).unwrap();
         std::fs::create_dir(root.join("state")).unwrap();
@@ -84,8 +115,12 @@ pub(super) fn verify([a, b, repeat]: [Vec<f32>; 3]) {
         for item in &records {
             publish(&ExactVectorSnapshot::prepare(&c, std::slice::from_ref(item)).unwrap());
         }
-        super::gallery_current::commit(root, m.root());
-        std::process::exit(COMMITTED);
+        super::gallery_current::commit(root, m.root(), None);
+        let candidate = deletion(&m, "editor");
+        assert_eq!(candidate.pages().len(), 1);
+        publish(&candidate.pages()[0]);
+        // Exit after the successor page, before the manifest or KEEP change.
+        std::process::exit(STAGED);
     }
     drop(records);
     let child = std::process::Command::new(std::env::current_exe().unwrap())
@@ -99,8 +134,8 @@ pub(super) fn verify([a, b, repeat]: [Vec<f32>; 3]) {
         .env(PRODUCER, root)
         .status()
         .unwrap();
-    assert_eq!(child.code(), Some(COMMITTED));
-    let (reference, json) = super::gallery_current::recover(root);
+    assert_eq!(child.code(), Some(STAGED));
+    let (reference, json, body) = super::gallery_current::recover(root, 10);
     let m = ExactVectorManifest::from_json_text(&c, &reference, &json).unwrap();
     let pages: Vec<_> = m
         .pages()
@@ -118,7 +153,7 @@ pub(super) fn verify([a, b, repeat]: [Vec<f32>; 3]) {
         },
     };
     let (adapter, lookup) = m
-        .reopen("process/consumer", c.clone(), grant, &pages)
+        .reopen("process/consumer", c.clone(), grant.clone(), &pages)
         .unwrap();
     let query = SimilarityQuery {
         embedding: embed(repeat),
@@ -141,6 +176,41 @@ pub(super) fn verify([a, b, repeat]: [Vec<f32>; 3]) {
     let (reader, p) = storage(r, "fetch", false);
     let record = ExactVectorSnapshot::fetch_source(&c, r, best, &reader, &p).unwrap();
     assert_eq!(record.embedding.values_f32(), query.embedding.values_f32());
+    let candidate = deletion(&m, "reconcile");
+    assert_eq!(candidate.predecessor(), &reference);
+    for page in candidate.pages() {
+        let (writer, p) = storage(page.reference(), "reconcile", true);
+        page.reconcile_publication(&writer, &p).unwrap();
+    }
+    super::gallery_current::commit(root, candidate.manifest().root(), Some((&reference, body)));
+    let (current, bytes, _) = super::gallery_current::recover(root, 13);
+    assert_eq!(&current, candidate.manifest().root().reference());
+    let mut next = c.clone();
+    next.generation = candidate.proposed_mutation().generation;
+    assert!(matches!(
+        ExactVectorManifest::from_json_text(&next, &reference, &json),
+        Err(SnapshotRefusal::WrongGeneration)
+    ));
+    let updated = ExactVectorManifest::from_json_text(&next, &current, &bytes).unwrap();
+    let reads: Vec<_> = updated
+        .pages()
+        .iter()
+        .map(|r| storage(r, "revised", false))
+        .collect();
+    let (adapter, lookup) = updated
+        .reopen("process/revised", next, grant, &reads)
+        .unwrap();
+    assert!(matches!(
+        lookup.locate(best),
+        Err(SnapshotRefusal::WrongGeneration)
+    ));
+    let hits = gallery_search::search(
+        adapter,
+        serde_json::to_vec(&query).unwrap(),
+        c.bounds.maximum_results,
+    );
+    assert_eq!(hits.hits.len(), 1);
+    assert_eq!(hits.hits[0].source_identity, "tone/1");
 }
 
 fn hex(bytes: &[u8]) -> String {

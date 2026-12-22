@@ -21,8 +21,15 @@ mod residence;
 #[path = "../body_residence/source.rs"]
 mod source;
 
-pub(super) fn commit(root: &Path, manifest: &ExactVectorSnapshot) {
-    let boot = "boot/publish";
+pub(super) fn commit(
+    root: &Path,
+    manifest: &ExactVectorSnapshot,
+    prior: Option<(&BoundedResourceRef, conduit_body::Body)>,
+) {
+    let (boot, sequence, expected, previous) = match prior {
+        None => ("boot/publish", 1, None, None),
+        Some((reference, body)) => ("boot/revision", 12, Some(reference), Some(body)),
+    };
     let selected = Arc::new(residence::selected(
         &root.join("snapshots"),
         boot,
@@ -33,7 +40,7 @@ pub(super) fn commit(root: &Path, manifest: &ExactVectorSnapshot) {
     let (mut host, selected) = host::initialize(&compiled, root, boot, Some(selected)).unwrap();
     let selected = selected.unwrap();
     let plan = body::plan(&compiled, host.advertisement(), Some(&selected));
-    let session = body::session(plan, None, 1, "residence");
+    let session = body::session(plan, previous, sequence, "residence");
     let run = execution::run(
         &mut host,
         &session,
@@ -54,7 +61,7 @@ pub(super) fn commit(root: &Path, manifest: &ExactVectorSnapshot) {
     assert_eq!(run.output.values.len(), 2);
     assert_eq!(
         run.output.values[0].bytes.as_ref(),
-        execution::expected(&compiled, None)
+        execution::expected(&compiled, expected)
     );
     assert_eq!(
         run.output.values[1].bytes.as_ref(),
@@ -67,12 +74,16 @@ pub(super) fn commit(root: &Path, manifest: &ExactVectorSnapshot) {
     .unwrap();
 }
 
-pub(super) fn recover(root: &Path) -> (BoundedResourceRef, Vec<u8>) {
+pub(super) fn recover(
+    root: &Path,
+    sequence: u64,
+) -> (BoundedResourceRef, Vec<u8>, conduit_body::Body) {
     let previous = serde_json::from_slice(&std::fs::read(root.join("body.json")).unwrap()).unwrap();
     let compiled = source::compile(None);
-    let (mut host, _) = host::initialize(&compiled, root, "boot/recovery", None).unwrap();
+    let (mut host, _) =
+        host::initialize(&compiled, root, &format!("boot/recovery/{sequence}"), None).unwrap();
     let plan = body::plan(&compiled, host.advertisement(), None);
-    let session = body::session(plan, Some(previous), 10, "recovery");
+    let session = body::session(plan, Some(previous), sequence, "recovery");
     let run = execution::run(
         &mut host,
         &session,
@@ -106,6 +117,6 @@ pub(super) fn recover(root: &Path) -> (BoundedResourceRef, Vec<u8>) {
     let reference = BoundedResourceRef::decode(data).unwrap();
     assert_eq!(bytes, execution::expected(&compiled, Some(&reference)));
     let retained = body::retained(&session, report.report());
-    let json = readback::read(root, retained, reference.clone());
-    (reference, json)
+    let (json, body) = readback::read(root, retained, reference.clone(), sequence + 1);
+    (reference, json, body)
 }

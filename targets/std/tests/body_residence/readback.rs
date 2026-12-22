@@ -4,20 +4,25 @@ use super::{body, execution, host, residence, source};
 use conduit_core::*;
 use std::{path::Path, sync::Arc};
 
-pub fn read(root: &Path, previous: conduit_body::Body, recovered: BoundedResourceRef) -> Vec<u8> {
+pub fn read(
+    root: &Path,
+    previous: conduit_body::Body,
+    recovered: BoundedResourceRef,
+    sequence: u64,
+) -> (Vec<u8>, conduit_body::Body) {
+    let boot = format!("boot/fresh-file-read/{sequence}");
     let original = Arc::new(residence::selected_operation(
         &root.join("snapshots"),
-        "boot/fresh-file-read",
+        &boot,
         recovered.clone(),
         false,
         false,
     ));
     let compiled = source::compile_readback(&recovered);
-    let (mut host, selected) =
-        host::initialize(&compiled, root, "boot/fresh-file-read", Some(original)).unwrap();
+    let (mut host, selected) = host::initialize(&compiled, root, &boot, Some(original)).unwrap();
     let selected = selected.unwrap();
     let plan = body::plan(&compiled, host.advertisement(), Some(&selected));
-    let session = body::session(plan, Some(previous), 11, "readback");
+    let session = body::session(plan, Some(previous), sequence, "readback");
     let result = execution::run(
         &mut host,
         &session,
@@ -57,5 +62,8 @@ pub fn read(root: &Path, previous: conduit_body::Body, recovered: BoundedResourc
         current.bytes.as_ref(),
         execution::expected(&compiled, Some(&recovered))
     );
-    json.bytes.to_vec()
+    (
+        json.bytes.to_vec(),
+        body::retained(&session, report.report()),
+    )
 }
