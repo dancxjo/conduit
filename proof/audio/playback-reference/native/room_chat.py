@@ -279,7 +279,8 @@ def next_packet(cursor):
     clip = array.array('h', (min(32767, max(-32768, x * 4)) for x in samples))
     return struct.pack('<Q', cursor * 1600) + clip.tobytes()
 
-def resident_reply(c, f, turn, size, overlapping, diagnostics, checks, listen_start, cursor):
+def resident_reply(c, f, turn, size, overlapping, diagnostics, checks, listen_start, cursor, last_sent):
+    first_header = time.monotonic()
     sizes = []
     clauses = []
 
@@ -300,6 +301,11 @@ def resident_reply(c, f, turn, size, overlapping, diagnostics, checks, listen_st
                     now = time.monotonic()
                     if first is None:
                         first = now
+                        if args.authorize_dialogue_audio:
+                            print('observer timing ms', turn, 'last input to reply header',
+                                  round((first_header - last_sent) * 1000),
+                                  'header to first Ryan packet', round((first - first_header) * 1000),
+                                  flush=True)
                     # Earliest possible end at nominal sample rate, independent
                     # of transport and device buffering. No playback claim.
                     margin = before / 44100 - (now - first)
@@ -491,6 +497,7 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                     if reopen or h in (bytes(12), bytes([255]) * 12):
                         assert opened
                         c.sendall(next_packet(cursor))
+                        last_sent = time.monotonic()
                         cursor += 1
                         continue
                     if resident and not participant:
@@ -510,7 +517,7 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                     assert 0 < size <= 1024
                     if dialogue or (resident and turn >= 3):
                         assert index == 0 and not replied and active is None
-                        rendered = resident_reply(c, f, turn, size, overlapping, diagnostics, checks, listen_start, cursor)
+                        rendered = resident_reply(c, f, turn, size, overlapping, diagnostics, checks, listen_start, cursor, last_sent)
                         if args.authorize_dialogue_audio:
                             replies[turn] = rendered
                         replied = True

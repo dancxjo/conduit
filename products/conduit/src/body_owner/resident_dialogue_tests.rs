@@ -64,6 +64,7 @@ impl Dialogue {
         let Some(input) = questions.poll_recorded(lab.turn) else {
             return false;
         };
+        let received = Instant::now();
         self.observation += 1;
         let face = owner.local_face_snapshot().unwrap();
         let (mask, _execution) = present(&face);
@@ -125,6 +126,10 @@ impl Dialogue {
                 eprintln!("Resident Chat {}", lab.turn);
             }
         }
+        eprintln!(
+            "Recognized input to owner decision {:?}",
+            received.elapsed()
+        );
         false
     }
 }

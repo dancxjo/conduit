@@ -6,6 +6,7 @@ use host::spoken_face_mask::SpokenFaceSession;
 
 pub(super) struct Readout {
     identity: String,
+    admitted: std::time::Instant,
     seen: Option<conduit_kernel::RequestId>,
     reader: Option<SpokenFaceSession>,
     segments: Vec<String>,
@@ -15,6 +16,7 @@ impl Readout {
     pub(super) fn new(identity: String) -> Self {
         Self {
             identity,
+            admitted: std::time::Instant::now(),
             seen: None,
             reader: None,
             segments: Vec::new(),
@@ -58,6 +60,12 @@ impl Readout {
             };
             if let Some(lab) = output {
                 lab.send(lab.turn, position.index, clause);
+                if position.index == 0 {
+                    eprintln!(
+                        "Chat admission to first Face readout {:?}",
+                        self.admitted.elapsed()
+                    );
+                }
             }
             self.segments.push(clause.clone());
         }
