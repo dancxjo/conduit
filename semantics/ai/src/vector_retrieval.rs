@@ -155,8 +155,7 @@ impl Embedding {
             return Err(VectorRefusal::DimensionMismatch);
         }
         if self.profile().normalization == EmbeddingNormalization::UnitLength {
-            let values = self.values_f32();
-            let norm_squared = dot(&values, &values)?;
+            let norm_squared = dot(self.values(), self.values())?;
             if (norm_squared - 1.0).abs() > UNIT_NORM_TOLERANCE {
                 return Err(VectorRefusal::NormalizationMismatch);
             }
@@ -262,16 +261,16 @@ impl SimilarityQuery {
         self.embedding
             .profile()
             .compatibility(candidate.profile(), self.metric)?;
-        let query_values = self.embedding.values_f32();
-        let candidate_values = candidate.values_f32();
+        let query_values = self.embedding.values();
+        let candidate_values = candidate.values();
         let value = match self.metric {
             SimilarityMetric::DotProductSimilarity => {
-                similarity_score(dot(&query_values, &candidate_values)?)?
+                similarity_score(dot(query_values, candidate_values)?)?
             }
             SimilarityMetric::CosineSimilarity => {
-                let numerator = dot(&query_values, &candidate_values)?;
-                let left = dot(&query_values, &query_values)?;
-                let right = dot(&candidate_values, &candidate_values)?;
+                let numerator = dot(query_values, candidate_values)?;
+                let left = dot(query_values, query_values)?;
+                let right = dot(candidate_values, candidate_values)?;
                 if left == 0.0 || right == 0.0 {
                     return Err(VectorRefusal::ZeroVector);
                 }
@@ -279,7 +278,7 @@ impl SimilarityQuery {
             }
             SimilarityMetric::SquaredEuclideanDistance => {
                 let mut total = 0.0;
-                for (left, right) in query_values.iter().zip(&candidate_values) {
+                for (left, right) in query_values.iter_f32().zip(candidate_values.iter_f32()) {
                     let delta = left - right;
                     total += delta * delta;
                 }
@@ -360,35 +359,16 @@ impl<T> SimilarityHit<T> {
     }
 }
 
-pub fn canonical_hit_order<T>(
-    left: &SimilarityHit<T>,
-    right: &SimilarityHit<T>,
-) -> core::cmp::Ordering {
-    let score_order = match (left.score, right.score) {
-        (SimilarityScore::Similarity(left), SimilarityScore::Similarity(right)) => {
-            finite_f32(right).total_cmp(&finite_f32(left))
-        }
-        (SimilarityScore::SquaredDistance(left), SimilarityScore::SquaredDistance(right)) => {
-            finite_f32(left).total_cmp(&finite_f32(right))
-        }
-        (SimilarityScore::Similarity(_), SimilarityScore::SquaredDistance(_)) => {
-            core::cmp::Ordering::Less
-        }
-        (SimilarityScore::SquaredDistance(_), SimilarityScore::Similarity(_)) => {
-            core::cmp::Ordering::Greater
-        }
-    };
-    score_order
-        .then_with(|| left.source_identity.cmp(&right.source_identity))
-        .then_with(|| left.resource_identity.cmp(&right.resource_identity))
-}
+mod order;
+pub use order::canonical_hit_order;
+pub(crate) use order::RankedRecord;
 
-fn dot(left: &[f32], right: &[f32]) -> Result<f32, VectorRefusal> {
-    if left.len() != right.len() {
+fn dot(left: &FiniteEmbedding, right: &FiniteEmbedding) -> Result<f32, VectorRefusal> {
+    if left.dimensions() != right.dimensions() {
         return Err(VectorRefusal::DimensionMismatch);
     }
     let mut total = 0.0;
-    for (left, right) in left.iter().zip(right) {
+    for (left, right) in left.iter_f32().zip(right.iter_f32()) {
         total += left * right;
     }
     if !total.is_finite() {
@@ -408,13 +388,13 @@ fn score_value(score: SimilarityScore) -> f32 {
 fn similarity_score(value: f32) -> Result<SimilarityScore, VectorRefusal> {
     let value = crate::FiniteF32::new(conduit_core::IeeeF32::from(value))
         .map_err(|_| VectorRefusal::NonFiniteScore)?;
-    SimilarityScore::similarity(value).map_err(|_| VectorRefusal::NonFiniteScore)
+    Ok(SimilarityScore::Similarity(value))
 }
 
 fn squared_distance_score(value: f32) -> Result<SimilarityScore, VectorRefusal> {
     let value = crate::FiniteF32::new(conduit_core::IeeeF32::from(value))
         .map_err(|_| VectorRefusal::NonFiniteScore)?;
-    SimilarityScore::squared_distance(value).map_err(|_| VectorRefusal::NonFiniteScore)
+    Ok(SimilarityScore::SquaredDistance(value))
 }
 
 fn validate_score_metric(

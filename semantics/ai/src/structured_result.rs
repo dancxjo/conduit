@@ -121,12 +121,15 @@ impl ValidatedExtraction {
 
 impl FiniteEmbedding {
     pub fn values_f32(&self) -> Vec<f32> {
+        self.iter_f32().collect()
+    }
+
+    pub(crate) fn iter_f32(&self) -> impl Iterator<Item = f32> + '_ {
         self.values()
             .get()
             .iter()
             .flat_map(|page| page.get().iter())
             .map(|value| value.get().value())
-            .collect()
     }
 
     pub fn from_values(
