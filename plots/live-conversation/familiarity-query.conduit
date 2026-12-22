@@ -1,0 +1,15 @@
+# A complete search would compare against every indexed profile. Hold it
+# while any withdrawal remains unapplied. The owner separately admits the
+# query and proves the selected manifest is the exact current reference.
+type FamiliarityQueryEvidence = {
+    current_manifest: Boolean
+    consent_revision: Count
+    indexed_consent_revision: Count
+}
+plot familiarity-query (
+    >> evidence: FamiliarityQueryEvidence
+    eligible: Boolean >>
+) = (
+    .current_manifest &&
+    .indexed_consent_revision == .consent_revision
+)
