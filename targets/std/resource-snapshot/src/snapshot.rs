@@ -6,7 +6,7 @@ use conduit_resource_snapshot::{
     PreparedSnapshotRecord, SnapshotRecordSelection, SnapshotRefusal, MAXIMUM_RECORD_BYTES,
 };
 use std::{
-    fs::Metadata,
+    fs::{File, Metadata},
     io,
     os::{fd::AsRawFd, unix::fs::MetadataExt},
 };
@@ -187,13 +187,19 @@ impl<'a> PreparedFileSnapshot<'a> {
 
         let expected = self.record.publication(authority, expected_content)?;
         let published =
-            Self::match_named_record(self.directory, &self.published, &mut self.buffer, expected)?;
+            Self::match_named_record(self.directory, &self.published, &mut self.buffer, expected)?
+                .map(|(metadata, _)| metadata);
         let candidate =
             Self::match_named_record(self.directory, &self.candidate, &mut self.buffer, expected)?;
         match (published, candidate) {
             (None, None) => Err(FileSnapshotRefusal::Missing),
-            (None, Some(_)) => {
+            (None, Some((_, file))) => {
                 self.attempted = true;
+                // A crash may have left all expected bytes before the original
+                // file sync completed. Sync the descriptor we actually checked.
+                file.sync_all()
+                    .map_err(|e| failure(IoStage::SyncCandidate, false, e))?;
+                drop(file);
                 StagedFileSnapshot {
                     directory: self.directory,
                     published: self.published.clone(),
@@ -202,7 +208,7 @@ impl<'a> PreparedFileSnapshot<'a> {
                 .publish()
             }
             (Some(published), candidate) => {
-                if let Some(candidate) = candidate {
+                if let Some((candidate, _)) = candidate {
                     if (published.dev(), published.ino()) != (candidate.dev(), candidate.ino()) {
                         return Err(FileSnapshotRefusal::StagedRecordMismatch);
                     }
@@ -224,9 +230,11 @@ impl<'a> PreparedFileSnapshot<'a> {
         name: &Name,
         buffer: &mut [u8; MAXIMUM_RECORD_BYTES],
         expected: &[u8],
-    ) -> Result<Option<Metadata>, FileSnapshotRefusal> {
+    ) -> Result<Option<(Metadata, File)>, FileSnapshotRefusal> {
         match Self::load_named_record(directory, name, buffer) {
-            Ok((length, metadata)) if &buffer[..length] == expected => Ok(Some(metadata)),
+            Ok((length, metadata, file)) if &buffer[..length] == expected => {
+                Ok(Some((metadata, file)))
+            }
             Ok(_) => Err(FileSnapshotRefusal::StagedRecordMismatch),
             Err(FileSnapshotRefusal::Missing) => Ok(None),
             Err(error) => Err(error),
@@ -315,7 +323,7 @@ impl<'a> PreparedFileSnapshot<'a> {
         directory: &SnapshotDirectory,
         name: &Name,
         buffer: &mut [u8; MAXIMUM_RECORD_BYTES],
-    ) -> Result<(usize, Metadata), FileSnapshotRefusal> {
+    ) -> Result<(usize, Metadata, File), FileSnapshotRefusal> {
         let file = directory.open(name.cstr(), libc::O_RDONLY).map_err(|e| {
             if e.raw_os_error() == Some(libc::ENOENT) {
                 FileSnapshotRefusal::Missing
@@ -362,6 +370,6 @@ impl<'a> PreparedFileSnapshot<'a> {
         if count != 0 {
             return Err(FileSnapshotRefusal::InvalidFile);
         }
-        Ok((length, metadata))
+        Ok((length, metadata, file))
     }
 }

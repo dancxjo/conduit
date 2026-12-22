@@ -338,6 +338,17 @@ impl<'a> PreparedJsonSnapshot<'a> {
         authority: &AuthorityBinding,
         json: &[u8],
     ) -> Result<&[u8], JsonSnapshotFileRefusal> {
+        self.reconcile_selected(authority, json, true)
+    }
+
+    /// Explicit owner recovery. A missing generation may be created only for
+    /// a recording whose separately retained recovery digest was checked.
+    pub(crate) fn reconcile_selected(
+        &mut self,
+        authority: &AuthorityBinding,
+        json: &[u8],
+        publish_if_missing: bool,
+    ) -> Result<&[u8], JsonSnapshotFileRefusal> {
         if self.retired {
             return Err(JsonSnapshotFileRefusal::Unavailable);
         }
@@ -347,7 +358,9 @@ impl<'a> PreparedJsonSnapshot<'a> {
         conduit_web::validate_json_text(json).map_err(JsonSnapshotFileRefusal::InvalidJson)?;
         match self.file.reconcile_publication(authority, json) {
             Ok(()) => {}
-            Err(FileSnapshotRefusal::Missing) => self.file.publish(authority, json)?,
+            Err(FileSnapshotRefusal::Missing) if publish_if_missing => {
+                self.file.publish(authority, json)?
+            }
             Err(error) => return Err(error.into()),
         }
         Ok(&self.reference)
