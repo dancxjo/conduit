@@ -44,10 +44,15 @@ mod expression_inverse_trigonometry;
 mod profile_read_dependencies;
 pub use expression_inverse_trigonometry::inverse_angle_failure_detail;
 pub use expression_quantity::quantity_arithmetic_failure_detail;
+mod arithmetic_evidence;
 mod expression_numeric_type;
 mod expression_prepared;
 mod expression_program;
 mod expression_program_decode;
+pub use arithmetic_evidence::{
+    ArithmeticDisposition, ArithmeticEvidence, ArithmeticEvidenceRefusal, ArithmeticOperation,
+    ArithmeticSite,
+};
 mod expression_proof;
 mod expression_quantity;
 mod expression_semantic_call;
