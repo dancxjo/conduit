@@ -425,7 +425,7 @@ impl ChatFaceState {
             }
             let label = match author {
                 Some(BodyChatRole::Body) => "Body",
-                Some(BodyChatRole::Human) => "Human",
+                Some(BodyChatRole::Human) => crate::committed_human::SHARED_HUMAN_LABEL,
                 None => "Chat message",
             };
             if let Some(author) = author {
