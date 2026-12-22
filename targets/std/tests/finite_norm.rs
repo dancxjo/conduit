@@ -305,7 +305,7 @@ fn normalization_specializes_the_collection_and_reuses_the_same_norm() {
             composed_plan,
             &composed.front,
             pair,
-            inputs[1].bytes.clone(),
+            vec![inputs[1].bytes.clone()],
             |sequence, bytes| {
                 assert_eq!(sequence, normalized_count as u64);
                 let result = StructuredInfoValue::from_canonical_bytes(bytes).unwrap();

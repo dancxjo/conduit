@@ -395,6 +395,9 @@ uses that traversal on both vectors, then applies bounded exact zip and an I64
 fold. Both vectors share the exact collection Type. The zip waits for both
 inputs to close and refuses an unmatched value or an exhausted pair limit.
 Products and accumulation are checked I64 operations in arrival order.
+The I32 pair's exact zip envelope is 209 bytes. The hosted test admits both
+vectors into one sealed Plan and verifies the final Fold result at 3 and
+64 elements.
 The [cosine reduction](../semantics/ai/finite_float_cosine.conduit) widens
 finite F32 components exactly into F64 with `value/f64`. Each multiply and
 add rounds to F64, in input order. `math/sqrt-f64` accepts finite,

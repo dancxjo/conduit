@@ -5,6 +5,8 @@ use conduit_plot::{
     ProfileCatalog, StartupCatalog,
 };
 use conduit_std_host::{flow_activation::PreparedValuePairFactory, ExternalForeInput, StdHost};
+#[path = "common_numeric_fold/collection_play.rs"]
+mod collection_play;
 mod common_numeric_fold;
 
 #[test]
@@ -158,12 +160,6 @@ fn paired_dot_runs_at_two_sizes_and_refuses_mismatched_shapes() {
     let left = StructuredInfoType::leaf(kind_id("value/i32")).unwrap();
     let scalar = CheckedValueContract::new(kind_id("value/i32"), 4, vec![]).unwrap();
     let integer_pair = tuple_info_type(vec![left.clone(), left.clone()]).unwrap();
-    let paired = CheckedValueContract::new(
-        integer_pair.profile().unwrap().value_kind().clone(),
-        256,
-        vec![],
-    )
-    .unwrap();
     let accumulator_type = StructuredInfoType::leaf(kind_id("value/i64")).unwrap();
     let accumulator = CheckedValueContract::new(kind_id("value/i64"), 8, vec![]).unwrap();
 
@@ -198,6 +194,17 @@ fn paired_dot_runs_at_two_sizes_and_refuses_mismatched_shapes() {
             &mut profiles,
         )
         .unwrap();
+        let exact = conduit_std_offers::flow_zip_exact_offer(&scalar, &left, &scalar, &left, count)
+            .unwrap();
+        let paired = exact
+            .semantic_contract
+            .value_contracts()
+            .iter()
+            .find(|port| matches!(&port.location, FrontValueLocation::Output(_)))
+            .unwrap()
+            .contract
+            .clone();
+        let paired_bytes = paired.maximum_bytes;
         conduit_semantic_catalog::install_value_pair_kind(
             &accumulator,
             &accumulator_type,
@@ -209,16 +216,6 @@ fn paired_dot_runs_at_two_sizes_and_refuses_mismatched_shapes() {
         .unwrap();
         let offset = DOT.find("\n\n").unwrap();
         let (imports, definitions) = DOT.split_at(offset);
-        let exact = conduit_std_offers::flow_zip_exact_offer(&scalar, &left, &scalar, &left, count)
-            .unwrap();
-        let paired_bytes = exact
-            .semantic_contract
-            .value_contracts()
-            .iter()
-            .find(|port| matches!(&port.location, FrontValueLocation::Output(_)))
-            .unwrap()
-            .contract
-            .maximum_bytes;
         let source = format!(
             "{imports}\n{declaration}{definitions}
 plot fixture/dot (
@@ -246,7 +243,7 @@ plot fixture/pairs (
  zip.paired >> paired
 }}
 plot fixture/dot-fold (
- >> paired: IntegerPair...| <= 256B
+ >> paired: IntegerPair...| <= {paired_bytes}B
  total: I64 <= 8B >>
 ) {{
  fold: fold(0, maximum-items = {count}) numeric/combine-product()
@@ -310,7 +307,7 @@ plot fixture/dot-fold (
         ];
         let outputs = common_numeric_fold::run_producer(
             &producer,
-            vec![traversal, exact],
+            vec![traversal.clone(), exact.clone()],
             connection_bytes,
             &inputs,
         );
@@ -321,6 +318,43 @@ plot fixture/dot-fold (
             .map(|(&x, &y)| i64::from(x) * i64::from(y))
             .sum::<i64>();
         assert_eq!(common_numeric_fold::finish_fold(fold, outputs), reference);
+        let pair =
+            PreparedValuePairFactory::new(&accumulator, &accumulator_type, &paired, &integer_pair)
+                .unwrap();
+        let mut advertisement = StdHost::new().advertisement().clone();
+        advertisement
+            .capabilities
+            .extend([traversal, exact, pair.offer().clone()]);
+        let plan = common_numeric_fold::plan_numeric_activations(
+            &checked,
+            &profiles,
+            &expanded,
+            &[&combine],
+            advertisement,
+            pair.offer().limits.max_queue_bytes,
+        );
+        assert!(verify_plan(&plan));
+        let vectors = expanded
+            .front
+            .inputs()
+            .iter()
+            .map(|port| {
+                inputs
+                    .iter()
+                    .find(|input| input.front_port_id == port.port_id)
+                    .unwrap()
+                    .bytes
+                    .clone()
+            })
+            .collect();
+        let mut total = None;
+        collection_play::run(plan, &expanded.front, pair, vectors, |sequence, bytes| {
+            assert_eq!(sequence, 0);
+            assert!(total
+                .replace(i64::from_le_bytes(bytes.try_into().unwrap()))
+                .is_none());
+        });
+        assert_eq!(total, Some(reference));
 
         let malformed = source.replacen(">> right: Vector", ">> right: Other", 1);
         let checked = check_syntax_document(&parse_syntax_document(&malformed), &startup).unwrap();

@@ -11,9 +11,10 @@ plot numeric/retain-dot (
     total: I64 <= 8B >>
 ) = (.)
 
+# 209B is the exact zip envelope for two 4B I32 inputs.
 plot numeric/combine-product (
     >> accumulator: I64 <= 8B
-    >> item: IntegerPair <= 256B
+    >> item: IntegerPair <= 209B
     combined: I64 <= 8B >>
 ) {
     pair: data/pair()

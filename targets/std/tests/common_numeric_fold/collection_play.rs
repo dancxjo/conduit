@@ -197,10 +197,10 @@ fn prepare(
         input_fronts: front.inputs().iter().map(bind).collect(),
         output_fronts: front.outputs().iter().map(bind).collect(),
     };
-    let profile = "fixture/normalization-parent@1";
+    let profile = "fixture/collection-parent@1";
     let offer = BackOfferBuilder::new(
         Kind {
-            kind_id: "fixture/normalization-parent".into(),
+            kind_id: "fixture/collection-parent".into(),
             kind_contract_revision: profile.into(),
             startup_parameters: vec![],
             shorthand: None,
@@ -248,31 +248,35 @@ fn prepare(
     .unwrap()
 }
 
-/// Admit the vector once and drain the exact parent output in sequence.
+/// Admit each collection once and drain the exact parent output in sequence.
 pub fn run(
     plan: Plan,
     front: &CheckedFront,
     pair: PreparedValuePairFactory,
-    vector: Vec<u8>,
+    vectors: Vec<Vec<u8>>,
     mut observe: impl FnMut(u64, &[u8]),
 ) {
     let mut kernel = prepare(plan, front, pair);
-    let input = &front.inputs()[0];
-    let output = &front.outputs()[0];
-    let value = ValuePayload {
-        value_kind: input.value_kind.clone(),
-        encoded: vector,
+    let [output] = front.outputs() else {
+        panic!("one collection algorithm result");
     };
     let mut captured = ValuePayload {
         value_kind: output.value_kind.clone(),
         encoded: Vec::with_capacity(256),
     };
+    assert_eq!(vectors.len(), front.inputs().len());
     kernel.start().unwrap();
-    assert_eq!(
-        kernel.admit_input(&input.port_id, 0, &value).unwrap(),
-        RemoteIngressOutcome::Accepted { sequence: 0 }
-    );
-    kernel.close_input(&input.port_id).unwrap();
+    for (input, encoded) in front.inputs().iter().zip(vectors) {
+        let value = ValuePayload {
+            value_kind: input.value_kind.clone(),
+            encoded,
+        };
+        assert_eq!(
+            kernel.admit_input(&input.port_id, 0, &value).unwrap(),
+            RemoteIngressOutcome::Accepted { sequence: 0 }
+        );
+        kernel.close_input(&input.port_id).unwrap();
+    }
     for _ in 0..32768 {
         let status = kernel.step().unwrap();
         assert!(kernel.next_host_request().is_none());
@@ -285,14 +289,16 @@ pub fn run(
             kernel.complete_output(&output.port_id, sequence).unwrap();
         }
         if status == KernelCompositeStatus::Complete {
-            assert_eq!(
-                kernel
-                    .output_terminal_into(&output.port_id, &mut captured)
-                    .unwrap(),
-                Some(KernelCompositeTerminal::Normal)
-            );
+            if output.temporal == (PortTemporal::Flow { closes: true }) {
+                assert_eq!(
+                    kernel
+                        .output_terminal_into(&output.port_id, &mut captured)
+                        .unwrap(),
+                    Some(KernelCompositeTerminal::Normal)
+                );
+            }
             return;
         }
     }
-    panic!("composed normalization exhausted its finite test step envelope");
+    panic!("composed collection algorithm exhausted its finite test step envelope");
 }
