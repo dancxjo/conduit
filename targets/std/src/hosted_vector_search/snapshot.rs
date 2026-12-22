@@ -154,6 +154,26 @@ impl ExactVectorSnapshot {
         selected: &SelectedJsonSnapshotResidence,
         placement: &PlannedGear,
     ) -> Result<(), SnapshotRefusal> {
+        self.write_selected(selected, placement, false)
+    }
+
+    /// Explicitly finish a staged publication or confirm an identical published
+    /// generation. The owner must supply current write authority again. Missing
+    /// files stay missing and conflicting bytes are never replaced.
+    pub fn reconcile_publication(
+        &self,
+        selected: &SelectedJsonSnapshotResidence,
+        placement: &PlannedGear,
+    ) -> Result<(), SnapshotRefusal> {
+        self.write_selected(selected, placement, true)
+    }
+
+    fn write_selected(
+        &self,
+        selected: &SelectedJsonSnapshotResidence,
+        placement: &PlannedGear,
+        recover: bool,
+    ) -> Result<(), SnapshotRefusal> {
         if selected.reference() != &self.reference {
             return Err(SnapshotRefusal::WrongContent);
         }
@@ -161,10 +181,12 @@ impl ExactVectorSnapshot {
         let [authority] = placement.authority.as_slice() else {
             return Err(SnapshotRefusal::WrongContent);
         };
-        writer.publish(
-            authority,
-            &self.bytes[..self.reference.extent.bytes as usize],
-        )?;
+        let bytes = &self.bytes[..self.reference.extent.bytes as usize];
+        if recover {
+            writer.reconcile_selected(authority, bytes, false)?;
+        } else {
+            writer.publish(authority, bytes)?;
+        }
         Ok(())
     }
 }

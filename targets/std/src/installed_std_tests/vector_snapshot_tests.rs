@@ -233,6 +233,14 @@ fn a_valid_json_file_with_the_expected_size_cannot_substitute_for_the_corpus() {
         .unwrap()
         .publish(&placement.authority[0], &unrelated)
         .unwrap();
+    assert!(matches!(
+        snapshot.reconcile_publication(&selected, &placement),
+        Err(SnapshotRefusal::Storage(
+            crate::json_snapshot_file::JsonSnapshotFileRefusal::File(
+                conduit_linux_snapshot_store::FileSnapshotRefusal::StagedRecordMismatch
+            )
+        ))
+    ));
     let (selected, placement) = storage(root.path(), "reader", false, reference);
     assert!(matches!(
         ExactVectorSearchAdapter::reopen_snapshot(
@@ -295,4 +303,45 @@ fn fetching_a_hit_requires_the_searched_version_and_a_current_read() {
         ExactVectorSnapshot::fetch_source(&contract, different.reference(), hit, &selected, &read),
         Err(SnapshotRefusal::WrongContent)
     ));
+}
+
+#[test]
+fn owner_recovery_finishes_an_exact_private_generation_without_reissuing_a_write() {
+    use crate::json_snapshot_file::JsonSnapshotFileRefusal::File;
+    use conduit_linux_snapshot_store::FileSnapshotRefusal as F;
+    use std::{fs, os::unix::fs::MetadataExt};
+
+    let root = tempfile::tempdir().unwrap();
+    let contract = state().contract;
+    let snapshot = ExactVectorSnapshot::prepare(&contract, &candidates()).unwrap();
+    let reference = snapshot.reference();
+    let (selected, write) = storage(root.path(), "recovery", true, reference);
+    let recover = || snapshot.reconcile_publication(&selected, &write);
+    assert!(matches!(
+        recover(),
+        Err(SnapshotRefusal::Storage(File(F::Missing)))
+    ));
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+
+    let (original, old) = storage(root.path(), "original", true, reference);
+    snapshot.publish(&original, &old).unwrap();
+    // Recreate the store's private-only crash state using the real record.
+    let entry = fs::read_dir(root.path()).unwrap().next().unwrap().unwrap();
+    let inode = entry.metadata().unwrap().ino();
+    let pending = root
+        .path()
+        .join(format!(".pending-{}", entry.file_name().to_str().unwrap()));
+    fs::rename(entry.path(), &pending).unwrap();
+    assert!(snapshot.reconcile_publication(&selected, &old).is_err());
+    assert!(pending.exists());
+    assert!(!entry.path().exists());
+    recover().unwrap();
+    assert!(!pending.exists());
+    recover().unwrap();
+    assert_eq!(entry.path().metadata().unwrap().ino(), inode);
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+    assert_eq!(
+        search(root.path(), contract, reference, "recovered").hits[0].value,
+        "value/alpha"
+    );
 }
