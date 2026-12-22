@@ -242,10 +242,9 @@ fn packaged_instrument_renders_pcm_in_one_sealed_play() {
         assert_eq!(header.frame_count(), count);
         assert_eq!(header.start_frame(), cursor);
         cursor += u64::from(count);
-        samples.extend(
-            pcm.chunks_exact(2)
-                .map(|bytes| i16::from_le_bytes(bytes.try_into().unwrap())),
-        );
+        let (frames, remainder) = pcm.as_chunks::<2>();
+        assert!(remainder.is_empty());
+        samples.extend(frames.iter().copied().map(i16::from_le_bytes));
     }
     assert_eq!(samples.len(), 34);
     // Independent wide arithmetic keeps filter history at frames 12 and 30.
