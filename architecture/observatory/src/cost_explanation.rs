@@ -317,6 +317,7 @@ fn render(selection: &CostRealizationSelection<'_>, out: &mut impl Write) -> fmt
                 writeln!(out, "]")?;
                 if let Some(calibration) = sample.calibration() {
                     let record = calibration.completion_record();
+                    writeln!(out, "measurement_scope={:?}", record.scope())?;
                     writeln!(out, "measured_elapsed={:?}", record.elapsed())?;
                     stage_range("measured", Some(record.measured()), out)?;
                     let (lower, upper) = record.error_bounds();

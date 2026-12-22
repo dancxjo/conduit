@@ -3,7 +3,7 @@ use crate::process::Step;
 pub const STEPS: &[Step] = &[
     Step::new(
         "model.native-inference-unit",
-        "Verify native scalar profile eligibility without a runtime download",
+        "Verify native model profile eligibility without a runtime download",
         "cargo",
         &[
             "test",
@@ -15,13 +15,14 @@ pub const STEPS: &[Step] = &[
             "--lib",
             "hosted_native_model::",
             "--",
+            "hosted_model_work::output::",
             "--nocapture",
             "--test-threads=1",
         ],
     ),
     Step::new(
         "model.native-transport",
-        "Verify bounded native framing and preparation cleanup",
+        "Verify graph layouts, worker signatures, backing, bounded framing and preparation cleanup",
         "cargo",
         &[
             "test",
@@ -31,7 +32,7 @@ pub const STEPS: &[Step] = &[
             "--features",
             "native-model-backing",
             "--lib",
-            "native_model_backing::supervisor::",
+            "native_model_backing::",
             "--",
             "--nocapture",
             "--test-threads=1",
@@ -51,6 +52,7 @@ pub const STEPS: &[Step] = &[
             "--lib",
             "installed_std::model_work_pending::",
             "--",
+            "remote_member_preparation::kernel_turn::model_inference_tests::",
             "--nocapture",
             "--test-threads=1",
         ],
@@ -133,6 +135,18 @@ pub const STEPS: &[Step] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_suite_includes_worker_and_layout_checks_alongside_transport() {
+        let args = STEPS
+            .iter()
+            .find(|step| step.id == "model.native-transport")
+            .unwrap()
+            .args;
+        assert!(args
+            .windows(3)
+            .any(|v| v == ["--lib", "native_model_backing::", "--"]));
+    }
+
     #[test]
     fn supported_native_proof_executes_platform_tests_instead_of_silently_ignoring_them() {
         let args = STEPS

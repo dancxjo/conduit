@@ -29,9 +29,9 @@ fn sparse_speech_pipeline_retains_host_inputs_for_entire_long_stream() {
     let engine = files.0.join("libespeak-ng.so.1.0");
     fs::write(&engine, b"deterministic test engine identity").unwrap();
     std::os::unix::fs::symlink("libespeak-ng.so.1.0", files.0.join("libespeak-ng.so.1")).unwrap();
-    // 200 full 25-frame blocks: enough to fill and repeatedly drain every
+    // 200 full speech blocks: enough to fill and repeatedly drain every
     // pipeline stage. The executable fixture is not a real speech proof.
-    let frames = 5_000u32;
+    let frames = 200 * u32::from(conduit_std_offers::SPEECH_FRAMES_PER_BLOCK);
     let pcm_bytes = frames * 2;
     let mut wav = Vec::new();
     wav.extend_from_slice(b"RIFF");
@@ -129,7 +129,31 @@ fn sparse_speech_pipeline_retains_host_inputs_for_entire_long_stream() {
         host.speech_synthesis_authority_grant().unwrap(),
         host.wav_artifact_authority_grant("grant/wav").unwrap(),
     ];
-    let plan = conduit_planner::plan_expanded_authoring_with_options(
+    let cords = authoring
+        .expanded
+        .connections
+        .iter()
+        .map(|connection| {
+            let bytes = if connection.sink_port_id.as_str() == "text" {
+                conduit_text::MAX_TEXT_BYTES
+            } else {
+                conduit_std_offers::AUDIO_CONVERT_PCM_MAXIMUM_OUTPUT_BYTES
+            };
+            (
+                (
+                    connection.source_gear_id.clone(),
+                    connection.source_port_id.clone(),
+                    connection.sink_gear_id.clone(),
+                    connection.sink_port_id.clone(),
+                ),
+                conduit_planner::ConnectionQueueLimits {
+                    item_capacity: 1,
+                    byte_capacity: bytes,
+                },
+            )
+        })
+        .collect();
+    let plan = conduit_planner::plan_expanded_authoring_with_connection_limits(
         &authoring,
         &hosts,
         &placements,
@@ -143,6 +167,7 @@ fn sparse_speech_pipeline_retains_host_inputs_for_entire_long_stream() {
             protected_resource_grants: &[],
             line_offers: &[],
         },
+        &cords,
         &BTreeMap::new(),
     )
     .unwrap();

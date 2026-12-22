@@ -18,16 +18,6 @@ use conduit_plot::{
 use std::collections::BTreeMap;
 
 const SOURCE: &str = r#"
-plot llm/generate (
-    maximum-input-bytes: Count = 4096
-    maximum-context-items: Count = 1
-    maximum-output-bytes: Count = 1024
-    maximum-work-units: Count = 4096
-    maximum-history-items: Count = 0
-    request: llm/generation-request@1 >> result: llm/generated-result@1
-) {
-}
-
 plot consumer (
     workers: Pool
 ) {
@@ -62,6 +52,7 @@ pub(super) fn catalogs() -> (StartupCatalog, ProfileCatalog) {
             configuration: vec![],
         })
         .unwrap();
+    conduit_ai::install_llm_semantic_catalog(&mut startup, &mut profile).unwrap();
     (startup, profile)
 }
 
@@ -181,10 +172,17 @@ pub(super) fn build_plan_with_policy(
     hosts: &[HostAdvertisement],
     policy: conduit_core::SharedPoolSelectionPolicy,
 ) -> conduit_core::Plan {
-    let plot = expanded();
-    let placements = default_expanded_placements(&plot, hosts).unwrap();
+    plan_pool(&expanded(), hosts, policy)
+}
+
+pub(super) fn plan_pool(
+    plot: &conduit_plot::ExpandedCanonicalPlot,
+    hosts: &[HostAdvertisement],
+    policy: conduit_core::SharedPoolSelectionPolicy,
+) -> conduit_core::Plan {
+    let placements = default_expanded_placements(plot, hosts).unwrap();
     conduit_planner::plan_expanded_canonical_with_shared_pool_policies(
-        &plot,
+        plot,
         hosts,
         &placements,
         &[conduit_core::BaseImplementationId::from(

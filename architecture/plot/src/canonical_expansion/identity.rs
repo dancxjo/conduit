@@ -380,6 +380,7 @@ pub(super) fn expanded_identity(
             );
             push(&mut canonical, &format!("{:?}", port.direction));
         }
+        crate::syntax_identity::pool_contract_details(&mut canonical, &pool.member_front);
         for consumer in &pool.consumers {
             push(&mut canonical, consumer.as_str());
         }

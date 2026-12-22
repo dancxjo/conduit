@@ -27,6 +27,30 @@ impl<'a> CostExecutionObservation<'a> {
     pub const fn condition(&self) -> CostExecutionCondition {
         self.condition
     }
+    /// Carry the sampled subject and clock window to the atomic pool
+    /// evaluator. Never relabel an observation with a newer calibration.
+    /// The pool still checks freshness and the prepared cost at selection.
+    pub fn pool_evaluation(
+        &self,
+        calibration: &'a conduit_core::PoolCostCalibrationRevision,
+    ) -> Result<conduit_core::PoolCostExecutionEvaluation<'a>, Refusal> {
+        let source = self.source;
+        if source.calibration().identity() != calibration.identity()
+            || source.calibration().revision() != calibration.revision()
+        {
+            return Err(Refusal::Scope(super::CostScopeChange::Calibration));
+        }
+        Ok(conduit_core::PoolCostExecutionEvaluation {
+            host: source.host(),
+            offer: source.offer(),
+            resource: source.resource(),
+            calibration,
+            sign: source.sign(),
+            observed: source.window().observed(),
+            expires: source.window().expires(),
+            condition: self.condition,
+        })
+    }
     pub(super) fn matches_subject(&self, forecast: &CostEvidenceSource<'_>) -> Result<(), Refusal> {
         if self.source.host() != forecast.host() {
             return Err(Refusal::UnadvertisedSubject);

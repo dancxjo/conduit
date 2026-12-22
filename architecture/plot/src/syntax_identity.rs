@@ -129,6 +129,7 @@ pub(crate) fn checked_identity(
             push_field(&mut canonical, port.temporal.as_str());
             push_field(&mut canonical, &format!("{:?}", port.direction));
         }
+        pool_contract_details(&mut canonical, &pool.member_front);
         if let Some((input, output)) = pool.member_front.shorthand() {
             push_field(&mut canonical, input.as_str());
             push_field(&mut canonical, output.as_str());
@@ -423,5 +424,29 @@ pub(crate) fn canonical_value(value: &CanonicalStartupValue) -> String {
         CanonicalStartupValue::Structured(value) => {
             format!("structured:{}", value.canonical_identity())
         }
+    }
+}
+
+// The original pool identity already describes plain ports and startup
+// parameters. Supplement richer Fores with the same fingerprint used by Plans.
+pub(crate) fn pool_contract_details(canonical: &mut String, fore: &conduit_core::CheckedFront) {
+    let plain = conduit_core::CheckedFront::new(
+        fore.startup_parameters().to_vec(),
+        fore.inputs().to_vec(),
+        fore.outputs().to_vec(),
+        None,
+    );
+    if fore != &plain
+        || fore
+            .inputs()
+            .iter()
+            .chain(fore.outputs())
+            .any(|port| port.abnormal_kind.is_some())
+    {
+        canonical.push_str("pool-fore");
+        push_field(
+            canonical,
+            &conduit_core::compute_checked_front_fingerprint(fore),
+        );
     }
 }

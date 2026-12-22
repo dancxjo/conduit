@@ -7,6 +7,7 @@ use super::{
         PreparedIndependentRecordingHistoryFace, ReportedGenerationPairRoute,
         ReportedGenerationProjector, ReportedGenerationRoute,
     },
+    resident_chat_route::{ResidentChatProjector, ResidentChatRoute},
     InstalledScheduler,
 };
 use crate::body_execution::face_contribution::{
@@ -21,6 +22,7 @@ use conduit_kernel::scheduler::HostCallRequest;
 #[allow(clippy::large_enum_variant)]
 pub(super) enum InstalledFaceRoute {
     Ambient(AmbientHomeRoute),
+    Chat(ResidentChatRoute),
     Quantity(QuantityObservationRoute),
     Reported(ReportedGenerationRoute),
     ReportedPair(ReportedGenerationPairRoute),
@@ -30,6 +32,7 @@ macro_rules! route_method {
         pub(super) fn $name(&self) -> $result {
             match self {
                 Self::Ambient(route) => route.$name(),
+                Self::Chat(route) => route.$name(),
                 Self::Quantity(route) => route.$name(),
                 Self::Reported(route) => route.$name(),
                 Self::ReportedPair(route) => route.$name(),
@@ -43,6 +46,25 @@ impl InstalledFaceRoute {
         placement: &PlannedGear,
         back: &InstalledBack,
     ) -> Result<Self, String> {
+        if placement.implementation_id.as_str()
+            == conduit_std_offers::RESIDENT_CHAT_FACE_IMPLEMENTATION
+        {
+            let InstalledBack::FaceContribution(back) = back else {
+                return Err("resident Chat publication has no matching installed Back".into());
+            };
+            let play = context.play.clone();
+            return ResidentChatRoute::prepare(
+                context,
+                back.observation(),
+                conduit_core::face_data_label(&placement.configuration)?,
+                (
+                    conduit_std_offers::RESIDENT_CHAT_PROJECT_CALL,
+                    conduit_std_offers::RESIDENT_CHAT_CUSTODY_CALL,
+                ),
+                || Ok(ResidentChatProjector(play)),
+            )
+            .map(Self::Chat);
+        }
         if placement.implementation_id.as_str()
             == conduit_std_offers::REPORTED_GENERATION_PAIR_FACE_IMPLEMENTATION
         {
@@ -84,7 +106,7 @@ impl InstalledFaceRoute {
         if placement.implementation_id.as_str()
             == conduit_std_offers::QUANTITY_OBSERVATION_FACE_IMPLEMENTATION
         {
-            let InstalledBack::QuantityObservationFace(back) = back else {
+            let InstalledBack::FaceContribution(back) = back else {
                 return Err("quantity Face call has no matching installed Back".into());
             };
             return QuantityObservationRoute::prepare(
@@ -117,6 +139,21 @@ impl InstalledFaceRoute {
         placement: &PlannedGear,
     ) -> Result<usize, String> {
         let (bound, inline) = if placement.implementation_id.as_str()
+            == conduit_std_offers::RESIDENT_CHAT_FACE_IMPLEMENTATION
+        {
+            (
+                ResidentChatRoute::preparation_backing_bound(
+                    body,
+                    plot,
+                    fragment,
+                    placement,
+                    conduit_core::face_data_label(&placement.configuration)?.len(),
+                    conduit_std_offers::RESIDENT_CHAT_WORKSPACE_BYTES,
+                    conduit_std_offers::RESIDENT_CHAT_FRAGMENT_BYTES,
+                )?,
+                core::mem::size_of::<ResidentChatRoute>(),
+            )
+        } else if placement.implementation_id.as_str()
             == conduit_std_offers::REPORTED_GENERATION_FACE_IMPLEMENTATION
         {
             let workspace =
@@ -197,6 +234,7 @@ impl InstalledFaceRoute {
     ) {
         match self {
             Self::Ambient(route) => route.attach_image_memory(memory),
+            Self::Chat(route) => route.attach_image_memory(memory),
             Self::Quantity(route) => route.attach_image_memory(memory),
             Self::Reported(route) => route.attach_image_memory(memory),
             Self::ReportedPair(route) => route.attach_image_memory(memory),
@@ -209,6 +247,7 @@ impl InstalledFaceRoute {
     ) -> Result<(), String> {
         match self {
             Self::Ambient(route) => route.dispatch(kernel, request),
+            Self::Chat(route) => route.dispatch(kernel, request),
             Self::Quantity(route) => route.dispatch(kernel, request),
             Self::Reported(route) => route.dispatch(kernel, request),
             Self::ReportedPair(route) => route.dispatch(kernel, request),
@@ -221,6 +260,7 @@ impl InstalledFaceRoute {
     ) -> Result<bool, String> {
         match self {
             Self::Ambient(route) => route.poll(kernel, observer),
+            Self::Chat(route) => route.poll(kernel, observer),
             Self::Quantity(route) => route.poll(kernel, observer),
             Self::Reported(route) => route.poll(kernel, observer),
             Self::ReportedPair(route) => route.poll(kernel, observer),
@@ -229,6 +269,7 @@ impl InstalledFaceRoute {
     pub(super) fn handles(&self, request: HostCallRequest) -> bool {
         match self {
             Self::Ambient(route) => route.handles(request),
+            Self::Chat(route) => route.handles(request),
             Self::Quantity(route) => route.handles(request),
             Self::Reported(route) => route.handles(request),
             Self::ReportedPair(route) => route.handles(request),

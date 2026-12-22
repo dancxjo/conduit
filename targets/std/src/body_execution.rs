@@ -1,4 +1,6 @@
 //! Local body-wide execution through the installed std kernel.
+pub mod spoken_encounter;
+pub mod spoken_follow_up;
 use crate::{
     hosted_keyboard::HostedKeyboardAdapter, installed_std::body_kernel::BodyKernel,
     BodyLiveForeQueue, BodyLiveForeStatus, ExternalForeDelivery, ExternalForeInput, RunControl,
@@ -31,6 +33,10 @@ impl StdHost {
         Ok(BodyPlayIdentity::bind(plan, self.next_kernel_play_sequence))
     }
 }
+
+#[path = "body_execution/resident_chat_limits.rs"]
+mod resident_chat_limits;
+pub use resident_chat_limits::{resident_chat_queue_limits, ResidentChatQueueLimits};
 
 mod parsec_instruction_observation;
 pub use parsec_instruction_observation::ParsecInputInstructionObservation;
@@ -146,11 +152,11 @@ pub struct WaitingPatchbayFore<'a> {
 
 /// Wake an external producer on every preparation, admission, and start
 /// refusal, including paths before the kernel has begun to run.
-struct LiveForeTerminalGuard<'a>(Option<&'a BodyLiveForeQueue>);
+struct LiveForeTerminalGuard<'a>(&'a [&'a BodyLiveForeQueue]);
 
 impl Drop for LiveForeTerminalGuard<'_> {
     fn drop(&mut self) {
-        if let Some(queue) = self.0 {
+        for queue in self.0 {
             queue.mark_play_terminal();
         }
     }

@@ -13,6 +13,8 @@ use crate::{
     ValueStorage,
 };
 
+#[cfg(feature = "alloc")]
+mod confirmed_delivery;
 mod fanout_storage;
 mod generated_value_envelope;
 mod host_alias;

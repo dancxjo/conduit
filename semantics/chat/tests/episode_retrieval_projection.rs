@@ -5,7 +5,7 @@ mod common_episode_retrieval;
 use common_episode_retrieval::*;
 use conduit_chat::{
     EpisodeMemory, EpisodeMemoryOwner, EpisodeMemoryState, EpisodeModelResponse,
-    EpisodeObservation, EpisodeOutcome, EpisodeRecall, PreparedEpisodeRetrievalSnapshot,
+    EpisodeObservation, EpisodeOutcome, EpisodeStoredRecall, PreparedEpisodeRetrievalSnapshot,
 };
 use conduit_chat::{EpisodeRetrievalProjectionRefusal, PreparedEpisodeRetrievalProjection};
 use conduit_plot::rust_binding::{BoundedSequence, NativeRustBinding};
@@ -94,8 +94,9 @@ fn custom_memory(observation: &str, response: &str) -> Vec<u8> {
     .unwrap();
     EpisodeMemoryState::new(
         1,
-        EpisodeRecall::new(BoundedSequence::try_from_iter([record]).unwrap()).unwrap(),
+        EpisodeStoredRecall::new(BoundedSequence::try_from_iter([record]).unwrap()).unwrap(),
         EpisodeMemoryOwner::bound("body/one".into(), "wake/one".into(), 3).unwrap(),
+        conduit_chat::EpisodeRetentionUpdate::Unknown,
     )
     .unwrap()
     .encode()

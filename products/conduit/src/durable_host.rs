@@ -39,21 +39,7 @@ pub(crate) use body_status::run as body_status;
 mod ambient_owner_upgrade;
 
 #[cfg(target_os = "linux")]
-pub(crate) fn migrate_ambient_workset(
-    state_dir: &Path,
-    expected_body: &str,
-    expected_workload_revision: u64,
-    prepare_only: bool,
-    add_patchbay: bool,
-) -> Result<(), String> {
-    ambient_owner_upgrade::migrate(
-        state_dir,
-        expected_body,
-        expected_workload_revision,
-        prepare_only,
-        add_patchbay,
-    )
-}
+pub(crate) mod workset_review;
 
 use installation_read::{read_installation, read_installation_for_equipment_change};
 #[path = "durable_host/installation_configured.rs"]
@@ -147,21 +133,16 @@ struct RuntimeStatus {
 
 pub(crate) fn dispatch(command: HostServiceCommand) -> Result<(), String> {
     match command {
-        HostServiceCommand::Configure {
+        HostServiceCommand::Configure(options) => {
+            selected_host_configuration::construction::configure(options)
+        }
+        HostServiceCommand::ReviewModel {
             configuration,
-            image,
-            residence_source,
-            recording_producer,
-            clear,
-            state_dir,
-        } => selected_host_configuration::configure_with_residence(
-            &state_dir,
-            configuration.as_deref(),
-            clear,
-            image.as_deref(),
-            residence_source.as_deref(),
-            recording_producer.as_deref(),
-        ),
+            model,
+            resident_chat,
+        } => {
+            selected_host_configuration::construction::review(&configuration, model, resident_chat)
+        }
         HostServiceCommand::ConfigureMaskCache {
             policy,
             clear,
@@ -601,8 +582,8 @@ fn status(state_dir: &Path, json: bool) -> Result<(), String> {
 #[path = "durable_host_startup_member.rs"]
 mod startup_member;
 pub(crate) use startup_member::{
-    current_joined_credential, current_joined_owner_pin, export_member_contact,
-    install_member_contact, sign_startup_member_challenge,
+    current_joined_credential, current_joined_drive_custody, current_joined_owner_pin,
+    export_member_contact, install_member_contact, sign_startup_member_challenge,
 };
 
 fn current_body_id(installation: &Installation) -> Option<&str> {

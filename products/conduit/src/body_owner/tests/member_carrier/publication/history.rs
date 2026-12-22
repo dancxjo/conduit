@@ -172,7 +172,7 @@ fn start_history(owner: &mut Owner, root: &Path, current: &StdHostConfig) -> (Fa
     let until = Instant::now() + Duration::from_secs(15);
     let face = loop {
         assert!(!worker.progress(owner, root).unwrap());
-        if let Some(contribution) = owner.runtime_face.as_ref() {
+        if let Some(contribution) = owner.runtime_faces.first() {
             assert!(owner.runtime_face_scope_matches_current(contribution));
             assert_eq!(contribution.scope().boot(), &current.boot_id);
             break owner.local_face_snapshot().unwrap();

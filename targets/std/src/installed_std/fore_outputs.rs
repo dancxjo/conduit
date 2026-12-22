@@ -17,7 +17,7 @@ pub(super) struct PreparedForeOutputs<'a> {
 }
 impl<'a> PreparedForeOutputs<'a> {
     pub(super) fn prepare(ports: &'a [LoweredForePort]) -> Self {
-        Self::prepare_outputs(ports, None)
+        Self::prepare_outputs(ports, None, None)
     }
     /// Finite caller-selected Current lifetime, independent of the planned queue. Slots are never
     /// recycled: report or adapter custody can outlive the next delivery.
@@ -25,12 +25,20 @@ impl<'a> PreparedForeOutputs<'a> {
         ports: &'a [LoweredForePort],
         current_output_capacity: u16,
     ) -> Self {
-        Self::prepare_outputs(ports, Some(current_output_capacity))
+        Self::prepare_outputs(ports, Some(current_output_capacity), None)
     }
     pub(super) fn report_capacity(&self) -> usize {
         self.report_capacity
     }
-    fn prepare_outputs(ports: &'a [LoweredForePort], current_output_capacity: Option<u16>) -> Self {
+    pub(super) fn prepare_bounded_flow(ports: &'a [LoweredForePort], capacity: u16) -> Self {
+        Self::prepare_outputs(ports, None, Some(capacity))
+    }
+
+    fn prepare_outputs(
+        ports: &'a [LoweredForePort],
+        current_output_capacity: Option<u16>,
+        flow_output_capacity: Option<u16>,
+    ) -> Self {
         let mut report_capacity = 0;
         let slots = ports
             .iter()
@@ -44,11 +52,12 @@ impl<'a> PreparedForeOutputs<'a> {
                 let value = (p.temporal == PortTemporal::Value).then(|| {
                     ExternalForeDelivery::prepared(identity.clone(), p.byte_capacity as usize)
                 });
-                let current_items = if p.temporal == PortTemporal::Current {
-                    current_output_capacity.map(usize::from).unwrap_or(0)
-                } else {
-                    0
+                let retained_items = match p.temporal {
+                    PortTemporal::Current => current_output_capacity,
+                    PortTemporal::Flow { .. } => flow_output_capacity,
+                    PortTemporal::Value => None,
                 };
+                let current_items = retained_items.map(usize::from).unwrap_or(0);
                 let current = (0..current_items)
                     .map(|_| {
                         Some(ExternalForeDelivery::prepared(
@@ -59,10 +68,7 @@ impl<'a> PreparedForeOutputs<'a> {
                     .collect();
                 report_capacity += match p.temporal {
                     PortTemporal::Value => 1,
-                    PortTemporal::Current => {
-                        current_output_capacity.unwrap_or(p.item_capacity) as usize
-                    }
-                    _ => p.item_capacity as usize,
+                    _ => usize::from(retained_items.unwrap_or(p.item_capacity)),
                 };
                 OutputSlot {
                     port: p,
@@ -103,13 +109,25 @@ impl<'a> PreparedForeOutputs<'a> {
         sequence: u64,
         bytes: &[u8],
     ) -> Result<(ExternalForeDelivery, ExternalForeDelivery), &'static str> {
+        if port.temporal != PortTemporal::Current {
+            return Err("Current Fore output exceeded its admitted temporal or byte bound");
+        }
+        self.take_bounded_stream(port, sequence, bytes)
+    }
+
+    pub(super) fn take_bounded_stream(
+        &mut self,
+        port: &LoweredForePort,
+        sequence: u64,
+        bytes: &[u8],
+    ) -> Result<(ExternalForeDelivery, ExternalForeDelivery), &'static str> {
         let slot = self
             .slots
             .iter_mut()
             .find(|slot| std::ptr::eq(slot.port, port))
-            .ok_or("Current Fore output has no prepared port")?;
-        if port.temporal != PortTemporal::Current || bytes.len() > port.byte_capacity as usize {
-            return Err("Current Fore output exceeded its admitted temporal or byte bound");
+            .ok_or("Fore output has no prepared port")?;
+        if bytes.len() > port.byte_capacity as usize {
+            return Err("Fore output exceeded its admitted byte bound");
         }
         let mut report = slot
             .current
@@ -251,6 +269,29 @@ mod tests {
         drop(second);
         drop(second_adapter);
         assert!(prepared.take_current(&port, 6, &[4; 8]).is_err());
+        assert_eq!(probe.finish(), 0);
+    }
+
+    #[test]
+    fn bounded_flow_funds_history_apart_from_ingress_and_refuses_without_allocating() {
+        use super::super::external_fore_feeder::remote_sign_items_with_output_capacity;
+
+        let mut port = port();
+        port.temporal = PortTemporal::Flow { closes: true };
+        let ports = core::slice::from_ref(&port);
+        let mut prepared = PreparedForeOutputs::prepare_bounded_flow(ports, 2);
+        assert_eq!(prepared.report_capacity(), 2);
+        assert_eq!(
+            remote_sign_items_with_output_capacity(ports, 1, None, Some(2)).unwrap(),
+            7
+        );
+        let probe = crate::allocation_probe::begin();
+        let (first, retained) = prepared.take_bounded_stream(&port, 0, &[1; 8]).unwrap();
+        let (second, _) = prepared.take_bounded_stream(&port, 1, &[2; 8]).unwrap();
+        assert!(prepared.take_bounded_stream(&port, 2, &[3; 8]).is_err());
+        assert_eq!(first.bytes, [1; 8]);
+        assert_eq!(retained, first);
+        assert_eq!(second.bytes, [2; 8]);
         assert_eq!(probe.finish(), 0);
     }
 

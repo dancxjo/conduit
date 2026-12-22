@@ -9,6 +9,7 @@ use conduit_audio::{PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation};
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 const MAXIMUM_TOTAL_BLOCKS: usize =
     conduit_semantic_catalog::AUDIO_PLAY_ALSA_MAXIMUM_BLOCKS as usize;
@@ -94,6 +95,14 @@ impl StagedPlaybackSession {
     }
 
     pub(super) fn write_frame(&mut self, encoded: &[u8]) -> Result<(), PlaybackFailure> {
+        self.write(encoded, true).map(|_| ())
+    }
+
+    pub(super) fn poll_write_frame(&mut self, encoded: &[u8]) -> Result<bool, PlaybackFailure> {
+        self.write(encoded, false)
+    }
+
+    fn write(&mut self, encoded: &[u8], wait: bool) -> Result<bool, PlaybackFailure> {
         if self.closed {
             return Err(PlaybackFailure::InvalidLifecycle);
         }
@@ -130,7 +139,17 @@ impl StagedPlaybackSession {
         while queue.blocks.len() == SPOKEN_QUEUE_BLOCKS
             || queue.queued_frames + u32::from(header.frame_count) > SPOKEN_QUEUE_FRAMES
         {
+            if let Some(failure) = queue.failure {
+                return Err(failure);
+            }
+            if queue.stop_requested {
+                return Err(PlaybackFailure::InvalidLifecycle);
+            }
             queue.started = true;
+            if !wait {
+                ready.notify_all();
+                return Ok(false);
+            }
             #[cfg(test)]
             {
                 queue.waiting_writers += 1;
@@ -168,10 +187,31 @@ impl StagedPlaybackSession {
         self.expected_start_frame = Some(next_start_frame);
         self.total_frames = next_total;
         self.blocks_accepted += 1;
-        Ok(())
+        Ok(true)
     }
 
+    #[cfg(test)]
     pub(super) fn drain(&mut self) -> Result<(), PlaybackFailure> {
+        self.begin_drain()?;
+        self.join()
+    }
+
+    pub(super) fn poll_drain(&mut self) -> Result<bool, PlaybackFailure> {
+        if !self.closed {
+            self.begin_drain()?;
+        }
+        let worker = self
+            .worker
+            .as_ref()
+            .ok_or(PlaybackFailure::InvalidLifecycle)?;
+        if !worker.is_finished() {
+            return Ok(false);
+        }
+        self.join()?;
+        Ok(true)
+    }
+
+    fn begin_drain(&mut self) -> Result<(), PlaybackFailure> {
         if self.closed || self.blocks_accepted == 0 {
             return Err(PlaybackFailure::InvalidLifecycle);
         }
@@ -183,7 +223,7 @@ impl StagedPlaybackSession {
             queue.started = true;
             ready.notify_all();
         }
-        self.join()
+        Ok(())
     }
 
     pub(super) fn stop(&mut self) -> Result<(), PlaybackFailure> {
@@ -254,6 +294,7 @@ fn clock_device(shared: Shared, mut device: Box<PlaybackSession>) -> WorkerResul
             };
             loop {
                 if queue.stop_requested {
+                    drop(queue);
                     let outcome = device.stop();
                     return (device, outcome);
                 }
@@ -272,7 +313,8 @@ fn clock_device(shared: Shared, mut device: Box<PlaybackSession>) -> WorkerResul
                         break Some(block);
                     }
                     if queue.input_closed {
-                        let outcome = device.drain();
+                        drop(queue);
+                        let outcome = drain_device(&shared, &mut device);
                         return (device, outcome);
                     }
                 }
@@ -292,6 +334,28 @@ fn clock_device(shared: Shared, mut device: Box<PlaybackSession>) -> WorkerResul
                 return (device, Err(failure));
             }
         }
+    }
+}
+
+fn drain_device(shared: &Shared, device: &mut PlaybackSession) -> Result<(), PlaybackFailure> {
+    let (lock, ready) = &**shared;
+    loop {
+        let queue = lock.lock().map_err(|_| PlaybackFailure::ProviderLost)?;
+        if queue.stop_requested {
+            drop(queue);
+            return device.stop();
+        }
+        drop(queue);
+        if device.poll_drain()? {
+            return Ok(());
+        }
+        let queue = lock.lock().map_err(|_| PlaybackFailure::ProviderLost)?;
+        let (queue, _) = ready
+            .wait_timeout_while(queue, Duration::from_millis(1), |queue| {
+                !queue.stop_requested
+            })
+            .map_err(|_| PlaybackFailure::ProviderLost)?;
+        drop(queue);
     }
 }
 
@@ -410,6 +474,48 @@ mod tests {
         assert_eq!(session.blocks_accepted, 0);
         assert_eq!(session.expected_start_frame, None);
         assert_eq!(session.report().metrics.blocks_committed, 0);
+    }
+
+    #[test]
+    fn pending_write_and_drain_make_no_completion_claim_while_worker_is_held() {
+        use std::time::{Duration, Instant};
+
+        let mut session =
+            StagedPlaybackSession::prepare(selection(FakePlaybackBehavior::Success)).unwrap();
+        let shared = Arc::clone(&session.shared);
+        let (lock, ready) = &*shared;
+        lock.lock().unwrap().hold_clock = true;
+        let full = u64::from(SPOKEN_QUEUE_FRAMES / u32::from(PERIOD_FRAMES));
+        for index in 0..full {
+            assert!(session
+                .poll_write_frame(&frame_at(index * u64::from(PERIOD_FRAMES)))
+                .unwrap());
+        }
+        let next = frame_at(full * u64::from(PERIOD_FRAMES));
+        assert!(!session.poll_write_frame(&next).unwrap());
+        assert!(!session.poll_write_frame(&next).unwrap());
+        assert_eq!(session.blocks_accepted, full as u32);
+        assert_eq!(session.report().metrics.blocks_committed, 0);
+
+        lock.lock().unwrap().hold_clock = false;
+        ready.notify_all();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !session.poll_write_frame(&next).unwrap() {
+            assert!(Instant::now() < deadline);
+            thread::yield_now();
+        }
+        lock.lock().unwrap().hold_clock = true;
+        assert!(!session.poll_drain().unwrap());
+        assert_eq!(session.lifecycle(), PlaybackLifecycle::ResolvedAvailable);
+
+        lock.lock().unwrap().hold_clock = false;
+        ready.notify_all();
+        while !session.poll_drain().unwrap() {
+            assert!(Instant::now() < deadline);
+            thread::yield_now();
+        }
+        assert_eq!(session.report().metrics.blocks_committed, full as u32 + 1);
+        assert_eq!(session.lifecycle(), PlaybackLifecycle::StoppedClosed);
     }
 
     #[test]

@@ -1,5 +1,7 @@
 //! Host-prepared implementations of portable model-session operations.
+mod output;
 use conduit_core::{CapabilityOffer, PlannedGear, ResourceOffer};
+pub use output::{ModelOutputReadRefusal, ModelOutputReader, OutputResidence};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelWorkTerminal {
@@ -14,6 +16,10 @@ pub enum ModelWorkTerminal {
 }
 
 pub trait HostedModelWorkAdapter: Send {
+    /// Only a prepared provider with committed generation storage opts in.
+    fn output_residence(&self, _port: &str) -> Option<&crate::hosted_model_work::OutputResidence> {
+        None
+    }
     fn capability_offer(&self) -> &CapabilityOffer;
     fn resource_offer(&self) -> &ResourceOffer;
     fn execute(

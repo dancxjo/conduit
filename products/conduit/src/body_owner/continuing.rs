@@ -10,6 +10,8 @@ use conduit_std_host::body_execution::{
 pub(super) mod alarm_output;
 #[path = "continuing/patchbay_receiver.rs"]
 pub(super) mod patchbay_receiver;
+#[path = "continuing/resident_input.rs"]
+mod resident_input;
 #[path = "continuing/startup.rs"]
 pub(super) mod startup;
 #[path = "continuing/wake_effects.rs"]
@@ -63,6 +65,7 @@ struct LocalWorker {
     faces: runtime_face::RuntimeFaceReceiver,
     alarms: Option<alarm_output::AlarmInbox>,
     patchbay: Option<patchbay_receiver::PreparedPatchbay>,
+    chat: Option<resident_input::PreparedChat>,
     acknowledge: Option<SyncSender<Result<Option<CommittedBodyStartup>, String>>>,
     thread: Option<JoinHandle<WorkerOutcome>>,
     retained_deadline: bool,
@@ -129,7 +132,7 @@ impl Owner {
             authorize_startup_chime,
             authorize_microphone_capture,
         )?;
-        self.plan_workset_for_wake(&borrowed, &grants)?;
+        resident_input::plan(self, &borrowed, &grants)?;
         // Source/catalog ownership is preparation-only; the one finite worker
         // receives the sealed complete Body Plan, never parser contexts.
         drop(borrowed);
@@ -150,6 +153,14 @@ impl Owner {
             control.clone(),
         ) {
             Ok(prepared) => prepared,
+            Err(error) => {
+                self.host.restore_after_play(host)?;
+                self.retain_finished(root, Err(error.clone()), Vec::new(), None)?;
+                return Err(error);
+            }
+        };
+        let chat = match resident_input::prepare_chat(&host, &proposed.plan, control.clone()) {
+            Ok(chat) => chat,
             Err(error) => {
                 self.host.restore_after_play(host)?;
                 self.retain_finished(root, Err(error.clone()), Vec::new(), None)?;
@@ -182,6 +193,7 @@ impl Owner {
         };
         drop(sources);
         let worker_patchbay = patchbay.clone();
+        let worker_chat = chat.as_ref().map(|chat| chat.queue.clone());
         let worker_control = control.clone();
         let (started_tx, started_rx) = mpsc::sync_channel(1);
         let (ack_tx, ack_rx) = mpsc::sync_channel(1);
@@ -232,27 +244,17 @@ impl Owner {
                             .recv()
                             .map_err(|_| "Body owner start acknowledgement lost".to_string())?
                     };
-                    let result = if let Some(patchbay) = worker_patchbay {
-                        use conduit_std_host::body_execution::{
-                            BodyStartedAcknowledgment, WaitingPatchbayFore,
-                        };
-                        let mut receiver =
-                            alarm_output::PatchbayOutput(patchbay.receiver, alarm.take());
-                        host.run_selected_image_body_plan_with_patchbay_to(
+                    let result = if worker_patchbay.is_some() || worker_chat.is_some() {
+                        resident_input::run(
+                            &mut host,
                             request,
-                            WaitingPatchbayFore {
-                                queue: &patchbay.queue,
-                                output: &mut receiver,
-                            },
+                            worker_patchbay,
+                            worker_chat,
+                            alarm.take(),
                             &mut output,
                             &mut timer,
                             &mut face_sender,
-                            |play, wake| {
-                                Ok(started(play, wake)?.map_or(
-                                    BodyStartedAcknowledgment::LifecycleOnly,
-                                    BodyStartedAcknowledgment::CommittedStartup,
-                                ))
-                            },
+                            started,
                         )
                         .map(RunReport::Image)
                     } else if needs_startup && host.image_identity().is_some() {
@@ -318,6 +320,7 @@ impl Owner {
                 faces,
                 alarms,
                 patchbay,
+                chat,
                 acknowledge: Some(ack_tx),
                 thread: Some(thread),
                 retained_deadline: false,
@@ -407,12 +410,19 @@ impl LocalWorker {
     pub(crate) fn progress(&mut self, owner: &mut Owner, root: &Path) -> Result<bool, String> {
         match self.started.try_recv() {
             Ok((play, wake)) => {
-                let result = startup::retain_acknowledgment(owner, root, play, wake);
+                let result =
+                    startup::retain_acknowledgment(owner, root, play, wake).and_then(|startup| {
+                        if let Some(chat) = &self.chat {
+                            chat.publish_started(owner)?;
+                        }
+                        Ok(startup)
+                    });
                 if let Some(acknowledge) = self.acknowledge.take() {
                     let status = result.as_ref().map(|_| ()).map_err(Clone::clone);
                     let _ = acknowledge.send(result);
                     status?;
                     owner.runtime_patchbay = self.patchbay.clone();
+                    owner.runtime_chat = self.chat.as_ref().map(|chat| chat.queue.clone());
                 } else {
                     return Err("Body owner received duplicate Started acknowledgment".into());
                 }
@@ -424,10 +434,11 @@ impl LocalWorker {
             return Ok(false);
         }
         owner.runtime_patchbay = None;
+        owner.runtime_chat = None;
         owner.patchbay_inspection = false;
         owner.runtime_face_inspection = false;
         owner.runtime_face_library = false;
-        if owner.runtime_face.take().is_some() {
+        if owner.runtime_faces.clear() {
             owner.advance_runtime_face_revision()?;
         }
         let (host, result, output) = self

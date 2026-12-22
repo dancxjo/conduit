@@ -224,7 +224,9 @@ impl Owner {
                 );
             }
         }
-        let mut boundaries = BTreeMap::new();
+        let chat = conduit_std_host::body_execution::resident_chat_queue_limits(plot);
+        let mut boundaries = chat.boundaries;
+        connection_queues.extend(chat.connections);
         let has_patchbay_owner = match plot.input_bindings.as_slice() {
             [binding]
                 if binding.front_port_id.as_str() == "interaction"

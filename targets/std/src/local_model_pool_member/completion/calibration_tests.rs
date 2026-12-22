@@ -159,6 +159,7 @@ impl Fixture {
         let receipt = LocalModelCompletedWork {
             selection: &self.selection,
             realization: &self.placement,
+            first_chunk: None,
             elapsed: completed.elapsed_since(&started).unwrap(),
             started,
             completed,
@@ -342,5 +343,90 @@ fn same_kind_does_not_allow_another_boot_generation_or_start_offer() {
             receipt.prepare_calibration(&forecast, &completion, Some(&observed), &mut work()),
             Err(R::ExecutionSampleChanged)
         ));
+    });
+}
+
+#[test]
+fn adapter_measurement_must_not_replace_worker_queue_setup_or_transfer() {
+    Fixture::new().run(b"request", 0, |receipt, forecast, completion, _| {
+        let prepared = receipt
+            .prepare_calibration(&forecast, &completion, None, &mut work())
+            .unwrap();
+        let mut history = BoundedCostCalibration::admit(CostCalibrationPolicy {
+            history_capacity: 2,
+            maximum_updates: 2,
+            minimum_update_ticks: 1,
+        })
+        .unwrap();
+        history.update(prepared.record(), &mut work()).unwrap();
+        let now = completion.window().observed();
+        let estimate = history
+            .snapshot_at(completion.host(), completion.calibration(), now)
+            .unwrap()
+            .unwrap();
+        let queued = FulfillmentCostForecast::sequential(
+            CostForecastStages {
+                setup: Some(point(2000)),
+                queue: Some(point(100_000)),
+                service: Some(point(5000)),
+                transfer: Some(point(3000)),
+            },
+            &mut work(),
+        )
+        .unwrap();
+        assert_eq!(prepared.record().scope(), CostCalibrationScope::Service);
+        let base = || CostedForecast::bind(forecast.source(), forecast.demand(), &queued).unwrap();
+        let condition = CostExecutionCondition::Unknown;
+        assert!(matches!(
+            base().with_calibration(&estimate, condition, now),
+            Err(CostEvidenceRefusal::CalibrationScopeChanged)
+        ));
+        let adjusted = base()
+            .prepare_service_calibration(&estimate, condition, now, &mut work())
+            .unwrap();
+        let updated = adjusted.bind();
+        assert_eq!(updated.lower_seconds(), ratio(114_992, 1_000_000));
+        assert_eq!(updated.upper_seconds(), ratio(115_008, 1_000_000));
+        assert_eq!(
+            updated.forecast().stages().service,
+            Some(estimate.duration())
+        );
+        assert!(updated.service_basis().is_none());
+        assert!(base()
+            .prepare_service_calibration(&estimate, condition, now, &mut ExactNumericWork::new(0))
+            .is_err());
+        assert!(matches!(
+            base().prepare_service_calibration(
+                &estimate,
+                condition,
+                completion.window().expires(),
+                &mut work()
+            ),
+            Err(CostEvidenceRefusal::Stale)
+        ));
+
+        let other_sign = SignId::from("completion/whole");
+        let other = CostEvidenceSource::bind(
+            completion.host(),
+            completion.offer(),
+            completion.resource(),
+            &other_sign,
+            completion.calibration(),
+            completion.window().clone(),
+        )
+        .unwrap();
+        let whole = CostCalibrationRecord::admit(
+            &forecast,
+            &other,
+            receipt.started(),
+            CostExecutionCondition::Unknown,
+            &mut work(),
+        )
+        .unwrap();
+        assert_eq!(
+            history.update(&whole, &mut work()),
+            Err(CostEvidenceRefusal::CalibrationScopeChanged)
+        );
+        assert_eq!(history.updates(), 1);
     });
 }

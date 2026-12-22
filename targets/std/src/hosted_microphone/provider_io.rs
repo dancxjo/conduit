@@ -1,10 +1,15 @@
 //! Deadline-aware finite pipe custody, including EOF after provider exit.
 use super::*;
-use std::process::ExitStatus;
+use std::{
+    io::{PipeReader, PipeWriter},
+    process::ExitStatus,
+};
 
 pub(super) struct CaptureBuffers {
     audio: Pipe,
     diagnostic: Pipe,
+    output: PipeReader,
+    writer: PipeWriter,
 }
 
 impl CaptureBuffers {
@@ -12,16 +17,34 @@ impl CaptureBuffers {
         output_limit: usize,
         diagnostic_limit: usize,
     ) -> Result<Self, MicrophoneFailure> {
+        Self::prepare_window(output_limit, diagnostic_limit, output_limit)
+    }
+
+    pub(super) fn prepare_window(
+        output_limit: usize,
+        diagnostic_limit: usize,
+        window: usize,
+    ) -> Result<Self, MicrophoneFailure> {
+        if window == 0 || window > output_limit {
+            return Err(MicrophoneFailure::InvalidLimits);
+        }
+        let (output, writer) =
+            std::io::pipe().map_err(|_| MicrophoneFailure::InsufficientBacking)?;
+        nonblocking(&output)?;
+        #[cfg(target_os = "linux")]
+        reserve_finite_capture_pipe(&output, output_limit);
         Ok(Self {
-            audio: Pipe::prepare(output_limit)?,
-            diagnostic: Pipe::prepare(diagnostic_limit)?,
+            audio: Pipe::prepare(window, output_limit)?,
+            diagnostic: Pipe::prepare(diagnostic_limit, diagnostic_limit)?,
+            output,
+            writer,
         })
     }
 }
 
 pub(super) struct CapturePipes {
     child: Child,
-    output: std::process::ChildStdout,
+    output: PipeReader,
     diagnostics: std::process::ChildStderr,
     audio: Pipe,
     diagnostic: Pipe,
@@ -31,21 +54,28 @@ pub(super) struct CapturePipes {
 }
 
 impl CapturePipes {
-    pub(super) fn attach(
-        mut child: Child,
+    pub(super) fn start(
+        spawn: impl FnOnce(PipeWriter) -> Result<Child, MicrophoneFailure>,
         buffers: CaptureBuffers,
         started: Instant,
         timeout: Duration,
     ) -> Result<Self, MicrophoneFailure> {
-        let streams = (|| {
-            let output = child.stdout.take().ok_or(MicrophoneFailure::SpawnFailed)?;
-            let diagnostics = child.stderr.take().ok_or(MicrophoneFailure::SpawnFailed)?;
-            nonblocking(&output)?;
-            nonblocking(&diagnostics)?;
-            Ok((output, diagnostics))
-        })();
-        let (output, diagnostics) = match streams {
-            Ok(streams) => streams,
+        let CaptureBuffers {
+            audio,
+            diagnostic,
+            output,
+            writer,
+        } = buffers;
+        let mut child = spawn(writer)?;
+        let diagnostics = match child
+            .stderr
+            .take()
+            .ok_or(MicrophoneFailure::SpawnFailed)
+            .and_then(|diagnostics| {
+                nonblocking(&diagnostics)?;
+                Ok(diagnostics)
+            }) {
+            Ok(diagnostics) => diagnostics,
             Err(error) => {
                 stop(&mut child);
                 return Err(error);
@@ -55,8 +85,8 @@ impl CapturePipes {
             child,
             output,
             diagnostics,
-            audio: buffers.audio,
-            diagnostic: buffers.diagnostic,
+            audio,
+            diagnostic,
             status: None,
             started,
             timeout,
@@ -65,6 +95,18 @@ impl CapturePipes {
 
     pub(super) fn audio(&self) -> &[u8] {
         &self.audio.value.bytes
+    }
+
+    /// Release only an acknowledged PCM window. The provider deadline and
+    /// remaining lifetime byte allowance survive reuse of the backing.
+    pub(super) fn release_audio(&mut self) {
+        self.audio.value.bytes.clear();
+    }
+
+    /// A full PCM window can defer stdout EOF indefinitely. Drain diagnostics
+    /// first so an explicit discontinuity takes precedence over generic loss.
+    pub(super) fn failed_after_diagnostics(&self) -> bool {
+        self.diagnostic.eof && self.status.is_some_and(|status| !status.success())
     }
 
     pub(super) fn diagnostics(&self) -> &[u8] {
@@ -145,21 +187,23 @@ impl Drop for CapturePipes {
 
 struct Pipe {
     value: BoundedRead,
-    maximum: usize,
+    window: usize,
+    remaining: usize,
     eof: bool,
 }
 impl Pipe {
-    fn prepare(maximum: usize) -> Result<Self, MicrophoneFailure> {
+    fn prepare(window: usize, maximum: usize) -> Result<Self, MicrophoneFailure> {
         let mut bytes = Vec::new();
         bytes
-            .try_reserve_exact(maximum)
+            .try_reserve_exact(window)
             .map_err(|_| MicrophoneFailure::InsufficientBacking)?;
         Ok(Self {
             value: BoundedRead {
                 bytes,
                 overflowed: false,
             },
-            maximum,
+            window,
+            remaining: maximum,
             eof: false,
         })
     }
@@ -168,13 +212,25 @@ impl Pipe {
             return Ok(());
         }
         let mut buffer = [0_u8; 4096];
-        match reader.read(&mut buffer) {
+        // Preserve a full pending block under pressure. At the lifetime
+        // limit, one extra byte distinguishes overflow from EOF.
+        let space = self.window - self.value.bytes.len();
+        let limit = if space >= self.remaining {
+            self.remaining.saturating_add(1)
+        } else {
+            space
+        }
+        .min(buffer.len());
+        if limit == 0 {
+            return Ok(());
+        }
+        match reader.read(&mut buffer[..limit]) {
             Ok(0) => self.eof = true,
             Ok(count) => {
-                let remaining = self.maximum.saturating_sub(self.value.bytes.len());
-                if count > remaining {
+                if count > self.remaining {
                     return Err(MicrophoneFailure::OutputOverflow);
                 }
+                self.remaining -= count;
                 self.value.bytes.extend_from_slice(&buffer[..count]);
             }
             Err(error)
@@ -185,6 +241,24 @@ impl Pipe {
             Err(_) => return Err(MicrophoneFailure::ReadFailed),
         }
         Ok(())
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn reserve_finite_capture_pipe(output: &PipeReader, output_limit: usize) {
+    use std::os::fd::AsRawFd;
+    // The selected capture is capped at 192,000 bytes. Linux rounds the
+    // request up to its next supported pipe size without changing read timing.
+    let Ok(requested) = libc::c_int::try_from(output_limit.min(MAXIMUM_RAW_PCM_BYTES)) else {
+        return;
+    };
+    let fd = output.as_raw_fd();
+    // SAFETY: both calls operate only on this owned, not-yet-shared pipe.
+    let available = unsafe { libc::fcntl(fd, libc::F_GETPIPE_SZ) };
+    if available >= 0 && available < requested {
+        // Some Linux hosts disallow pipe growth. Keep the prior pipe capacity
+        // on those hosts; provider overruns still fail as discontinuities.
+        let _ = unsafe { libc::fcntl(fd, libc::F_SETPIPE_SZ, requested) };
     }
 }
 

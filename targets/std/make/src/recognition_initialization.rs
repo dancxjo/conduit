@@ -4,6 +4,16 @@ use conduit_host_make::{
     KindConfigurationRule,
 };
 
+pub(super) fn capabilities() -> [conduit_core::CapabilityOffer; 5] {
+    [
+        conduit_std_offers::whisper_clip_speech_offer(),
+        conduit_std_offers::speech_window_to_clip_std_offer(),
+        conduit_std_offers::speech_result_to_event_stream_std_offer(),
+        conduit_std_offers::recognized_turn_commit_offer(),
+        conduit_std_offers::speech_endpoint_std_offer(),
+    ]
+}
+
 pub fn whisper_initialization_contract() -> BaseInitializationContract {
     let text = |key: &str, maximum| KindConfigurationField {
         key: key.into(),

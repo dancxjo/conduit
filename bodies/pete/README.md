@@ -28,3 +28,6 @@ continuous multi-plot body. Resident workload, memory, and the full physical
 capstone have separate prerequisites; individual observation or drive proofs
 do not establish that whole experience. See [STATUS](../../STATUS.md) for
 recorded evidence before attempting hardware work.
+
+See [semantic ownership](semantic-ownership.md) for the current division of
+homeostasis, retention and ranking between checked source and native code.

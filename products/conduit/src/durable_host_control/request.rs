@@ -391,6 +391,8 @@ pub(super) enum Request {
         plan: Box<Plan>,
         selection: PoolSelectionEvidence,
         consumer_placement_id: PlacementId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        demand: Option<Box<conduit_std_host::LocalModelPoolDemand>>,
     },
     PollPoolStream {
         protocol: u16,

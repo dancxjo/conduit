@@ -1,7 +1,7 @@
 //! Read-only join of owner-produced dispatch and forecast preparation receipts.
 use crate::cost_explanation::{exact, stage_range, BoundedText, CostExplanationRefusal};
 use alloc::string::String;
-use conduit_core::{ExactNumericWork, Plan, PoolCostSourceReceipt, Unit};
+use conduit_core::{ExactNumericWork, Plan};
 use conduit_plan_lowering::shared_pool_runtime::{
     CostAwareSharedPoolAdmissionOutcome, SharedPoolAdmissionOutcome,
     MAXIMUM_POOL_WAITING_OPERATIONS,
@@ -98,7 +98,7 @@ pub fn render_pool_dispatch(
             .iter()
             .find(|s| s.realization == binding.realization)
             .ok_or(InconsistentSelection)?;
-        if !matches_source(forecast, source) {
+        if !forecast.matches_pool_source(source) {
             return Err(InconsistentSelection);
         }
         let sum = FulfillmentCostForecast::sequential(forecast.stages, work).map_err(|e| {
@@ -113,8 +113,6 @@ pub fn render_pool_dispatch(
         })?;
         if sum.lower_seconds() != forecast.lower_seconds
             || sum.upper_seconds() != forecast.upper_seconds
-            || source.duration.source().unit() != Unit::resolve("s").expect("builtin Time Unit")
-            || source.duration.source().coordinate() != forecast.upper_seconds
         {
             return Err(InconsistentSelection);
         }
@@ -168,25 +166,4 @@ pub fn render_pool_dispatch(
         writeln!(out).map_err(|_| Extent)?;
     }
     Ok(out.0)
-}
-
-fn matches_source(f: &PoolForecastPreparationAccount, s: &PoolCostSourceReceipt) -> bool {
-    let a = &f.source;
-    a.host_id == s.host
-        && a.boot_id == s.boot
-        && a.offer_generation == s.generation
-        && a.host_profile == s.host_profile
-        && a.capability_id == s.capability
-        && a.kind_id == s.kind
-        && a.kind_contract_revision == s.kind_contract
-        && a.implementation_id == s.implementation
-        && a.implementation_artifact == s.artifact
-        && a.execution_profile_id == s.execution_profile
-        && a.resource == s.resource
-        && a.sign_id == s.sign
-        && a.calibration_identity == *s.calibration.identity()
-        && a.calibration_revision == s.calibration.revision()
-        && a.window.observed().clock() == s.observed.clock()
-        && a.window.observed().ticks() <= s.observed.ticks()
-        && a.window.expires().ticks() >= s.expires.ticks()
 }
