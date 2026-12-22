@@ -166,15 +166,32 @@ impl Layout {
     }
     // Fixed-size envelopes keep allocation and read bounds independent of the peer.
     // Only a prepared width may select a shorter prefix. Padding must be zero.
+    #[cfg(test)]
     pub(super) fn pack(self, payload: &[u8], frame: &mut [u8]) -> Result<(), NativeBackingRefusal> {
+        self.pack_parts(&[payload], frame)
+    }
+
+    /// The adapter has checked every named port. Copy its borrowed bytes
+    /// directly into the prepared envelope without a payload-sized temporary.
+    pub(super) fn pack_parts(
+        self,
+        parts: &[&[u8]],
+        frame: &mut [u8],
+    ) -> Result<(), NativeBackingRefusal> {
         if frame.len() != self.wire_bytes() {
             return Err(NativeBackingRefusal::Protocol);
         }
-        if payload.len() > frame.len() {
-            return Err(NativeBackingRefusal::InvalidInput);
+        let bytes = parts
+            .iter()
+            .try_fold(0usize, |n, p| n.checked_add(p.len()))
+            .filter(|&n| n <= frame.len())
+            .ok_or(NativeBackingRefusal::InvalidInput)?;
+        self.write_trailer(bytes, &mut frame[bytes..])?;
+        let mut cursor = 0;
+        for part in parts {
+            frame[cursor..cursor + part.len()].copy_from_slice(part);
+            cursor += part.len();
         }
-        self.write_trailer(payload.len(), &mut frame[payload.len()..])?;
-        frame[..payload.len()].copy_from_slice(payload);
         Ok(())
     }
     pub(super) fn write_trailer(

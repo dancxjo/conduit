@@ -34,15 +34,23 @@ impl Exchange {
     pub(super) fn frame_capacity(&self) -> u64 {
         self.reply.capacity() as u64 + self.request.capacity() as u64
     }
+    #[cfg(test)]
     pub(super) fn begin(
         &mut self,
         sequence: u32,
         values: &[u8],
     ) -> Result<(), NativeBackingRefusal> {
+        self.begin_parts(sequence, &[values])
+    }
+    pub(super) fn begin_parts(
+        &mut self,
+        sequence: u32,
+        values: &[&[u8]],
+    ) -> Result<(), NativeBackingRefusal> {
         if self.phase != Phase::Idle {
             return Err(NativeBackingRefusal::Protocol);
         }
-        self.layout.pack(values, &mut self.request[5..])?;
+        self.layout.pack_parts(values, &mut self.request[5..])?;
         self.request[0] = 1;
         self.request[1..5].copy_from_slice(&sequence.to_le_bytes());
         // Completion requires every byte to be overwritten for this request.

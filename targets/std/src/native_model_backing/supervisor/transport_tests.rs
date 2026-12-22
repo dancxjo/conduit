@@ -316,3 +316,32 @@ fn expand_checks_split_scalars_before_the_rest_of_the_frame_arrives() {
         );
     }
 }
+
+#[test]
+fn borrowed_mixed_ports_share_one_prepared_envelope_and_revoke_clears_both_frames() {
+    let layout = Layout::Mixed;
+    let mut exchange = Exchange::prepare(layout).unwrap();
+    let capacity = exchange.frame_capacity();
+    assert!(capacity >= (5 + layout.wire_bytes() + 4 + layout.reply_bytes()) as u64);
+    let integer = i64::MIN.to_le_bytes();
+    let scalar = (-0.0f32).to_le_bytes();
+    assert_eq!(
+        exchange.begin_parts(4, &[&integer]),
+        Err(NativeBackingRefusal::InvalidInput)
+    );
+    exchange.begin_parts(4, &[&integer, &scalar]).unwrap();
+    assert_eq!(&exchange.request[5..13], &integer);
+    assert_eq!(&exchange.request[13..], &scalar);
+    exchange.reply.fill(7);
+    exchange.revoke();
+    assert!(exchange
+        .request
+        .iter()
+        .chain(&exchange.reply)
+        .all(|&x| x == 0));
+    assert_eq!(exchange.frame_capacity(), capacity);
+    assert_eq!(
+        exchange.begin_parts(5, &[&integer, &scalar]),
+        Err(NativeBackingRefusal::Protocol)
+    );
+}

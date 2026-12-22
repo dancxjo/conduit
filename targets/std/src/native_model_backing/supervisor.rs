@@ -204,11 +204,11 @@ impl PreparedNativeModel {
     }
     /// Reserve the sole in-flight slot; poll performs at most one write/read.
     pub fn begin_f32(&mut self, value: f32) -> Result<NativeRequestId, NativeBackingRefusal> {
-        self.begin_values(&value.to_le_bytes())
+        self.begin_values(&[&value.to_le_bytes()])
     }
     pub(crate) fn begin_values(
         &mut self,
-        values: &[u8],
+        values: &[&[u8]],
     ) -> Result<NativeRequestId, NativeBackingRefusal> {
         if self.failed {
             return Err(NativeBackingRefusal::ProviderLost);
@@ -223,7 +223,7 @@ impl PreparedNativeModel {
             transport: self.transport,
             sequence: self.next,
         };
-        self.exchange.begin(self.next, values)?;
+        self.exchange.begin_parts(self.next, values)?;
         self.current = Some(id);
         Ok(id)
     }
