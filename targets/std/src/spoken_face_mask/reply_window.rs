@@ -68,6 +68,39 @@ impl SpokenReplyWindow {
         check_show(face, show)
     }
 
+    // A single committed row can exceed a closing Tongues Flow. Rebind
+    // only the unchanged row at the exact position, retaining its UTF-8
+    // offset and packet numbering. Preparation cannot consume a receipt.
+    fn continuation(
+        &self,
+        face: &Face,
+        show: &MaskShow,
+    ) -> Result<SpokenFaceSession, SpokenFaceRefusal> {
+        let reader = &self.reader;
+        let (Some(Reading::Message { text, offset }), Some(position)) =
+            (&reader.reading, reader.chat_reply)
+        else {
+            return Err(SpokenFaceRefusal::ChatReplyOutOfOrder);
+        };
+        let rows = conduit_chat::committed_chat_replies_for_turn(face, &self.identity)
+            .map_err(|_| SpokenFaceRefusal::InvalidValue)?;
+        if !rows.iter().any(|row| {
+            *row.turn() == position.turn && *row.index() == position.index && row.text() == text
+        }) {
+            return Err(SpokenFaceRefusal::ChatReplyOutOfOrder);
+        }
+        let mut next = SpokenFaceSession::new(face.clone(), show.clone())?;
+        next.turn = reader.turn;
+        next.batch = reader.batch;
+        next.sequence = reader.sequence;
+        next.chat_reply = Some(position);
+        next.reading = Some(Reading::Message {
+            text: text.clone(),
+            offset: *offset,
+        });
+        Ok(next)
+    }
+
     /// Return one speculative synthesis input only once. Reuse its output
     /// only when the full batch equals a subsequent dispatch() result.
     pub fn preview(
@@ -76,7 +109,7 @@ impl SpokenReplyWindow {
         show: &MaskShow,
     ) -> Result<Option<SpokenBatch>, SpokenFaceRefusal> {
         self.check_source(face, show)?;
-        if self.stopped || self.preview.is_some() || self.reader.reading.is_some() {
+        if self.stopped || self.preview.is_some() {
             return Ok(None);
         }
         let Some(position) = self
@@ -87,6 +120,13 @@ impl SpokenReplyWindow {
         else {
             return Ok(None);
         };
+        if self.reader.reading.is_some() {
+            self.preview = self.continuation(face, show)?.next_batch_with_limits(
+                conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS,
+                self.maximum,
+            )?;
+            return Ok(self.preview.clone());
+        }
         let rows = conduit_chat::committed_chat_replies_for_turn(face, &self.identity)
             .map_err(|_| SpokenFaceRefusal::InvalidValue)?;
         let Some(row) = rows
@@ -137,7 +177,18 @@ impl SpokenReplyWindow {
                 return Ok(None);
             }
         } else {
-            self.reader.check_current(face, show)?;
+            if face.revision != self.reader.face().revision {
+                let mut next = self.continuation(face, show)?;
+                // Carry only acknowledged effects into the new Show. The
+                // correlation includes each batch's original Face and Show.
+                next.reply_cursor = self.reader.reply_cursor;
+                next.completed_segments = self.reader.completed_segments;
+                next.produced_pcm_bytes = self.reader.produced_pcm_bytes;
+                next.provider_sha256 = self.reader.provider_sha256.take();
+                next.correlation = std::mem::take(&mut self.reader.correlation);
+                self.reader = next;
+            }
+            self.preview = None;
         }
         self.reader
             .next_batch_with_limits(conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS, self.maximum)

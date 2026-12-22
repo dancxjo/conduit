@@ -212,3 +212,41 @@ fn split_row_survives_new_publication_and_previews_its_own_tail_first() {
         "Next."
     );
 }
+
+#[test]
+fn changed_split_row_cannot_inherit_the_acknowledged_prefix() {
+    let mut original = chat();
+    append(&mut original, 0, &"a".repeat(160));
+    let face = original.face().unwrap();
+    let show = common::available_mask_show(&face);
+    let mut window = SpokenReplyWindow::new(face.clone(), show.clone(), "turn/current", 4).unwrap();
+    let first = window.dispatch(&face, &show).unwrap().unwrap();
+
+    let mut changed = chat();
+    append(&mut changed, 0, &"b".repeat(160));
+    append(&mut changed, 1, "Next.");
+    let newer = changed.face().unwrap();
+    let replacement = common::available_mask_show(&newer);
+    assert_eq!(
+        window.preview(&newer, &replacement),
+        Err(SpokenFaceRefusal::ChatReplyOutOfOrder)
+    );
+    let tail = window.preview(&face, &show).unwrap().unwrap();
+    assert_eq!(
+        window
+            .acknowledge(SpokenBatchDelivery::Completed(receipt(&first)))
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        window.dispatch(&newer, &replacement),
+        Err(SpokenFaceRefusal::ChatReplyOutOfOrder)
+    );
+    assert_eq!(window.dispatch(&face, &show).unwrap(), Some(tail.clone()));
+    let done = window
+        .acknowledge(SpokenBatchDelivery::Completed(receipt(&tail)))
+        .unwrap()
+        .unwrap();
+    assert_eq!(done.completed_segments, 40);
+    assert_eq!(done.produced_pcm_bytes, 512);
+}
