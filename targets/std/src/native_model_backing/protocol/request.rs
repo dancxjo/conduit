@@ -17,6 +17,33 @@ pub(in crate::native_model_backing) fn prepare(wire_bytes: usize) -> Result<Vec<
     Ok(frame)
 }
 
+/// Stamp the inference header only after the complete payload was checked.
+pub(in crate::native_model_backing) fn encode(
+    frame: &mut [u8],
+    sequence: u32,
+    fill: impl FnOnce(&mut [u8]) -> Result<(), R>,
+) -> Result<(), R> {
+    if sequence == 0 || frame.len() <= HEADER {
+        return Err(R::Protocol);
+    }
+    let (header, payload) = frame.split_at_mut(HEADER);
+    fill(payload)?;
+    header[0] = 1;
+    header[1..].copy_from_slice(&sequence.to_le_bytes());
+    Ok(())
+}
+
+pub(in crate::native_model_backing) fn payload(frame: &[u8], sequence: u32) -> Result<&[u8], R> {
+    if sequence == 0
+        || frame.len() <= HEADER
+        || frame[0] != 1
+        || frame[1..HEADER] != sequence.to_le_bytes()
+    {
+        return Err(R::Protocol);
+    }
+    Ok(&frame[HEADER..])
+}
+
 /// One bounded write per turn, including short and interrupted writes.
 pub(in crate::native_model_backing) fn poll(
     output: &mut impl Write,

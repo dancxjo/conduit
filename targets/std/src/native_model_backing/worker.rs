@@ -221,12 +221,10 @@ fn prepare_and_run(context: &WorkerContext) -> Result<(), NativeBackingRefusal> 
                 libc::_exit(8)
             }
         }
-        if request[0] != 1
-            || u32::from_le_bytes(request[1..5].try_into().unwrap()) != u32::from(sequence)
-        {
+        let Ok(body) = protocol::request::payload(&request, u32::from(sequence)) else {
             unsafe { libc::_exit(3) }
-        }
-        let payload = layout.unpack(&request[5..])?;
+        };
+        let payload = layout.unpack(body)?;
         let result = native.infer(payload)?;
         if result.len()
             != layout.output_payload_bytes(layout.output_width(layout.width_for(payload.len())?))

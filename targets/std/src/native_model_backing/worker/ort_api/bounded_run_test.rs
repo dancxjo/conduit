@@ -8,6 +8,8 @@ use crate::native_model_backing::{protocol, NativeBackingGrant};
 mod admission_test;
 #[path = "checkpoint_ledger_test.rs"]
 mod ledger_test;
+#[path = "named_request_test.rs"]
+mod named_request;
 use crate::native_model_backing::worker::linux;
 use std::os::fd::{AsFd, OwnedFd};
 use NativeBackingRefusal::InvalidOutput;
@@ -89,7 +91,6 @@ unsafe fn run(
     api: &OrtApi,
     session: *mut OrtSession,
     memory: *const OrtMemoryInfo,
-    ids: &[i64],
     input: &mut ledger_test::Inputs,
     dst: &mut [f32],
 ) -> usize {
@@ -98,16 +99,14 @@ unsafe fn run(
         length: lengths,
         scales,
     } = input;
-    tokens[..ids.len()].copy_from_slice(ids);
-    *lengths = [ids.len() as i64];
-    *scales = [0.667f32, 1.0, 0.8];
+
     let mut inputs = [ptr::null_mut(); 3];
     let int = ONNXTensorElementDataType::ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64;
     let shape = [1, lengths[0]];
     let parts = [
         (
             tokens.as_mut_ptr().cast(),
-            std::mem::size_of_val(ids),
+            lengths[0] as usize * 8,
             int,
             &shape[..],
         ),
@@ -206,8 +205,12 @@ extern "C" fn child() {
             ),
         )
         .unwrap();
+        let reader = named_request::Reader::prepare();
+        let mut request = named_request::frame();
         for ids in [SHORT, LONG] {
-            run(api, session, memory, ids, input, dst);
+            named_request::encode(&mut request, 1, ids);
+            reader.bind(&request, 1, input).unwrap();
+            run(api, session, memory, input, dst);
         }
         let mut reserve = vec![0u8; 32 * 1024 * 1024];
         for page in reserve.chunks_mut(4096) {
@@ -216,10 +219,11 @@ extern "C" fn child() {
         drop(reserve);
         ledger_test::freeze(&mut pipe, bootstrap.grant, io);
         let mut sizes = [0usize; 4];
-        for (sequence, (slot, ids)) in sizes.iter_mut().zip([LONG, SHORT, LONG, SHORT]).enumerate()
-        {
+        for (sequence, slot) in sizes.iter_mut().enumerate() {
+            pipe.read_exact(&mut request).unwrap();
+            reader.bind(&request, sequence as u32 + 1, input).unwrap();
             dst.fill(f32::NAN);
-            *slot = run(api, session, memory, ids, input, dst);
+            *slot = run(api, session, memory, input, dst);
             if !dst[..*slot].iter().any(|x| x.abs() > 0.0001)
                 || !dst[*slot..].iter().all(|x| x.is_nan())
             {

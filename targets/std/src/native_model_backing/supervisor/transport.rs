@@ -50,9 +50,9 @@ impl Exchange {
         if self.phase != Phase::Idle {
             return Err(NativeBackingRefusal::Protocol);
         }
-        self.layout.pack_parts(values, &mut self.request[5..])?;
-        self.request[0] = 1;
-        self.request[1..5].copy_from_slice(&sequence.to_le_bytes());
+        request::encode(&mut self.request, sequence, |frame| {
+            self.layout.pack_parts(values, frame)
+        })?;
         // Completion requires every byte to be overwritten for this request.
         self.sent = 0;
         self.received = 0;
