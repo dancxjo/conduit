@@ -340,3 +340,13 @@ candidate, retain access after teardown or stream partial waveforms.
 On a configured Linux x86-64 CPU Host, `cargo xtask check model-native-inference`
 checks the retention grant, two distinct output digests and versions, the
 parent allocation probe, and refusal without output beyond the call budget.
+
+### Nested graph diagnostics
+
+A graph-valued node attribute stops metadata and operator inspection with
+`NestedGraph { node, attribute }`. Both positions start at zero and count
+only nodes in the outer graph and attributes within that node, in wire order.
+This includes both singular and repeated graph payloads. Inspection stops
+before traversing the nested bytes. No partial operator inventory is eligible
+for provider selection. The refusal identifies the first such payload reached
+during inspection and makes no claim about the validity of its contents.

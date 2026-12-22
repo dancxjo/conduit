@@ -137,7 +137,7 @@ fn node_attributes_admit_inline_values_and_reject_hidden_resources() {
     assert_eq!(
         inspect(&attribute(2, [number(3, 1), bytes(6, &[])].concat())),
         Err(OnnxMetadataRefusal::NestedGraph {
-            node: 0,
+            node: 1,
             attribute: 0
         })
     );
@@ -153,7 +153,7 @@ fn node_attributes_admit_inline_values_and_reject_hidden_resources() {
     assert_eq!(
         inspect(&attribute(5, bytes(6, &[]))),
         Err(OnnxMetadataRefusal::NestedGraph {
-            node: 0,
+            node: 1,
             attribute: 0
         })
     );
@@ -166,6 +166,7 @@ fn node_attributes_admit_inline_values_and_reject_hidden_resources() {
 #[test]
 fn nested_graphs_refuse_at_exact_wire_positions_before_operator_inventory() {
     use conduit_ai::onnx_metadata::inspect_onnx_operators;
+    // The shared model already starts with Add at node zero.
     let first = bytes(1, &bytes(4, b"Identity"));
     let scalar = bytes(
         5,
@@ -179,7 +180,7 @@ fn nested_graphs_refuse_at_exact_wire_positions_before_operator_inventory() {
         let branch = bytes(1, &[bytes(4, b"If"), scalar.clone(), nested].concat());
         let graph = model(&[first.clone(), branch].concat());
         let expected = OnnxMetadataRefusal::NestedGraph {
-            node: 1,
+            node: 2,
             attribute: 1,
         };
         assert_eq!(inspect(&graph), Err(expected.clone()));
