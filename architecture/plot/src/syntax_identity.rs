@@ -189,6 +189,10 @@ pub(crate) fn canonical_gear(gear: &CheckedCanonicalGear) -> String {
                 push_field(&mut value, "capacity-parameter");
                 push_field(&mut value, name);
             }
+            crate::ActivationCapacity::CollectionExtent(name) => {
+                push_field(&mut value, "collection-extent");
+                push_field(&mut value, name);
+            }
         }
         push_field(&mut value, &activation.selected_plot);
         push_field(&mut value, activation.input.port_id.as_str());

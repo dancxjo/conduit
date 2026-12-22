@@ -1,3 +1,4 @@
+mod activation_capacity;
 mod cord_stages;
 use crate::checked_syntax::{
     CanonicalStartupValue, CheckedCanonicalCord, CheckedCanonicalGear, CheckedCanonicalPlot,
@@ -1294,22 +1295,12 @@ fn check_invocation(
 
 fn checked_activation(
     invocation: &Invocation,
-    mode: crate::ActivationSyntax,
+    mut mode: crate::ActivationSyntax,
     plot_fronts: &BTreeMap<String, CheckedFront>,
     catalog: &StartupCatalog,
     resolver: &mut Resolver<'_>,
 ) -> Result<crate::CheckedActivation, SyntaxCheckDiagnostic> {
-    if let crate::ActivationCapacity::Parameter(name) = mode.capacity() {
-        if !resolver.is_u16_parameter(name) {
-            return Err(SyntaxCheckDiagnostic {
-                code: "CND-FRM-062",
-                span: invocation.span,
-                message: format!(
-                    "activation capacity '{name}' must be a declared U16 startup parameter"
-                ),
-            });
-        }
-    }
+    activation_capacity::check(&mut mode, catalog, resolver, invocation.span)?;
     let front = plot_fronts
         .get(&invocation.kind.text)
         .ok_or_else(|| SyntaxCheckDiagnostic {
