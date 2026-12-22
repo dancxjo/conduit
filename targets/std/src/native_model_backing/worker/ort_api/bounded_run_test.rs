@@ -31,14 +31,30 @@ fn extent(
     axes: &[i64],
     capacity: usize,
 ) -> Result<usize, NativeBackingRefusal> {
-    let [1, 1, 1, n] = axes else {
-        return Err(InvalidOutput);
-    };
-    let n = usize::try_from(*n).map_err(|_| InvalidOutput)?;
-    if kind != ELEMENT || n == 0 || n > capacity {
+    let (expected, port) = Checkpoint::Exact.port(true, 0);
+    if kind != expected || axes.len() != port.len() {
         return Err(InvalidOutput);
     }
-    Ok(n)
+    // Only this budgeted result symbol can vary. Never infer the
+    // batch or a fixed axis from the runtime's returned dimensions.
+    let samples = *axes.last().ok_or(InvalidOutput)?;
+    let binding = Binding {
+        symbols: &[(c"batch_size", 1), (c"Unsqueezeoutput_dim_3", samples)],
+    };
+    let mut shape = [0; conduit_data::MAXIMUM_TENSOR_RANK];
+    let resolved = shape.get_mut(..port.len()).ok_or(InvalidOutput)?;
+    let bytes = binding
+        .resolve_bytes(expected, port, resolved)
+        .map_err(|_| InvalidOutput)?;
+    if resolved != axes
+        || bytes
+            > capacity
+                .checked_mul(size_of::<f32>())
+                .ok_or(InvalidOutput)?
+    {
+        return Err(InvalidOutput);
+    }
+    Ok(bytes / size_of::<f32>())
 }
 
 #[test]
@@ -48,11 +64,23 @@ fn reject_incorrect_result_geometry_before_accessing_samples() {
         &[1, 1, 1, 0],
         &[1, 1, 1, 9],
         &[1, 1, 8, 1],
+        &[2, 1, 1, 4],
+        &[1, 1, 1, i64::MAX],
+        &[],
         &[1, 1, 8],
     ] {
         assert_eq!(extent(ELEMENT, axes, 8), Err(InvalidOutput));
     }
     assert_eq!(extent(ELEMENT, &[1, 1, 1, 8], 8), Ok(8));
+    assert_eq!(extent(ELEMENT, &[1, 1, 1, 3], 8), Ok(3));
+    assert_eq!(
+        extent(
+            ONNXTensorElementDataType::ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64,
+            &[1, 1, 1, 4],
+            8
+        ),
+        Err(InvalidOutput)
+    );
 }
 
 // SAFETY: caller owns a synchronous CPU Run result through this copy.
