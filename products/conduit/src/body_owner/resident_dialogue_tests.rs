@@ -1,6 +1,6 @@
 //! Unscripted room progression. The spoken encounter owns routing. The
 //! observer only learns when to listen and which committed text to render.
-use super::{host, present, reply, room, Instant, Owner, Questions};
+use super::{host, reply, room, Instant, Owner, Questions, Viewer};
 use host::body_execution::{
     spoken_encounter::{OwnerEncounter, OwnerSpokenRoute, SpokenObservation},
     spoken_follow_up::ActiveSpokenFollowUp,
@@ -29,6 +29,7 @@ impl Dialogue {
         encounter: &mut OwnerEncounter<ActiveSpokenFollowUp>,
         questions: &mut Questions,
         lab: &mut room::Output,
+        viewer: &mut Viewer,
     ) -> bool {
         if self.draining {
             if !lab.drained() {
@@ -53,7 +54,7 @@ impl Dialogue {
             lab.turn += 1;
         }
         if let Some(reply) = &mut self.reply {
-            if let Some(text) = reply.progress(owner, Some(lab)) {
+            if let Some(text) = reply.progress(owner, Some(lab), viewer) {
                 assert!(!text.trim().is_empty());
                 self.reply = None;
                 lab.finish();
@@ -67,7 +68,7 @@ impl Dialogue {
         let received = Instant::now();
         self.observation += 1;
         let face = owner.local_face_snapshot().unwrap();
-        let (mask, _execution) = present(&face);
+        let mask = viewer.present(&face);
         let show = mask.show().unwrap();
         let mut reader = SpokenFaceSession::new(face.clone(), show.clone()).unwrap();
         let turn = input.qualified_turn();

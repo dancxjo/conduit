@@ -1,6 +1,6 @@
 //! Follow the acknowledged composite Face as each resident reply arrives.
 //! Text consumption is independent of acoustic delivery.
-use super::{host, present, Owner};
+use super::{host, Owner, Viewer};
 use host::body_execution::FaceContributionRefusal;
 use host::spoken_face_mask::SpokenFaceSession;
 
@@ -27,6 +27,7 @@ impl Readout {
         &mut self,
         owner: &Owner,
         output: Option<&super::room::Output>,
+        viewer: &mut Viewer,
     ) -> Option<String> {
         let chat = owner.current_chat_contribution().unwrap()?;
         if self.seen == Some(chat.request()) {
@@ -39,7 +40,7 @@ impl Readout {
             Err(error) => panic!("current Chat contribution refused: {error:?}"),
         };
         let face = owner.local_face_snapshot().unwrap();
-        let (mask, _execution) = present(&face);
+        let mask = viewer.present(&face);
         let show = mask.show().unwrap();
         if let Some(reader) = &mut self.reader {
             reader.refresh_silently(face.clone(), show.clone()).unwrap();
