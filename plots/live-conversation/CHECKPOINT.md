@@ -175,3 +175,26 @@ recovered the six words both from the endpoint and independently from
 the full microphone interval. The latter check also passed with 250 ms
 of extra trailing zeros. This does not isolate the cause of the miss.
 Keep the exact-word assertion when repeating the acoustic regression.
+
+### Unscripted room participant
+
+The internal observer also accepts `--authorize-participant-audio` in
+place of `--authorize-room-audio` with the same executable and bundle.
+Use only with a consenting speaker. This selects a separate ignored test,
+skips Forebrain cue generation, mixer access and reply transcription, and
+prints each listening window. Start with “Pete” or “Hey Pete” and a
+question. Wait for “Listening for follow-up” after the reply drains and
+ask a related question without the name. Each window allows up to eight
+seconds including endpoint silence. No enrollment occurs. A missed
+address ends the run. The scripted mode still requires the exact ice cue.
+
+In a physical trial a separate Forebrain speaker process asked “Hey Pete,
+tell me the capital of Japan.” and “And what about France?” over the air.
+A temporary observer checked the committed text for Tokyo and Paris
+respectively before Ryan synthesis. Both checks passed and the player
+drained both replies. The follow-up took 306 ms for recognition, 263 ms
+to first commit after submission and 48 ms to first Ryan packet after
+handoff. This excludes endpoint silence and speaker startup. Two previous
+attempts failed the first-address gate. These were synthetic stimuli,
+not a human trial or independent confirmation of audible words. The two
+turns share a fixture context and Play, with no standing listener after exit.
