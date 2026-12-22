@@ -125,6 +125,9 @@ generic synonym for an implementation.
   Show a meaningful change made in Conduitese with the same Host executable.
   When claiming portability across realizations, execute the changed Plot
   through each claimed eligible realization.
+- For a new native Kind, name the substrate, effect, trusted check or
+  optimization it provides. For a temporary language gap, record which
+  portable decision remains native and how to test its migration.
 
 ## Keep planning decisions inspectable
 
