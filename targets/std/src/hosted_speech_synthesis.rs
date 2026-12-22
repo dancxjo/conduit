@@ -10,6 +10,15 @@ use sha2::{Digest, Sha256};
 use std::{ffi::OsString, time::Duration};
 mod discovery;
 mod ryan_pronunciation;
+
+#[cfg(all(test, feature = "native-model-backing", target_os = "linux"))]
+pub(crate) fn proof_text_pronunciation<'a>(
+    table: &[u8],
+    text: &str,
+    storage: &'a mut [u8],
+) -> Option<&'a [u8]> {
+    ryan_pronunciation::Pronunciations::parse(table, |_| false)?.render(text, storage)
+}
 pub(crate) mod streaming;
 mod wav;
 pub use crate::hosted_language::{

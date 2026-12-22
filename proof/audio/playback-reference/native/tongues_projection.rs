@@ -7,7 +7,8 @@ use std::{
     io::{self, Read, Write},
 };
 use tongues_tts::{
-    phoneme_sequence_from_plan, utterance_plan_from_text, SpeechRequest, VoiceConfig,
+    phoneme_sequence_from_plan, phonemicize_speech_text, utterance_plan_from_phonemicized,
+    SpeechRequest, VoiceConfig,
 };
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -29,10 +30,20 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         let mut bytes = [0; 1024];
         input.read_exact(&mut bytes[..size])?;
-        let plan = utterance_plan_from_text(SpeechRequest {
+        let speech = phonemicize_speech_text(SpeechRequest {
             text: std::str::from_utf8(&bytes[..size])?.into(),
             variety: "en-US".into(),
         })?;
+        if speech.warnings.iter().any(|warning| {
+            matches!(
+                warning.kind,
+                speaking::PronunciationWarningKind::UnknownPronunciation
+                    | speaking::PronunciationWarningKind::GuessedWord
+            )
+        }) {
+            return Err("unresolved or guessed pronunciation".into());
+        }
+        let plan = utterance_plan_from_phonemicized(&speech);
         let phones = phoneme_sequence_from_plan(&plan)?;
         let compatible = phones.to_symbols_compatible(&voice)?;
         let changed = phones.symbols != compatible.symbols;

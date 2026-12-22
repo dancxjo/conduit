@@ -78,12 +78,21 @@ impl Projector {
         };
         assert_eq!(segment.stream_identity, "proof/committed-turn");
         assert_eq!(segment.sequence + 1, sequence);
+        // Fixture data only. Keep the committed text intact for correlation.
+        let mut storage = [0; 1024];
+        let rendered = crate::hosted_speech_synthesis::proof_text_pronunciation(
+            b"Oakesworth\ttext:Oaks worth\n",
+            &segment.text,
+            &mut storage,
+        )
+        .unwrap();
+        assert_eq!(rendered != segment.text.as_bytes(), sequence == 1);
         let input = self.tool.stdin.as_mut().unwrap();
         input.write_all(&sequence.to_le_bytes()).unwrap();
         input
-            .write_all(&u16::try_from(segment.text.len()).unwrap().to_le_bytes())
+            .write_all(&u16::try_from(rendered.len()).unwrap().to_le_bytes())
             .unwrap();
-        input.write_all(segment.text.as_bytes()).unwrap();
+        input.write_all(rendered).unwrap();
         input.flush().unwrap();
         let mut header = [0; 19];
         self.reader.read_exact(&mut header).unwrap();
