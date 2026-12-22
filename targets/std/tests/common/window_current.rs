@@ -6,6 +6,7 @@ use conduit_core::*;
 pub(super) struct Current {
     pub manifest: Vec<u8>,
     pub consent_revision: u64,
+    pub consent_current: bool,
     pub binding_revision: u64,
     pub binding: Option<(u64, String)>,
 }

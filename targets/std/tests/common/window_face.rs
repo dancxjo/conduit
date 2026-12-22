@@ -65,6 +65,7 @@ impl<'a> Projection<'a> {
         result: &VectorSearchValue<String>,
         manifest: &ExactVectorManifest,
         current: u64,
+        latest: &super::Current,
         window: QualifiedRecognitionInterval,
         expected: bool,
     ) {
@@ -115,8 +116,10 @@ impl<'a> Projection<'a> {
         let mut project = |changes: &[(&str, u64)], named: bool| {
             let mut current = evidence.to_vec();
             for pair in [
-                ("current_consent_revision", self.owner.consent_revision),
-                ("current_binding_revision", self.owner.binding_revision),
+                ("current_consent_revision", latest.consent_revision),
+                ("consent_current", u64::from(latest.consent_current)),
+                ("confirmed_binding", u64::from(latest.binding.is_some())),
+                ("current_binding_revision", latest.binding_revision),
             ] {
                 if !changes.iter().any(|(key, _)| *key == pair.0) {
                     current.push(pair);
@@ -134,9 +137,15 @@ impl<'a> Projection<'a> {
             project(&[("private_view", 0)], false);
             project(&[("consent_current", 0)], false);
             // Re-granting consent must not revive this same cached result.
-            project(&[("current_consent_revision", 2)], false);
+            project(
+                &[("current_consent_revision", latest.consent_revision + 2)],
+                false,
+            );
             // Independently, a correction invalidates the old chosen name.
-            project(&[("current_binding_revision", 2)], false);
+            project(
+                &[("current_binding_revision", latest.binding_revision + 1)],
+                false,
+            );
         }
     }
 

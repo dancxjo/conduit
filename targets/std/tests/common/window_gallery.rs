@@ -132,6 +132,7 @@ pub(super) fn verify(
         let initial = Current {
             manifest: m.root().reference().encode().unwrap(),
             consent_revision: 5,
+            consent_current: true,
             binding_revision: 3,
             binding: Some((0, "Alex".into())),
         };
@@ -201,7 +202,7 @@ pub(super) fn verify(
     let record = ExactVectorSnapshot::fetch_source(&c, r, best, &reader, &p).unwrap();
     assert_eq!(record.embedding.values_f32(), query.embedding.values_f32());
     let projection = window_face::Projection::new(turn, active, &owner);
-    projection.check(&result, &m, c.generation, window, true);
+    projection.check(&result, &m, c.generation, &owner, window, true);
     // Same tone at another offset, then the same offset on a new Boot.
     for (process, source, values) in [
         ("process/earlier", foreign, a),
@@ -219,7 +220,7 @@ pub(super) fn verify(
             c.bounds.maximum_results,
         );
         assert_eq!(other_result.hits, result.hits);
-        projection.check(&other_result, &m, c.generation, source, false);
+        projection.check(&other_result, &m, c.generation, &owner, source, false);
     }
     let candidate = deletion(&m, "reconcile");
     assert_eq!(candidate.predecessor(), &reference);
@@ -233,6 +234,7 @@ pub(super) fn verify(
     let withdrawn = Current {
         manifest: successor.reference().encode().unwrap(),
         consent_revision: 6,
+        consent_current: false,
         binding_revision: 4,
         binding: None,
     };
@@ -247,7 +249,7 @@ pub(super) fn verify(
     assert!(Current::open(&latest, &json).is_none());
     assert!(Current::open(&prior, &bytes).is_none());
     let recovered = Current::open(&latest, &bytes).unwrap();
-    assert!(recovered.binding.is_none());
+    assert!(!recovered.consent_current && recovered.binding.is_none());
     assert_eq!(
         (recovered.consent_revision, recovered.binding_revision),
         (6, 4)
@@ -280,8 +282,8 @@ pub(super) fn verify(
         c.bounds.maximum_results,
     );
     let generation = candidate.proposed_mutation().generation;
-    projection.check(&result, &m, generation, window, false);
-    projection.check(&hits, &updated, generation, window, false);
+    projection.check(&result, &m, generation, &recovered, window, false);
+    projection.check(&hits, &updated, generation, &recovered, window, false);
     assert_eq!(hits.hits.len(), 1);
     assert_eq!(hits.hits[0].source_identity, "tone/1");
 }
