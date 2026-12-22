@@ -306,6 +306,20 @@ fn visit_expression(
             visit_expression(left, visit)?;
             visit_expression(right, visit)?;
         }
+        ExpressionSyntax::Match {
+            scrutinee, arms, ..
+        } => {
+            visit_expression(scrutinee, visit)?;
+            for arm in arms {
+                visit_expression(&arm.body, visit)?;
+            }
+        }
+        ExpressionSyntax::Binding {
+            initializer, body, ..
+        } => {
+            visit_expression(initializer, visit)?;
+            visit_expression(body, visit)?;
+        }
         ExpressionSyntax::Conditional {
             condition,
             when_true,
@@ -440,6 +454,20 @@ fn rewrite_expression_syntax(
         ExpressionSyntax::Binary { left, right, .. } => {
             rewrite_expression_syntax(left, visible);
             rewrite_expression_syntax(right, visible);
+        }
+        ExpressionSyntax::Match {
+            scrutinee, arms, ..
+        } => {
+            rewrite_expression_syntax(scrutinee, visible);
+            for arm in arms {
+                rewrite_expression_syntax(&mut arm.body, visible);
+            }
+        }
+        ExpressionSyntax::Binding {
+            initializer, body, ..
+        } => {
+            rewrite_expression_syntax(initializer, visible);
+            rewrite_expression_syntax(body, visible);
         }
         ExpressionSyntax::Conditional {
             condition,

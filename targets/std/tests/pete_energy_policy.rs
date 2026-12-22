@@ -15,10 +15,7 @@ const SOURCE: &str = include_str!("../../../bodies/pete/plots/energy-classificat
 
 #[test]
 fn pete_policy_source_changes_behavior_on_both_installed_expression_backs() {
-    let revised = SOURCE.replace(
-        ".reserve.measured <= .critical_permille",
-        ".reserve.measured < .critical_permille",
-    );
+    let revised = SOURCE.replace(". <= critical", ". < critical");
     let mut checked_id = None;
     for (source, expected) in [(SOURCE, "critical"), (revised.as_str(), "low")] {
         let (mut case, program) = fixture::case_for_source(
@@ -42,11 +39,20 @@ fn pete_policy_source_changes_behavior_on_both_installed_expression_backs() {
             case.previous.fragments[0].placements[0].implementation_id,
             case.candidate.fragments[0].placements[0].implementation_id,
         );
-        for (reserve, expected) in [(Some(100), expected), (None, "unknown")] {
+        for (reserve, critical, low, expected) in [
+            (Some(100), 100, 250, expected),
+            (Some(99), 100, 250, "critical"),
+            (Some(250), 100, 250, "low"),
+            (Some(251), 100, 250, "nominal"),
+            (Some(-1), 100, 250, "invalid_profile"),
+            (Some(1001), 100, 250, "invalid_profile"),
+            (None, 100, 250, "unknown"),
+            (None, 251, 250, "invalid_profile"),
+        ] {
             let input = [ExternalForeInput {
                 front_port_id: "observation".into(),
                 track: ConnectionTrack::Payload,
-                bytes: threshold_input(&program, reserve),
+                bytes: threshold_input(&program, reserve, critical, low),
             }];
             for fragment in [&case.previous.fragments[0], &case.candidate.fragments[0]] {
                 let mut outputs = fixture::Outputs::default();
@@ -72,7 +78,12 @@ fn pete_policy_source_changes_behavior_on_both_installed_expression_backs() {
     }
 }
 
-fn threshold_input(program: &PortableExpressionProgram, reserve: Option<i32>) -> Vec<u8> {
+fn threshold_input(
+    program: &PortableExpressionProgram,
+    reserve: Option<i32>,
+    critical: i32,
+    low: i32,
+) -> Vec<u8> {
     let StructuredInfoTypeShape::Record { fields, .. } = program.input_type.shape() else {
         panic!("threshold-policy record");
     };
@@ -99,10 +110,11 @@ fn threshold_input(program: &PortableExpressionProgram, reserve: Option<i32>) ->
                     StructuredInfoValue::variant(kind.clone(), tag, payload).unwrap()
                 }
                 "critical_permille" => {
-                    StructuredInfoValue::leaf(kind.clone(), 100_i32.to_le_bytes().to_vec()).unwrap()
+                    StructuredInfoValue::leaf(kind.clone(), critical.to_le_bytes().to_vec())
+                        .unwrap()
                 }
                 "low_permille" => {
-                    StructuredInfoValue::leaf(kind.clone(), 250_i32.to_le_bytes().to_vec()).unwrap()
+                    StructuredInfoValue::leaf(kind.clone(), low.to_le_bytes().to_vec()).unwrap()
                 }
                 other => panic!("unexpected policy field {other}"),
             };

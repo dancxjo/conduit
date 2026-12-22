@@ -1,7 +1,9 @@
 //! Exact semantic typing for finite, one-input pure expressions.
 
 mod arithmetic;
+mod binding;
 mod collection;
+mod matching;
 mod projection;
 mod record;
 mod structures;
@@ -15,6 +17,7 @@ use conduit_core::{
     kind_id, semantic_digest, tuple_info_type, KindId, StructuredFieldType, StructuredInfoRefusal,
     StructuredInfoType, StructuredInfoTypeShape,
 };
+use structures::expression_mentions_kind;
 use value::atomic;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -311,21 +314,6 @@ pub(crate) fn check_expression_as(
     })
 }
 
-fn expression_mentions_kind(value_type: &CheckedExpressionType, kind: &KindId) -> bool {
-    match value_type {
-        CheckedExpressionType::Semantic(candidate) => candidate == kind,
-        CheckedExpressionType::Tuple(values) => values
-            .iter()
-            .any(|value| expression_mentions_kind(value, kind)),
-        CheckedExpressionType::Record(fields) => fields
-            .iter()
-            .any(|(_, value)| expression_mentions_kind(value, kind)),
-        CheckedExpressionType::Collection { element, .. } => {
-            expression_mentions_kind(element, kind)
-        }
-    }
-}
-
 fn infer(
     syntax: &ExpressionSyntax,
     expected: Option<&CheckedExpressionType>,
@@ -380,6 +368,17 @@ fn infer(
             right,
             span,
         } => binary(*operator, left, right, *span, expected, context, node_types),
+        ExpressionSyntax::Match {
+            scrutinee,
+            arms,
+            span,
+        } => matching::infer_match(scrutinee, arms, *span, expected, context, node_types),
+        ExpressionSyntax::Binding {
+            name,
+            initializer,
+            body,
+            ..
+        } => binding::infer_binding(name, initializer, body, expected, context, node_types),
         ExpressionSyntax::Conditional {
             condition,
             when_true,

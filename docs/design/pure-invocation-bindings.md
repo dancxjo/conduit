@@ -1,8 +1,8 @@
 # Naming a value within one invocation
 
 Proposal for [#7513](https://github.com/dancxjo/conduit/issues/7513).
-The examples below are proposed syntax. The current parser does not accept
-these bindings or expression arms.
+The examples below use parenthesized binding groups and exhaustive expression
+arms. The prepared binding profile admits fixed-width integers and Boolean.
 
 [Immutable locals](../../wiki/Plots-and-flow.md#immutable-locals) name startup
 values. The [resolver](../../architecture/plot/src/syntax_check/resolution.rs)
@@ -20,7 +20,7 @@ checks in their current order.
 
 ```conduit
 (
-    let previous = .reset ? 0 : .history
+    let previous = !.reset ? .history : 0
     let low = (.sample * (16384 - .retention_q14) +
                previous * .retention_q14) / 16384
     let difference = .sample - low
@@ -44,8 +44,9 @@ span for each binding, initializer and reference.
 A name is visible to subsequent clauses and the result. Refuse duplicates,
 shadowing, forward references, cycles and unused bindings. A field label
 does not introduce a name. The current input and its refinements remain
-in scope. Infer one exact Type per binding from its initializer and use
-constraints. Refuse ambiguous literals or incompatible uses with both spans.
+in scope. Check one exact Type per binding from its initializer. For a conditional with
+an untyped literal arm, put the typed arm first, as in `previous` above.
+Refuse ambiguous initializers and incompatible uses.
 No binding captures another port, crosses a suspension or survives a frame.
 
 Evaluate initializers in declaration order once on entry to the group.
@@ -83,7 +84,7 @@ payload refinement. Within an arm, `.` denotes its payload. Refuse a payload
 read in an empty case. Only the selected arm runs. Unify result Types across
 all arms. This expression emits one value and introduces no routing Gear.
 
-## What would establish implementation
+## Implementation checks
 
 - Retain a typed binding and scoped references in the checked program.
   Assign immutable lexical slots during preparation. Reject out-of-scope,

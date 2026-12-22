@@ -18,7 +18,11 @@ impl PortableExpressionProgram {
         if encoded.len() > MAXIMUM_PURE_EXPRESSION_PROGRAM_BYTES {
             return Err(PortableExpressionProgramRefusal::TooLarge);
         }
-        let mut cursor = Cursor { remaining: encoded };
+        let mut cursor = Cursor {
+            remaining: encoded,
+            locals: Vec::new(),
+            arm_input: None,
+        };
         let input_maximum_bytes = if encoded.starts_with(super::expression_program::input_bound::V3)
         {
             cursor.expect(super::expression_program::input_bound::V3)?;
@@ -66,6 +70,8 @@ impl PortableExpressionProgram {
 
 struct Cursor<'a> {
     remaining: &'a [u8],
+    locals: Vec<StructuredInfoType>,
+    arm_input: Option<StructuredInfoType>,
 }
 
 impl<'a> Cursor<'a> {
@@ -169,7 +175,20 @@ impl<'a> Cursor<'a> {
                 }
                 PortableExpressionOperation::Constant(value)
             }
-            0 => PortableExpressionOperation::Input,
+            0 => {
+                if self.arm_input.as_ref().is_some_and(|input| {
+                    input != &value_type
+                        || matches!(
+                            input.shape(),
+                            conduit_core::StructuredInfoTypeShape::Leaf(kind)
+                                if kind.as_str() == conduit_core::EMPTY_INFO_ID
+                        )
+                }) {
+                    return Err(PortableExpressionProgramRefusal::MalformedEncoding);
+                }
+                PortableExpressionOperation::Input
+            }
+
             1 => PortableExpressionOperation::Literal(self.text()?),
             12 => {
                 let length = self.length()?;
@@ -204,6 +223,52 @@ impl<'a> Cursor<'a> {
                 left: Box::new(self.node(depth + 1, remaining_nodes)?),
                 right: Box::new(self.node(depth + 1, remaining_nodes)?),
             },
+            16 => {
+                let scrutinee = Box::new(self.node(depth + 1, remaining_nodes)?);
+                let length = self.bounded_node_count(*remaining_nodes)?;
+                let mut arms = Vec::with_capacity(length);
+                for _ in 0..length {
+                    let tag = self.text()?;
+                    let payload = conduit_core::StructuredSelector::variant(
+                        scrutinee.value_type.clone(),
+                        tag.clone(),
+                        conduit_core::UnmatchedVariantDisposition::Refuse,
+                    )
+                    .map_err(|_| PortableExpressionProgramRefusal::MalformedEncoding)?;
+                    let previous = self.arm_input.replace(payload.output_type().clone());
+                    let body = self.node(depth + 1, remaining_nodes);
+                    self.arm_input = previous;
+                    arms.push((tag, body?));
+                }
+                crate::expression_program::matching::selectors(
+                    &scrutinee.value_type,
+                    &value_type,
+                    &arms,
+                )?;
+                PortableExpressionOperation::Match { scrutinee, arms }
+            }
+            14 => {
+                let initializer = Box::new(self.node(depth + 1, remaining_nodes)?);
+                self.locals.push(initializer.value_type.clone());
+                let body = self.node(depth + 1, remaining_nodes);
+                self.locals.pop();
+                let body = Box::new(body?);
+                if body.value_type != value_type {
+                    return Err(PortableExpressionProgramRefusal::MalformedEncoding);
+                }
+                PortableExpressionOperation::Binding { initializer, body }
+            }
+            15 => {
+                let index = u16::from_le_bytes(
+                    self.take(2)?
+                        .try_into()
+                        .map_err(|_| PortableExpressionProgramRefusal::MalformedEncoding)?,
+                );
+                if self.locals.get(usize::from(index)) != Some(&value_type) {
+                    return Err(PortableExpressionProgramRefusal::MalformedEncoding);
+                }
+                PortableExpressionOperation::Local(index)
+            }
             5 => PortableExpressionOperation::Conditional {
                 condition: Box::new(self.node(depth + 1, remaining_nodes)?),
                 when_true: Box::new(self.node(depth + 1, remaining_nodes)?),

@@ -87,6 +87,7 @@ pub(super) fn tuple(
     node: &PortableExpressionNode,
     input: &[u8],
     input_type: &StructuredInfoType,
+    locals: &mut Vec<Value>,
 ) -> Result<Value, PortableExpressionEvaluationRefusal> {
     let fields = values
         .iter()
@@ -94,7 +95,7 @@ pub(super) fn tuple(
         .map(|(index, value)| {
             StructuredFieldValue::new(
                 alloc::format!("item-{index:05}"),
-                structured_value(evaluate_node(value, input, input_type)?)?,
+                structured_value(evaluate_node(value, input, input_type, locals)?)?,
             )
             .map_err(|_| PortableExpressionEvaluationRefusal::InvalidProgram)
         })
@@ -106,13 +107,14 @@ pub(super) fn record(
     node: &PortableExpressionNode,
     input: &[u8],
     input_type: &StructuredInfoType,
+    locals: &mut Vec<Value>,
 ) -> Result<Value, PortableExpressionEvaluationRefusal> {
     let fields = fields
         .iter()
         .map(|(name, value)| {
             StructuredFieldValue::new(
                 name.clone(),
-                structured_value(evaluate_node(value, input, input_type)?)?,
+                structured_value(evaluate_node(value, input, input_type, locals)?)?,
             )
             .map_err(|_| PortableExpressionEvaluationRefusal::InvalidProgram)
         })
@@ -124,10 +126,11 @@ pub(super) fn collection(
     node: &PortableExpressionNode,
     input: &[u8],
     input_type: &StructuredInfoType,
+    locals: &mut Vec<Value>,
 ) -> Result<Value, PortableExpressionEvaluationRefusal> {
     let values = values
         .iter()
-        .map(|value| structured_value(evaluate_node(value, input, input_type)?))
+        .map(|value| structured_value(evaluate_node(value, input, input_type, locals)?))
         .collect::<Result<Vec<_>, _>>()?;
     let value = collection_value(&node.value_type, values)?;
     encoded_structured(value)
@@ -154,8 +157,9 @@ pub(super) fn variant(
     node: &PortableExpressionNode,
     input: &[u8],
     input_type: &StructuredInfoType,
+    locals: &mut Vec<Value>,
 ) -> Result<Value, PortableExpressionEvaluationRefusal> {
-    let payload = structured_value(evaluate_node(payload, input, input_type)?)?;
+    let payload = structured_value(evaluate_node(payload, input, input_type, locals)?)?;
     let value = StructuredInfoValue::variant(node.value_type.clone(), tag, payload)
         .map_err(|_| PortableExpressionEvaluationRefusal::InvalidProgram)?;
     encoded_structured(value)

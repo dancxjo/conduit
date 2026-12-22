@@ -336,6 +336,28 @@ pub(crate) fn canonical_expression(expression: &crate::ExpressionSyntax) -> Stri
             push_field(&mut value, &canonical_expression(left));
             push_field(&mut value, &canonical_expression(right));
         }
+        ExpressionSyntax::Match {
+            scrutinee, arms, ..
+        } => {
+            push_field(&mut value, "variant-match");
+            push_field(&mut value, &canonical_expression(scrutinee));
+            for arm in arms {
+                push_field(&mut value, &arm.owner.text);
+                push_field(&mut value, &arm.case.text);
+                push_field(&mut value, &canonical_expression(&arm.body));
+            }
+        }
+        ExpressionSyntax::Binding {
+            name,
+            initializer,
+            body,
+            ..
+        } => {
+            push_field(&mut value, "runtime-binding");
+            push_field(&mut value, &name.text);
+            push_field(&mut value, &canonical_expression(initializer));
+            push_field(&mut value, &canonical_expression(body));
+        }
         ExpressionSyntax::Conditional {
             condition,
             when_true,

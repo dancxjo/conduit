@@ -1,8 +1,11 @@
 //! Bounded parser for canonical pure Conduitese expressions.
 
+mod binding;
 mod call;
+mod matching;
 mod notation;
 mod operator;
+mod spans;
 
 use crate::prelude::*;
 use crate::surface_lex::{is_name, location};
@@ -107,6 +110,11 @@ impl Parser<'_> {
                     span,
                 };
                 continue;
+            }
+            if self.text[self.offset..].starts_with(">>")
+                && !self.text[self.offset..].starts_with(">>>")
+            {
+                break;
             }
             let Some((operator, precedence, bytes)) = operator::binary(&self.text[self.offset..])
             else {
@@ -238,8 +246,15 @@ impl Parser<'_> {
     fn parenthesized(&mut self, depth: usize) -> Result<ExpressionSyntax, (String, Span)> {
         let start = self.offset;
         self.take('(')?;
+        self.whitespace();
+        if self.keyword("let") {
+            return self.binding_group(start, depth);
+        }
         let first = self.expression(0, depth + 1)?;
         self.whitespace();
+        if self.text[self.offset..].starts_with(">>") {
+            return self.match_group(start, first, depth);
+        }
         if self.peek() != Some(',') {
             self.take(')')?;
             return Ok(first);
@@ -459,28 +474,6 @@ impl Parser<'_> {
         let character = self.peek()?;
         self.offset += character.len_utf8();
         Some(character)
-    }
-
-    fn join(&self, left: Span, right: Span) -> Span {
-        self.from(
-            left.start - self.source_start,
-            right.end - self.source_start,
-        )
-    }
-
-    fn from(&self, start: usize, end: usize) -> Span {
-        let start = self.source_start + start;
-        let end = self.source_start + end;
-        let (line, column) = location(self.source, start);
-        let (end_line, end_column) = location(self.source, end);
-        Span {
-            start,
-            end,
-            line,
-            column,
-            end_line,
-            end_column,
-        }
     }
 
     fn error(&self, message: &str) -> (String, Span) {
