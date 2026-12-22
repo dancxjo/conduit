@@ -180,7 +180,12 @@ impl Waveforms {
             Some(format!("{:x}", Sha256::digest(&file[44..])).as_str())
         );
         assert_eq!(wav.pcm_bytes, wav.frames * 4);
-        assert!(u64::from(wav.frames).abs_diff(self.frames * 48_000 / 22_050) <= 1);
+        assert_eq!(
+            u64::from(wav.frames),
+            (self.frames * 48_000).div_ceil(22_050)
+        );
+        assert_eq!(wav.blocks, stream.accepted);
+        assert!(stream.full > 0);
         eprintln!(
             "waveform plan={} accepted={} full={} input_frames={} wav_frames={} blocks={}",
             plan.plan_id.as_str(),
@@ -191,4 +196,25 @@ impl Waveforms {
             wav.blocks
         );
     }
+}
+
+#[test]
+fn partial_clause_blocks_share_one_clock_under_pressure() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("waveform.wav");
+    let mut wave = Waveforms::default();
+    for n in [503, 1013, 467] {
+        let samples: Vec<_> = (0..n)
+            .flat_map(|i| {
+                let sample = if i % 2 == 0 { 0.25f32 } else { -0.25 };
+                sample.to_le_bytes()
+            })
+            .collect();
+        wave.append(&samples);
+    }
+    wave.play(&path);
+    let file = std::fs::read(path).unwrap();
+    assert!(file[44..].chunks_exact(4).all(|pair| {
+        pair[..2] == pair[2..] && i16::from_le_bytes([pair[0], pair[1]]).abs() == 8192
+    }));
 }
