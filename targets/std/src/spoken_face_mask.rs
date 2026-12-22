@@ -31,6 +31,7 @@ pub use encounter::{PreparedSpokenEncounter, SpokenEncounterTurn};
 mod commands;
 pub use commands::{SpokenChatAction, SpokenRecognitionInteraction, SpokenRecognitionRoute};
 mod committed_chat;
+pub use committed_chat::SpokenReplyProgress;
 mod reply_window;
 pub use reply_window::SpokenReplyWindow;
 mod reader_contract;

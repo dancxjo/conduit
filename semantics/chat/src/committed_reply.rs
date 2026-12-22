@@ -160,3 +160,24 @@ pub fn committed_chat_replies_for_turn(
     segments.retain(|segment| Some(*segment.turn()) == selected);
     Ok(segments)
 }
+
+/// A close on Chat history identifies the completed source Flow only.
+/// A different admitted turn may still have rows in the bounded history.
+pub fn closed_chat_reply_turn(face: &Face) -> Result<Option<&str>, ChatStateRefusal> {
+    use ChatStateRefusal::InvalidFace;
+    let mut marks = face
+        .properties
+        .iter()
+        .filter(|p| p.name == CHAT_CLOSED_BODY_REPLY_TURN_PROPERTY);
+    let Some(mark) = marks.next() else {
+        return Ok(None);
+    };
+    let FacePropertyValue::Identity(identity) = &mark.value else {
+        return Err(InvalidFace);
+    };
+    if mark.subject != "chat/history" || marks.next().is_some() {
+        return Err(InvalidFace);
+    }
+    crate::interactive_state::validate_turn_identity(identity).map_err(|_| InvalidFace)?;
+    Ok(Some(identity))
+}

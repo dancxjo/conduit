@@ -578,3 +578,34 @@ fn named_view_cannot_be_reused_as_shared_even_with_its_own_identity() {
     .unwrap()
     .is_some());
 }
+
+#[test]
+fn only_one_history_identity_can_close_a_reply() {
+    use conduit_chat::{closed_chat_reply_turn, CHAT_CLOSED_BODY_REPLY_TURN_PROPERTY};
+    let mut state = chat(4);
+    state
+        .receive_committed_human("turn/current", b"Hello")
+        .unwrap();
+    assert_eq!(closed_chat_reply_turn(&state.face().unwrap()), Ok(None));
+    state.finish_body_reply_stream().unwrap();
+    let face = state.face().unwrap();
+    assert_eq!(closed_chat_reply_turn(&face), Ok(Some("turn/current")));
+    let i = face
+        .properties
+        .iter()
+        .position(|p| p.name == CHAT_CLOSED_BODY_REPLY_TURN_PROPERTY)
+        .unwrap();
+    for mutation in 0..4 {
+        let mut bad = face.clone();
+        match mutation {
+            0 => bad.properties.push(face.properties[i].clone()),
+            1 => bad.properties[i].subject = "chat/document".into(),
+            2 => bad.properties[i].value = FacePropertyValue::Text("turn/current".into()),
+            _ => bad.properties[i].value = FacePropertyValue::Identity(String::new()),
+        }
+        assert_eq!(
+            closed_chat_reply_turn(&bad),
+            Err(ChatStateRefusal::InvalidFace)
+        );
+    }
+}

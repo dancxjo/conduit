@@ -2,7 +2,7 @@
 //! Text consumption is independent of acoustic delivery.
 use super::{host, Owner, Viewer};
 use host::body_execution::FaceContributionRefusal;
-use host::spoken_face_mask::SpokenFaceSession;
+use host::spoken_face_mask::{SpokenFaceSession, SpokenReplyProgress};
 
 pub(super) struct Readout {
     identity: String,
@@ -48,10 +48,21 @@ impl Readout {
         let reader = self
             .reader
             .get_or_insert_with(|| SpokenFaceSession::new(face.clone(), show.clone()).unwrap());
-        while let Some(position) = reader
-            .begin_next_body_reply_for_turn(&face, show, &self.identity)
-            .unwrap()
-        {
+        loop {
+            let position = match reader
+                .poll_body_reply_for_turn(&face, show, &self.identity)
+                .unwrap()
+            {
+                SpokenReplyProgress::Waiting => {
+                    self.seen = Some(chat.request());
+                    return None;
+                }
+                SpokenReplyProgress::SourceClosed => break,
+                SpokenReplyProgress::Interrupted(position) => {
+                    panic!("interrupted text observation: {position:?}")
+                }
+                SpokenReplyProgress::Segment(position) => position,
+            };
             assert_eq!(usize::from(position.index), self.segments.len());
             let readout = reader.take_text_readout().unwrap().unwrap();
             assert_eq!(readout.show_id, show.show_id.as_str());
@@ -72,13 +83,6 @@ impl Readout {
         }
         self.seen = Some(chat.request());
         let cites_turn = |p: &conduit_face::FaceProperty| matches!(&p.value, conduit_face::FacePropertyValue::Identity(id) if id == &self.identity);
-        if !fragment
-            .properties
-            .iter()
-            .any(|p| p.name == conduit_chat::CHAT_CLOSED_BODY_REPLY_TURN_PROPERTY && cites_turn(p))
-        {
-            return None;
-        }
         let visible: Vec<_> = fragment
             .text
             .iter()
