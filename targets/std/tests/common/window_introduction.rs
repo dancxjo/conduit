@@ -209,6 +209,7 @@ pub(super) fn exercise() -> Decisions {
     Decisions {
         sessions: review(
             Purpose::Enroll,
+            || true,
             [
                 ("intro/declined", 1, "Unused", false, None),
                 ("intro/second", 3, "Sam", true, Some(1)),
@@ -224,6 +225,7 @@ pub(super) fn correction(slot: usize, binding_revision: u64) -> String {
             slot,
             binding_revision,
         },
+        || true,
         [
             ("rename/decline", 1, "Unused", false, Some(slot)),
             ("rename/foreign", 3, "Other", true, Some(slot ^ 1)),
@@ -234,7 +236,51 @@ pub(super) fn correction(slot: usize, binding_revision: u64) -> String {
     accepted.2.unwrap()
 }
 
-fn review<const N: usize>(purpose: Purpose, trials: [Trial; N]) -> [Outcome; N] {
+/// Leave a second valid review on screen while the Body commits a successor.
+/// Its Show is still current in this Mask when the late choice arrives.
+pub(super) fn during_review(
+    root: &std::path::Path,
+    binding_revision: u64,
+    prior: &conduit_core::BoundedResourceRef,
+    body: conduit_body::BodyBiographyEvidence,
+    sequence: u64,
+    successor: &conduit_core::BoundedResourceRef,
+    bytes: &[u8],
+) -> (
+    conduit_core::BoundedResourceRef,
+    Vec<u8>,
+    conduit_body::BodyBiographyEvidence,
+) {
+    let mut history = Some(body);
+    let mut recovered = None;
+    let [late] = review(
+        Purpose::Correct {
+            slot: 0,
+            binding_revision,
+        },
+        || {
+            crate::gallery_current::commit(
+                root,
+                successor,
+                bytes,
+                Some((prior, history.take().unwrap(), sequence)),
+            );
+            let next = crate::gallery_current::recover(root, sequence + 1);
+            let same = prior == &next.0;
+            recovered = Some(next);
+            same
+        },
+        [("rename/pending", 1, "Obsolete", true, Some(0))],
+    );
+    assert!(late.2.is_none());
+    recovered.unwrap()
+}
+
+fn review<const N: usize>(
+    purpose: Purpose,
+    mut owner_current: impl FnMut() -> bool,
+    trials: [Trial; N],
+) -> [Outcome; N] {
     let (mut case, program) = installed::case_for_source(
         conduit_std_host::StdHostConfig {
             host_id: "host/introduction".into(),
@@ -269,23 +315,25 @@ fn review<const N: usize>(purpose: Purpose, trials: [Trial; N]) -> [Outcome; N] 
                 ..
             } => format!("correct/{slot}/{binding_revision}"),
         };
-        let evidence = |interaction: &FaceInteraction, same_proposal| proof::Evidence {
-            action: match interaction.action_id.as_str() {
-                "review" => "review",
-                id if id == confirmation => "confirm",
-                "decline" => "decline",
-                _ => panic!(),
-            },
-            session_current: interaction.target == session,
-            private_view: true,
-            participant_bound: bound,
-            name_valid: !proposed.trim().is_empty() && !proposed.chars().any(char::is_control),
-            same_proposal,
-            entry_revision: submitted.face_revision,
-            interaction_revision: interaction.face_revision,
-        };
+        let evidence =
+            |interaction: &FaceInteraction, same_proposal, owner_current| proof::Evidence {
+                action: match interaction.action_id.as_str() {
+                    "review" => "review",
+                    id if id == confirmation => "confirm",
+                    "decline" => "decline",
+                    _ => panic!(),
+                },
+                owner_current,
+                session_current: interaction.target == session,
+                private_view: true,
+                participant_bound: bound,
+                name_valid: !proposed.trim().is_empty() && !proposed.chars().any(char::is_control),
+                same_proposal,
+                entry_revision: submitted.face_revision,
+                interaction_revision: interaction.face_revision,
+            };
         assert_eq!(
-            decide(&mut case, &program, evidence(&submitted, false)),
+            decide(&mut case, &program, evidence(&submitted, false, true)),
             "review_required"
         );
         let review = form(session, revision + 1, Some(proposed), purpose);
@@ -296,6 +344,7 @@ fn review<const N: usize>(purpose: Purpose, trials: [Trial; N]) -> [Outcome; N] 
         if let Some(previous) = stale.take() {
             assert!(mask.submit(previous).is_err());
         }
+        let current = owner_current();
         let choice = select(&mask, usize::from(!accept), None, revision + 1);
         stale = Some(choice.clone());
         let accepted = mask.submit(choice).unwrap().interaction;
@@ -303,7 +352,7 @@ fn review<const N: usize>(purpose: Purpose, trials: [Trial; N]) -> [Outcome; N] 
         let decision = decide(
             &mut case,
             &program,
-            evidence(&accepted, accepted.face_id == expected.as_str()),
+            evidence(&accepted, accepted.face_id == expected.as_str(), current),
         );
         if decision == "confirmed" {
             sessions.push((session, participant, Some(proposed.to_owned())));

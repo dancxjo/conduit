@@ -335,13 +335,15 @@ pub(super) fn verify(
     drop(prepared);
     let correction = owner.corrected_first_binding();
     let bytes = serde_json::to_vec(&correction).unwrap();
-    super::gallery_current::commit(
+    let (corrected_ref, stored, body) = crate::introduction::during_review(
         root,
+        owner.binding_revision,
+        &prior,
+        body,
+        12,
         &Current::reference(&bytes),
         &bytes,
-        Some((&prior, body, 12)),
     );
-    let (corrected_ref, stored, body) = super::gallery_current::recover(root, 13);
     assert_eq!(corrected_ref, Current::reference(&bytes));
     assert!(Current::open(&corrected_ref, &json).is_none());
     let corrected = Current::open(&corrected_ref, &stored).unwrap();
@@ -398,13 +400,15 @@ pub(super) fn verify(
     assert!(corrected_search(&withdrawn).is_none());
     drop(prepared);
     let encoded = serde_json::to_vec(&withdrawn).unwrap();
-    super::gallery_current::commit(
+    let (withdrawal, persisted, body) = crate::introduction::during_review(
         root,
+        corrected.binding_revision,
+        &corrected_ref,
+        body,
+        15,
         &Current::reference(&encoded),
         &encoded,
-        Some((&corrected_ref, body, 15)),
     );
-    let (withdrawal, persisted, body) = super::gallery_current::recover(root, 16);
     assert_eq!(withdrawal, Current::reference(&encoded));
     assert!(Current::open(&withdrawal, &json).is_none());
     let revoked = Current::open(&withdrawal, &persisted).unwrap();
