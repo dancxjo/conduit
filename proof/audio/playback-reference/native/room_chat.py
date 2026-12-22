@@ -38,6 +38,9 @@ test_name = 'microphone_intervals_reach_two'
 if participant:
     test_name = 'participant_microphone_reaches_committed'
 elif context_trial:
+    import sys
+    sys.dont_write_bytecode = True
+    from room_return import compare_return
     test_name = 'context_microphone_reaches_four'
 H = Path.home()
 root = Path(args.bundle).resolve(strict=True)
@@ -71,6 +74,7 @@ def packets(text):
 
 # Only the independent stimulus clips need to be prepared before capture.
 def play_reply(text):
+    reference = bytearray() if context_trial else None
     args = ssh + ['timeout 32 aplay -q --fatal-errors -D plughw:Device,0 -t raw -f S16_LE -r 22050 -c1']
     total = 0
     started = time.monotonic()
@@ -79,6 +83,8 @@ def play_reply(text):
             for packet in packets(text):
                 if not total:
                     print('first Ryan packet ms', round(1000 * (time.monotonic() - started)), flush=True)
+                if reference is not None:
+                    reference.extend(packet)
                 view = memoryview(packet)
                 while view:
                     written = speaker.stdin.write(view)
@@ -92,7 +98,7 @@ def play_reply(text):
         finally:
             if speaker.poll() is None:
                 speaker.kill()
-    return total
+    return total, reference
 
 prompts = ['Hey Pete, what is your full name?', 'Why does ice float in water?']
 # Expected words are checked only on output. No cue text enters Chat.
@@ -157,7 +163,7 @@ threading.Thread(target=receive, daemon=True).start()
 with lock:
     assert lock.wait_for(lambda: count > 0, 5)
 
-def check_return(turn, index, start, end):
+def check_return(turn, index, start, end, reference):
     # Retain only the requested microphone range, including 400 ms of
     # post-roll. Never attribute later samples to an overwritten range.
     end += 4
@@ -167,6 +173,14 @@ def check_return(turn, index, start, end):
             return
         offset = count - len(recent)
         observed = b''.join(list(recent)[start - offset:end - offset])
+    if reference is not None:
+        comparison = compare_return(reference, observed)
+        if comparison is None:
+            print('incomplete comparison window', turn, index, flush=True)
+        else:
+            forward, reverse, lag = comparison
+            print('room return', turn, index, 'forward', round(forward, 3),
+                  'reverse', round(reverse, 3), 'offset ms', round(lag / 16, 1), flush=True)
     values = array.array('h', observed)
     scale = min(20, 28000 / max(1, max(map(abs, values))))
     transcript = audit(array.array('h', (int(v * scale) for v in values)).tobytes())
@@ -200,7 +214,7 @@ def next_packet(cursor):
     return struct.pack('<Q', cursor * 1600) + clip.tobytes()
 
 # Independent diagnostic reads must not hold the next committed segment.
-# Keep at most one active and one queued observation, with no PCM in the queue.
+# Keep at most one active and one queued observation, with at most one bounded Ryan reference per check. Microphone PCM stays in the ring until inspection.
 with ThreadPoolExecutor(max_workers=1) as diagnostics, tempfile.TemporaryDirectory() as td, socket.socket(socket.AF_UNIX) as server:
     checks = collections.deque()
     path = td + '/room.sock'
@@ -262,7 +276,7 @@ with ThreadPoolExecutor(max_workers=1) as diagnostics, tempfile.TemporaryDirecto
                     print('committed', turn, index, 'bytes', size, flush=True)
                     with lock:
                         output_start = count
-                    pcm_bytes = play_reply(text)
+                    pcm_bytes, reference = play_reply(text)
                     replied = True
                     with lock:
                         output_end = count
@@ -272,7 +286,7 @@ with ThreadPoolExecutor(max_workers=1) as diagnostics, tempfile.TemporaryDirecto
                     while checks and checks[0].done():
                         checks.popleft().result()
                     if len(checks) < 2:
-                        checks.append(diagnostics.submit(check_return, turn, index, output_start, output_end))
+                        checks.append(diagnostics.submit(check_return, turn, index, output_start, output_end, reference))
                     else:
                         print('acoustic observation busy', turn, index, flush=True)
             assert opened == turns and replied
