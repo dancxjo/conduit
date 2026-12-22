@@ -38,6 +38,7 @@ impl DurableHostRuntime {
                         renewal.selected,
                         renewal.remaining - 1,
                         false,
+                        false,
                     )
                 })();
                 if let Err(error) = result {

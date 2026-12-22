@@ -145,11 +145,18 @@ impl<'a> StreamingSpeech<'a> {
                 return Err(EspeakFailure::Cancelled);
             }
             let remaining = self.limits.maximum_bytes as usize - self.frames as usize * 2;
+            let mut pronunciation = [0; conduit_tongues::MAXIMUM_TEXT_BYTES as usize];
+            let text = match &self.adapter.discovery.pronunciations {
+                Some(lexicon) => lexicon
+                    .render(&segment.text, &mut pronunciation)
+                    .ok_or(EspeakFailure::InvalidText)?,
+                None => segment.text.as_bytes(),
+            };
             let process = ProcessStream::start(&ProcessRequest {
                 program: &self.adapter.discovery.executable,
                 arguments: &self.adapter.arguments,
                 environment: &self.adapter.environment,
-                stdin: segment.text.as_bytes(),
+                stdin: text,
                 maximum_stdout_bytes: remaining + 44,
                 maximum_stderr_bytes: 4096,
                 timeout: self.adapter.timeout,

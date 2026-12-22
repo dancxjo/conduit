@@ -226,40 +226,11 @@ impl BrowserChatSession {
             .iter()
             .find(|placement| placement.kind_id.as_str() == conduit_chat::CHAT_STATE_KIND)
             .ok_or(-212)?;
-        let text = |key: &str| {
-            state_placement
-                .configuration
-                .iter()
-                .find_map(|entry| match (entry.key.as_str(), &entry.value) {
-                    (name, conduit_core::ConfigurationValue::Text(value)) if name == key => {
-                        Some(value.clone())
-                    }
-                    _ => None,
-                })
-                .ok_or(-212)
-        };
-        let count = |key: &str| {
-            state_placement
-                .configuration
-                .iter()
-                .find_map(|entry| match (entry.key.as_str(), &entry.value) {
-                    (name, conduit_core::ConfigurationValue::U64(value)) if name == key => {
-                        Some(*value)
-                    }
-                    _ => None,
-                })
-                .ok_or(-212)
-        };
-        let chat_state = conduit_chat::ChatFaceState::new(conduit_chat::ChatFaceConfiguration {
-            title: text("title")?,
-            history_label: text("history-label")?,
-            input_label: text("input-label")?,
-            submit_label: text("submit-label")?,
-            status_label: text("status-label")?,
-            maximum_history_items: count("maximum-history-items")? as usize,
-            maximum_message_bytes: count("maximum-message-bytes")? as u32,
-        })
+        let configuration = conduit_chat::ChatFaceConfiguration::from_plan_configuration(
+            &state_placement.configuration,
+        )
         .map_err(|_| -212)?;
+        let chat_state = conduit_chat::ChatFaceState::new(configuration).map_err(|_| -212)?;
         let resident = conduit_body::ResidentPlot::new(
             fragment.source_document_id.clone(),
             fragment.checked_plot_id.clone(),

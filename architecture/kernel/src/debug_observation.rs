@@ -91,6 +91,8 @@ pub enum DebugEventKind {
     GearCompleted,
     ValueSent,
     ValueReceived,
+    /// A pending payload was replaced by the Cord's admitted coalescing policy.
+    ValueCoalesced,
     Fault,
     Unsupported(u16),
 }

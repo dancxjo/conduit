@@ -17,7 +17,7 @@ pub(super) fn plan(
         &crate::plot_source::CanonicalSource,
         &conduit_plot::ExpandedAuthoringPlot,
     )],
-    chime: Option<&conduit_core::AuthorityGrant>,
+    wake_grants: &[(&str, conduit_core::AuthorityGrant)],
 ) -> Result<(), String> {
     let has_chat = sources.iter().any(|(_, plot)| {
         plot.expanded
@@ -26,12 +26,12 @@ pub(super) fn plan(
             .any(|gear| gear.kind_id.as_str() == conduit_chat::RESIDENT_CHAT_FACE_PUBLICATION_KIND)
     });
     if !has_chat {
-        return owner.plan_workset_for_wake(sources, chime);
+        return owner.plan_workset_for_wake(sources, wake_grants);
     }
     let body = owner.session.evidence().body_id.clone();
     owner.host.prepare_body_conversation_context(&body)?;
     let prior = owner.session.clone();
-    owner.plan_workset_for_wake(sources, chime)?;
+    owner.plan_workset_for_wake(sources, wake_grants)?;
     let result = current_context(owner)
         .and_then(|context| owner.host.install_body_conversation_context(&context));
     if result.is_err() {
