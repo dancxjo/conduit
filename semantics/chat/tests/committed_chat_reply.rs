@@ -461,3 +461,29 @@ fn private_label_requires_fresh_face_and_never_mutates_shared_history() {
     assert_eq!(view.revision, next);
     assert_ne!(view.identity, source.identity);
 }
+
+#[test]
+fn shared_successor_advances_only_when_needed_and_cannot_wrap() {
+    use conduit_chat::prepare_shared_chat_successor as restore;
+    let mut state = chat(3);
+    let old = state.face().unwrap();
+    state.receive_committed_human("a", b"Question").unwrap();
+    let source = state.face().unwrap();
+    let current = |last| restore(&source, &source.identity, last);
+    assert_eq!(current(old.revision).unwrap(), source);
+    for last in [source.revision, source.revision + 1] {
+        let restored = current(last).unwrap();
+        restored.validate().unwrap();
+        assert_eq!(restored.revision, last + 1);
+        assert_ne!(restored.identity, source.identity);
+        let mut expected = source.clone();
+        expected.revision = last + 1;
+        expected.reseal_prepared().unwrap();
+        assert_eq!(restored, expected);
+    }
+    assert_eq!(current(u64::MAX), Err(ChatStateRefusal::InvalidFace));
+    assert_eq!(
+        restore(&source, &old.identity, source.revision),
+        Err(ChatStateRefusal::InvalidFace)
+    );
+}
