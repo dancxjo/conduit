@@ -187,15 +187,15 @@ fn read_expanded<'a>(
     expanded: &'a ExpandedCanonicalPlot,
     gear_id: &GearId,
 ) -> Result<(ArithmeticEvidence, &'a CheckedGear), ArithmeticEvidenceRefusal> {
-    expanded
-        .validate_expansion()
-        .map_err(|_| ArithmeticEvidenceRefusal::Expansion)?;
     let gear = expanded
         .gears
         .iter()
         .find(|gear| &gear.gear_id == gear_id)
         .filter(|gear| gear.kind_contract_revision.as_str() == PURE_EXPRESSION_REVISION)
         .ok_or(ArithmeticEvidenceRefusal::Contract)?;
+    expanded
+        .validate_expansion()
+        .map_err(|_| ArithmeticEvidenceRefusal::Expansion)?;
     let program = decode_program(gear)?;
     let mut claims = ExpressionClaims::default();
     collect(&program.root, &mut claims)?;

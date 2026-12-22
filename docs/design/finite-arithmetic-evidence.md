@@ -44,6 +44,11 @@ A changed Source or forged disposition fails replay. A tail projection
 to two elements refuses expansion. The checked input still requires a
 complete encoded Value at Play.
 
+`conduit inspect <source.conduit>` shows the arithmetic sites in the
+checked entry Plot, their proof or dynamic-check status, and any proved
+fixed collection index extents. A sealed Plan and independently qualified
+Back are still required for evidence about a selected placement.
+
 ## Induction over finite state
 
 A verified receipt can check a U16 Value-to-Value transition over an explicitly
