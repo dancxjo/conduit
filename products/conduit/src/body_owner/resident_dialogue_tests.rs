@@ -23,6 +23,47 @@ pub(super) struct Dialogue {
 }
 
 impl Dialogue {
+    pub(super) fn finish_deadline(&self, lab: &room::Output) {
+        assert!(
+            !self.draining && self.reply.is_none(),
+            "deadline interrupted a reply"
+        );
+        eprintln!(
+            "Resident service deadline after {} drained replies",
+            lab.turn - 1
+        );
+        if std::env::var_os("CONDUIT_PROOF_ROOM_AUDIT").is_some() {
+            assert_eq!(lab.turn, 7, "expected six drains and another listen");
+            self.audit(true);
+        }
+    }
+
+    fn audit(&self, renewal: bool) {
+        // The independent stimulus audit is retrospective. No cue
+        // or expected route participates in dispatch or playback.
+        if let Some(path) = std::env::var_os("CONDUIT_PROOF_ROOM_AUDIT") {
+            use std::io::Write;
+            use Route::{Chat, Reading};
+
+            let count = if renewal { 9 } else { 6 };
+            std::fs::File::create_new(path)
+                .unwrap()
+                .write_all(self.observed[..count].as_flattened())
+                .unwrap();
+            assert_eq!(self.observation, count as u64);
+            assert_eq!(self.routes[..4], [Reading, Chat, Reading, Chat].map(Some));
+            if renewal {
+                assert_eq!(self.routes[4..], [Reading, Reading].map(Some));
+            }
+        }
+    }
+
+    fn record_route(&mut self, turn: u64, route: Route) {
+        if let Some(slot) = self.routes.get_mut(turn as usize - 1) {
+            *slot = Some(route);
+        }
+    }
+
     pub(super) fn progress(
         &mut self,
         owner: &mut Owner,
@@ -36,24 +77,8 @@ impl Dialogue {
                 return false;
             }
             self.draining = false;
-            if lab.turn == lab.last {
-                // The independent stimulus audit is retrospective. No cue
-                // or expected route participates in dispatch or playback.
-                if let Some(path) = std::env::var_os("CONDUIT_PROOF_ROOM_AUDIT") {
-                    use std::io::Write;
-                    use Route::{Chat, Reading};
-                    let renewal = lab.last == 6;
-                    let count = if renewal { 9 } else { 6 };
-                    std::fs::File::create_new(path)
-                        .unwrap()
-                        .write_all(self.observed[..count].as_flattened())
-                        .unwrap();
-                    assert_eq!(self.observation, count as u64);
-                    assert_eq!(self.routes[..4], [Reading, Chat, Reading, Chat].map(Some));
-                    if renewal {
-                        assert_eq!(self.routes[4..], [Reading, Reading].map(Some));
-                    }
-                }
+            if lab.final_reply() {
+                self.audit(false);
                 return true;
             }
             lab.turn += 1;
@@ -108,7 +133,7 @@ impl Dialogue {
                 eprintln!("Observation {} remained perception only", self.observation);
             }
             OwnerSpokenRoute::Reading(_) => {
-                self.routes[lab.turn as usize - 1] = Some(Route::Reading);
+                self.record_route(lab.turn, Route::Reading);
                 let reading = reader.take_text_readout().unwrap().unwrap();
                 assert_eq!(reading.show_id, show.show_id.as_str());
                 assert_eq!(reading.face_revision, face.revision);
@@ -123,7 +148,7 @@ impl Dialogue {
                 eprintln!("Resident reading {}", lab.turn);
             }
             OwnerSpokenRoute::Chat(pending) => {
-                self.routes[lab.turn as usize - 1] = Some(Route::Chat);
+                self.record_route(lab.turn, Route::Chat);
                 let identity = pending.action().message().turn_identity.clone();
                 let receipt = owner.apply_runtime_chat_action(show, pending).unwrap();
                 assert_eq!(receipt["turn_identity"], identity);

@@ -277,7 +277,7 @@ fn run_residents(
                 continue;
             }
             awaiting_drain = false;
-            if lab.turn == lab.last {
+            if lab.final_reply() {
                 output = None;
             } else {
                 lab.turn += 1;
@@ -327,7 +327,19 @@ fn run_residents(
         std::thread::sleep(Duration::from_millis(5));
     }
     viewer.close();
-    assert!(started && answered, "{:?}", owner.last_execution);
+    if let Some(lab) = output
+        .as_ref()
+        .filter(|lab| matches!(lab.limit, room::Limit::Deadline(_)))
+    {
+        assert!(
+            started && worker.retained_clean_deadline(),
+            "{:?}",
+            owner.last_execution
+        );
+        dialogue.finish_deadline(lab);
+    } else {
+        assert!(started && answered, "{:?}", owner.last_execution);
+    }
     assert!(owner.session.realization().is_none());
     assert!(owner.runtime_chat.is_none() && owner.runtime_patchbay.is_none());
     assert_eq!(
