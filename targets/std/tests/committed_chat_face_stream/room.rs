@@ -179,12 +179,11 @@ impl Room {
     }
 }
 
-pub(super) fn send_segment(
-    stream: &mut UnixStream,
+pub(super) fn segment(
     face: &Face,
     position: ChatReplyPosition,
     text: &str,
-) -> Result<(), String> {
+) -> Result<Vec<u8>, String> {
     let show = face_fixture::available_mask_show(face);
     let mask = SpokenFaceSession::new(face.clone(), show.clone()).map_err(|e| format!("{e:?}"))?;
     let replies = mask
@@ -202,10 +201,10 @@ pub(super) fn send_segment(
     header[..4].copy_from_slice(&u32::try_from(position.turn).unwrap().to_le_bytes());
     header[4..8].copy_from_slice(&u32::from(position.index).to_le_bytes());
     header[8..].copy_from_slice(&(text.len() as u32).to_le_bytes());
-    stream
-        .write_all(&header)
-        .and_then(|_| stream.write_all(text.as_bytes()))
-        .map_err(|e| e.to_string())
+    let mut frame = Vec::with_capacity(header.len() + text.len());
+    frame.extend_from_slice(&header);
+    frame.extend_from_slice(text.as_bytes());
+    Ok(frame)
 }
 
 pub(super) fn drain(stream: &mut UnixStream, position: ChatReplyPosition) -> Result<u32, String> {
@@ -222,4 +221,27 @@ pub(super) fn drain(stream: &mut UnixStream, position: ChatReplyPosition) -> Res
         return Err("invalid external drain report".into());
     }
     Ok(bytes)
+}
+
+#[test]
+fn drain_requires_exact_order_and_whole_bounded_pcm_samples() {
+    let (mut read, mut write) = UnixStream::pair().unwrap();
+    let position = ChatReplyPosition { turn: 2, index: 1 };
+    for (turn, index, bytes, valid) in [
+        (1u32, 1u32, 4096u32, false),
+        (2, 0, 4096, false),
+        (2, 2, 4096, false),
+        (2, 1, 0, false),
+        (2, 1, 3, false),
+        (2, 1, 1_323_002, false),
+        (2, 1, 1_323_000, true),
+    ] {
+        for field in [turn, index, bytes] {
+            write.write_all(&field.to_le_bytes()).unwrap();
+        }
+        assert_eq!(drain(&mut read, position).ok(), valid.then_some(bytes));
+    }
+    write.write_all(&[0; 11]).unwrap();
+    drop(write);
+    assert!(drain(&mut read, position).is_err());
 }

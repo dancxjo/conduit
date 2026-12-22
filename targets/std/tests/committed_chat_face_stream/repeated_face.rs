@@ -180,11 +180,10 @@ fn run_face(
         let sender = scope.spawn(move || -> Result<(), String> {
             for work in pending {
                 if let Some(stream) = writer.as_mut() {
-                    let position = work.position;
-                    let text = work.text.clone();
-                    let face = work.face.clone();
+                    use std::io::Write;
+                    let frame = room::segment(&work.face, work.position, &work.text)?;
                     staged.send(work).map_err(|_| "drain reader closed")?;
-                    room::send_segment(stream, &face, position, &text)?;
+                    stream.write_all(&frame).map_err(|e| e.to_string())?;
                 } else {
                     staged.send(work).map_err(|_| "speaker closed")?;
                 }

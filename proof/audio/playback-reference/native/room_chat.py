@@ -315,13 +315,18 @@ with ThreadPoolExecutor(max_workers=1) as diagnostics, ThreadPoolExecutor(max_wo
                     print('committed', turn, index, 'bytes', size, flush=True)
                     started = time.monotonic()
                     audio = queue.Queue(maxsize=2)
+                    # Open the first player concurrently with synthesis. A
+                    # successor can prepare one packet before its drain gate.
+                    previous = active
+                    if previous is None:
+                        active = speaker.submit(play_and_report, c, h, audio, diagnostics, checks)
                     for number, packet in enumerate(packets(text)):
                         if number == 0:
                             print('first Ryan packet ms', round(1000 * (time.monotonic() - started)),
-                                  'during previous playback', active is not None and not active.done(), flush=True)
-                            if active is not None:
-                                active.result(timeout=35)
-                            active = speaker.submit(play_and_report, c, h, audio, diagnostics, checks)
+                                  'during previous playback', previous is not None and not previous.done(), flush=True)
+                            if previous is not None:
+                                previous.result(timeout=35)
+                                active = speaker.submit(play_and_report, c, h, audio, diagnostics, checks)
                         audio.put(packet, timeout=25)
                     audio.put(None, timeout=25)
                     replied = True
