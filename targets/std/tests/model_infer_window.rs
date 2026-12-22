@@ -153,12 +153,15 @@ fn window_through_ordinary_play() {
             assert!(active.qualify(interval).is_none());
         }
         let (window, observation) = allocation::probe::observe(|| {
-            converter.project(interval, &turn.clip, 441, &mut samples)
+            qualified.project(&converter, &turn.clip, 441, &mut samples)
         });
         assert_eq!(observation.allocation_attempts, 0);
         let window = window.unwrap();
         assert_eq!((window.offset(), window.frames()), (441, 16000));
-        assert_eq!(window.source(), turn.qualified_turn().interval());
+        assert_eq!(
+            Some(window.source()),
+            producer.qualify(turn.qualified_turn().interval())
+        );
         let input = NamedTensorBundle::from_values(vec![NamedTensor {
             name: "window".into(),
             value: TensorValue {
@@ -224,7 +227,7 @@ fn window_through_ordinary_play() {
             unknown_turn = Some(turn);
         }
         vectors.push((
-            qualified,
+            window.source(),
             raw.as_slice()
                 .as_chunks::<4>()
                 .0

@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 fn finite_remote_microphone_stream_reaches_planned_speech_window_before_exit() {
     let _process = microphone_process();
     let (root, discovery) = parsed_fixture(
-        "#!/bin/sh\ndd if=/dev/zero bs=1280 count=1 status=none\nwhile [ ! -f \"$0.go\" ]; do sleep .01; done\ndd if=/dev/zero bs=32 count=1 status=none\n",
+        "#!/bin/sh\ndd if=/dev/zero bs=1280 count=1 status=none\nwhile [ ! -f \"$0.go\" ]; do sleep .01; done\ndd if=/dev/zero bs=1280 count=19 status=none\ndd if=/dev/zero bs=32 count=1 status=none\n",
         "planned-finite-pcm",
     );
     let selected = discovery.observations[0].clone();
@@ -17,7 +17,7 @@ fn finite_remote_microphone_stream_reaches_planned_speech_window_before_exit() {
         .initialize(
             &selected,
             MicrophoneLimits {
-                capture_milliseconds: 41,
+                capture_milliseconds: 801,
                 timeout: Duration::from_secs(2),
             },
         )
@@ -105,6 +105,8 @@ fn finite_remote_microphone_stream_reaches_planned_speech_window_before_exit() {
     };
     let mut remote = host.prepare_remote_fragment(fragment).unwrap();
     let mut blocks = Vec::new();
+    let mut pcm = Vec::new();
+    let mut first_header = None;
     let started = Instant::now();
     let mut window_closed = false;
     while started.elapsed() < Duration::from_secs(4) {
@@ -121,18 +123,20 @@ fn finite_remote_microphone_stream_reaches_planned_speech_window_before_exit() {
             if view.contract_id.as_str() == conduit_std_offers::SPEECH_WINDOW_PUSH_OPERATION {
                 let (header, payload) = PcmFrameHeader::decode_frame(view.input).unwrap();
                 assert!(payload.iter().all(|byte| *byte == 0));
+                first_header.get_or_insert(header);
+                pcm.extend_from_slice(payload);
                 blocks.push((
                     header.clock_id(),
                     header.start_frame(),
                     header.frame_count(),
                 ));
                 if blocks.len() == 1 {
-                    let interval = sample_interval(header, payload);
+                    let (interval, _) = sample_interval(header, payload);
                     let qualified = host
                         .qualify_remote_microphone_interval(&remote, interval)
                         .unwrap();
                     assert_eq!(format!("{qualified:?}"), "QualifiedRecognitionInterval(..)");
-                    let future = sample_interval(
+                    let (future, _) = sample_interval(
                         PcmFrameHeader::new(
                             conduit_audio::PcmSampleRepresentation::Signed16LittleEndian,
                             16000,
@@ -171,19 +175,41 @@ fn finite_remote_microphone_stream_reaches_planned_speech_window_before_exit() {
         }
     }
     assert!(window_closed, "PCM window never closed after {blocks:?}");
-    let [first, tail] = blocks.as_slice() else {
-        panic!("capture did not deliver both planned PCM blocks: {blocks:?}");
-    };
-    assert_ne!(first.0, 0);
-    assert_eq!(*first, (tail.0, 0, 640));
-    assert_eq!(*tail, (first.0, 640, 16));
+    assert_eq!(blocks.len(), 21);
+    let clock = blocks[0].0;
+    assert_ne!(clock, 0);
+    for (i, &block) in blocks.iter().enumerate() {
+        assert_eq!(
+            block,
+            (clock, i as u64 * 640, if i == 20 { 16 } else { 640 })
+        );
+    }
+    let (interval, mut clip) = sample_interval(first_header.unwrap(), &pcm);
+    let bound = host
+        .qualify_remote_microphone_interval(&remote, interval)
+        .unwrap();
+    let converter = PreparedRecognitionWindow::prepare().unwrap();
+    let mut tensor = vec![0xaa; 64_000];
+    let window = bound.project(&converter, &clip, 441, &mut tensor).unwrap();
+    assert_eq!(window.source(), bound);
+    assert_eq!((window.offset(), window.frames()), (441, 16_000));
+    assert!(tensor.iter().all(|&b| b == 0));
+    *clip.last_mut().unwrap() ^= 1;
+    assert_eq!(
+        bound.project(&converter, &clip, 441, &mut tensor),
+        Err(WindowRefusal::DifferentClip)
+    );
+    remote.retire_finite_microphone();
+    assert!(host
+        .qualify_remote_microphone_interval(&remote, interval)
+        .is_none());
     host.release_remote_fragment(remote).unwrap();
     fs::remove_dir_all(root).unwrap();
 }
 
 // Derive the recognition interval from the exact PCM delivered to the
 // planned window, before a recognizer or speaker encoder has completed.
-fn sample_interval(header: PcmFrameHeader, payload: &[u8]) -> RecognitionInterval {
+fn sample_interval(header: PcmFrameHeader, payload: &[u8]) -> (RecognitionInterval, Vec<u8>) {
     let clock = header.clock_id();
     let first = header.start_frame();
     let mut evidence = PlaybackEchoEvidence::new(7, clock, first).unwrap();
@@ -225,8 +251,9 @@ fn sample_interval(header: PcmFrameHeader, payload: &[u8]) -> RecognitionInterva
     assert_eq!(raw, derived);
     let mut clip = vec![0; conduit_audio::MAXIMUM_PCM_CLIP_BYTES];
     let len = conduit_audio::encode_contiguous_pcm_clip_into(header, payload, &mut clip).unwrap();
-    evidence
-        .bind_recognition_clip(&clip[..len])
-        .unwrap()
-        .interval()
+    clip.truncate(len);
+    (
+        evidence.bind_recognition_clip(&clip).unwrap().interval(),
+        clip,
+    )
 }

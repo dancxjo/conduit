@@ -7,7 +7,9 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 mod capture_source;
-pub use capture_source::{FiniteCaptureSource, QualifiedRecognitionInterval};
+pub use capture_source::{
+    FiniteCaptureSource, QualifiedRecognitionInterval, QualifiedRecognitionWindow,
+};
 mod pcm_stream;
 mod playback_projection;
 #[path = "hosted_microphone/provider_discovery.rs"]
