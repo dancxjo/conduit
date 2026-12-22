@@ -4,12 +4,17 @@ use super::{body, execution, host, residence, source};
 use conduit_core::*;
 use std::{path::Path, sync::Arc};
 
-pub fn read(
+pub fn read<T>(
     root: &Path,
     previous: conduit_body::Body,
     recovered: BoundedResourceRef,
     sequence: u64,
-) -> (Vec<u8>, conduit_body::Body) {
+    finish: impl FnOnce(
+        conduit_body::Body,
+        &conduit_body::BodyPlanningSession,
+        &conduit_std_host::body_execution::BodyRunReport,
+    ) -> T,
+) -> (Vec<u8>, T) {
     let boot = format!("boot/fresh-file-read/{sequence}");
     let original = Arc::new(residence::selected_operation(
         &root.join("snapshots"),
@@ -22,7 +27,8 @@ pub fn read(
     let (mut host, selected) = host::initialize(&compiled, root, &boot, Some(original)).unwrap();
     let selected = selected.unwrap();
     let plan = body::plan(&compiled, host.advertisement(), Some(&selected));
-    let session = body::session(plan, Some(previous), sequence, "readback");
+    let staged = body::staged_body(&plan, Some(previous), sequence, "readback");
+    let session = body::session(plan, Some(staged.clone()), sequence, "readback");
     let result = execution::run(
         &mut host,
         &session,
@@ -64,6 +70,6 @@ pub fn read(
     );
     (
         json.bytes.to_vec(),
-        body::retained(&session, report.report()),
+        finish(staged, &session, report.report()),
     )
 }
