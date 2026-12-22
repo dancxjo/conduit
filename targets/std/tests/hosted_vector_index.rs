@@ -525,3 +525,6 @@ fn construction_bounds_and_zero_cosine_vectors_refuse_before_lifecycle_change() 
     ));
     assert_eq!(state.contract.generation, 7);
 }
+
+#[path = "hosted_vector_index/fencing.rs"]
+mod fencing;

@@ -340,6 +340,7 @@ impl VectorIndexState {
         handle: &VectorIndexHandle,
     ) -> Result<u64, VectorIndexResourceRefusal> {
         self.validate_handle(handle)?;
+        self.authority(&handle.authority_identity)?;
         self.contract.generation = self
             .contract
             .generation
