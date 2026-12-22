@@ -107,7 +107,7 @@ pub(super) fn expression(
         }
     };
     let bound = match &value.operation {
-        Op::ValueContract { value, .. } => recurse(value)?,
+        Op::ValueContract { value, .. } | Op::Binding { body: value, .. } => recurse(value)?,
         Op::Input => maximum.min(output(input)?),
         Op::Projection { value: source, .. } => recurse(source)?.min(output(&value.value_type)?),
         Op::Conditional {

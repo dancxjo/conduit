@@ -82,6 +82,35 @@ fn rewrite(
             right: Box::new(rewrite(right, values, depth + 1, nodes)?),
             span: *span,
         },
+        Syntax::Match {
+            scrutinee,
+            arms,
+            span,
+        } => Syntax::Match {
+            scrutinee: Box::new(rewrite(scrutinee, values, depth + 1, nodes)?),
+            arms: arms
+                .iter()
+                .map(|arm| {
+                    Ok(crate::ExpressionMatchArm {
+                        owner: arm.owner.clone(),
+                        case: arm.case.clone(),
+                        body: rewrite(&arm.body, values, depth + 1, nodes)?,
+                    })
+                })
+                .collect::<Result<_, _>>()?,
+            span: *span,
+        },
+        Syntax::Binding {
+            name,
+            initializer,
+            body,
+            span,
+        } => Syntax::Binding {
+            name: name.clone(),
+            initializer: Box::new(rewrite(initializer, values, depth + 1, nodes)?),
+            body: Box::new(rewrite(body, values, depth + 1, nodes)?),
+            span: *span,
+        },
         Syntax::Conditional {
             condition,
             when_true,

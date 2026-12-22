@@ -6,6 +6,37 @@ pub(super) fn evaluate_node<'a>(
     input: &'a [u8],
     input_kind: Option<PrimitiveInfoKind>,
 ) -> Result<PrimitiveValue<'a>, Refusal> {
+    evaluate_scoped(node, input, input_kind, None)
+}
+
+// Fixed-width locals are copied inline. A borrowed expression result can only
+// point into its node or input, never into the invocation's lexical stack.
+pub(super) struct Local<'a> {
+    parent: Option<&'a Local<'a>>,
+    index: u16,
+    value: PrimitiveValue<'static>,
+}
+
+impl<'a> Local<'a> {
+    pub(super) fn new(
+        parent: Option<&'a Self>,
+        kind: PrimitiveInfoKind,
+        bytes: &[u8],
+    ) -> Result<Self, Refusal> {
+        Ok(Self {
+            parent,
+            index: parent.map_or(0, |local| local.index + 1),
+            value: PrimitiveValue::new(kind, bytes)?,
+        })
+    }
+}
+
+pub(super) fn evaluate_scoped<'a>(
+    node: &'a mut PreparedNode,
+    input: &'a [u8],
+    input_kind: Option<PrimitiveInfoKind>,
+    locals: Option<&Local<'_>>,
+) -> Result<PrimitiveValue<'a>, Refusal> {
     let expected = node.kind;
     let value = match &mut node.operation {
         PreparedOperation::InverseTrigonometry {
@@ -14,10 +45,10 @@ pub(super) fn evaluate_node<'a>(
             right,
             output,
         } => {
-            let a = evaluate_node(left, input, input_kind)?;
+            let a = evaluate_scoped(left, input, input_kind, locals)?;
             let b = right
                 .as_mut()
-                .map(|b| evaluate_node(b, input, input_kind))
+                .map(|b| evaluate_scoped(b, input, input_kind, locals))
                 .transpose()?;
             let n = crate::expression_inverse_trigonometry::encode(
                 *function,
@@ -28,7 +59,7 @@ pub(super) fn evaluate_node<'a>(
             PrimitiveValue::borrowed(expected, &output[..n])?
         }
         PreparedOperation::AngleReference { argument, output } => {
-            let value = evaluate_node(argument, input, input_kind)?;
+            let value = evaluate_scoped(argument, input, input_kind, locals)?;
             let length = crate::expression_angle_reference::encode(value.as_slice(), output)?;
             PrimitiveValue::borrowed(expected, &output[..length])?
         }
@@ -37,7 +68,7 @@ pub(super) fn evaluate_node<'a>(
             argument,
             output,
         } => {
-            let value = evaluate_node(argument, input, input_kind)?;
+            let value = evaluate_scoped(argument, input, input_kind, locals)?;
             let length =
                 crate::expression_trigonometry::encode(*function, value.as_slice(), output)?;
             PrimitiveValue::borrowed(expected, &output[..length])?
@@ -49,8 +80,8 @@ pub(super) fn evaluate_node<'a>(
             right,
             output,
         } => {
-            let left = evaluate_node(left, input, input_kind)?;
-            let right = evaluate_node(right, input, input_kind)?;
+            let left = evaluate_scoped(left, input, input_kind, locals)?;
+            let right = evaluate_scoped(right, input, input_kind, locals)?;
             let length = crate::expression_quantity::evaluate_into(
                 *operator,
                 kind_name(left.kind),
@@ -70,8 +101,8 @@ pub(super) fn evaluate_node<'a>(
             right,
             output,
         } => {
-            let left = evaluate_node(left, input, input_kind)?;
-            let right = evaluate_node(right, input, input_kind)?;
+            let left = evaluate_scoped(left, input, input_kind, locals)?;
+            let right = evaluate_scoped(right, input, input_kind, locals)?;
             let length = crate::mathematical_value::arithmetic(
                 *operator,
                 left.as_slice(),
@@ -89,7 +120,7 @@ pub(super) fn evaluate_node<'a>(
         }
         PreparedOperation::Literal(encoded) => PrimitiveValue::borrowed(expected, encoded)?,
         PreparedOperation::Unary { operator, operand } => {
-            let operand = evaluate_node(operand, input, input_kind)?;
+            let operand = evaluate_scoped(operand, input, input_kind, locals)?;
             evaluate_unary(*operator, expected, &operand)?
         }
         PreparedOperation::Binary {
@@ -98,26 +129,51 @@ pub(super) fn evaluate_node<'a>(
             left,
             right,
         } => {
-            let left = evaluate_node(left, input, input_kind)?;
-            let right = evaluate_node(right, input, input_kind)?;
+            let left = evaluate_scoped(left, input, input_kind, locals)?;
+            let right = evaluate_scoped(right, input, input_kind, locals)?;
             evaluate_binary(*operator, *proven, expected, &left, &right)?
+        }
+        PreparedOperation::Match(selection) => {
+            PrimitiveValue::borrowed(expected, selection.evaluate(input, locals)?)?
+        }
+        PreparedOperation::Binding { initializer, body } => {
+            let initial = evaluate_scoped(initializer, input, input_kind, locals)?;
+            let local = Local::new(locals, initial.kind, initial.as_slice())?;
+            evaluate_scoped(body, input, input_kind, Some(&local))?
+        }
+        PreparedOperation::Local(index) => {
+            let mut next = locals;
+            loop {
+                let local = next.ok_or(Refusal::InvalidProgram)?;
+                if local.index == *index {
+                    break PrimitiveValue::new(local.value.kind, local.value.as_slice())?;
+                }
+                next = local.parent;
+            }
         }
         PreparedOperation::Conditional {
             condition,
             when_true,
             when_false,
         } => {
-            let condition = evaluate_node(condition, input, input_kind)?;
+            let condition = evaluate_scoped(condition, input, input_kind, locals)?;
             let selected = if decode_bool(&condition)? {
                 when_true
             } else {
                 when_false
             };
-            evaluate_node(selected, input, input_kind)?
+            evaluate_scoped(selected, input, input_kind, locals)?
         }
-        PreparedOperation::TextMaterial(operand) => evaluate_node(operand, input, input_kind)?,
+        PreparedOperation::TextMaterial(operand) => {
+            evaluate_scoped(operand, input, input_kind, locals)?
+        }
+        PreparedOperation::FiniteFloat { call, operand } => {
+            let value = evaluate_scoped(operand, input, input_kind, locals)?;
+            let encoded = call.evaluate(value.as_slice()).ok_or(Refusal::Arithmetic)?;
+            PrimitiveValue::new(expected, &encoded)?
+        }
         PreparedOperation::Widen(operand) => {
-            let operand = evaluate_node(operand, input, input_kind)?;
+            let operand = evaluate_scoped(operand, input, input_kind, locals)?;
             primitive::evaluate_widen(expected, &operand)?
         }
         PreparedOperation::Inspection(inspection) => inspection.evaluate(input)?,
@@ -135,5 +191,93 @@ pub(super) fn evaluate_node<'a>(
         Ok(value)
     } else {
         Err(Refusal::InvalidProgram)
+    }
+}
+
+impl PreparedPortableExpressionEvaluator {
+    pub fn evaluate(&mut self, input: &[u8]) -> Result<&[u8], Refusal> {
+        self.evaluate_scoped(input, None)
+    }
+
+    pub(super) fn evaluate_scoped(
+        &mut self,
+        input: &[u8],
+        locals: Option<&Local<'_>>,
+    ) -> Result<&[u8], Refusal> {
+        if let Some(contract) = &self.input_value_contract {
+            contract
+                .validate(input)
+                .map_err(Refusal::InputValueConstraint)?;
+        }
+        if self
+            .input_maximum_bytes
+            .is_some_and(|maximum| input.len() > maximum as usize)
+        {
+            return Err(Refusal::InvalidInput);
+        }
+        let mut primitive_bytes = input;
+        let primitive_input = match &self.input {
+            PreparedInput::ResourceReference(_) => {
+                resource_reference::validate(input)?;
+                None
+            }
+            PreparedInput::Primitive {
+                kind,
+                info_kind,
+                nominal_type,
+                ..
+            } => {
+                if let Some(expected) = nominal_type {
+                    primitive_bytes = nominal::input_payload(input, expected)?;
+                }
+                quantity_profile::validate_input(
+                    info_kind,
+                    primitive_bytes,
+                    self.input.quantity_profile(),
+                )?;
+                Some(*kind)
+            }
+            PreparedInput::Structured(expected, _) => {
+                let validated = conduit_core::validate_canonical_structured_value(input)
+                    .map_err(|_| Refusal::InvalidInput)?;
+                if validated.type_bytes() != expected.as_ref() {
+                    return Err(Refusal::InvalidInput);
+                }
+                None
+            }
+        };
+        self.output.clear();
+        match &mut self.root {
+            PreparedRoot::ResourceReference(root) => root.evaluate(input, &mut self.output)?,
+            PreparedRoot::Primitive { node, nominal_type } => {
+                let value = evaluate_scoped(node, primitive_bytes, primitive_input, locals)?;
+                if let Some(value_type) = nominal_type {
+                    nominal::append_output(&mut self.output, value_type, &value)?;
+                } else {
+                    if value.length > self.output.capacity() {
+                        return Err(Refusal::InvalidProgram);
+                    }
+                    self.output.extend_from_slice(value.as_slice());
+                }
+            }
+            PreparedRoot::ScalarTape { tape, nominal_type } => {
+                let value = tape.evaluate(primitive_bytes, primitive_input)?;
+                if let Some(value_type) = nominal_type {
+                    nominal::append_output(&mut self.output, value_type, &value)?;
+                } else {
+                    if value.length > self.output.capacity() {
+                        return Err(Refusal::InvalidProgram);
+                    }
+                    self.output.extend_from_slice(value.as_slice());
+                }
+            }
+            PreparedRoot::Structured(root) => root.evaluate(input, &mut self.output, locals)?,
+        }
+        if let Some(contract) = &self.output_value_contract {
+            contract
+                .validate(&self.output)
+                .map_err(Refusal::OutputValueConstraint)?;
+        }
+        Ok(&self.output)
     }
 }

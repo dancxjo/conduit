@@ -17,7 +17,8 @@ pub(super) fn expression_body_expansion(
         .iter()
         .find(|port| port.direction == crate::RuntimePortDirection::Output)?;
     let mut expression = body.expression.clone();
-    crate::surface_parser::expression_body::bind_input(&mut expression.syntax, &input.name.text);
+    crate::surface_parser::expression_body::bind_input(&mut expression.syntax, &input.name.text)
+        .ok()?;
     let mut replacements = Vec::new();
     input_spans(&expression.syntax, &mut replacements);
     replacements.sort_by_key(|span| core::cmp::Reverse(span.start));
@@ -70,6 +71,13 @@ fn input_spans(expression: &crate::ExpressionSyntax, spans: &mut Vec<crate::Span
         E::Binary { left, right, .. } => {
             input_spans(left, spans);
             input_spans(right, spans);
+        }
+        E::Match { scrutinee, .. } => input_spans(scrutinee, spans),
+        E::Binding {
+            initializer, body, ..
+        } => {
+            input_spans(initializer, spans);
+            input_spans(body, spans);
         }
         E::Conditional {
             condition,

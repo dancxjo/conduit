@@ -16,6 +16,7 @@ pub use echo_admission::{
 };
 pub use echo_evidence::{
     BoundPlaybackEcho, PlaybackEchoEvidence, PlaybackEchoEvidenceRefusal, PlaybackEchoSummary,
+    RecognitionInterval,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -317,3 +317,6 @@ fn assert_unadmitted_stays_closed(
         assert_eq!(owner.local_face_snapshot().unwrap().revision, face.revision);
     }
 }
+
+#[path = "familiarity_display_tests.rs"]
+mod familiarity_display;

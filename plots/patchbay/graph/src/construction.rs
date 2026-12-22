@@ -21,6 +21,19 @@ impl PatchbayGraph {
         if port_count.is_none_or(|count| count > MAX_PATCHBAY_PORTS) {
             return Err(PatchbayGraphError::TooManyPorts);
         }
+        // Activation inspection uses facts beyond the source spans, so require
+        // their exact expanded identity before projecting them.
+        if !plot.activations.is_empty()
+            || plot.gears.iter().any(|gear| {
+                matches!(
+                    gear.kind_id.as_str(),
+                    "flow/each" | "flow/select" | "flow/fold" | "flow/scan"
+                )
+            })
+        {
+            plot.validate_expansion()
+                .map_err(|_| PatchbayGraphError::InvalidSourceProvenance)?;
+        }
         let gears = plot
             .gears
             .iter()
@@ -69,6 +82,35 @@ impl PatchbayGraph {
                         })
                         .collect(),
                     controls: crate::front_controls::project_controls(gear)?,
+                    activation: plot
+                        .activations
+                        .iter()
+                        .find(|activation| activation.owner_gear_id == gear.gear_id)
+                        .map(|activation| {
+                            let maximum_items = activation
+                                .mode
+                                .maximum_items()
+                                .ok_or(PatchbayGraphError::InvalidSourceProvenance)?;
+                            Ok(PatchbayActivation {
+                                child_plot: activation.selected_plot.clone(),
+                                child_checked_plot_id: activation.selected_checked_plot_id.clone(),
+                                maximum_items,
+                                accumulator_kind: activation
+                                    .accumulator_input
+                                    .as_ref()
+                                    .map(|port| port.value_kind.clone()),
+                                initial_digest: activation
+                                    .initial_accumulator_bytes
+                                    .as_deref()
+                                    .map(|initial| {
+                                        conduit_core::semantic_digest(
+                                            "patchbay/activation-initial",
+                                            initial,
+                                        )
+                                    }),
+                            })
+                        })
+                        .transpose()?,
                 })
             })
             .collect::<Result<Vec<_>, PatchbayGraphError>>()?;

@@ -71,6 +71,7 @@ pub struct PoolForecastPreparationAccount {
     pub configuration_digest: [u8; 32],
     pub source: CostSourceAttribution,
     pub calibration: Option<CostSourceAttribution>,
+    pub calibration_condition: Option<CostExecutionCondition>,
     pub execution_assumption: Option<(CostSourceAttribution, CostExecutionCondition)>,
     pub current_execution: Option<(CostSourceAttribution, CostExecutionCondition)>,
     pub stages: CostForecastStages,
@@ -88,7 +89,27 @@ impl PoolForecastPreparationAccount {
     /// establishes neither current availability nor execution authority.
     pub fn matches_pool_source(&self, s: &conduit_core::PoolCostSourceReceipt) -> bool {
         let a = &self.source;
+        let extra = self.calibration.as_ref();
+        let historical = self.execution_assumption.as_ref();
+        let expected = historical
+            .map(|(_, condition)| *condition)
+            .or(self.calibration_condition);
+        // The execution sample at dispatch may be newer than at preparation.
+        // Only the historical assumptions belong to the forecast receipt.
+        let signs = supporting_signs(
+            &a.sign_id,
+            extra.map(|c| &c.sign_id),
+            historical.map(|(h, _)| &h.sign_id),
+        );
+        let Ok((observed, expires)) = effective_window(&a.window, extra.map(|c| &c.window)) else {
+            return false;
+        };
         self.binding.realization == s.realization
+            && extra.is_some() == self.calibration_condition.is_some()
+            && expected == s.expected_execution
+            && signs.eq(&s.supporting_signs)
+            && observed == &s.observed
+            && expires == &s.expires
             && s.duration.source().unit() == Unit::resolve("s").expect("builtin Time Unit")
             && s.duration.source().coordinate() == self.upper_seconds
             && a.host_id == s.host
@@ -105,10 +126,38 @@ impl PoolForecastPreparationAccount {
             && a.sign_id == s.sign
             && a.calibration_identity == *s.calibration.identity()
             && a.calibration_revision == s.calibration.revision()
-            && a.window.observed().clock() == s.observed.clock()
-            && a.window.observed().ticks() <= s.observed.ticks()
-            && a.window.expires().ticks() >= s.expires.ticks()
     }
+}
+
+fn effective_window<'a>(
+    primary: &'a super::CostObservationWindow,
+    calibration: Option<&'a super::CostObservationWindow>,
+) -> Result<(&'a MonotonicInstant, &'a MonotonicInstant), CostEvidenceRefusal> {
+    let mut observed = primary.observed();
+    let mut expires = primary.expires();
+    if let Some(extra) = calibration {
+        if extra.observed().clock() != observed.clock() {
+            return Err(CostEvidenceRefusal::ClockQualityChanged);
+        }
+        if extra.observed().ticks() > observed.ticks() {
+            observed = extra.observed();
+        }
+        if extra.expires().ticks() < expires.ticks() {
+            expires = extra.expires();
+        }
+    }
+    Ok((observed, expires))
+}
+
+fn supporting_signs<'a>(
+    primary: &'a SignId,
+    calibration: Option<&'a SignId>,
+    historical: Option<&'a SignId>,
+) -> impl Iterator<Item = &'a SignId> {
+    calibration
+        .filter(|s| *s != primary)
+        .into_iter()
+        .chain(historical.filter(|s| *s != primary && Some(*s) != calibration))
 }
 
 pub struct PreparedPoolForecast<'a> {
@@ -145,34 +194,19 @@ pub fn prepare_pool_cost_forecast<'a>(
         return Err(PoolCostPreparationRefusal::IncompatibleFront.into());
     }
     let source = forecast.source();
-    let mut observed = source.window().observed().clone();
-    let mut expires = source.window().expires().clone();
-    let mut supporting_signs = Vec::<SignId>::with_capacity(2);
-    if let Some(calibration) = forecast.calibration() {
-        let extra = calibration.source();
-        // Each source was validated against the same independent local sample
-        // above. Intersection never converts provider wall time or Host origins.
-        if extra.window().observed().clock() != observed.clock() {
-            return Err(CostEvidenceRefusal::ClockQualityChanged.into());
-        }
-        if extra.window().observed().ticks() > observed.ticks() {
-            observed = extra.window().observed().clone();
-        }
-        if extra.window().expires().ticks() < expires.ticks() {
-            expires = extra.window().expires().clone();
-        }
-        if extra.sign() != source.sign() {
-            supporting_signs.push(extra.sign().clone());
-        }
-    }
-    if let Some(historical) = forecast.execution_assumption() {
-        let sign = historical.source().sign();
-        if sign != source.sign() && !supporting_signs.contains(sign) {
-            supporting_signs.push(sign.clone());
-        }
-        // An expired historical condition sample remains explanatory evidence;
-        // it never supplies freshness in place of current_execution.
-    }
+    let (observed, expires) = effective_window(
+        source.window(),
+        forecast.calibration().map(|c| c.source().window()),
+    )?;
+    // An expired historical condition sample remains explanatory evidence.
+    // It cannot supply freshness in place of current_execution.
+    let supporting_signs = supporting_signs(
+        source.sign(),
+        forecast.calibration().map(|c| c.source().sign()),
+        forecast.execution_assumption().map(|e| e.source().sign()),
+    )
+    .cloned()
+    .collect::<Vec<_>>();
     let revision = PoolCostCalibrationRevision::new(
         source.calibration().identity().clone(),
         source.calibration().revision(),
@@ -198,8 +232,8 @@ pub fn prepare_pool_cost_forecast<'a>(
             expected_execution: forecast.expected_execution_condition(),
             sign: source.sign(),
             supporting_signs: &supporting_signs,
-            observed: &observed,
-            expires: &expires,
+            observed,
+            expires,
             evaluated_at: input.now,
             duration,
             tolerance: input.tolerance,
@@ -223,6 +257,7 @@ pub fn prepare_pool_cost_forecast<'a>(
             calibration: forecast
                 .calibration()
                 .map(|c| CostSourceAttribution::from_source(c.source())),
+            calibration_condition: forecast.calibration().map(|c| c.condition()),
             execution_assumption: forecast.execution_assumption().map(|e| {
                 (
                     CostSourceAttribution::from_source(e.source()),

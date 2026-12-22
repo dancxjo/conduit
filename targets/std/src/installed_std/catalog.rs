@@ -47,7 +47,9 @@ use super::flow_gate_back::FLOW_GATE_SCALAR_FACTORY;
 use super::flow_join_by_key_back::FACTORY as FLOW_JOIN_BY_KEY_FACTORY;
 use super::flow_merge_text_back::FACTORY as FLOW_MERGE_TEXT_FACTORY;
 use super::flow_pressure_backs::{FLOW_BACKPRESSURE_FACTORY, FLOW_COALESCE_LATEST_FACTORY};
+use super::flow_singleton_back::FACTORY as FLOW_SINGLETON_FACTORY;
 use super::flow_state_backs::{FLOW_TEE_SCALAR_FACTORY, STATE_LATEST_SCALAR_FACTORY};
+use super::flow_traverse_back::FACTORY as FLOW_TRAVERSE_FACTORY;
 use super::flow_zip_back::FACTORY as FLOW_ZIP_FACTORY;
 use super::generated_speech_commit_back::{
     FACTORY as GENERATED_SPEECH_COMMIT_FACTORY,

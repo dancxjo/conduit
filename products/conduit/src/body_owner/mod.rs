@@ -188,7 +188,11 @@ fn scoped_todo_initial(
     if activation.selected_plot != "todo/transition" {
         return Err("installed Todo scan requires the exact transition child".into());
     }
-    let ActivationSyntax::Scan { maximum_items, .. } = &activation.mode else {
+    let ActivationSyntax::Scan {
+        maximum_items: conduit_plot::ActivationCapacity::Exact(maximum_items),
+        ..
+    } = &activation.mode
+    else {
         return Err("installed Todo activation is not scan".into());
     };
     let bytes = activation
@@ -241,7 +245,11 @@ fn scoped_thermostat_initial(
     if activation.selected_plot != "thermostat/transition" {
         return Err("installed Thermostat scan requires the exact transition child".into());
     }
-    let ActivationSyntax::Scan { maximum_items, .. } = &activation.mode else {
+    let ActivationSyntax::Scan {
+        maximum_items: conduit_plot::ActivationCapacity::Exact(maximum_items),
+        ..
+    } = &activation.mode
+    else {
         return Err("installed Thermostat activation is not scan".into());
     };
     if *maximum_items == 0 || *maximum_items > 256 {

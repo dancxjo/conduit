@@ -4,7 +4,7 @@ use conduit_kernel::scheduler::RemoteIngressOutcome;
 #[path = "../../../../architecture/plot/tests/common/allocation_probe.rs"]
 pub(crate) mod allocation_probe;
 #[path = "boundary.rs"]
-mod boundary;
+pub(crate) mod boundary;
 #[path = "terminal_signs.rs"]
 mod terminal_signs;
 #[global_allocator]

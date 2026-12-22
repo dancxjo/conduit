@@ -1,5 +1,5 @@
 //! Volatile provider state; stable installed Offers do not establish residency.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ModelResidencyState {
     Unknown,
     NotResident,

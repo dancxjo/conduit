@@ -1,0 +1,32 @@
+# Private projection only. An admitted join must establish exact utterance,
+# source, interval and clock identity before offering a candidate. No name,
+# biometric sample or authority travels through this decision.
+# Scores use one compatible, higher-is-better calibrated scale. The margin
+# is measured against a different profile, never another sample of the winner.
+type FamiliarityDisplayEvidence = {
+    private_view: Boolean
+    consent_current: Boolean
+    confirmed_binding: Boolean
+    same_utterance: Boolean
+    single_external_speaker: Boolean
+    quality_passed: Boolean
+    compatible_calibration: Boolean
+    comparison_complete: Boolean
+    result_generation: Count
+    gallery_generation: Count
+    score: Count
+    minimum_score: Count
+    separation: Count
+    minimum_separation: Count
+}
+plot familiarity-display (
+    >> evidence: FamiliarityDisplayEvidence
+    eligible: Boolean >>
+) = (
+    .private_view && .consent_current && .confirmed_binding &&
+    .same_utterance && .single_external_speaker && .quality_passed &&
+    .compatible_calibration && .comparison_complete &&
+    .result_generation == .gallery_generation &&
+    .score >= .minimum_score &&
+    .separation > 0 && .separation >= .minimum_separation
+)

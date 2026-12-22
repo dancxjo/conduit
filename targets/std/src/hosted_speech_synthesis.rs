@@ -9,6 +9,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{ffi::OsString, time::Duration};
 mod discovery;
+mod ryan_pronunciation;
 pub(crate) mod streaming;
 mod wav;
 pub use crate::hosted_language::{

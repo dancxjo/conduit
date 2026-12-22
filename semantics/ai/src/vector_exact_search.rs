@@ -1,13 +1,18 @@
 //! Deterministic bounded exact-search oracle for vector conformance.
 
-use alloc::{collections::BTreeSet, string::String, vec::Vec};
+use crate::vector_retrieval::RankedRecord;
+use alloc::{
+    collections::{BTreeSet, BinaryHeap},
+    string::String,
+    vec::Vec,
+};
 use conduit_core::ResourceBinding;
 use conduit_plot::rust_binding::BoundedSequence;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    canonical_hit_order, EntityBoundary, ExactVectorSearchRefusal, MetadataFilter, SimilarityHit,
-    SimilarityQuery, TemporalEvidenceBatch, TemporalEvidenceCandidate, TemporalEvidenceCandidates,
+    EntityBoundary, ExactVectorSearchRefusal, MetadataFilter, SimilarityHit, SimilarityQuery,
+    TemporalEvidenceBatch, TemporalEvidenceCandidate, TemporalEvidenceCandidates,
     TemporalEvidenceIdentity, TemporalEvidenceSelection, TemporalEvidenceSelectionRefusal,
     TemporalReference, TemporalSource, TemporalValidity, TransitionDirection, VectorIndexHandle,
     VectorIndexQueryAdmission, VectorIndexResourceRefusal, VectorIndexState, VectorRecord,
@@ -112,7 +117,8 @@ pub fn exact_vector_search<T: Clone>(
         eligible = temporal_matches(eligible, intent, earliest_history_complete)?;
     }
 
-    let mut hits = Vec::with_capacity(core::cmp::min(eligible.len(), query.top_k as usize));
+    let limit = query.top_k as usize;
+    let mut best = BinaryHeap::with_capacity(eligible.len().min(limit));
     for candidate in eligible {
         let score = query
             .score(&candidate.record.embedding)
@@ -123,21 +129,32 @@ pub fn exact_vector_search<T: Clone>(
         {
             continue;
         }
-        hits.push(SimilarityHit {
-            value: candidate.record.value.clone(),
+        let hit = RankedRecord {
             score,
-            rank: 1,
+            record: &candidate.record,
+        };
+        if best.len() < limit {
+            best.push(hit);
+        } else if let Some(mut worst) = best.peek_mut() {
+            if hit < *worst {
+                *worst = hit;
+            }
+        }
+    }
+    let hits = best
+        .into_sorted_vec()
+        .into_iter()
+        .enumerate()
+        .map(|(index, hit)| SimilarityHit {
+            value: hit.record.value.clone(),
+            score: hit.score,
+            rank: u32::try_from(index + 1).expect("top-k is bounded by u32"),
             index_generation: state.contract.generation,
-            source_identity: candidate.record.source_identity.clone(),
-            resource_identity: candidate.record.resource_identity.clone(),
-            temporal_provenance: candidate.record.temporal_provenance.clone(),
-        });
-    }
-    hits.sort_by(canonical_hit_order);
-    hits.truncate(query.top_k as usize);
-    for (index, hit) in hits.iter_mut().enumerate() {
-        hit.rank = u32::try_from(index + 1).expect("top-k is bounded by u32");
-    }
+            source_identity: hit.record.source_identity.clone(),
+            resource_identity: hit.record.resource_identity.clone(),
+            temporal_provenance: hit.record.temporal_provenance.clone(),
+        })
+        .collect();
 
     Ok(ExactVectorSearchResult {
         proof_class: VectorSearchProofClass::DeterministicExactOracle,

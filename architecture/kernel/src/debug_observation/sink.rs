@@ -167,7 +167,9 @@ where
             DebugEventKind::GearCompleted | DebugEventKind::Fault => {
                 self.latest_node_sequences[node]
             }
-            DebugEventKind::GearStarted | DebugEventKind::Unsupported(_) => None,
+            DebugEventKind::GearStarted
+            | DebugEventKind::ValueCoalesced
+            | DebugEventKind::Unsupported(_) => None,
         };
         let mut additional_parent_sequences = [None; super::MAX_DEBUG_ADDITIONAL_PARENTS];
         if event.kind == DebugEventKind::ValueSent {
@@ -212,7 +214,9 @@ where
                         *slot = Some(record.sequence);
                     }
                 }
-                self.latest_node_sequences[node] = Some(record.sequence);
+                if event.kind != DebugEventKind::ValueCoalesced {
+                    self.latest_node_sequences[node] = Some(record.sequence);
+                }
                 if event.kind == DebugEventKind::ValueSent {
                     self.output_started[node] = true;
                     if let Some(cord) = event.cord {

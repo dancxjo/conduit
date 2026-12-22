@@ -71,3 +71,98 @@ fn cord_waypoint_round_trip_is_bounded_face_only() {
         )
     );
 }
+
+#[test]
+fn composite_filter_layout_preserves_source_and_checked_identity() {
+    const FILTER: &str = include_str!("../../../../../semantics/audio/dsp/one-pole.conduit");
+    let source = format!(
+        "{FILTER}\nplot instrument/filter (\n    >> frame: OnePoleFrame...|\n    result: OnePoleOutcome...| >>\n) {{\n    filter: dsp/one-pole()\n    frame >> filter.frame\n    filter.result >> result\n}}\n"
+    );
+    let mut editor = PlotEditor::from_source_with_catalogs(
+        "filter.conduit".into(),
+        source.clone(),
+        conduit_plot::StartupCatalog::new(),
+        conduit_plot::ProfileCatalog::new(),
+    )
+    .unwrap();
+    let graph = editor
+        .patchbay_graph_for_authoring("instrument/filter")
+        .unwrap();
+    let [composition] = graph.compositions.as_slice() else {
+        panic!("authored filter composition");
+    };
+    assert_eq!(composition.back_name, "dsp/one-pole");
+    assert_eq!(composition.inputs[0].descriptor.port_id.as_str(), "frame");
+    assert_eq!(composition.outputs[0].descriptor.port_id.as_str(), "result");
+    assert!(!composition.input_bindings.is_empty());
+    assert!(!composition.output_bindings.is_empty());
+    let filter = graph
+        .gears
+        .iter()
+        .find(|gear| gear.source_plot == "dsp/one-pole")
+        .unwrap();
+    let source_cord = graph
+        .cords
+        .iter()
+        .find(|cord| {
+            cord.source_origin
+                .as_ref()
+                .is_some_and(|origin| origin.source_plot == "instrument/filter")
+        })
+        .unwrap();
+    let origin = source_cord.source_origin.as_ref().unwrap();
+    let span = origin.source_span;
+    assert!(source[span.start..span.end].contains(">>"));
+    let inspection = graph.inspect(&source_cord.identity).unwrap();
+    assert!(inspection
+        .exact_facts
+        .contains(&"source Plot instrument/filter".into()));
+    assert!(inspection
+        .exact_facts
+        .contains(&format!("source line {} column {}", span.line, span.column)));
+    let reference = graph.subject_ref(&filter.identity).unwrap();
+    let mut layout = PatchbayLayout::default();
+    layout.move_gear(&graph, &reference, 420, 180).unwrap();
+    let restored: PatchbayLayout =
+        serde_json::from_slice(&serde_json::to_vec(&layout).unwrap()).unwrap();
+    restored.validate().unwrap();
+    assert_eq!(restored.position(&filter.identity), Some((420, 180)));
+    assert_eq!(
+        editor
+            .patchbay_graph_for_authoring("instrument/filter")
+            .unwrap(),
+        graph
+    );
+    assert_eq!(editor.view().source, source);
+    let before_filter = editor
+        .expand_plot_for_authoring("dsp/one-pole")
+        .unwrap()
+        .expanded;
+    let edited = source.replace(
+        "let difference = .sample - low",
+        "let difference = .sample - low - 1",
+    );
+    editor.replace_source(edited).unwrap();
+    editor.recheck().unwrap();
+    let revised = editor
+        .patchbay_graph_for_authoring("instrument/filter")
+        .unwrap();
+    assert_eq!(graph.front_inputs, revised.front_inputs);
+    assert_eq!(graph.front_outputs, revised.front_outputs);
+    assert_ne!(graph.source_document_id, revised.source_document_id);
+    assert_eq!(graph.checked_plot_id, revised.checked_plot_id);
+    let after_filter = editor
+        .expand_plot_for_authoring("dsp/one-pole")
+        .unwrap()
+        .expanded;
+    assert_ne!(before_filter.checked_plot_id, after_filter.checked_plot_id);
+    assert_ne!(
+        before_filter.gears[0].configuration,
+        after_filter.gears[0].configuration
+    );
+    assert_ne!(graph.expanded_plot_id, revised.expanded_plot_id);
+    assert_eq!(
+        revised.resolve_subject_ref(&reference),
+        Err(patchbay_graph::PatchbayGraphError::StaleGraphBasis)
+    );
+}

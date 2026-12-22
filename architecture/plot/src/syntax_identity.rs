@@ -183,7 +183,13 @@ pub(crate) fn canonical_gear(gear: &CheckedCanonicalGear) -> String {
                 crate::ActivationSyntax::Scan { .. } => "activate-scan",
             },
         );
-        push_field(&mut value, &activation.mode.maximum_items().to_string());
+        match activation.mode.capacity() {
+            crate::ActivationCapacity::Exact(count) => push_field(&mut value, &count.to_string()),
+            crate::ActivationCapacity::Parameter(name) => {
+                push_field(&mut value, "capacity-parameter");
+                push_field(&mut value, name);
+            }
+        }
         push_field(&mut value, &activation.selected_plot);
         push_field(&mut value, activation.input.port_id.as_str());
         push_field(&mut value, activation.input.value_kind.as_str());
@@ -335,6 +341,28 @@ pub(crate) fn canonical_expression(expression: &crate::ExpressionSyntax) -> Stri
             push_field(&mut value, &format!("{operator:?}"));
             push_field(&mut value, &canonical_expression(left));
             push_field(&mut value, &canonical_expression(right));
+        }
+        ExpressionSyntax::Match {
+            scrutinee, arms, ..
+        } => {
+            push_field(&mut value, "variant-match");
+            push_field(&mut value, &canonical_expression(scrutinee));
+            for arm in arms {
+                push_field(&mut value, &arm.owner.text);
+                push_field(&mut value, &arm.case.text);
+                push_field(&mut value, &canonical_expression(&arm.body));
+            }
+        }
+        ExpressionSyntax::Binding {
+            name,
+            initializer,
+            body,
+            ..
+        } => {
+            push_field(&mut value, "runtime-binding");
+            push_field(&mut value, &name.text);
+            push_field(&mut value, &canonical_expression(initializer));
+            push_field(&mut value, &canonical_expression(body));
         }
         ExpressionSyntax::Conditional {
             condition,

@@ -58,7 +58,7 @@ impl Owner {
             &conduit_plot::ExpandedAuthoringPlot,
         )],
     ) -> Result<(), String> {
-        self.plan_workset_for_wake(sources, None)
+        self.plan_workset_for_wake(sources, &[])
     }
 
     pub(super) fn plan_workset_for_wake(
@@ -67,10 +67,10 @@ impl Owner {
             &crate::plot_source::CanonicalSource,
             &conduit_plot::ExpandedAuthoringPlot,
         )],
-        chime: Option<&AuthorityGrant>,
+        wake_grants: &[(&str, AuthorityGrant)],
     ) -> Result<(), String> {
         let partitions =
-            self.prepare_partitions(&self.session.evidence().body.workset, sources, chime)?;
+            self.prepare_partitions(&self.session.evidence().body.workset, sources, wake_grants)?;
         let advertised = self.host.advertisement();
         self.session
             .propose(partitions, &advertised.host_id, &advertised.boot_id)
@@ -86,7 +86,7 @@ impl Owner {
             &conduit_plot::ExpandedAuthoringPlot,
         )],
     ) -> Result<Vec<BodyPlotPlan>, String> {
-        self.prepare_partitions(workset, sources, None)
+        self.prepare_partitions(workset, sources, &[])
     }
 
     fn prepare_partitions(
@@ -96,7 +96,7 @@ impl Owner {
             &crate::plot_source::CanonicalSource,
             &conduit_plot::ExpandedAuthoringPlot,
         )],
-        chime: Option<&AuthorityGrant>,
+        wake_grants: &[(&str, AuthorityGrant)],
     ) -> Result<Vec<BodyPlotPlan>, String> {
         self.require_workset_recovered()?;
         if self.session.evidence().body.state != BodyState::Lulled
@@ -132,7 +132,7 @@ impl Owner {
                 &checked,
                 &resident,
                 self.host.advertisement(),
-                chime,
+                wake_grants,
             )?);
         }
         Ok(partitions)
@@ -143,27 +143,33 @@ impl Owner {
         plot: &conduit_plot::ExpandedAuthoringPlot,
         resident: &ResidentPlot,
     ) -> Result<BodyPlotPlan, String> {
-        self.plan_partition_for_wake(plot, resident, None)
+        self.plan_partition_for_wake(plot, resident, &[])
     }
 
     fn plan_partition_for_wake(
         &self,
         plot: &conduit_plot::ExpandedAuthoringPlot,
         resident: &ResidentPlot,
-        chime: Option<&AuthorityGrant>,
+        wake_grants: &[(&str, AuthorityGrant)],
     ) -> Result<BodyPlotPlan, String> {
         let mut grants: Vec<_> = self.host.native_source_planning_grants().cloned().collect();
-        if let Some(grant) = chime.filter(|_| {
-            plot.expanded
-                .gears
+        grants.extend(
+            wake_grants
                 .iter()
-                .any(|gear| gear.kind_id.as_str() == conduit_semantic_catalog::STARTUP_CHIME_KIND)
-        }) {
-            grants.push(grant.clone());
-        }
+                .filter(|(kind, _)| {
+                    plot.expanded
+                        .gears
+                        .iter()
+                        .any(|gear| gear.kind_id.as_str() == *kind)
+                })
+                .map(|(_, grant)| grant.clone()),
+        );
         let hosts = [self.host.advertisement().clone()];
         let mut placement_hosts = hosts.clone();
-        let chime_implementation = if chime.is_some() {
+        let chime_implementation = if wake_grants
+            .iter()
+            .any(|(kind, _)| *kind == conduit_semantic_catalog::STARTUP_CHIME_KIND)
+        {
             conduit_std_offers::STARTUP_CHIME_IMPLEMENTATION
         } else {
             conduit_std_offers::SILENT_STARTUP_CHIME_IMPLEMENTATION
@@ -302,10 +308,10 @@ impl Owner {
         plot: &conduit_plot::ExpandedAuthoringPlot,
         resident: &ResidentPlot,
         advertisement: &HostAdvertisement,
-        chime: Option<&AuthorityGrant>,
+        wake_grants: &[(&str, AuthorityGrant)],
     ) -> Result<BodyPlotPlan, String> {
         if plot.expanded.activations.is_empty() {
-            return self.plan_partition_for_wake(plot, resident, chime);
+            return self.plan_partition_for_wake(plot, resident, wake_grants);
         }
         let (state_bytes, command_bytes) = match plot.expanded.name.as_str() {
             "todo/main" => {

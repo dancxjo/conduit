@@ -6,7 +6,17 @@ pub(super) fn prepare_node(
     input_type: &conduit_core::StructuredInfoType,
     prepared_input: &PreparedInput,
 ) -> Result<PreparedNode, Refusal> {
+    prepare_scoped(node, input_type, prepared_input, &[])
+}
+
+pub(super) fn prepare_scoped(
+    node: &PortableExpressionNode,
+    input_type: &conduit_core::StructuredInfoType,
+    prepared_input: &PreparedInput,
+    locals: &[conduit_core::StructuredInfoType],
+) -> Result<PreparedNode, Refusal> {
     let kind = leaf_kind(&node.value_type)?;
+    let child = |node| prepare_scoped(node, input_type, prepared_input, locals);
     let operation = match &node.operation {
         PortableExpressionOperation::Constant(value) => {
             if value.value_type() != &node.value_type {
@@ -28,7 +38,7 @@ pub(super) fn prepare_node(
         }
         PortableExpressionOperation::Unary { operator, operand } => PreparedOperation::Unary {
             operator: *operator,
-            operand: Box::new(prepare_node(operand, input_type, prepared_input)?),
+            operand: Box::new(child(operand)?),
         },
         PortableExpressionOperation::Binary {
             operator,
@@ -49,8 +59,8 @@ pub(super) fn prepare_node(
             PreparedOperation::QuantityBinary {
                 profile: prepared_input.quantity_profile(),
                 operator: *operator,
-                left: Box::new(prepare_node(left, input_type, prepared_input)?),
-                right: Box::new(prepare_node(right, input_type, prepared_input)?),
+                left: Box::new(child(left)?),
+                right: Box::new(child(right)?),
                 output: vec![0; prepared_input.quantity_profile().maximum_encoded_bytes()],
             }
         }
@@ -70,8 +80,8 @@ pub(super) fn prepare_node(
         {
             PreparedOperation::RationalBinary {
                 operator: *operator,
-                left: Box::new(prepare_node(left, input_type, prepared_input)?),
-                right: Box::new(prepare_node(right, input_type, prepared_input)?),
+                left: Box::new(child(left)?),
+                right: Box::new(child(right)?),
                 output: vec![0; conduit_core::EXACT_RATIONAL_MAX_ENCODED_BYTES + 3],
             }
         }
@@ -80,23 +90,56 @@ pub(super) fn prepare_node(
             proven,
             left,
             right,
-        } => equality::binary(
-            *operator,
-            *proven,
-            kind,
+        } if leaf_kind(&left.value_type).is_ok() => PreparedOperation::Binary {
+            operator: *operator,
+            proven: *proven,
+            left: Box::new(child(left)?),
+            right: Box::new(child(right)?),
+        },
+        PortableExpressionOperation::Binary {
+            operator,
             left,
             right,
-            input_type,
-            prepared_input,
-        )?,
+            ..
+        } => equality::binary(*operator, kind, left, right, input_type, prepared_input)?,
+        PortableExpressionOperation::Match { scrutinee, arms } => {
+            PreparedOperation::Match(Box::new(matching::PreparedMatch::new(
+                scrutinee,
+                arms,
+                &node.value_type,
+                input_type,
+                prepared_input,
+                locals,
+            )?))
+        }
+        PortableExpressionOperation::Binding { initializer, body } => {
+            if locals.len() >= conduit_core::MAXIMUM_STRUCTURED_INFO_DEPTH
+                || !scalar_tape::supported(leaf_kind(&initializer.value_type)?)
+                || body.value_type != node.value_type
+            {
+                return Err(Refusal::InvalidProgram);
+            }
+            let mut nested = locals.to_vec();
+            nested.push(initializer.value_type.clone());
+            PreparedOperation::Binding {
+                initializer: Box::new(child(initializer)?),
+                body: Box::new(prepare_scoped(body, input_type, prepared_input, &nested)?),
+            }
+        }
+        PortableExpressionOperation::Local(index) => {
+            if locals.get(usize::from(*index)) != Some(&node.value_type) {
+                return Err(Refusal::InvalidProgram);
+            }
+            PreparedOperation::Local(*index)
+        }
         PortableExpressionOperation::Conditional {
             condition,
             when_true,
             when_false,
         } => PreparedOperation::Conditional {
-            condition: Box::new(prepare_node(condition, input_type, prepared_input)?),
-            when_true: Box::new(prepare_node(when_true, input_type, prepared_input)?),
-            when_false: Box::new(prepare_node(when_false, input_type, prepared_input)?),
+            condition: Box::new(child(condition)?),
+            when_true: Box::new(child(when_true)?),
+            when_false: Box::new(child(when_false)?),
         },
         PortableExpressionOperation::SemanticCall { kind, arguments }
             if crate::expression_inverse_trigonometry::function(kind).is_some() =>
@@ -121,11 +164,29 @@ pub(super) fn prepare_node(
         PortableExpressionOperation::SemanticCall {
             kind: call,
             arguments,
+        } if crate::expression_float::FiniteFloatCall::from_name(call).is_some() => {
+            let call = crate::expression_float::FiniteFloatCall::from_name(call)
+                .ok_or(Refusal::InvalidProgram)?;
+            let [argument] = arguments.as_slice() else {
+                return Err(Refusal::InvalidProgram);
+            };
+            let operand = child(argument)?;
+            if kind != PrimitiveInfoKind::F64 || kind_name(operand.kind) != call.source_kind() {
+                return Err(Refusal::InvalidProgram);
+            }
+            PreparedOperation::FiniteFloat {
+                call,
+                operand: Box::new(operand),
+            }
+        }
+        PortableExpressionOperation::SemanticCall {
+            kind: call,
+            arguments,
         } if crate::expression_semantic_call::integer_widening_target(call).is_some() => {
             let [argument] = arguments.as_slice() else {
                 return Err(Refusal::InvalidProgram);
             };
-            let operand = prepare_node(argument, input_type, prepared_input)?;
+            let operand = child(argument)?;
             if call != kind_name(kind)
                 || !crate::expression_semantic_call::is_strict_widening(
                     kind_name(operand.kind),

@@ -305,6 +305,7 @@ fn selected_patchbay_graph_becomes_exact_face_subjects_for_the_native_mask() {
             vec![]
         },
         controls: vec![],
+        activation: None,
     };
     let mut door = door();
     let body = body_id(9);

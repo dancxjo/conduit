@@ -1,0 +1,77 @@
+with flow/zip/exact/paired as NormalizePair
+
+type NormalizedComponent =
+    element F64
+    | zero_norm
+    | invalid_norm
+
+# 642B is the exact zip envelope for the 4B F32 and the 256B norm.
+plot numeric/divide-component (
+    >> pair: NormalizePair <= 642B
+    result: NormalizedComponent >>
+) = (
+    .1 is zero_norm ? NormalizedComponent.zero_norm :
+    !(.1 is length) ? NormalizedComponent.invalid_norm :
+    .1.length <= 0x0000000000000000 ? NormalizedComponent.invalid_norm :
+    NormalizedComponent.element(value/f64(.0) / .1.length)
+)
+
+plot numeric/retain-normalized-component (
+    >> input: NormalizedComponent <= 256B
+    result: NormalizedComponent <= 256B >>
+) = (.)
+
+plot numeric/normalize-component (
+    >> pair: NormalizePair <= 642B
+    result: NormalizedComponent <= 256B >>
+) {
+    divide: numeric/divide-component()
+    retain: numeric/retain-normalized-component()
+    pair >> divide.pair
+    divide.result >> retain.input
+    retain.result >> result
+}
+
+# Second pass over the same collection. Supply one committed NormResult from
+# the first pass as Current before traversal. Each element samples that same
+# norm and produces one typed result. Close adds no component.
+plot numeric/normalize (
+    samples: type
+    capacity: U16
+    >> vector: samples <= 1024B
+    >> norm: $NormResult <= 256B
+    results: NormalizedComponent...| <= 256B >>
+) {
+    traverse: flow/traverse()
+    sample: current/sample/finite()
+    pairs: flow/zip/exact()
+    map: activate(maximum-items = capacity) numeric/normalize-component()
+    vector >> traverse.collection
+    norm >> sample.current
+    traverse.values >> sample.trigger
+    traverse.values >> pairs.left
+    sample.value >> pairs.right
+    pairs.paired >> map.pair
+    map.result >> results
+}
+
+# The first pass and second pass receive the same admitted vector. The
+# singleton publishes the norm once, after reduction, so sampling waits for
+# the actual norm and never reads an initializer or a later replacement.
+plot numeric/normalize-collection (
+    samples: type
+    capacity: U16
+    >> vector: samples <= 1024B
+    results: NormalizedComponent...| <= 256B >>
+) {
+    measure: numeric/norm(samples = samples, capacity = capacity)
+    lift: flow/singleton()
+    retain: flow/coalesce-latest-finite()
+    map: numeric/normalize(samples = samples, capacity = capacity)
+    vector >> measure.vector
+    vector >> map.vector
+    measure.result >> lift.value
+    lift.flow >> retain.in
+    retain.out >> map.norm
+    map.results >> results
+}

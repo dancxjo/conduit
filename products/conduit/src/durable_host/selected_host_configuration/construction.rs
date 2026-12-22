@@ -88,10 +88,38 @@ pub(in crate::durable_host) fn source_for_offer(
         model::LOCAL_MODEL_IMPLEMENTATION,
     )?;
     if resident_chat {
+        // The resident projection Base admits a single shared Face pool.
+        // Price both projections while preserving any already funded capacity.
+        let face = conduit_std_offers::resident_chat_face_offer();
+        let ambient = template
+            .configuration()
+            .capabilities
+            .iter()
+            .filter_map(|intent| intent.pinned_implementation.as_deref())
+            .filter_map(conduit_std_offers::AmbientFaceProjection::for_implementation)
+            .map(|projection| projection.offer())
+            .collect::<Result<Vec<_>, _>>()?;
+        let units = ambient
+            .iter()
+            .chain([&face])
+            .flat_map(|offer| &offer.resource_requirements)
+            .filter(|r| r.class_id.as_str() == conduit_core::FACE_RESOURCE_CLASS)
+            .try_fold(0u32, |sum, r| sum.checked_add(r.units))
+            .ok_or("resident Face demand overflow")?;
+        let mut pools = host
+            .resources
+            .iter_mut()
+            .filter(|p| p.class == conduit_core::FACE_RESOURCE_CLASS);
+        let pool = pools.next().ok_or("missing resident Face pool")?;
+        if pools.next().is_some() {
+            return Err("ambiguous resident Face pool".into());
+        }
+        pool.slots = pool.slots.max(units);
+        pool.bytes = pool.bytes.max(u64::from(units));
         for capability in conduit_std_offers::resident_chat_processing_offers()
             .into_iter()
             .chain([
-                conduit_std_offers::resident_chat_face_offer(),
+                face,
                 conduit_std_offers::body_conversation_context_std_offer(),
             ])
         {
@@ -161,6 +189,40 @@ mod tests {
         assert!(source_for_offer(&reviewed, &offer, false)
             .unwrap_err()
             .contains("already declares a model"));
+    }
+
+    #[test]
+    fn resident_review_prices_both_projections_in_one_pool() {
+        for slots in [1, 2, 4] {
+            let source = TEMPLATE.replace(
+                "slots: 1, bytes: 1}",
+                &format!("slots: {slots}, bytes: {slots}}}"),
+            );
+            let template = check(&source).unwrap();
+            let output = source_for_offer(&template, &streaming(), true).unwrap();
+            let reviewed = check(&output).unwrap();
+            let resources = &reviewed.configuration().resources;
+            for mut pool in template.configuration().resources.clone() {
+                if pool.class == conduit_core::FACE_RESOURCE_CLASS {
+                    pool.slots = slots.max(2);
+                    pool.bytes = u64::from(pool.slots);
+                }
+                assert!(resources.contains(&pool));
+            }
+        }
+        let face = TEMPLATE
+            .lines()
+            .find(|line| line.contains(conduit_core::FACE_RESOURCE_CLASS))
+            .unwrap();
+        let collision = TEMPLATE.replace(
+            face,
+            &format!("{face}\n{}", face.replace("ambient/face", "second/face")),
+        );
+        assert!(
+            source_for_offer(&check(&collision).unwrap(), &streaming(), true)
+                .unwrap_err()
+                .contains("ambiguous resident Face pool")
+        );
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! Bounded block formatting that preserves domain-owned literal bytes.
 use crate::prelude::*;
-use crate::{StartupCatalog, MAXIMUM_PLOT_SOURCE_BYTES};
+use crate::{StartupCatalog, TypeDefinitionSyntax, MAXIMUM_PLOT_SOURCE_BYTES};
 
 mod opaque;
 
@@ -23,10 +23,26 @@ pub fn format_syntax(
     let scope = crate::resolve_glyph_notation_scope(&document, startup)
         .map_err(SyntaxFormatRefusal::InvalidSource)?;
     let opaque = opaque::ranges(source, &scope);
+    // Unlike delimited blocks, variant declarations use leading whitespace
+    // to distinguish cases from the next top-level statement.
+    let mut variants = document
+        .types
+        .iter()
+        .filter(|declaration| matches!(declaration.definition, TypeDefinitionSyntax::Variant(_)))
+        .map(|declaration| declaration.span)
+        .peekable();
     let mut result = String::new();
     let mut depth = 0usize;
     let mut offset = 0usize;
-    for line in source.split_inclusive('\n') {
+    for (index, line) in source.split_inclusive('\n').enumerate() {
+        let line_number = index + 1;
+        while variants
+            .peek()
+            .is_some_and(|span| span.end_line < line_number)
+        {
+            variants.next();
+        }
+        let in_variant = variants.peek().is_some_and(|span| span.line < line_number);
         let body = line.strip_suffix('\n').unwrap_or(line);
         let (body, newline) = match body.strip_suffix('\r') {
             Some(body) if line.ends_with('\n') => (body, "\r\n"),
@@ -55,7 +71,7 @@ pub fn format_syntax(
             .chars()
             .take_while(|character| matches!(character, ')' | ']' | '}'))
             .count();
-        let indentation = depth.saturating_sub(closing);
+        let indentation = depth.saturating_sub(closing) + usize::from(in_variant);
         if !text.is_empty() {
             append(&mut result, &"    ".repeat(indentation))?;
             append(&mut result, text)?;

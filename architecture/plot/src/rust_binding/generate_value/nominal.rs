@@ -30,7 +30,20 @@ pub(super) fn emit_nominal(
         StructuredInfoTypeShape::Leaf(kind) if directly_checked_integer => Some(kind),
         _ => None,
     };
-    if let Some(kind) = direct_kind {
+    let finite_only = matches!(representation.shape(),
+        StructuredInfoTypeShape::Leaf(kind) if matches!(
+            conduit_core::primitive_info_kind(kind.as_str()),
+            Some(conduit_core::PrimitiveInfoKind::F32 | conduit_core::PrimitiveInfoKind::F64)
+        )
+    ) && !contracts.is_empty()
+        && contracts.iter().all(|contract| {
+            contract.representation_path.is_empty()
+                && contract.contract.constraints.as_slice() == [ValueConstraint::FloatFinite]
+        });
+    if finite_only {
+        writeln!(out, "        if !value.is_finite() {{ return Err(NativeBindingRefusal::ViolatedConstraint {{ representation_path: Default::default(), refusal: conduit_core::ValueConstraintRefusal::FloatFinite }}); }}")
+            .expect("String writing is infallible");
+    } else if let Some(kind) = direct_kind {
         let primitive = primitive_rust_type(kind.as_str())?;
         emit_direct_integer_checks(out, "value", &primitive, contracts)?;
     } else {

@@ -132,7 +132,11 @@ fn prepare(
     if activation.selected_plot != "thermostat/transition" {
         return Err("CLI Thermostat Play requires thermostat/transition".into());
     }
-    let conduit_plot::ActivationSyntax::Scan { maximum_items, .. } = &activation.mode else {
+    let conduit_plot::ActivationSyntax::Scan {
+        maximum_items: conduit_plot::ActivationCapacity::Exact(maximum_items),
+        ..
+    } = &activation.mode
+    else {
         return Err("CLI Thermostat Play requires scan".into());
     };
     let bytes = activation

@@ -9,6 +9,7 @@ pub struct FlowZipExactBack {
     closed: [bool; 2],
     staged_close: Option<usize>,
     cancelled: bool,
+    remaining_pairs: Option<u16>,
 }
 impl FlowZipExactBack {
     fn refuse_unmatched<const P: usize>(&self, io: &mut StepIo<P>) -> StepOutcome {
@@ -34,7 +35,19 @@ impl FlowZipExactBack {
             closed: [false; 2],
             staged_close: None,
             cancelled: false,
+            remaining_pairs: None,
         })
+    }
+    pub fn prepare_bounded(
+        left: &CheckedValueContract,
+        left_type: StructuredInfoType,
+        right: &CheckedValueContract,
+        right_type: StructuredInfoType,
+        maximum_pairs: core::num::NonZeroU16,
+    ) -> Result<Self, StructuredInfoRefusal> {
+        let mut back = Self::prepare(left, left_type, right, right_type)?;
+        back.remaining_pairs = Some(maximum_pairs.get());
+        Ok(back)
     }
 }
 impl<const P: usize> StepBack<P> for FlowZipExactBack {
@@ -73,6 +86,12 @@ impl<const P: usize> StepBack<P> for FlowZipExactBack {
             return self.refuse_unmatched(io);
         }
         if self.inner.left_len.is_some() && self.inner.right_len.is_some() {
+            if self.remaining_pairs == Some(0) {
+                return StepOutcome::Fail(Failure {
+                    code: FailureCode::WorkBudgetExhausted,
+                    detail: 919,
+                });
+            }
             if !io.output_ready(PortId(0)) {
                 return StepOutcome::Await;
             }
@@ -133,6 +152,11 @@ impl<const P: usize> StepBack<P> for FlowZipExactBack {
         }
     }
     fn step_committed(&mut self) {
+        if self.inner.output_staged {
+            if let Some(remaining) = &mut self.remaining_pairs {
+                *remaining -= 1;
+            }
+        }
         <FlowZipBack as StepBack<P>>::step_committed(&mut self.inner);
         if let Some(side) = self.staged_close.take() {
             self.closed[side] = true;

@@ -940,11 +940,20 @@ impl<'a> Parser<'a> {
     }
 }
 
-fn parse_activation_maximum(text: &str) -> Result<u16, &'static str> {
-    text.parse::<u16>()
-        .ok()
-        .filter(|value| *value > 0)
-        .ok_or("maximum-items must be an exact positive u16 decimal")
+fn parse_activation_maximum(text: &str) -> Result<crate::ActivationCapacity, &'static str> {
+    use crate::ActivationCapacity;
+    if let Ok(value @ 1..=u16::MAX) = text.parse::<u16>() {
+        return Ok(ActivationCapacity::Exact(value));
+    }
+    if is_name(text)
+        && text
+            .chars()
+            .next()
+            .is_some_and(|first| first.is_alphabetic() || first == '_')
+    {
+        return Ok(ActivationCapacity::Parameter(text.into()));
+    }
+    Err("maximum-items must be a positive u16 decimal or exact U16 startup parameter")
 }
 
 fn has_top_level_cord(text: &str, scope: Option<&crate::GlyphNotationScope>) -> bool {

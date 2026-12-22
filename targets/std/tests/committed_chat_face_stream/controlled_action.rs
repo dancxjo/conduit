@@ -13,7 +13,11 @@ use conduit_face::{Face, MaskShow};
 use sha2::{Digest, Sha256};
 
 pub(crate) fn controlled_turn(text: &str, sequence: u64) -> PreparedTurn {
-    prepare(&[1000; 160], sequence, |clip| {
+    controlled_samples(text, sequence, &[1000; 160])
+}
+
+pub(crate) fn controlled_samples(text: &str, sequence: u64, samples: &[i16]) -> PreparedTurn {
+    prepare(samples, sequence, |clip| {
         let result = conduit_tongues::recognized_result(
             Sha256::digest(clip).into(),
             clip.len() as u32,
@@ -93,14 +97,16 @@ pub(crate) fn prepare_at(
 impl PreparedTurn {
     pub(crate) fn qualified_turn(&self) -> super::host::hosted_microphone::PlaybackEchoTurn<'_> {
         let bound = self.evidence.bind_recognition_clip(&self.clip).unwrap();
-        PlaybackEchoTurnLimits {
+        let turn = PlaybackEchoTurnLimits {
             minimum_projected_frames: 1_600,
             minimum_projected_power_permille: 950,
             maximum_residual_power_permille: 180,
             minimum_addressing_residual_power_permille: 750,
         }
         .route(&self.recognition, &bound)
-        .unwrap()
+        .unwrap();
+        assert_eq!(turn.interval(), bound.interval());
+        turn
     }
 
     pub(crate) fn action(

@@ -83,6 +83,35 @@ pub(super) fn isolate_nested_semantic_call(
                 right: Box::new(rewrite(right, call)?),
                 span: *span,
             },
+            ExpressionSyntax::Match {
+                scrutinee,
+                arms,
+                span,
+            } => ExpressionSyntax::Match {
+                scrutinee: Box::new(rewrite(scrutinee, call)?),
+                arms: arms
+                    .iter()
+                    .map(|arm| {
+                        Ok(crate::ExpressionMatchArm {
+                            owner: arm.owner.clone(),
+                            case: arm.case.clone(),
+                            body: rewrite(&arm.body, call)?,
+                        })
+                    })
+                    .collect::<Result<_, _>>()?,
+                span: *span,
+            },
+            ExpressionSyntax::Binding {
+                name,
+                initializer,
+                body,
+                span,
+            } => ExpressionSyntax::Binding {
+                name: name.clone(),
+                initializer: Box::new(rewrite(initializer, call)?),
+                body: Box::new(rewrite(body, call)?),
+                span: *span,
+            },
             ExpressionSyntax::Conditional {
                 condition,
                 when_true,
@@ -145,6 +174,15 @@ pub(super) fn contains_semantic_call(expression: &crate::ExpressionSyntax) -> bo
         crate::ExpressionSyntax::Binary { left, right, .. } => {
             contains_semantic_call(left) || contains_semantic_call(right)
         }
+        crate::ExpressionSyntax::Match {
+            scrutinee, arms, ..
+        } => {
+            contains_semantic_call(scrutinee)
+                || arms.iter().any(|arm| contains_semantic_call(&arm.body))
+        }
+        crate::ExpressionSyntax::Binding {
+            initializer, body, ..
+        } => contains_semantic_call(initializer) || contains_semantic_call(body),
         crate::ExpressionSyntax::Conditional {
             condition,
             when_true,
