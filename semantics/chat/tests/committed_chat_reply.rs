@@ -528,3 +528,49 @@ fn private_turns_follow_fresh_approvals_even_when_words_are_identical() {
         assert_eq!(prepare(&names, next), Err(ChatStateRefusal::InvalidFace));
     }
 }
+
+#[test]
+fn named_view_cannot_be_reused_as_shared_even_with_its_own_identity() {
+    use conduit_chat::{
+        prepare_private_human_turns as project, prepare_shared_chat_successor as restore,
+    };
+    let mut state = chat(8);
+    for turn in ["withdrawn", "remaining"] {
+        state.receive_committed_human(turn, b"Hello").unwrap();
+    }
+    let shared = state.face().unwrap();
+    let named = project(
+        &shared,
+        &shared.identity,
+        &[("withdrawn", "Alex")],
+        shared.revision + 1,
+    )
+    .unwrap()
+    .unwrap();
+    // Valid Face integrity and a matching expected ID alone do not prove
+    // the input is the canonical shared transcript.
+    named.validate().unwrap();
+    assert_eq!(
+        project(
+            &named,
+            &named.identity,
+            &[("remaining", "Sam")],
+            named.revision + 1
+        ),
+        Err(ChatStateRefusal::InvalidFace)
+    );
+    assert_eq!(
+        restore(&named, &named.identity, named.revision),
+        Err(ChatStateRefusal::InvalidFace)
+    );
+    let restored = restore(&shared, &shared.identity, named.revision).unwrap();
+    assert_eq!(restored.subjects, shared.subjects);
+    assert!(project(
+        &restored,
+        &restored.identity,
+        &[("remaining", "Sam")],
+        restored.revision + 1
+    )
+    .unwrap()
+    .is_some());
+}
