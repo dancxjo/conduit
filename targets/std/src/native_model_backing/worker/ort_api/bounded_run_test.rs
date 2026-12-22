@@ -195,6 +195,10 @@ fn child() -> ! {
         let snapshot = linux::Snapshot::capture(std::process::id()).unwrap();
         let private = snapshot.private_capacity().unwrap();
         eprintln!("before freeze private writable bytes={private}");
+        assert!(
+            private <= 256 * 1024 * 1024,
+            "private mapping ceiling exceeded"
+        );
         drop(snapshot);
         linux::freeze().unwrap();
         let mut sizes = [0usize; 4];
