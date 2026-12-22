@@ -30,7 +30,7 @@ pub(super) fn whisper_turn(
     .unwrap();
     // Prepare the recorded turn outside the observer. This measures the adapter
     // separately and never waits for a child process in the Body scheduler.
-    super::controlled::prepare(samples, sequence, |clip| {
+    super::controlled::prepare_at(samples, sequence * samples.len() as u64, |clip| {
         let start = std::time::Instant::now();
         let result = adapter.recognize_clip(clip, &language, || false).unwrap();
         eprintln!("Whisper clip recognized in {:?}", start.elapsed());

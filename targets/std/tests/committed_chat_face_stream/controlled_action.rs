@@ -44,14 +44,6 @@ pub(crate) struct PreparedTurn {
     recognition: Vec<u8>,
 }
 
-pub(crate) fn prepare(
-    raw: &[i16],
-    sequence: u64,
-    recognize: impl FnOnce(&[u8]) -> Vec<u8>,
-) -> PreparedTurn {
-    prepare_at(raw, sequence * raw.len() as u64, recognize)
-}
-
 pub(crate) fn prepare_at(
     raw: &[i16],
     first_frame: u64,
