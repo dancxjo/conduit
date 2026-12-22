@@ -41,6 +41,7 @@ impl Room {
         let settings = conduit_tongues::EndpointSettings::from_configuration(&[
             field("minimum-rms-millionths", 17_000),
             field("onset-window-frames", 12),
+            field("trailing-silence-frames", 65),
         ])
         .unwrap();
         let mut endpoint = QueuedEnergyEndpoint::configured(settings);
