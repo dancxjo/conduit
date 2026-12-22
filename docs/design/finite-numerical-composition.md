@@ -32,10 +32,17 @@ a separate bounded port and remains part of the expanded graph.
 
 | Source | Lines before | Lines after | Named catalog or Plot Gear declarations before | After |
 |---|---:|---:|---:|---:|
-| Integer dot product | 48 | 38 | 6 | 2 |
+| Integer dot product | 49 | 39 | 6 | 2 |
 | Norm | 78 | 67 | 7 | 2 |
 | Cosine | 88 | 80 | 6 | 2 |
 
 Line counts include comments and blank lines. The Gear column counts named
 ordinary catalogue and Plot calls. It excludes the Fold declarations, which
 remain named with explicit bounds. The numbers describe authoring size.
+
+The hosted dot-product comparison runs the explicit and concise Plots with
+one sealed scheduler per form at 3 and 64 elements. The test compares the
+selected Backs, clocked Fold limits, retained bytes, external Fore and
+internal queue envelopes, output under acknowledgment, and exact integer
+result. Both forms use the 209-byte Fold item envelope admitted by exact
+zip for two I32 components.
