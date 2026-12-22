@@ -90,12 +90,39 @@ fn recover(root: &Path, reference: &BoundedResourceRef) {
     let (adapter, lookup) = open(&pages).unwrap();
     let opened = start.elapsed();
     let search_start = std::time::Instant::now();
-    let result = gallery_play::search(
-        adapter,
-        serde_json::to_vec(&query).unwrap(),
-        c.bounds.maximum_results,
-    );
-    let searched = search_start.elapsed();
+    let mut prepared = gallery_play::PreparedSearch::prepare(adapter, c.bounds.maximum_results);
+    let setup = search_start.elapsed();
+    let full = serde_json::to_vec(&query).unwrap();
+    let result = prepared.run(full.clone());
+    let mut first = query.clone();
+    first.embedding = corpus()[0].record.embedding.clone();
+    first.top_k = 1;
+    let one = serde_json::to_vec(&first).unwrap();
+    // Separate Plays share only the installed Host and verified Plan.
+    let mut timings = [[std::time::Duration::ZERO; 9]; 2];
+    for sample in 0..9 {
+        for (workload, bytes) in [one.clone(), full.clone()].into_iter().enumerate() {
+            let start = std::time::Instant::now();
+            let next = prepared.run(bytes);
+            timings[workload][sample] = start.elapsed();
+            assert_eq!(next.candidate_count, N as u32);
+            if workload == 0 {
+                assert_eq!(next.hits.len(), 1);
+                assert_eq!(next.hits[0].source_identity, "source/00");
+                assert_eq!(
+                    next.hits[0].index_generation,
+                    result.hits[0].index_generation
+                );
+                assert_eq!(next.hits[0].score.value(), 1.0);
+            } else {
+                assert_eq!(next.hits, result.hits);
+            }
+        }
+    }
+    for samples in &mut timings {
+        samples.sort_unstable();
+    }
+    let [single, all] = timings.map(|samples| samples[4]);
     assert_eq!(result.hits.len(), N);
     assert_eq!(result.candidate_count, N as u32);
     // Include a distinct competitor, but omit most of the authorized gallery.
@@ -162,7 +189,7 @@ fn recover(root: &Path, reference: &BoundedResourceRef) {
         item.publish(&writer, &gear).unwrap();
     }
     let published = start.elapsed();
-    eprintln!("records={N} reopen={opened:?} planned_search={searched:?} prepare_and_publish_upsert={published:?}");
+    eprintln!("records={N} reopen={opened:?} setup={setup:?} median_play_top1={single:?} median_play_full={all:?} prepare_and_publish_upsert={published:?}");
     let mut next = c.clone();
     next.generation = revised.proposed_mutation().generation;
     let (reader, gear) = storage(
