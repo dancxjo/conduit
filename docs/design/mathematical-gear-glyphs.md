@@ -60,3 +60,15 @@ The Unicode and explicitly rebound ASCII spellings have identical checked and
 expanded Plot identities. Each sealed Plan retains its own authored Source
 identity. The named version exposes the intermediate Gear and its ports, which
 helps when the proof needs to show where a bound or refinement applies.
+
+## Prelude review
+
+A default binding needs one stable ordinary Kind across the profiles that
+claim to support it. Each qualified exact zip today selects a concrete
+element Type and finite pair capacity from its catalogue. The checked dot
+product is a source Plot whose exact Fore appears after its collection Type
+and capacity are specialized. The qualified examples therefore use local
+bindings at the point where those contracts are known. A future default for
+`⋅` can use the existing prelude mechanism after a stable dot callable with
+an exact Fore is available across the intended targets. `sans glyphs`
+continues to provide the existing opt-out, and named calls remain available.

@@ -101,3 +101,64 @@ fn editor_admits_both_ipa_branches_with_explicit_checked_basis() {
     editor.expand_plot("speech").unwrap();
     editor.expand_plot_for_authoring("speech").unwrap();
 }
+
+#[test]
+fn editor_retains_the_numeric_kind_and_operand_roles_of_a_mathematical_alias() {
+    use crate::GraphCordStage;
+    use conduit_core::{kind_id, CheckedValueContract, StructuredInfoType};
+    use conduit_plot::{format_syntax, ProfileCatalog, StartupCatalog};
+
+    let component = CheckedValueContract::new(kind_id("value/i32"), 4, vec![]).unwrap();
+    let scalar = StructuredInfoType::leaf(component.value_kind.clone()).unwrap();
+    let mut startup = StartupCatalog::new();
+    let mut profiles = ProfileCatalog::new();
+    conduit_semantic_catalog::install_flow_zip_bounded_exact_kind(
+        &component,
+        &scalar,
+        &component,
+        &scalar,
+        3,
+        &mut startup,
+        &mut profiles,
+    )
+    .unwrap();
+    let source = "sans glyphs\nwith flow/zip/exact as ⋈\nwith flow/zip/exact/paired as NumericPair\nplot pair-values (\n >> left: I32...| <= 4B\n >> right: I32...| <= 4B\n pairs: NumericPair...| <= 256B >>\n) {\n left ⋈ right >> pairs\n}\n";
+    let formatted = format_syntax(source, &startup).unwrap();
+    let mut editor = PlotEditor::from_source_with_catalogs(
+        "pair-values.conduit".into(),
+        source.into(),
+        startup,
+        profiles,
+    )
+    .unwrap();
+    let first = editor.patchbay_graph_for_authoring("pair-values").unwrap();
+    let view = editor.view();
+    let plot = view
+        .checked
+        .plots
+        .iter()
+        .find(|plot| plot.name == "pair-values")
+        .unwrap();
+    assert!(plot.cords[0].stages.iter().any(|stage| {
+        matches!(
+            stage,
+            GraphCordStage::RelationalGear { operands, kind, input_ports, output_port }
+            if operands == &["left", "right"] && kind == "flow/zip/exact"
+                && input_ports == &["left", "right"] && output_port == "paired"
+        )
+    }));
+    let selected = plot
+        .items
+        .iter()
+        .find(|item| item.identity == plot.cords[0].identity)
+        .unwrap();
+    assert!(source[selected.source_span.start..selected.source_span.end].contains("⋈"));
+    assert_eq!(first.gears[0].kind_id.as_str(), "flow/zip/exact");
+    editor.replace_source(formatted.clone()).unwrap();
+    editor.recheck().unwrap();
+    let reopened = editor.patchbay_graph_for_authoring("pair-values").unwrap();
+    assert_eq!(editor.view().source, formatted);
+    assert_eq!(first.checked_plot_id, reopened.checked_plot_id);
+    assert_eq!(first.expanded_plot_id, reopened.expanded_plot_id);
+    assert_ne!(first.source_document_id, reopened.source_document_id);
+}
