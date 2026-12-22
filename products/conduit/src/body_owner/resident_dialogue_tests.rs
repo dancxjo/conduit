@@ -1,6 +1,6 @@
 //! Unscripted room progression. The spoken encounter owns routing. The
 //! observer only learns when to listen and which committed text to render.
-use super::{Instant, Owner, Questions, Viewer, host, reply, room};
+use super::{host, reply, room, Instant, Owner, Questions, Viewer};
 use host::body_execution::{
     spoken_encounter::{OwnerEncounter, OwnerSpokenRoute, SpokenObservation},
     spoken_follow_up::ActiveSpokenFollowUp,
@@ -40,8 +40,8 @@ impl Dialogue {
                 // The independent stimulus audit is retrospective. No cue
                 // or expected route participates in dispatch or playback.
                 if let Some(path) = std::env::var_os("CONDUIT_PROOF_ROOM_AUDIT") {
-                    use Route::{Chat, Reading};
                     use std::io::Write;
+                    use Route::{Chat, Reading};
                     std::fs::File::create_new(path)
                         .unwrap()
                         .write_all(self.observed.as_flattened())
