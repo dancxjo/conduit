@@ -58,6 +58,13 @@ pub(crate) fn palette_semantics() -> Vec<(StandardKindContract, Kind)> {
         },
     ));
     entries.push((keyboard_contract(), keyboard_semantic_contract()));
+    entries.extend([
+        (dsp_demand_contract(), dsp_demand_semantic_contract()),
+        (
+            audio_play_contract(),
+            audio_play_contract().into_semantic_contract(AUDIO_PLAY_REVISION),
+        ),
+    ]);
     entries.extend(application_contracts().into_iter().map(|description| {
         let kind = application_semantic_contract(description.clone());
         (description, kind)

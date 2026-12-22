@@ -22,6 +22,7 @@ impl PatchbayHostAdapter for HostedPatchbayAdapter {
             PatchbayHostProfile::Signal => StdHostComposition::minimal().with_signal(),
             PatchbayHostProfile::Text => StdHostComposition::minimal().with_text(),
             PatchbayHostProfile::Authoring => StdHostComposition::minimal()
+                .with_time()
                 .with_text()
                 .with_math()
                 .with_face(),
@@ -87,5 +88,31 @@ impl PatchbayHostAdapter for HostedPatchbayAdapter {
             },
             output,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn authoring_offers_dsp_and_render_clock_without_acquiring_a_sink() {
+        let advertisement = HostedPatchbayAdapter
+            .advertisement(
+                HostId::from("dsp-palette/host"),
+                BootId::from("dsp-palette/boot"),
+                OfferGeneration(1),
+                PatchbayHostProfile::Authoring,
+            )
+            .unwrap();
+        let offers = |kind| {
+            advertisement
+                .capabilities
+                .iter()
+                .any(|offer| offer.kind_id.as_str() == kind)
+        };
+        assert!(offers("audio/render-demand"));
+        assert!(offers("audio/dsp/render-periodic"));
+        assert!(!offers("audio/play"));
     }
 }
