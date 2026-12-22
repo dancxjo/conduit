@@ -13,6 +13,9 @@ use conduit_core::{
 };
 use serde::{Deserialize, Serialize};
 
+mod recurrence;
+pub use recurrence::{FiniteRecurrenceEvidence, FiniteRecurrenceRefusal};
+
 const MAXIMUM_PROGRAM_HEX_BYTES: usize = 64 * 1024;
 const MAXIMUM_NODES: u16 = 512;
 
@@ -63,6 +66,7 @@ pub struct ArithmeticBackAnchor<'a> {
 pub struct VerifiedArithmeticEvidence {
     evidence: ArithmeticEvidence,
     gear: CheckedGear,
+    recurrence_fore: Option<recurrence::RecurrenceFore>,
 }
 
 impl VerifiedArithmeticEvidence {
@@ -152,6 +156,7 @@ impl ArithmeticEvidence {
         Ok(VerifiedArithmeticEvidence {
             evidence,
             gear: gear.clone(),
+            recurrence_fore: recurrence::RecurrenceFore::for_gear(&expanded, gear),
         })
     }
 
@@ -176,19 +181,7 @@ fn read_expanded<'a>(
         .find(|gear| &gear.gear_id == gear_id)
         .filter(|gear| gear.kind_contract_revision.as_str() == PURE_EXPRESSION_REVISION)
         .ok_or(ArithmeticEvidenceRefusal::Contract)?;
-    let program = gear
-        .configuration
-        .iter()
-        .find_map(|entry| match &entry.value {
-            ConfigurationValue::Text(program) if entry.key == "program" => Some(program),
-            _ => None,
-        })
-        .ok_or(ArithmeticEvidenceRefusal::Contract)?;
-    if program.len() > MAXIMUM_PROGRAM_HEX_BYTES {
-        return Err(ArithmeticEvidenceRefusal::Capacity);
-    }
-    let program = PortableExpressionProgram::from_canonical_hex(program)
-        .map_err(|_| ArithmeticEvidenceRefusal::Program)?;
+    let program = decode_program(gear)?;
     let mut sites = Vec::new();
     collect(&program.root, &mut 0, &mut sites)?;
     let evidence = ArithmeticEvidence {
@@ -200,6 +193,24 @@ fn read_expanded<'a>(
         sites,
     };
     Ok((evidence, gear))
+}
+
+fn decode_program(
+    gear: &CheckedGear,
+) -> Result<PortableExpressionProgram, ArithmeticEvidenceRefusal> {
+    let program = gear
+        .configuration
+        .iter()
+        .find_map(|entry| match &entry.value {
+            ConfigurationValue::Text(program) if entry.key == "program" => Some(program),
+            _ => None,
+        })
+        .ok_or(ArithmeticEvidenceRefusal::Contract)?;
+    if program.len() > MAXIMUM_PROGRAM_HEX_BYTES {
+        return Err(ArithmeticEvidenceRefusal::Capacity);
+    }
+    PortableExpressionProgram::from_canonical_hex(program)
+        .map_err(|_| ArithmeticEvidenceRefusal::Program)
 }
 
 fn collect(

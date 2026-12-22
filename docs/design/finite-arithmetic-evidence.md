@@ -36,3 +36,22 @@ For an Interval with `.start <= .end`, the checker establishes that
 `.end - .start` fits its unsigned result. The same Type permits zero as a
 start value, so `.end / .start` still refuses a zero divisor during Play.
 A changed Source or forged disposition fails replay.
+
+## Induction over finite state
+
+A verified receipt can check a U16 Value-to-Value transition over an explicitly
+supplied closed interval. The verifier first checks the initial value against
+that interval. It then prepares the exact expression and evaluates its
+successor for every state in the interval under the checked input and output
+Fore contracts. A refused step or successor outside the interval prevents an
+inductive receipt. The work is limited to 1,024
+states and the same 512-node transition profile.
+
+The belief prediction specimen uses integer permille. Its transition
+`(1000 + 7 * p) / 10` starts at 400 and preserves `0..=1000` for all 1,001
+possible states. The transition uses the no-observation prediction from the
+[two-state recurrence example](https://github.com/dancxjo/conduit/issues/7515).
+Changing the coefficients to `(2000 + 9 * p) / 10` produces successor 1,001
+at state 890 and refuses the proof. The receipt covers this one-step function
+and initializer. The enclosing scan still owns cadence, accepted item
+limits, closure and cancellation.

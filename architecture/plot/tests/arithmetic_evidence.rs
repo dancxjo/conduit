@@ -122,3 +122,47 @@ fn foreign_source_forged_checks_and_invalid_expansion_refuse() {
         Err(ArithmeticEvidenceRefusal::Expansion)
     );
 }
+
+#[test]
+fn belief_prediction_is_inductive_over_the_exact_per_mille_state_domain() {
+    let source = "plot belief/predict (\n >> probability: U16 in 0..=1000\n predicted: U16 >>\n) = ((1000 + 7 * .) / 10)\n";
+    let verify = |source: &str| {
+        let graph = expanded(source, "belief/predict");
+        let gear = &graph.gears[0].gear_id;
+        ArithmeticEvidence::from_expanded(&graph, gear)
+            .unwrap()
+            .verify(
+                source,
+                "belief/predict",
+                gear,
+                &StartupCatalog::new(),
+                &ProfileCatalog::new(),
+            )
+            .unwrap()
+    };
+    let step = verify(source);
+    let invariant = step.verify_u16_recurrence(400, 0..=1000).unwrap();
+    assert_eq!(invariant.checked_states, 1001);
+    assert_eq!(invariant.initial, 400);
+    assert_eq!(invariant.domain, 0..=1000);
+    assert_eq!(
+        step.verify_u16_recurrence(1001, 0..=1000),
+        Err(FiniteRecurrenceRefusal::InitialOutsideDomain { initial: 1001 })
+    );
+    assert_eq!(
+        step.verify_u16_recurrence(400, 0..=u16::MAX),
+        Err(FiniteRecurrenceRefusal::Capacity)
+    );
+    assert_eq!(
+        step.verify_u16_recurrence(400, 0..=1001),
+        Err(FiniteRecurrenceRefusal::TransitionRefused { state: 1001 })
+    );
+    let changed = verify(&source.replace("1000 + 7 * .", "2000 + 9 * ."));
+    assert_eq!(
+        changed.verify_u16_recurrence(400, 0..=1000),
+        Err(FiniteRecurrenceRefusal::SuccessorOutsideDomain {
+            state: 890,
+            successor: 1001,
+        })
+    );
+}
