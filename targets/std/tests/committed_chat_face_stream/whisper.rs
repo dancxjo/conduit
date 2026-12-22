@@ -27,8 +27,7 @@ pub(crate) fn whisper_turn(
         LanguageVarietyPolicy::LanguageSufficient,
     )
     .unwrap();
-    // Prepare the recorded turn outside the observer. This measures the adapter
-    // separately and never waits for a child process in the Body scheduler.
+    // The test measures recognition separately from generation and playback.
     super::controlled::prepare_at(samples, first_frame, |clip| {
         let start = std::time::Instant::now();
         let result = adapter.recognize_clip(clip, &language, || false).unwrap();

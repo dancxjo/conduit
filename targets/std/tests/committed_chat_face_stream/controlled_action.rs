@@ -121,9 +121,12 @@ impl PreparedTurn {
         let routed = mask
             .route_recognized_interaction(face, show, &turn, None, sequence)
             .map_err(|why| format!("route recognized input: {why:?}"))?;
-        let SpokenRecognitionInteraction::Chat(action) = routed else {
-            return Err("recognition did not yield a Chat action".into());
-        };
-        Ok(action)
+        match routed {
+            SpokenRecognitionInteraction::Chat(action) => Ok(action),
+            SpokenRecognitionInteraction::Reading(_) => {
+                Err("recognized a Face reading command".into())
+            }
+            SpokenRecognitionInteraction::PerceptionOnly => Err("no qualified user event".into()),
+        }
     }
 }
