@@ -71,9 +71,10 @@ elif participant:
     test_name = 'participant_microphone_reaches_committed'
 elif context_trial:
     test_name = 'context_microphone_reaches_four'
+import sys
+sys.dont_write_bytecode = True
+from room_voice import RoomVoice
 if not participant:
-    import sys
-    sys.dont_write_bytecode = True
     from room_return import compare_return, cue_scores, response_frames, verify_response_clock
     if synthetic_dialogue:
         verify_response_clock()
@@ -87,25 +88,15 @@ def read(f, n):
     if len(b) != n:
         raise ValueError('early close')
     return b
-engine = sp.Popen(['timeout', '360' if resident else '95', root / 'probe/target/release/tongues-ryan-worker', voice, str(voice) + '.json'], env=dict(os.environ, LD_LIBRARY_PATH=str(root / 'ort')), stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.DEVNULL)
-atexit.register(engine.terminate)
-assert read(engine.stdout, 4) == bytes(4)
+capture_seconds = 920 if listening else 145 if renewal else 85
+# Include owner connection, preparation, capture and drain in one budget.
+engine = RoomVoice(root, voice, 45 + 260 + capture_seconds + 95 if resident else 95)
+atexit.register(engine.close)
 
 def packets(text):
     # Only the fixture's pronunciation changes. The Face keeps the spelling.
     b = re.sub('\\bOakesworth\\b', 'Oaks worth', text).encode()
-    assert 0 < len(b) <= 1024
-    engine.stdin.write(struct.pack('<I', len(b)) + b)
-    engine.stdin.flush()
-    total = 0
-    while True:
-        n = int.from_bytes(read(engine.stdout, 4), 'little')
-        if n == 0:
-            break
-        total += n
-        assert n <= 8192 and n % 2 == 0 and total <= 1323000
-        yield read(engine.stdout, n)
-    assert total
+    yield from engine.packets(b)
 
 # Only the independent stimulus clips need to be prepared before capture.
 def play_reply(audio):
@@ -223,7 +214,7 @@ lock = threading.Condition()
 
 def start_capture():
     # Owner workset preparation and fresh Boot recovery need no room audio.
-    seconds = 920 if listening else 145 if renewal else 85
+    seconds = capture_seconds
     cap = sp.Popen(ssh[:1] + ['-M'] + ssh[1:] + [f'timeout {seconds + 5} arecord -q --fatal-errors -D plughw:Device,0 -t raw -f S16_LE -r16000 -c1 -d{seconds}'], stdout=sp.PIPE)
 
     def stop():
@@ -689,3 +680,5 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
             cancel_cues.set()
             if test.poll() is None:
                 test.kill()
+
+engine.close()

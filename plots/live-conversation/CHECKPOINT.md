@@ -77,7 +77,15 @@ explicit audio authorization, the compiled `committed_chat_face_stream`
 test executable and a Tongues bundle containing the release
 `probe/target/release/tongues-ryan-worker` and its ORT library in `ort/`.
 Use the Rust worker source in the same proof directory and the pinned
-Tongues revision in the README. The foreground fixture runs on Forebrain,
+Tongues revision in the README. The observer in `room_voice.py` counts
+completed requests across cues and replies. After 32 it closes input,
+requires a successful exit and prepares a fresh worker on the next request
+within the original time budget. A truncated or abandoned stream ends the
+session. A device-free Forebrain check rendered 34 requests through Ryan
+Medium and verified clean handoff before request 33. This exercises the
+external observer only.
+
+The foreground fixture runs on Forebrain,
 with the installed Ryan Medium and Whisper Tiny English assets, local
 Gemma 3, passwordless SSH to Motherbrain, exclusive USB capture and
 playback, and the specified Forebrain mixer setting. It temporarily raises
