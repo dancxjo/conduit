@@ -86,12 +86,16 @@ fn recover(root: &Path, reference: &BoundedResourceRef) {
         filters: conduit_ai::MetadataFilters::from_values(vec![]).unwrap(),
         temporal_intent: None,
     };
+    let start = std::time::Instant::now();
     let (adapter, lookup) = open(&pages).unwrap();
+    let opened = start.elapsed();
+    let search_start = std::time::Instant::now();
     let result = gallery_play::search(
         adapter,
         serde_json::to_vec(&query).unwrap(),
         c.bounds.maximum_results,
     );
+    let searched = search_start.elapsed();
     assert_eq!(result.hits.len(), N);
     assert_eq!(result.candidate_count, N as u32);
     // Include a distinct competitor, but omit most of the authorized gallery.
@@ -126,6 +130,75 @@ fn recover(root: &Path, reference: &BoundedResourceRef) {
         let record = ExactVectorSnapshot::fetch_source(&c, located, hit, &selected, &read).unwrap();
         assert_eq!(record.value, format!("slot/{}", i / 3));
     }
+    use crate::hosted_vector_search::snapshot::{ExactVectorChange, PreparedPagedRevision};
+    let mut editor = grant();
+    editor.authority.query = false;
+    editor.authority.upsert = true;
+    editor.authority_identity = "correct".into();
+    let handle = VectorIndexState::new(c.clone(), vec![editor.clone()])
+        .unwrap()
+        .handle("correct")
+        .unwrap();
+    let mut correction = corpus().pop().unwrap();
+    correction.record.value = "corrected".into();
+    let start = std::time::Instant::now();
+    let revised = PreparedPagedRevision::prepare(
+        &c,
+        reference,
+        &manifest,
+        &pages,
+        editor,
+        &handle,
+        "correction".into(),
+        ExactVectorChange::Upsert(&correction),
+    )
+    .unwrap();
+    for item in revised
+        .pages()
+        .iter()
+        .chain(std::iter::once(revised.manifest().root()))
+    {
+        let (writer, gear) = storage(root, "update", true, item.reference());
+        item.publish(&writer, &gear).unwrap();
+    }
+    let published = start.elapsed();
+    eprintln!("records={N} reopen={opened:?} planned_search={searched:?} prepare_and_publish_upsert={published:?}");
+    let mut next = c.clone();
+    next.generation = revised.proposed_mutation().generation;
+    let (reader, gear) = storage(
+        root,
+        "revised",
+        false,
+        revised.manifest().root().reference(),
+    );
+    let fresh = ExactVectorManifest::read(&next, &reader, &gear).unwrap();
+    let reads: Vec<_> = fresh
+        .pages()
+        .iter()
+        .map(|r| storage(root, "revised", false, r))
+        .collect();
+    let (adapter, revised_lookup) = fresh
+        .reopen("process/corrected", next.clone(), grant(), &reads)
+        .unwrap();
+    let corrected = gallery_play::search(
+        adapter,
+        serde_json::to_vec(&query).unwrap(),
+        next.bounds.maximum_results,
+    );
+    let best = &corrected.hits[0];
+    assert_eq!(best.value, "corrected");
+    assert!(matches!(
+        revised_lookup.locate(&result.hits[0]),
+        Err(SnapshotRefusal::WrongGeneration)
+    ));
+    let page = revised_lookup.locate(best).unwrap();
+    let (reader, gear) = storage(root, "corrected-fetch", false, page);
+    assert_eq!(
+        ExactVectorSnapshot::fetch_source(&next, page, best, &reader, &gear)
+            .unwrap()
+            .value,
+        "corrected"
+    );
 }
 
 #[test]
@@ -154,6 +227,7 @@ fn fresh_process_opens_complete_paged_corpus_and_searches_the_last_page() {
             "--exact",
             std::thread::current().name().unwrap(),
             "--test-threads=1",
+            "--nocapture",
         ])
         .current_dir(root.path())
         .env(
@@ -162,6 +236,7 @@ fn fresh_process_opens_complete_paged_corpus_and_searches_the_last_page() {
         )
         .output()
         .unwrap();
+    eprint!("{}", String::from_utf8_lossy(&child.stderr));
     assert!(
         child.status.success()
             && String::from_utf8_lossy(&child.stdout).contains("1 passed; 0 failed"),
