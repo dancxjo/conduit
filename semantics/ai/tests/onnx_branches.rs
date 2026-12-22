@@ -78,3 +78,34 @@ fn unchosen_arm_cannot_hide_graphs_or_storage() {
         assert_eq!(check(&[yes.clone(), no].concat()), Err(expected));
     }
 }
+
+#[test]
+fn node_budget_is_shared_by_outer_graph_and_both_arms() {
+    let node = bytes(1, &bytes(4, b"Identity"));
+    let yes = branch(b"then_branch", &arm(b"Identity", &[]));
+    // Add, If and one node in each arm account for the first four slots.
+    for extra in [4092, 4093] {
+        let no = branch(b"else_branch", &arm(b"Identity", &node.repeat(extra)));
+        let result = check(&[yes.clone(), no].concat());
+        if extra == 4092 {
+            assert_eq!(result.unwrap(), ["Add", "Identity", "If"]);
+        } else {
+            assert_eq!(result, Err(E::Unsupported));
+        }
+    }
+}
+
+#[test]
+fn conflicting_arm_element_types_refuse_even_when_one_side_is_unused() {
+    let yes = branch(b"then_branch", &arm(b"Identity", &[]));
+    let no = branch(
+        b"else_branch",
+        &[
+            bytes(1, &bytes(4, b"Identity")),
+            bytes(2, b"branch"),
+            bytes(12, &port("out", 7, number(1, 4))),
+        ]
+        .concat(),
+    );
+    assert_eq!(check(&[yes, no].concat()), Err(E::Unsupported));
+}
