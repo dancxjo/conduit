@@ -75,6 +75,28 @@ authorized source generation across Lull, Wake and restart. Derived indexes
 must be replaceable from permitted evidence and stale results must lose
 eligibility immediately upon withdrawal. A surviving file grants no access.
 
+## Private graphical projection (#7525)
+
+A separate synthetic test reopens 24 exact sign-pattern vectors grouped into
+eight opaque profiles. The installed search returns a complete ranking and
+a four-hit prefix in separate Plays. The test feeds the returned hits to
+the checked ranking and private display expressions. The prefix contains a
+distinct runner-up but still fails the completeness gate.
+
+The fixture supplies a confirmed label and exact turn association. The native
+graphical Mask emits that heading immediately before the first question even
+after a second question arrives. Withdrawal or a different binding slot leaves
+the questions visible without that label. The private projection changes the
+Face identity and revision. It preserves message text, authorship and Body
+reply segments. Rebuild from the original shared Face for each decision and
+discard the previous private revision when authorization changes.
+
+This inspects graphics commands without a physical screen. It does not join
+the synthetic tone encoder trial to a real participant, supply durable consent,
+or install a private route on a live Body. The route owner must correlate the
+capture interval, utterance and current Face, fund the projection and ensure
+only the selected private audience receives it.
+
 ## Comparative protocol, pending participant consent
 
 Use the same authorized source intervals for Voxudio, SpeechBrain ECAPA-TDNN
