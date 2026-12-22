@@ -487,3 +487,44 @@ fn shared_successor_advances_only_when_needed_and_cannot_wrap() {
         Err(ChatStateRefusal::InvalidFace)
     );
 }
+
+#[test]
+fn private_turns_follow_fresh_approvals_even_when_words_are_identical() {
+    use conduit_chat::{committed_human_subject as row, prepare_private_human_turns as project};
+    let mut state = chat(8);
+    for (index, turn) in ["one", "two", "three"].into_iter().enumerate() {
+        state.receive_committed_human(turn, b"Same words").unwrap();
+        state
+            .receive_reply_for_current_turn(segment(index as u64 + 1, 0, "Same words"))
+            .unwrap();
+        state.finish_body_reply_stream().unwrap();
+    }
+    let source = state.face().unwrap();
+    let next = source.revision + 1;
+    let prepare =
+        |names: &[(&str, &str)], revision| project(&source, &source.identity, names, revision);
+    let both = prepare(&[("two", "Sam"), ("one", "Alex"), ("three", "Alex")], next)
+        .unwrap()
+        .unwrap();
+    let after = prepare(&[("missing", "Alex"), ("two", "Sam")], next + 1)
+        .unwrap()
+        .unwrap();
+    for (turn, before, remaining) in [
+        ("one", "Alex", "Human"),
+        ("two", "Sam", "Sam"),
+        ("three", "Alex", "Human"),
+    ] {
+        assert_eq!(row(&both, turn).unwrap().unwrap().name, before);
+        assert_eq!(row(&after, turn).unwrap().unwrap().name, remaining);
+    }
+    assert_eq!(after.text, source.text);
+    assert_eq!(source, state.face().unwrap());
+    assert_eq!(prepare(&[("missing", "Alex")], next).unwrap(), None);
+    for names in [
+        [("one", "Alex"), ("one", "Sam")],
+        [("one", "Alex"), ("one", "Alex")],
+        [("one", "Alex"), ("two", "")],
+    ] {
+        assert_eq!(prepare(&names, next), Err(ChatStateRefusal::InvalidFace));
+    }
+}
