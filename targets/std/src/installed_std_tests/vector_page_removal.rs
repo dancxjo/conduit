@@ -14,11 +14,11 @@ fn pages(
         .collect()
 }
 
-fn remove_slot(root: &Path) {
+fn remove_slot(root: &Path, count: usize) {
     let mut c = contract();
     let records = corpus();
-    let initial = ExactVectorManifest::prepare(&c, &records[..4]).unwrap();
-    for record in &records[..4] {
+    let initial = ExactVectorManifest::prepare(&c, &records[..count]).unwrap();
+    for record in &records[..count] {
         publish(root, &c, std::slice::from_ref(record));
     }
     let mut current = initial.root().reference().clone();
@@ -63,7 +63,7 @@ fn remove_slot(root: &Path) {
     }
     assert_eq!(
         &current,
-        ExactVectorManifest::prepare(&c, &records[3..4])
+        ExactVectorManifest::prepare(&c, &records[3..count])
             .unwrap()
             .root()
             .reference()
@@ -72,9 +72,18 @@ fn remove_slot(root: &Path) {
 
 #[test]
 fn fresh_search_excludes_every_removed_sample_and_preserves_other_sources() {
+    verify_removal(4);
+}
+
+#[test]
+fn fresh_search_after_last_slot_removal_requires_a_real_empty_manifest() {
+    verify_removal(3);
+}
+
+fn verify_removal(count: usize) {
     const CHILD: &str = "CONDUIT_TEST_REMOVE_SLOT";
     if std::env::var_os(CHILD).is_some() {
-        remove_slot(Path::new("."));
+        remove_slot(Path::new("."), count);
         return;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -120,10 +129,10 @@ fn fresh_search_excludes_every_removed_sample_and_preserves_other_sources() {
         );
         (result, lookup, manifest)
     };
-    let (old, _, _) = search(&c, &records[..4]);
+    let (old, _, _) = search(&c, &records[..count]);
     assert_eq!(old.hits[0].source_identity, "source/00");
     c.generation += 3;
-    let (fresh, lookup, manifest) = search(&c, &records[3..4]);
+    let (fresh, lookup, manifest) = search(&c, &records[3..count]);
     assert!(manifest
         .sources_for_value(
             &c,
@@ -133,12 +142,21 @@ fn fresh_search_excludes_every_removed_sample_and_preserves_other_sources() {
         )
         .unwrap()
         .is_empty());
-    assert_eq!(fresh.candidate_count, 1);
-    assert_eq!(fresh.hits.len(), 1);
     assert!(matches!(
         lookup.locate(&old.hits[0]),
         Err(SnapshotRefusal::WrongGeneration)
     ));
+    if count == 3 {
+        assert_eq!(fresh.candidate_count, 0);
+        assert!(fresh.hits.is_empty());
+        assert!(manifest.pages().is_empty());
+        let missing = tempfile::tempdir().unwrap();
+        let (reader, gear) = storage(missing.path(), "fresh", false, manifest.root().reference());
+        assert!(ExactVectorManifest::read(&c, &reader, &gear).is_err());
+        return;
+    }
+    assert_eq!(fresh.candidate_count, 1);
+    assert_eq!(fresh.hits.len(), 1);
     let hit = &fresh.hits[0];
     assert_eq!(hit.source_identity, "source/03");
     let page = lookup.locate(hit).unwrap();
