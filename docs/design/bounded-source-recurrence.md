@@ -32,7 +32,9 @@ held outputs, normal close, and allocation-free Play. Cancelling the filter
 Play while an output is held invalidates that output and subsequent input,
 and emits a cancellation Sign. The filter test compares
 one producer block with a partitioned delivery against an independent Q14
-reference. The tests exercise a single Play lifetime and retain the checked
+reference. Partitioning preserves the Source and Plan identities. Starting
+from a different initial history changes both identities on the same Host
+and Boot. The tests exercise a single Play lifetime and retain the checked
 and expanded identities in the Plan.
 
 In Patchbay, select the filter's `flow/scan` Gear to inspect the combine Plot
@@ -41,3 +43,8 @@ initial-state digest. The digest identifies the authored startup bytes. The
 input and output front cords show the closing Flow boundaries. Changing the
 initial history replaces the graph basis, so a retained selection from the
 previous graph must be resolved again.
+
+Run `cargo xtask check workspace-test-hosts-std` for the two hosted
+specimens. The planner tests in `workspace-test-foundation` check that an
+ordinary combinational loop fails before Play and that a continuity approval
+cannot promote Step state into Play state.

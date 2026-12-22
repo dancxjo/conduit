@@ -84,13 +84,16 @@ fn filter_source() -> String {
 
 #[test]
 fn one_pole_scan_retains_history_across_commands_and_held_outputs() {
+    let host = conduit_std_host::StdHost::new();
     let source = filter_source();
+    let mut baseline = None;
     for (initial, blocks, gap, hold) in [
         (0, &[5][..], 0, 1),
         (0, &[1, 2, 2][..], 3, 4),
         (4000, &[1, 2, 2][..], 3, 4),
     ] {
         let fixture = common_source_recurrence::prepare(
+            host.advertisement(),
             &source,
             "PoleMessage",
             "pole/scan",
@@ -99,6 +102,27 @@ fn one_pole_scan_retains_history_across_commands_and_held_outputs() {
                 "state(samples({{low: {initial}, high: 0, history: {initial}, remaining: 8}}))"
             ),
         );
+        let [fragment] = fixture.plan.fragments.as_slice() else {
+            panic!("one hosted filter fragment");
+        };
+        if let Some((source, plan, host, boot)) = &baseline {
+            assert_eq!(&fragment.host_id, host);
+            assert_eq!(&fragment.boot_id, boot);
+            if initial == 0 {
+                assert_eq!(&fixture.plan.source_document_id, source);
+                assert_eq!(&fixture.plan.plan_id, plan);
+            } else {
+                assert_ne!(&fixture.plan.source_document_id, source);
+                assert_ne!(&fixture.plan.plan_id, plan);
+            }
+        } else {
+            baseline = Some((
+                fixture.plan.source_document_id.clone(),
+                fixture.plan.plan_id.clone(),
+                fragment.host_id.clone(),
+                fragment.boot_id.clone(),
+            ));
+        }
         let commands = [
             (12000, false, false),
             (-12000, false, false),
@@ -148,7 +172,9 @@ fn cancelling_scan_play_invalidates_held_output() {
     };
     use conduit_kernel::{scheduler::RemoteIngressOutcome, KernelEventKind};
 
+    let host = conduit_std_host::StdHost::new();
     let fixture = common_source_recurrence::prepare(
+        host.advertisement(),
         &filter_source(),
         "PoleMessage",
         "pole/scan",

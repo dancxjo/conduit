@@ -18,13 +18,14 @@ fn message(ty: &StructuredInfoType, tag: &str, bytes: &[u8]) -> Vec<u8> {
         .unwrap()
 }
 
-fn run(source: &str, prior: i32, gap: usize, hold: usize) {
+fn run(host: &HostAdvertisement, source: &str, prior: i32, gap: usize, hold: usize) {
     let common_source_recurrence::Fixture {
         plan,
         front,
         registry,
         ty,
     } = common_source_recurrence::prepare(
+        host,
         source,
         "BeliefMessage",
         "belief/scan",
@@ -61,7 +62,8 @@ fn run(source: &str, prior: i32, gap: usize, hold: usize) {
 
 #[test]
 fn bounded_belief_scan_retains_prediction_and_recovers_by_explicit_reset() {
+    let host = conduit_std_host::StdHost::new();
     for (prior, gap, hold) in [(400, 0, 1), (400, 3, 4), (650, 3, 4)] {
-        run(SOURCE, prior, gap, hold);
+        run(host.advertisement(), SOURCE, prior, gap, hold);
     }
 }

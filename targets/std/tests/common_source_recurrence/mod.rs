@@ -16,6 +16,7 @@ pub struct Fixture {
 }
 
 pub fn prepare(
+    host: &HostAdvertisement,
     source: &str,
     state_type: &str,
     entry: &str,
@@ -84,7 +85,7 @@ pub fn prepare(
             offers.push(offer);
         }
     }
-    let mut advertisement = conduit_std_host::StdHost::new().advertisement().clone();
+    let mut advertisement = host.clone();
     advertisement.capabilities = offers;
     let hosts = [advertisement];
     let placements =
