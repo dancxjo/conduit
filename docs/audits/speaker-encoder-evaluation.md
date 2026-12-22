@@ -50,12 +50,22 @@ is needed for longer trials. Overlapping windows share evidence.
 ## Published synthetic pages and recovery (#7422, #3954)
 
 `cargo xtask check model-native-window` also runs two independent instances
-of the pinned encoder on synthetic tones. Before projecting enrollment
+of the pinned encoder on synthetic tones. In the producer process a native
+graphical Mask on a memory display presents a bounded name entry followed
+by a separate local enrollment confirmation or decline. Scripted input
+submits ordinary Face interactions. The previous entry and a previous
+session’s choice must fail against the current Show. The fixture supplies
+the session-to-participant mapping. Confirmation order is reversed relative
+to gallery slot order. The replacement process runs no introduction.
+
+Before projecting enrollment
 samples, an installed `familiarity-sample` Play checks each offer. The
-fixture supplies consent, confirmation, quality and single-speaker facts.
+fixture takes consent and participant binding from the matching scripted
+session and supplies sample confirmation, quality and single-speaker facts.
 Source qualification, capture frame bounds, playback reference coverage,
 accepted intervals and remaining capacity come from the controlled run.
-Declined offers, a repeated interval offered to the other slot, a
+A decline, another participant’s confirmation, a repeated interval offered
+to the other slot, a
 replacement producer and a full slot must each get the corresponding
 refusal. Those offers skip window conversion and inference. Each still
 yields a committed user message from controlled recognition. The trial
