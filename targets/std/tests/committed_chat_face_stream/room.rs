@@ -10,6 +10,11 @@ use std::{
     os::unix::net::UnixStream,
 };
 
+pub(super) enum Listen {
+    Address,
+    FollowUp,
+}
+
 pub(super) struct Room {
     adapter: conduit_std_host::hosted_speech_recognition::WhisperSpeechAdapter,
     end: u64,
@@ -28,7 +33,7 @@ impl Room {
             end: 0,
         }
     }
-    pub fn next(&mut self) -> PreparedTurn {
+    pub(super) fn next(&mut self, listen: Listen) -> PreparedTurn {
         let stream = &mut self.stream;
         // Open the next selected interval only after all prior audio drained.
         stream.write_all(&[0; 12]).unwrap();
@@ -41,7 +46,13 @@ impl Room {
         let settings = conduit_tongues::EndpointSettings::from_configuration(&[
             field("minimum-rms-millionths", 17_000),
             field("onset-window-frames", 12),
-            field("trailing-silence-frames", 65),
+            field(
+                "trailing-silence-frames",
+                match listen {
+                    Listen::Address => 65,
+                    Listen::FollowUp => 40,
+                },
+            ),
         ])
         .unwrap();
         let mut endpoint = QueuedEnergyEndpoint::configured(settings);

@@ -71,7 +71,7 @@ fn run_face(
     let mut room = room;
     let mut external = room.as_ref().map(|r| r.stream.try_clone().unwrap());
     let (drained, drains) = mpsc::sync_channel(2 * conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS);
-    let first_capture = room.as_mut().map(room::Room::next);
+    let first_capture = room.as_mut().map(|room| room.next(room::Listen::Address));
     let endpoint = std::env::var("CONDUIT_PROOF_OLLAMA").unwrap();
     let model = std::env::var("CONDUIT_PROOF_OLLAMA_MODEL").unwrap();
     let memory_mib = std::env::var("CONDUIT_PROOF_OLLAMA_MEMORY_MIB")
@@ -360,7 +360,7 @@ impl ExternalForeOutputAdapter for Replies<'_> {
                             break;
                         }
                     }
-                    Some(room.next())
+                    Some(room.next(room::Listen::FollowUp))
                 } else {
                     None
                 };

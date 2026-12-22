@@ -99,7 +99,7 @@ One USB capture handle spans both prompts and both answers. The second
 prompt starts only after the first reply drains. Each listen now streams
 100 ms microphone blocks to the existing Tongues endpoint detector. The
 fixture applies fixed 4× capture gain, a 17,000 millionths RMS threshold,
-a 12-frame onset window and 650 ms trailing silence. It retains up to
+a 12-frame onset window and 650 ms trailing silence on address (400 ms on follow-up). It retains up to
 600 ms extra lead-in within that listen so the quiet vocative survives.
 The earlier higher gain admitted room noise through the clip ceiling.
 Without the lead-in, the truncated question took the Face reading route.
