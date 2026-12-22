@@ -1,138 +1,149 @@
-# Conduit
+# Pete recovery index · 22 December 2026
 
-**One continuing computer, made from the computers you have.**
+This branch preserves development history. **Do not merge it into a product branch.** Each link points to the complete source tree at that revision. The index itself contains no buildable product.
 
-A computer can be more enduring than the machine doing its work.
+To inspect a revision in isolation, fetch this branch and use `git worktree add --detach ../pete-recovered SHA` with a full commit ID below. Entries under `snapshot/` capture unfinished source changes over their original parent commits. They may include debugging instrumentation and have no acceptance claim. Other names identify local branches at capture time. No running installation, private equipment state, recordings or credentials are required to inspect the source.
 
-A laptop shuts down. A browser tab closes. A sensor board loses power or is
-replaced. Yet "is this still the same computer?" need not be answered by asking
-whether one process or device is still running.
-
-**Conduit is an experimental programming and execution system for composing a
-continuing computer.** That logical computer is a **body**. It may inhabit one
-**host** or several, each offering only the implementations and resources it
-actually has. Body identity is separate from host and boot identity.
-
-You write a **plot** describing what work means and how its parts relate.
-Conduit checks the program, plans an exact and finite realization against
-present offers, resources, and authority, then executes the admitted **play**.
-Portable meaning need not carry operating-system, device, or transport choices
-just because today's implementation does.
-
-Continuity is a possibility, not perpetual execution or a requirement to grow.
-A body may lull; a plot may complete; a purpose may become ready for
-fulfillment. An authorized Fulfill action can also conclude a body while
-retaining its history. Those are different facts. None alone implies
-automatic restart, preservation of every in-flight value, or erasure of the
-body's evidence. Durable identity also depends on
-surviving continuity evidence; it cannot be recovered merely by wishing it so.
-
-Conduit is working software and an unfinished project. Try a checked program
-below, explore the browser or ConduitOS, and consult [current status](STATUS.md)
-for the exact implementation and proof boundaries.
-
-## Try it
-
-- **[Open the body Workspace](https://dancxjo.github.io/conduit/workspace/)** to meet the browser product and its resident plots
-- **[See ConduitOS running](https://dancxjo.github.io/conduit/journeys/current/conduitos/x86_64/)** in the ten-step x86_64 QEMU journey
-- **[Check the published build](https://dancxjo.github.io/conduit/current-product.html)** for development, accepted-release, publication, and proof identities
-
-To run the first hosted example, install Git and [Rust through rustup](https://rustup.rs/),
-then use the checkout's pinned toolchain:
-
-```sh
-git clone --branch dev https://github.com/dancxjo/conduit.git
-cd conduit
-cargo xtask make host std
-```
-
-This builds the repository tooling and runs [Hello](plots/hello/main.conduit)
-through the production checker, planner, and kernel. A native linker is needed;
-browser and hardware tools are not prerequisites for this example. The first
-build takes time and disk space. See [Try Conduit](docs/try-conduit.md) for the
-browser, native workbench, and ConduitOS routes.
-
-## Read a plot
-
-```conduit
-plot hello {
-    upper: text/upper
-    show: face/text("Message")
-
-    "Hello, world." >> upper >> show
-}.
-```
-
-The literal supplies text, `text/upper` makes it uppercase, and
-`face/text` presents it. The full stop after `}` makes structural drain
-semantic completion. The source chooses no OS, window, socket, or device.
-
-Three small groups explain the model:
-
-| Question | Terms |
-|---|---|
-| What should happen? | A **plot** composes semantic **kinds**. Each **gear** is one occurrence of a kind; its **fore** is the callable signature. Typed **ports** connect through **cords** carrying **info** |
-| How can it happen here? | A **host** offers **backs** that realize kinds. A **plan** selects exact backs, resources, authority, lines, and finite bounds |
-| What is happening? | A **play** executes one plan through bounded **steps**. **Signs** record evidence; a replacement plan handles changed reality explicitly |
-
-A **fore** is the function-like signature an author calls. A **face** is the
-body's human-facing meaning and agency. A **mask** realizes that face as a
-**show**. Callability and human presentation are distinct concepts.
-
-Canonical Conduitese pairs two small vocabularies. A **type** says what a value
-means; a **form** says the concrete portable shape in which that value is
-carried. A **plot** says what should happen; a **plan** selects how it will
-happen here; a **play** is that plan executing. In short: `type -> form` and
-`plot -> plan -> play`. See the
-[current language reference](wiki/Current-language-surface.md) for checked
-examples and their limits.
-
-## Choose a reading path
-
-| You want to… | Start here |
-|---|---|
-| Understand the idea | [Why Conduit](wiki/Why-Conduit.md), then the [architecture tour](wiki/Architecture-tour.md) |
-| Learn the language | [Conduitese](wiki/Conduitese.md), [examples](wiki/Conduitese-by-example.md), then [try plots](docs/try-plots.md) |
-| Find an exact contract | [Language reference](wiki/Current-language-surface.md), [glossary](wiki/Glossary.md), or [architecture reference](docs/architecture/README.md) |
-| Run a target or inspect a body | [Try Conduit](docs/try-conduit.md), [targets](targets/README.md), [Patchbay workbench](plots/patchbay/workbench/README.md) |
-| See what works and what remains | [Current status](STATUS.md) and [roadmap](docs/roadmap.md) |
-| Make a change | [Contributing](CONTRIBUTING.md) and the [repository map](docs/repository-layout.md) |
-
-The [documentation index](docs/README.md) is the full map. The
-[website handbook](https://dancxjo.github.io/conduit/handbook/) is built from
-the Markdown and diagrams in this repository's `wiki/` directory. The separate
-[GitHub wiki](https://github.com/dancxjo/conduit/wiki) is maintained manually as
-a short signpost to the [main website](https://dancxjo.github.io/conduit/).
-
-## Boundaries that matter
-
-- Authored plots describe meaning; hosts and bases own platform machinery
-- A plan is immutable and admits finite storage and mandatory work before play
-- There is one execution kernel across hosted, browser, and constrained targets
-- Reachability, membership, trust, and authority remain separate
-- A cord is a semantic connection; a line is its exact concrete carriage
-- Quiescence, completion, cancellation, pressure, and failure remain distinguishable
-
-Continuity, purpose fulfillment, semantic completion, and lifecycle retirement
-are different facts; a Body is not obliged to invent more work to persist.
-
-These are design obligations, not a claim that every target supports every
-feature. Source checks, deterministic tests, browser runs, emulator runs,
-physical hardware, human use, and accepted releases prove different things.
-[STATUS](STATUS.md) records that distinction; the [canon](docs/conduit-canon.md)
-explains the enduring design.
-
-## Repository map
-
-| Owner | Responsibility |
-|---|---|
-| `architecture/` | Identities, checking, planning, body lifecycle, and kernel execution |
-| `semantics/` and `plots/` | Portable meaning and reviewed authored compositions |
-| `mechanisms/`, `make/`, and `targets/` | Reusable mechanisms, manufacturing, and platform realization |
-| `bodies/` and `products/` | Concrete bodies and human-facing products |
-| `proof/` and `tools/` | Evidence and repository development workflows |
-| `wiki/` and `docs/` | Learning, language reference, guides, architecture, and retained history |
-
-You do not need to understand the whole system to help. Run something, find one
-behavior you can explain, and improve it. [CONTRIBUTING](CONTRIBUTING.md)
-covers setup, verification, and a focused pull request to `dev`.
+| Original thread | Recoverable commit |
+| --- | --- |
+| `codex/alsa-capture-fatal-overrun` | [587f739c2972e50f39a1c60991db0cbf66a6dc18](https://github.com/dancxjo/conduit/tree/587f739c2972e50f39a1c60991db0cbf66a6dc18) |
+| `codex/body-chat-canonical-host-calls` | [c20659b8469db14b308ab53240f807b4167d3471](https://github.com/dancxjo/conduit/tree/c20659b8469db14b308ab53240f807b4167d3471) |
+| `codex/body-fore-consumer-pressure` | [6270cae5bfca36786efc44b19ac340998697a9b3](https://github.com/dancxjo/conduit/tree/6270cae5bfca36786efc44b19ac340998697a9b3) |
+| `codex/body-plan-conversation-context` | [46e2a2f3b71b1257df7bb84c53b1d80ba2c84943](https://github.com/dancxjo/conduit/tree/46e2a2f3b71b1257df7bb84c53b1d80ba2c84943) |
+| `codex/checked-model-image-rehearsal` | [6491a66b7d2bce37c64d9d3a3006582d18efe029](https://github.com/dancxjo/conduit/tree/6491a66b7d2bce37c64d9d3a3006582d18efe029) |
+| `codex/checked-ordinary-audio-play` | [e6f2f074d98e680b8d882c1fc35763003140f712](https://github.com/dancxjo/conduit/tree/e6f2f074d98e680b8d882c1fc35763003140f712) |
+| `codex/checked-quiet-onset` | [2b05000ca96291c12cb91efd740d89d9d1d3831a](https://github.com/dancxjo/conduit/tree/2b05000ca96291c12cb91efd740d89d9d1d3831a) |
+| `codex/checked-resident-proposal` | [4fe8b714fca1f888506a721fbac458aaa95e6203](https://github.com/dancxjo/conduit/tree/4fe8b714fca1f888506a721fbac458aaa95e6203) |
+| `codex/clock-chat-current-wake` | [65f413e1e27c0764aa484dfea3d1f75335c87278](https://github.com/dancxjo/conduit/tree/65f413e1e27c0764aa484dfea3d1f75335c87278) |
+| `codex/committed-speech-pressure` | [6423e3a8bdc2028272f6f7130abd6145d2f63ea3](https://github.com/dancxjo/conduit/tree/6423e3a8bdc2028272f6f7130abd6145d2f63ea3) |
+| `codex/confirmed-cord-sign-retirement` | [4d803bc72d07262bb38df65f7d8c6dad4b63a0c8](https://github.com/dancxjo/conduit/tree/4d803bc72d07262bb38df65f7d8c6dad4b63a0c8) |
+| `codex/continuous-clock-chat-proof` | [a6462e584816d179216ae1999da05238ac6e40bf](https://github.com/dancxjo/conduit/tree/a6462e584816d179216ae1999da05238ac6e40bf) |
+| `codex/cooperative-whisper-verification` | [de1c6ffa571e11c333ac52119ad302406f0bbbc3](https://github.com/dancxjo/conduit/tree/de1c6ffa571e11c333ac52119ad302406f0bbbc3) |
+| `codex/current-funded-whisper` | [cd8906692703d10908f483f08fbacb8a168cae2d](https://github.com/dancxjo/conduit/tree/cd8906692703d10908f483f08fbacb8a168cae2d) |
+| `codex/current-pool-health-deadline` | [2f89bffb94d199547ac53c132244204a7f838c0f](https://github.com/dancxjo/conduit/tree/2f89bffb94d199547ac53c132244204a7f838c0f) |
+| `codex/current-utterance-windows` | [cea23e267a87f981fc32833cf345d51b496d8625](https://github.com/dancxjo/conduit/tree/cea23e267a87f981fc32833cf345d51b496d8625) |
+| `codex/encounter-duration` | [cdc4c1563b9131d1a2106b5c68a6d80f7d68d230](https://github.com/dancxjo/conduit/tree/cdc4c1563b9131d1a2106b5c68a6d80f7d68d230) |
+| `codex/episode-item-selection` | [8310b29324e2a7255aa9e1cff3160ee325fde67c](https://github.com/dancxjo/conduit/tree/8310b29324e2a7255aa9e1cff3160ee325fde67c) |
+| `codex/familiarity-display-policy` | [c83f047ed5ff4c9622437f244cf7f6e4c395daf5](https://github.com/dancxjo/conduit/tree/c83f047ed5ff4c9622437f244cf7f6e4c395daf5) |
+| `codex/finite-alsa-capture-pipe` | [5aee4e53a3e2ee69fc293403a28d0ef12f534068](https://github.com/dancxjo/conduit/tree/5aee4e53a3e2ee69fc293403a28d0ef12f534068) |
+| `codex/finite-generation-envelope` | [1b22d8eb6bae091c4f64df758d85e0c7e7ddecd5](https://github.com/dancxjo/conduit/tree/1b22d8eb6bae091c4f64df758d85e0c7e7ddecd5) |
+| `codex/forecast-demand-custody` | [48be73afb9eec310c705080e7f7b10b3f8e81af8](https://github.com/dancxjo/conduit/tree/48be73afb9eec310c705080e7f7b10b3f8e81af8) |
+| `codex/funded-live-flow-output` | [5792c522630414447d1df3cede87517eec6e7033](https://github.com/dancxjo/conduit/tree/5792c522630414447d1df3cede87517eec6e7033) |
+| `codex/joined-pool-demand` | [020d37aab3ea14dee4cbb03878033bbe45b20792](https://github.com/dancxjo/conduit/tree/020d37aab3ea14dee4cbb03878033bbe45b20792) |
+| `codex/joined-stream-progress` | [d0c43f789af267526b0138f8ef20f4abaccca3e0](https://github.com/dancxjo/conduit/tree/d0c43f789af267526b0138f8ef20f4abaccca3e0) |
+| `codex/local-joined-startup-proof` | [9de2f1ed4bd9da859a2f27b64ae302543bb68289](https://github.com/dancxjo/conduit/tree/9de2f1ed4bd9da859a2f27b64ae302543bb68289) |
+| `codex/local-room-proof-0816` | [f461d7fb290cb5e8d47d3bf4ca7ff6e82a1b5849](https://github.com/dancxjo/conduit/tree/f461d7fb290cb5e8d47d3bf4ca7ff6e82a1b5849) |
+| `codex/local-session-queue-proof-0830` | [01e73679bb4cb5d1e2498bbec1557ba5058c64d2](https://github.com/dancxjo/conduit/tree/01e73679bb4cb5d1e2498bbec1557ba5058c64d2) |
+| `codex/local-startup-chime-wake` | [150340cc5eb525a3ae72dd2e4466fae6e755c519](https://github.com/dancxjo/conduit/tree/150340cc5eb525a3ae72dd2e4466fae6e755c519) |
+| `codex/longest-spoken-address` | [419ced40d4dfb506ea12766752bc8e4c2ac00ac1](https://github.com/dancxjo/conduit/tree/419ced40d4dfb506ea12766752bc8e4c2ac00ac1) |
+| `codex/mask-reply-readout-progress` | [7a6fe4b85ed7fcd67aba549935c9b5d02e66d42d](https://github.com/dancxjo/conduit/tree/7a6fe4b85ed7fcd67aba549935c9b5d02e66d42d) |
+| `codex/member-begin-image-reuse` | [e727c763c7fa6b91e77a0dd35878d4d0837bfafa](https://github.com/dancxjo/conduit/tree/e727c763c7fa6b91e77a0dd35878d4d0837bfafa) |
+| `codex/member-started-context` | [78a1c5cbfbe5b4e892cb1f0ded4dbd3d9c2e6104](https://github.com/dancxjo/conduit/tree/78a1c5cbfbe5b4e892cb1f0ded4dbd3d9c2e6104) |
+| `codex/mic-pressure-deadline` | [65d58ca0f6b14a4c16417159eb22ebdff27c1506](https://github.com/dancxjo/conduit/tree/65d58ca0f6b14a4c16417159eb22ebdff27c1506) |
+| `codex/mic-stream-window` | [1caa2e4a09d62dd0c7547cfd9b6bbc48179f2c42](https://github.com/dancxjo/conduit/tree/1caa2e4a09d62dd0c7547cfd9b6bbc48179f2c42) |
+| `codex/model-completion-custody` | [818f4aebd6c43b6c3eff9863a7a22c487a39cb7e](https://github.com/dancxjo/conduit/tree/818f4aebd6c43b6c3eff9863a7a22c487a39cb7e) |
+| `codex/model-input-generation-play` | [a7bdc8cfca574dbde5b9faa33c0d0603e3a27b33](https://github.com/dancxjo/conduit/tree/a7bdc8cfca574dbde5b9faa33c0d0603e3a27b33) |
+| `codex/model-output-custody` | [21141b42dc7e9b7f275b0a8c2fa3de929496d86f](https://github.com/dancxjo/conduit/tree/21141b42dc7e9b7f275b0a8c2fa3de929496d86f) |
+| `codex/model-output-descriptor` | [21141b42dc7e9b7f275b0a8c2fa3de929496d86f](https://github.com/dancxjo/conduit/tree/21141b42dc7e9b7f275b0a8c2fa3de929496d86f) |
+| `codex/model-output-resource-validation` | [97df51c19b2427172b686eb71807290a664ad08f](https://github.com/dancxjo/conduit/tree/97df51c19b2427172b686eb71807290a664ad08f) |
+| `codex/model-provider-loss-retirement` | [89a717500549d20a2627a0feff6a7a7783391e64](https://github.com/dancxjo/conduit/tree/89a717500549d20a2627a0feff6a7a7783391e64) |
+| `codex/model-tensor-input-custody` | [b499acb5d7fb2e9ec01cfb18b655a40d760b0507](https://github.com/dancxjo/conduit/tree/b499acb5d7fb2e9ec01cfb18b655a40d760b0507) |
+| `codex/native-onnx-contract-proof` | [2ad682730d39648f7afc8744d0fe0950875a15ba](https://github.com/dancxjo/conduit/tree/2ad682730d39648f7afc8744d0fe0950875a15ba) |
+| `codex/native-output-custody` | [3aa3f527f85a50ba0ebb15e7cf06d1e60f2bc469](https://github.com/dancxjo/conduit/tree/3aa3f527f85a50ba0ebb15e7cf06d1e60f2bc469) |
+| `codex/native-output-generations` | [47d5b7e712b5fc73431d1231ae201b19bafc59d0](https://github.com/dancxjo/conduit/tree/47d5b7e712b5fc73431d1231ae201b19bafc59d0) |
+| `codex/native-reply-extent` | [0b4fbc6c0409fff4a88ef10521ee0f66fe0d1b4f](https://github.com/dancxjo/conduit/tree/0b4fbc6c0409fff4a88ef10521ee0f66fe0d1b4f) |
+| `codex/native-reply-stream` | [89624842bdb54ea63b4a366f4c89c85f40810ebf](https://github.com/dancxjo/conduit/tree/89624842bdb54ea63b4a366f4c89c85f40810ebf) |
+| `codex/native-tensor-regions` | [06a64432bf0cb07882f87e5cb7288aba4b922069](https://github.com/dancxjo/conduit/tree/06a64432bf0cb07882f87e5cb7288aba4b922069) |
+| `codex/ollama-serving-runtime-identity` | [2dba0b29d6316417b639b1e787ac5fecfb81d483](https://github.com/dancxjo/conduit/tree/2dba0b29d6316417b639b1e787ac5fecfb81d483) |
+| `codex/ollama-stream-bound-outcome` | [bb76b7f7514db083819041dfa5eb5d774c51ec6c](https://github.com/dancxjo/conduit/tree/bb76b7f7514db083819041dfa5eb5d774c51ec6c) |
+| `codex/ollama-stream-decoder-work-bound` | [e575a2984f7d3cc1581d717d9026ef8ddd482b74](https://github.com/dancxjo/conduit/tree/e575a2984f7d3cc1581d717d9026ef8ddd482b74) |
+| `codex/ollama-stream-framing` | [b247f0077959b599c2c5481ab9cf934479dd9b11](https://github.com/dancxjo/conduit/tree/b247f0077959b599c2c5481ab9cf934479dd9b11) |
+| `codex/onnx-budgeted-inspection` | [2c2a173a1519a68ab53b199319fc367c1e35a02c](https://github.com/dancxjo/conduit/tree/2c2a173a1519a68ab53b199319fc367c1e35a02c) |
+| `codex/onnx-external-custody` | [5968ab83b07cd39fd79fdbd4f11d17dfef7e7ec1](https://github.com/dancxjo/conduit/tree/5968ab83b07cd39fd79fdbd4f11d17dfef7e7ec1) |
+| `codex/onnx-input-defaults` | [02cc277c9d9c0a28a679cbdb5c8be2a65038068b](https://github.com/dancxjo/conduit/tree/02cc277c9d9c0a28a679cbdb5c8be2a65038068b) |
+| `codex/onnx-prepare-default-inputs` | [504dabcf12641cff725572682ef531cbe2adea10](https://github.com/dancxjo/conduit/tree/504dabcf12641cff725572682ef531cbe2adea10) |
+| `codex/ort-bounded-sequence` | [cc68fc942bc9d9382f8e757ef251bd62e8e59b99](https://github.com/dancxjo/conduit/tree/cc68fc942bc9d9382f8e757ef251bd62e8e59b99) |
+| `codex/ort-mixed-scalar-layout` | [cd33f352ed66ce145a691029fa0f059e77bdc691](https://github.com/dancxjo/conduit/tree/cd33f352ed66ce145a691029fa0f059e77bdc691) |
+| `codex/ort-paired-current` | [4cec56d30504f54f08f59818c8e70dcd14805985](https://github.com/dancxjo/conduit/tree/4cec56d30504f54f08f59818c8e70dcd14805985) |
+| `codex/ort-required-provider` | [16b7cc9faf3513702eb9df0c4252abc92cd57cca](https://github.com/dancxjo/conduit/tree/16b7cc9faf3513702eb9df0c4252abc92cd57cca) |
+| `codex/owner-renewal-custody-preflight` | [83661952254d99298486d18dee62a56bdf0e2150](https://github.com/dancxjo/conduit/tree/83661952254d99298486d18dee62a56bdf0e2150) |
+| `codex/owner-spoken-dispatch` | [935b4b882f2f972b41aac94f13eb8f346895d105](https://github.com/dancxjo/conduit/tree/935b4b882f2f972b41aac94f13eb8f346895d105) |
+| `codex/paired-worker-admission` | [5ac4ad25e5d0a9c3a36b1f4c73fc84bbc61162c7](https://github.com/dancxjo/conduit/tree/5ac4ad25e5d0a9c3a36b1f4c73fc84bbc61162c7) |
+| `codex/pete-committed-chat-face-rehearsal` | [dc3bd0f052742f20ec53cead117937b87fbe5b80](https://github.com/dancxjo/conduit/tree/dc3bd0f052742f20ec53cead117937b87fbe5b80) |
+| `codex/pete-configurable-endpoint` | [830c6abe2f7977055adb668558914d36265971b9](https://github.com/dancxjo/conduit/tree/830c6abe2f7977055adb668558914d36265971b9) |
+| `codex/pete-funded-flow-close` | [498bec0f89a191690b79faf8e890c1ba59c3ddf2](https://github.com/dancxjo/conduit/tree/498bec0f89a191690b79faf8e890c1ba59c3ddf2) |
+| `codex/pete-installed-owner-face-readings` | [5833937e994a5a043be4883e3139323dd130410c](https://github.com/dancxjo/conduit/tree/5833937e994a5a043be4883e3139323dd130410c) |
+| `codex/pete-installed-startup-observation` | [51a34253274a01433ac1586e792eb2c7c5ad0d43](https://github.com/dancxjo/conduit/tree/51a34253274a01433ac1586e792eb2c7c5ad0d43) |
+| `codex/pete-installed-voice-grant` | [7d4243e6ad8add09552ec49ea9a815c6f4c4a8e9](https://github.com/dancxjo/conduit/tree/7d4243e6ad8add09552ec49ea9a815c6f4c4a8e9) |
+| `codex/pete-installed-whisper-diagnostics` | [3ed9b90612f64a68958a6832499eb35462d6a377](https://github.com/dancxjo/conduit/tree/3ed9b90612f64a68958a6832499eb35462d6a377) |
+| `codex/pete-member-capture-observer` | [f76d41b880d44e9c83203dc79006c20fc992ef9d](https://github.com/dancxjo/conduit/tree/f76d41b880d44e9c83203dc79006c20fc992ef9d) |
+| `codex/pete-model-qualification` | [424653bc35cc383e4d5c7300365bf174a78d1939](https://github.com/dancxjo/conduit/tree/424653bc35cc383e4d5c7300365bf174a78d1939) |
+| `codex/pete-native-microphone-image` | [58cb3531e80dafb17af3f0fe4ce5dd2eb3ea380d](https://github.com/dancxjo/conduit/tree/58cb3531e80dafb17af3f0fe4ce5dd2eb3ea380d) |
+| `codex/pete-period-speech-dev` | [815723a68cdf368e7ec0e35d86fce33f1359776f](https://github.com/dancxjo/conduit/tree/815723a68cdf368e7ec0e35d86fce33f1359776f) |
+| `codex/pete-playback-pipe-rehearsal` | [08b54a2e8d01d774111b8275b1f2f53641341f33](https://github.com/dancxjo/conduit/tree/08b54a2e8d01d774111b8275b1f2f53641341f33) |
+| `codex/pete-recognition-text-credit` | [21419a250eecf575d7ddc62b49684bb0d97efd1f](https://github.com/dancxjo/conduit/tree/21419a250eecf575d7ddc62b49684bb0d97efd1f) |
+| `codex/pete-resident-integration-proof` | [b19ed54a6028536783d1311337792edee76312fe](https://github.com/dancxjo/conduit/tree/b19ed54a6028536783d1311337792edee76312fe) |
+| `codex/pete-resume-custody-candidate` | [790b52993302b2c8cb48fb8c4b7b800d7c1941a8](https://github.com/dancxjo/conduit/tree/790b52993302b2c8cb48fb8c4b7b800d7c1941a8) |
+| `codex/pete-return-clock-readiness` | [2b22a2561349e328aad7bc011bfe0589ced9b397](https://github.com/dancxjo/conduit/tree/2b22a2561349e328aad7bc011bfe0589ced9b397) |
+| `codex/pete-shared-face-dev` | [956d11099f727953c6b05fffae004b079ef22a2b](https://github.com/dancxjo/conduit/tree/956d11099f727953c6b05fffae004b079ef22a2b) |
+| `codex/pete-source-ownership` | [21b373cbc90eceffa6e31192d0819c4f00525e11](https://github.com/dancxjo/conduit/tree/21b373cbc90eceffa6e31192d0819c4f00525e11) |
+| `codex/pete-spoken-input-integration` | [0865c1aff961607b90e844f8b3fbfef41e737f5e](https://github.com/dancxjo/conduit/tree/0865c1aff961607b90e844f8b3fbfef41e737f5e) |
+| `codex/pete-standing-mask-contract-dev` | [028204f71b316e82506d31f9fe88ec41b715c1cf](https://github.com/dancxjo/conduit/tree/028204f71b316e82506d31f9fe88ec41b715c1cf) |
+| `codex/pete-std-text-merge-rehearsal` | [17f5199b1cbe732dc31920d4614806e4e19eba44](https://github.com/dancxjo/conduit/tree/17f5199b1cbe732dc31920d4614806e4e19eba44) |
+| `codex/pete-typed-pcm-alignment` | [5ec1e2a831e2c7cd185c80dcf765a3d2bacfa3b9](https://github.com/dancxjo/conduit/tree/5ec1e2a831e2c7cd185c80dcf765a3d2bacfa3b9) |
+| `codex/pete-utterance-windows` | [2c9ce0d2f483896b6bccb6da5cc507beac0b0f78](https://github.com/dancxjo/conduit/tree/2c9ce0d2f483896b6bccb6da5cc507beac0b0f78) |
+| `codex/pete-whisper-blank-audio` | [60c2c445d9041a7e4d5af4bd6ac98c5f8c45ffce](https://github.com/dancxjo/conduit/tree/60c2c445d9041a7e4d5af4bd6ac98c5f8c45ffce) |
+| `codex/pete-whisper-cord-byte-credit` | [016389a59f0f9ba77cae9b5cffe7a41505484d3a](https://github.com/dancxjo/conduit/tree/016389a59f0f9ba77cae9b5cffe7a41505484d3a) |
+| `codex/pool-member-reservation-storage` | [289650c4e2a712a0361e551cae4b7a232ce8a18e](https://github.com/dancxjo/conduit/tree/289650c4e2a712a0361e551cae4b7a232ce8a18e) |
+| `codex/prepare-language-for-whisper-only` | [87b1c7d97338f3c975543fa3edc1881a0334d33b](https://github.com/dancxjo/conduit/tree/87b1c7d97338f3c975543fa3edc1881a0334d33b) |
+| `codex/qualify-renewal-custody` | [23ac323cfd8a0be06976f930204c78eaba902df1](https://github.com/dancxjo/conduit/tree/23ac323cfd8a0be06976f930204c78eaba902df1) |
+| `codex/qualify-spoken-carrier` | [94ed8b2bccc6aa1e15bc5b87e2238493a7862a7e](https://github.com/dancxjo/conduit/tree/94ed8b2bccc6aa1e15bc5b87e2238493a7862a7e) |
+| `codex/qualify-spoken-refusal` | [8061f2397facf6fbb37974cd63aac9dfc3f39223](https://github.com/dancxjo/conduit/tree/8061f2397facf6fbb37974cd63aac9dfc3f39223) |
+| `codex/remote-context-layout` | [81d45cc41d6b496edbd336bf3d45e721b300a6d6](https://github.com/dancxjo/conduit/tree/81d45cc41d6b496edbd336bf3d45e721b300a6d6) |
+| `codex/remote-model-member-turn` | [7a4dd6738174895e04fde6cb79788e7756d415e6](https://github.com/dancxjo/conduit/tree/7a4dd6738174895e04fde6cb79788e7756d415e6) |
+| `codex/resident-chat-host-selection` | [570943e9d97082583c82d173e310e4870cda3683](https://github.com/dancxjo/conduit/tree/570943e9d97082583c82d173e310e4870cda3683) |
+| `codex/resident-chat-publication-admission` | [518ef6433b150f994a68c810dd24a90ecacfa201](https://github.com/dancxjo/conduit/tree/518ef6433b150f994a68c810dd24a90ecacfa201) |
+| `codex/resident-equipment-check` | [6c646946113ecfcacf7ef062109f88a943edc6a6](https://github.com/dancxjo/conduit/tree/6c646946113ecfcacf7ef062109f88a943edc6a6) |
+| `codex/resident-face-slot-encoding` | [826d2c162fe9b9184b62e9a449c57818b6076ff8](https://github.com/dancxjo/conduit/tree/826d2c162fe9b9184b62e9a449c57818b6076ff8) |
+| `codex/resident-reply-admission` | [cb621272cbed5a809bfdc29714815dd50a72e549](https://github.com/dancxjo/conduit/tree/cb621272cbed5a809bfdc29714815dd50a72e549) |
+| `codex/resident-source-workset-proof` | [27744c1b0537f9a80272ba5c6121485a9b5df2fa](https://github.com/dancxjo/conduit/tree/27744c1b0537f9a80272ba5c6121485a9b5df2fa) |
+| `codex/resident-whisper-reading` | [8ed3aaece448cac8c02f9468027d31b34069ac5f](https://github.com/dancxjo/conduit/tree/8ed3aaece448cac8c02f9468027d31b34069ac5f) |
+| `codex/retained-recognition-context` | [e0397f2db1a0d935f3597531a80b0e0604dcc6f4](https://github.com/dancxjo/conduit/tree/e0397f2db1a0d935f3597531a80b0e0604dcc6f4) |
+| `codex/review-stream-model-host` | [f2c72fbba599ab40b426368ab46a2ac8255f7965](https://github.com/dancxjo/conduit/tree/f2c72fbba599ab40b426368ab46a2ac8255f7965) |
+| `codex/selected-stream-first-chunk` | [0aff7dc74b635f7946d2d2662fa1e73925d38281](https://github.com/dancxjo/conduit/tree/0aff7dc74b635f7946d2d2662fa1e73925d38281) |
+| `codex/service-renewal-deadline` | [79be89c82914f0e707e943632f98a463879c2337](https://github.com/dancxjo/conduit/tree/79be89c82914f0e707e943632f98a463879c2337) |
+| `codex/speech-process-poll-read` | [81ae1b0c8434a62e8832355388b5467e67bfa79d](https://github.com/dancxjo/conduit/tree/81ae1b0c8434a62e8832355388b5467e67bfa79d) |
+| `codex/spoken-commit-evidence` | [22b08137e2aca56efca2cdd975a06cf28fe3cace](https://github.com/dancxjo/conduit/tree/22b08137e2aca56efca2cdd975a06cf28fe3cace) |
+| `codex/spoken-encounter-binding` | [c47c66112d9e5867f8de7124af9948786b45dd07](https://github.com/dancxjo/conduit/tree/c47c66112d9e5867f8de7124af9948786b45dd07) |
+| `codex/spoken-first-resident` | [cf0cb95a4b70ddacb87880e1ad43dba9ad0bc19f](https://github.com/dancxjo/conduit/tree/cf0cb95a4b70ddacb87880e1ad43dba9ad0bc19f) |
+| `codex/spoken-interval-custody` | [d1b32e69f5bef3c2b4f9f9e750c4cfc529c291ec](https://github.com/dancxjo/conduit/tree/d1b32e69f5bef3c2b4f9f9e750c4cfc529c291ec) |
+| `codex/spoken-terminal-evidence` | [27b1fb58d16729e81d333eeff525e1a83d0db08f](https://github.com/dancxjo/conduit/tree/27b1fb58d16729e81d333eeff525e1a83d0db08f) |
+| `codex/spoken-turn-dispatch` | [eeb1c34a82856a85f56fe919b711822e4db27311](https://github.com/dancxjo/conduit/tree/eeb1c34a82856a85f56fe919b711822e4db27311) |
+| `codex/staged-model-completion` | [b26764882a0f6d4892cb87d4e54bcb4f70e42f21](https://github.com/dancxjo/conduit/tree/b26764882a0f6d4892cb87d4e54bcb4f70e42f21) |
+| `codex/stream-chunk-owned-output` | [0ac8094f6b0f4388df0ff958744faef3d93a1229](https://github.com/dancxjo/conduit/tree/0ac8094f6b0f4388df0ff958744faef3d93a1229) |
+| `codex/stream-pool-evidence` | [21439710e7afeb2178615784fc03eff8eb10749d](https://github.com/dancxjo/conduit/tree/21439710e7afeb2178615784fc03eff8eb10749d) |
+| `codex/tensor-generation-fill` | [a178d019df50821c845d494ef74442090856deb1](https://github.com/dancxjo/conduit/tree/a178d019df50821c845d494ef74442090856deb1) |
+| `codex/tensor-partial-receipt` | [8d9cb1c7b780faa731ea11b9d1e85de3c3e21906](https://github.com/dancxjo/conduit/tree/8d9cb1c7b780faa731ea11b9d1e85de3c3e21906) |
+| `codex/turn-history-flow` | [94c7ec73d4639466199a1c1383781e2078a9847a](https://github.com/dancxjo/conduit/tree/94c7ec73d4639466199a1c1383781e2078a9847a) |
+| `codex/whisper-refusal-detail` | [4619469c371f85d8edf6bced45bb6813d571c69f](https://github.com/dancxjo/conduit/tree/4619469c371f85d8edf6bced45bb6813d571c69f) |
+| `codex/worker-stream-contract` | [172ffa25ab5564d3fce5bd6ed2c9971a7545a956](https://github.com/dancxjo/conduit/tree/172ffa25ab5564d3fce5bd6ed2c9971a7545a956) |
+| `codex/workset-retained-sources` | [39bac4428cd2e22188de2926dd83799cc446036f](https://github.com/dancxjo/conduit/tree/39bac4428cd2e22188de2926dd83799cc446036f) |
+| `codex/workset-source-multiplicity` | [74ee5a138451e4ee4210177817e5ecd37ee8b28c](https://github.com/dancxjo/conduit/tree/74ee5a138451e4ee4210177817e5ecd37ee8b28c) |
+| `rehearsal/pete-lease-interleaved` | [2e4299b5793583902284fa014f52292765841b0b](https://github.com/dancxjo/conduit/tree/2e4299b5793583902284fa014f52292765841b0b) |
+| `rehearsal/pete-lease-one-current-snapshot` | [d7cddf307a197d60f5f4f8c931869c396ed42143](https://github.com/dancxjo/conduit/tree/d7cddf307a197d60f5f4f8c931869c396ed42143) |
+| `rehearsal/pete-lease-reply-diagnostics` | [d40df84e2d8f055e311db5b7a29505ff794d9a7e](https://github.com/dancxjo/conduit/tree/d40df84e2d8f055e311db5b7a29505ff794d9a7e) |
+| `rehearsal/pete-live-lease-refresh` | [63401c7b19ec8969fff8aaba76f8c04c389d2ef0](https://github.com/dancxjo/conduit/tree/63401c7b19ec8969fff8aaba76f8c04c389d2ef0) |
+| `rehearsal/pete-native-display-drive-cache` | [6df77fb72783492de5b7304119722e655b81351e](https://github.com/dancxjo/conduit/tree/6df77fb72783492de5b7304119722e655b81351e) |
+| `rehearsal/pete-overlap-exact` | [ff79d3f66b428c69af362610a8a7844c4c18b72c](https://github.com/dancxjo/conduit/tree/ff79d3f66b428c69af362610a8a7844c4c18b72c) |
+| `rehearsal/pete-repeated-overlap` | [93513727af7179151fcd0eafb52442f286de3cd3](https://github.com/dancxjo/conduit/tree/93513727af7179151fcd0eafb52442f286de3cd3) |
+| `snapshot/authored-feedback` | [72e01aee80eae7c7fbca0d928f894baecf2ca232](https://github.com/dancxjo/conduit/tree/72e01aee80eae7c7fbca0d928f894baecf2ca232) |
+| `snapshot/cohort-stop-check` | [56c1fc4bd3b7d14f1b34f2951d71786b0f31b654](https://github.com/dancxjo/conduit/tree/56c1fc4bd3b7d14f1b34f2951d71786b0f31b654) |
+| `snapshot/confirmed-cord-signs` | [16abb36a4bae0a85ae96003f0f14ce06e23d75e7](https://github.com/dancxjo/conduit/tree/16abb36a4bae0a85ae96003f0f14ce06e23d75e7) |
+| `snapshot/drive-timing` | [2c6387920ac4308fcb95a15c4436ee62f94badb0](https://github.com/dancxjo/conduit/tree/2c6387920ac4308fcb95a15c4436ee62f94badb0) |
+| `snapshot/grounded-rehearsal` | [b5ad399a46fc491e16bc1aa65435a53ad13111c5](https://github.com/dancxjo/conduit/tree/b5ad399a46fc491e16bc1aa65435a53ad13111c5) |
+| `snapshot/installed-rename` | [e1a45a2fce69f0fbcf20e7fe09678580d178b37e](https://github.com/dancxjo/conduit/tree/e1a45a2fce69f0fbcf20e7fe09678580d178b37e) |
+| `snapshot/period-speech` | [f190d8f87d55f3afabdc67490fce4a45f6e1ae0c](https://github.com/dancxjo/conduit/tree/f190d8f87d55f3afabdc67490fce4a45f6e1ae0c) |
+| `snapshot/playback-end-probe` | [dff4480dd69aa78af0476110ebe7b515862dc6d8](https://github.com/dancxjo/conduit/tree/dff4480dd69aa78af0476110ebe7b515862dc6d8) |
+| `snapshot/pool-disconnect` | [c4489de649e055478db75554af6af86883759ca1](https://github.com/dancxjo/conduit/tree/c4489de649e055478db75554af6af86883759ca1) |
+| `snapshot/receiver-proof` | [730229b2108110dbf972cbae2392fc77f15f83ac](https://github.com/dancxjo/conduit/tree/730229b2108110dbf972cbae2392fc77f15f83ac) |
+| `snapshot/ryan-sequence-proof` | [3cc1eab07af86f84ad1c389f5fff94682f9200cd](https://github.com/dancxjo/conduit/tree/3cc1eab07af86f84ad1c389f5fff94682f9200cd) |
