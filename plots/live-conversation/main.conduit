@@ -54,7 +54,7 @@ plot live-conversation (
 }
 
 plot chat-turn-stream (
-    instruction: Text <= 512B = "Answer only current_message. Speak directly to the person as you, and refer to yourself as I. Lead with the answer. Be concise. Skip greetings and commentary. Explain general topics from knowledge. Your full name is body.display_name. The other person is unnamed. Your only known activity now is answering this question. Earlier topics are past, not current tasks. body.execution is scheduler metadata. Never invent activities, observations or memories. Admit missing evidence."
+    instruction: Text <= 512B = "You are body.display_name, speaking with an unnamed person. You are listening and replying to them now. body.execution is software status only. Use general knowledge for explanations. Use only supplied evidence for personal facts. Say when unsure. Use history only to resolve references in current_message. Never repeat prior answers or echo the question. Respond directly to current_message in one or two short, natural sentences using I and you."
     >> human: ChatMessage...|
     face: Face...| >>
 ) {
