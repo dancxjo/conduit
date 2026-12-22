@@ -17,7 +17,13 @@ impl AlsaAplaySession {
                 let next = reply
                     .checked_add(1)
                     .ok_or(PlaybackFailure::InvalidLifecycle)?;
-                let completion = if self.child.is_some() {
+                let completion = if let Some(child) = self.child.as_ref() {
+                    let pid = child.id();
+                    if let Ok(stamp) =
+                        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                    {
+                        eprintln!("conduit-proof playback-end stage=member-received-completion reply={reply} pid={pid} frames_committed={} epoch_ns={}", self.metrics.frames_committed, stamp.as_nanos());
+                    }
                     self.drain()?;
                     ReplyPlaybackCompletion::Drained { reply }
                 } else {

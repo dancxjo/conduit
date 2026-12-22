@@ -270,6 +270,12 @@ impl AlsaAplaySession {
         let previous_lifecycle = self.lifecycle;
         self.lifecycle = PlaybackLifecycle::DrainRequested;
         self.stdin.take();
+        if let (Some(child), Ok(stamp)) = (
+            self.child.as_ref(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH),
+        ) {
+            eprintln!("conduit-proof playback-end stage=member-stdin-closed pid={} frames_committed={} epoch_ns={}", child.id(), self.metrics.frames_committed, stamp.as_nanos());
+        }
         let child = self
             .child
             .as_mut()
