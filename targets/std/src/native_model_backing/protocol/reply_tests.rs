@@ -17,8 +17,8 @@ fn nonblocking_receiver_yields_between_chunks_and_preserves_next_frame() {
     // Drain the socket concurrently even on hosts with a small send buffer.
     std::thread::scope(|scope| {
         let sender = scope.spawn(|| {
-            send(&mut worker, 45, &payload, &[]).unwrap();
-            send(&mut worker, 46, &[7; 8], &[0, 1]).unwrap();
+            send(&mut worker, 45, &payload, false).unwrap();
+            send(&mut worker, 46, &[7; 8], false).unwrap();
         });
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         let mut polls = 0;
@@ -40,10 +40,10 @@ fn nonblocking_receiver_yields_between_chunks_and_preserves_next_frame() {
     });
     assert_eq!(frame.as_ptr(), address);
     assert_eq!(&frame[HEADER..], payload);
-    let mut next = [0; 14];
+    let mut next = [0; 12];
     supervisor.read_exact(&mut next).unwrap();
     assert_eq!(&next[..HEADER], &46u32.to_le_bytes());
-    assert_eq!(&next[HEADER..], &[7, 7, 7, 7, 7, 7, 7, 7, 0, 1]);
+    assert_eq!(&next[HEADER..], &[7; 8]);
 }
 
 #[test]
@@ -84,13 +84,76 @@ fn short_and_multi_chunk_writes_preserve_exact_frame_boundaries() {
     for size in [4, 8, 16, 59, 60, 61, CHUNK, CHUNK + 1, 118_784] {
         let mut sink = Sink(Vec::new(), 0);
         let payload = vec![42; size];
-        send(&mut sink, 7, &payload, &[0, 2]).unwrap();
+        send(&mut sink, 7, &payload, true).unwrap();
         assert_eq!(
             sink.0,
-            [7u32.to_le_bytes().as_slice(), &payload, &[0, 2]].concat()
+            [
+                7u32.to_le_bytes().as_slice(),
+                &(size as u32).to_le_bytes(),
+                &payload
+            ]
+            .concat()
         );
         if size <= 16 {
             assert_eq!(sink.1, 1);
         }
     }
+}
+
+#[test]
+fn bounded_extent_never_controls_allocation_or_consumes_the_next_frame() {
+    let mut frame = prepare(4 + 661_500 * 4).unwrap();
+    let address = frame.as_ptr();
+    let mut wire = Vec::new();
+    for (id, bytes) in [(1, 29_696 * 4), (2, 20_992 * 4)] {
+        send(&mut wire, id, &vec![id as u8; bytes], true).unwrap();
+    }
+    let mut input = wire.as_slice();
+    for (id, bytes) in [(1u32, 29_696 * 4), (2, 20_992 * 4)] {
+        let mut received = 0;
+        let before = input.len();
+        while !poll_bounded(&mut input, id.to_le_bytes(), &mut frame, &mut received, 4).unwrap() {
+            assert!(received < bytes + BOUNDED_HEADER);
+        }
+        assert_eq!(before - input.len(), bytes + BOUNDED_HEADER);
+        assert_eq!(received, bytes + BOUNDED_HEADER);
+        assert!(frame[BOUNDED_HEADER..received]
+            .iter()
+            .all(|&b| b == id as u8));
+        assert_eq!(frame.as_ptr(), address);
+    }
+    assert!(input.is_empty());
+}
+
+#[test]
+fn malformed_bounded_extent_is_refused_before_payload_and_partial_frame_cannot_finish() {
+    let mut frame = prepare(4 + 16).unwrap();
+    let sequence = 5u32.to_le_bytes();
+    for size in [0u32, 7, 20, u32::MAX] {
+        let wire = [sequence.as_slice(), &size.to_le_bytes(), &[1; 16]].concat();
+        let mut input = wire.as_slice();
+        let mut received = 0;
+        assert_eq!(
+            poll_bounded(&mut input, sequence, &mut frame, &mut received, 4),
+            Err(R::InvalidOutput)
+        );
+        assert_eq!(input.len(), 16);
+    }
+    let mut received = 0;
+    let mut wire = Vec::new();
+    send(&mut wire, 5, &[1; 8], true).unwrap();
+    for byte in &wire[..wire.len() - 1] {
+        assert!(!poll_bounded(
+            &mut std::slice::from_ref(byte),
+            sequence,
+            &mut frame,
+            &mut received,
+            4
+        )
+        .unwrap());
+    }
+    assert_eq!(
+        poll_bounded(&mut &[][..], sequence, &mut frame, &mut received, 4),
+        Err(R::ProviderLost)
+    );
 }

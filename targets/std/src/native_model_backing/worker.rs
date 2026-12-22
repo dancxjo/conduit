@@ -1,7 +1,7 @@
 //! Dedicated finite native execution domain; no Conduit scheduler or Gear adapter.
 mod linux;
 mod ort_api;
-use super::{layout::MAX_WIRE, Layout};
+use super::Layout;
 use super::{
     protocol::{self, Bootstrap, Prepared},
     BackingRole, BackingSpan, NativeBackingRefusal,
@@ -212,18 +212,17 @@ fn prepare_and_run(context: &WorkerContext) -> Result<(), NativeBackingRefusal> 
         }
         let payload = layout.unpack(&request[5..])?;
         let result = native.infer(payload)?;
-        let mut trailer = [0; MAX_WIRE];
-        let padding = layout
-            .reply_bytes()
-            .checked_sub(result.len())
-            .ok_or(NativeBackingRefusal::InvalidOutput)?;
-        let tail = trailer
-            .get_mut(..padding)
-            .ok_or(NativeBackingRefusal::InvalidOutput)?;
-        if layout == Layout::Sequence {
-            layout.write_trailer(result.len(), tail)?;
+        if result.len()
+            != layout.payload_bytes(layout.output_width(layout.width_for(payload.len())?))
+        {
+            return Err(NativeBackingRefusal::InvalidOutput);
         }
-        protocol::reply::send(&mut output, u32::from(sequence), result, tail)?;
+        protocol::reply::send(
+            &mut output,
+            u32::from(sequence),
+            result,
+            layout == Layout::Sequence,
+        )?;
         input
             .read_exact(&mut ack)
             .map_err(|_| NativeBackingRefusal::Io)?;

@@ -4,10 +4,16 @@ pub(super) mod request;
 use super::{BackingLedger, NativeBackingGrant, NativeBackingRefusal, NativeCpuProfile};
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
+/// Both peers must explicitly support unpadded bounded replies.
+#[derive(Serialize, Deserialize)]
+pub enum ReplyFormat {
+    BoundedV1,
+}
 pub const MAX_FRAME: usize = 8192;
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Bootstrap {
+    pub reply_format: ReplyFormat,
     pub profile: NativeCpuProfile,
     pub grant: NativeBackingGrant,
     pub graph_sha256: [u8; 32],

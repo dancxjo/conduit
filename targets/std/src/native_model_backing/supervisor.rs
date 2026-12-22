@@ -97,6 +97,7 @@ impl PreparedNativeModel {
         protocol::send_bootstrap(
             &mut deadline.io(&mut input),
             &Bootstrap {
+                reply_format: protocol::ReplyFormat::BoundedV1,
                 profile,
                 grant,
                 graph_sha256: layout.graph_digest(),

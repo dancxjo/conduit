@@ -132,7 +132,7 @@ impl Layout {
         self.payload_bytes(self.output_width(*self.widths().last().unwrap()))
     }
     pub(super) fn reply_bytes(self) -> usize {
-        self.output_bytes() + usize::from(self == Self::Sequence)
+        self.output_bytes() + if self == Self::Sequence { 4 } else { 0 }
     }
     pub(crate) fn output_rank(self) -> usize {
         usize::from(matches!(self, Self::Expand | Self::Sequence))

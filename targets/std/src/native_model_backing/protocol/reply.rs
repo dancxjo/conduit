@@ -1,5 +1,5 @@
-//! The selected layout supplies the frame extent. The peer supplies no
-//! length, allocation size or retry policy. Only the isolated worker writes
+//! The selected layout supplies the storage ceiling. Bounded replies report
+//! their actual extent within that storage. Only the isolated worker writes
 //! synchronously. The supervisor performs at most one read per poll.
 use super::NativeBackingRefusal as R;
 use std::io::{self, Read, Write};
@@ -19,35 +19,65 @@ pub(in crate::native_model_backing) fn prepare(wire_bytes: usize) -> Result<Vec<
     Ok(frame)
 }
 
-/// Send the request identity, exact borrowed bytes and optional shape trailer.
-/// Keep short replies in one write without a payload-sized stack allocation.
+/// Send only active payload bytes. Fixed results keep their original header.
 pub(in crate::native_model_backing) fn send(
     output: &mut impl Write,
     sequence: u32,
     payload: &[u8],
-    trailer: &[u8],
+    bounded: bool,
 ) -> Result<(), R> {
     let mut first = [0; 64];
-    if payload.is_empty() || trailer.len() > first.len() - HEADER {
+    if payload.is_empty() {
         return Err(R::Protocol);
     }
     first[..HEADER].copy_from_slice(&sequence.to_le_bytes());
-    let prefix = payload.len().min(first.len() - HEADER);
-    first[HEADER..HEADER + prefix].copy_from_slice(&payload[..prefix]);
-    let mut used = HEADER + prefix;
-    let contiguous = prefix == payload.len() && trailer.len() <= first.len() - used;
-    if contiguous {
-        first[used..used + trailer.len()].copy_from_slice(trailer);
-        used += trailer.len();
-    }
-    output.write_all(&first[..used]).map_err(|_| R::Io)?;
+    let header = if bounded {
+        let count = u32::try_from(payload.len()).map_err(|_| R::Capacity)?;
+        first[HEADER..BOUNDED_HEADER].copy_from_slice(&count.to_le_bytes());
+        BOUNDED_HEADER
+    } else {
+        HEADER
+    };
+    let prefix = payload.len().min(first.len() - header);
+    first[header..header + prefix].copy_from_slice(&payload[..prefix]);
+    output
+        .write_all(&first[..header + prefix])
+        .map_err(|_| R::Io)?;
     for chunk in payload[prefix..].chunks(CHUNK) {
         output.write_all(chunk).map_err(|_| R::Io)?;
     }
-    if !contiguous {
-        output.write_all(trailer).map_err(|_| R::Io)?;
-    }
     output.flush().map_err(|_| R::Io)
+}
+
+pub(in crate::native_model_backing) const BOUNDED_HEADER: usize = HEADER + 4;
+
+/// Read at most one chunk. Never size storage from the peer or read into
+/// another reply. Validate the extent before reading any payload bytes.
+pub(in crate::native_model_backing) fn poll_bounded(
+    input: &mut impl Read,
+    sequence: [u8; HEADER],
+    frame: &mut [u8],
+    received: &mut usize,
+    element_bytes: usize,
+) -> Result<bool, R> {
+    let header_phase = *received < BOUNDED_HEADER;
+    if header_phase {
+        let header = frame.get_mut(..BOUNDED_HEADER).ok_or(R::Protocol)?;
+        if !poll(input, sequence, header, received)? {
+            return Ok(false);
+        }
+    }
+    let length = frame.get(HEADER..BOUNDED_HEADER).ok_or(R::Protocol)?;
+    let bytes = u32::from_le_bytes(length.try_into().unwrap()) as usize;
+    if bytes == 0 || element_bytes == 0 || !bytes.is_multiple_of(element_bytes) {
+        return Err(R::InvalidOutput);
+    }
+    let end = BOUNDED_HEADER.checked_add(bytes).ok_or(R::InvalidOutput)?;
+    let active = frame.get_mut(..end).ok_or(R::InvalidOutput)?;
+    if header_phase {
+        return Ok(false);
+    }
+    poll(input, sequence, active, received)
 }
 
 /// The caller exclusively owns the prepared destination and cursor until
