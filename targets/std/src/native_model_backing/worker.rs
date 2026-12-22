@@ -33,6 +33,25 @@ pub fn worker_main() -> Result<(), NativeBackingRefusal> {
     if unsafe { libc::setrlimit(libc::RLIMIT_STACK, &limit) } != 0 {
         return Err(NativeBackingRefusal::BackingPreparation);
     }
+    let stack = guarded_stack()?;
+    let context = Box::new(WorkerContext {
+        layout,
+        bootstrap,
+        graph,
+        stack,
+    });
+    let context = Box::into_raw(context);
+    // One process, one thread. The context is moved to a fixed guarded stack and
+    // never returns onto the original startup stack.
+    unsafe {
+        CONTEXT = context;
+    }
+    // SAFETY: the guarded mapping is exclusively owned by this worker
+    // and entry exits the process instead of returning to its caller.
+    unsafe { enter_stack(stack, entry) }
+}
+
+fn guarded_stack() -> Result<BackingSpan, NativeBackingRefusal> {
     let stack_bytes = super::profile::STACK_BYTES;
     let guard = unsafe {
         libc::mmap(
@@ -59,28 +78,25 @@ pub fn worker_main() -> Result<(), NativeBackingRefusal> {
         return Err(NativeBackingRefusal::BackingPreparation);
     }
     unsafe { std::ptr::write_bytes(stack, 0, stack_bytes) };
-    let context = Box::new(WorkerContext {
-        layout,
-        bootstrap,
-        graph,
-        stack: BackingSpan {
-            start: stack as u64,
-            end: stack as u64 + stack_bytes as u64,
-            role: BackingRole::ExecutionStack,
-        },
-    });
-    let context = Box::into_raw(context);
-    // One process, one thread. The context is moved to a fixed guarded stack and
-    // never returns onto the original startup stack.
-    unsafe {
-        CONTEXT = context;
-    }
+    Ok(BackingSpan {
+        start: stack as u64,
+        end: stack as u64 + stack_bytes as u64,
+        role: BackingRole::ExecutionStack,
+    })
+}
+
+// SAFETY: stack must be the unaliased writable mapping from guarded_stack.
+// The entry point must never unwind or return across the context switch.
+unsafe fn enter_stack(
+    stack: BackingSpan,
+    entry: extern "C" fn(),
+) -> Result<(), NativeBackingRefusal> {
     let mut machine = unsafe { std::mem::zeroed::<libc::ucontext_t>() };
     if unsafe { libc::getcontext(&mut machine) } != 0 {
         return Err(NativeBackingRefusal::BackingPreparation);
     }
-    machine.uc_stack.ss_sp = stack.cast();
-    machine.uc_stack.ss_size = stack_bytes;
+    machine.uc_stack.ss_sp = stack.start as *mut libc::c_void;
+    machine.uc_stack.ss_size = (stack.end - stack.start) as usize;
     machine.uc_link = std::ptr::null_mut();
     unsafe {
         libc::makecontext(&mut machine, entry, 0);

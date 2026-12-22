@@ -162,7 +162,7 @@ unsafe fn run(
     }
 }
 
-fn child() -> ! {
+extern "C" fn child() {
     // SAFETY: limits and allocator settings apply only to the disposable child.
     unsafe {
         for (resource, cap) in [(libc::RLIMIT_CORE, 0), (libc::RLIMIT_AS, 768 * 1024 * 1024)] {
@@ -254,7 +254,11 @@ fn child() -> ! {
 fn installed_variable_results_under_worker_freeze() {
     const CHILD: &str = "CONDUIT_TEST_BOUNDED_CPU_CHILD";
     if std::env::var_os(CHILD).is_some() {
-        child()
+        use crate::native_model_backing::worker::{enter_stack, guarded_stack};
+        let stack = guarded_stack().unwrap();
+        // SAFETY: this child exclusively owns the mapping and calls _exit.
+        unsafe { enter_stack(stack, child) }.unwrap();
+        unreachable!()
     }
     let (profile, graph) = checkpoint(6);
     let admitted = admission_test::admit(graph, &profile);
@@ -282,10 +286,6 @@ fn installed_variable_results_under_worker_freeze() {
         ])
         // The test harness creates a thread before child() can call mallopt.
         // Apply the worker settings before glibc creates a secondary arena.
-        .env(
-            "RUST_MIN_STACK",
-            crate::native_model_backing::profile::STACK_BYTES.to_string(),
-        )
         .env("MALLOC_ARENA_MAX", "1")
         .env("MALLOC_MMAP_MAX_", "0")
         .env("MALLOC_TRIM_THRESHOLD_", "-1")
