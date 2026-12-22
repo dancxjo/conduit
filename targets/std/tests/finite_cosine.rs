@@ -1,4 +1,7 @@
 //! A checked embedding pair feeds the authored binary64 cosine Fold.
+#[path = "common_numeric_fold/collection_play.rs"]
+mod collection_play;
+#[allow(dead_code)] // The shared harness also supports stage-by-stage tests.
 mod common_numeric_fold;
 
 use conduit_ai::{
@@ -8,7 +11,7 @@ use conduit_ai::{
 use conduit_core::*;
 use conduit_plot::*;
 use conduit_std_host::flow_activation::PreparedValuePairFactory;
-use conduit_std_host::{ExternalForeInput, StdHost};
+use conduit_std_host::StdHost;
 
 const SOURCE: &str = include_str!("../../../semantics/ai/finite_float_cosine.conduit");
 
@@ -36,7 +39,7 @@ fn checked_cosine(left: &Embedding, right: &Embedding) -> Result<Option<f64>, Ve
     let pair_type = tuple_info_type(vec![float.clone(), float.clone()]).unwrap();
     let pair_contract = CheckedValueContract::new(
         pair_type.profile().unwrap().value_kind().clone(),
-        256,
+        235,
         vec![],
     )
     .unwrap();
@@ -88,16 +91,26 @@ fn checked_cosine(left: &Embedding, right: &Embedding) -> Result<Option<f64>, Ve
         conduit_std_offers::flow_zip_exact_offer(&component, &float, &component, &float, count)
             .unwrap();
     let connection_bytes = exact.limits.max_queue_bytes;
-    let paired_bytes = exact
-        .semantic_contract
-        .value_contracts()
-        .iter()
-        .find(|port| matches!(&port.location, FrontValueLocation::Output(_)))
-        .unwrap()
-        .contract
-        .maximum_bytes;
     let source = format!(
-        "{SOURCE}\n{vector_source}\nplot fixture (\n >> pairs: EmbeddingPair...| <= 256B\n result: CosineResult <= 512B >>\n) {{\n cosine: numeric/cosine(capacity = {count})\n pairs >> cosine.pairs\n cosine.result >> result\n}}\n\nplot fixture/pairs (\n >> left: EmbeddingVector <= 1024B\n >> right: EmbeddingVector <= 1024B\n paired: EmbeddingPair...| <= {paired_bytes}B >>\n) {{\n left-elements: flow/traverse()\n right-elements: flow/traverse()\n zip: flow/zip/exact()\n left >> left-elements.collection\n right >> right-elements.collection\n left-elements.values >> zip.left\n right-elements.values >> zip.right\n zip.paired >> paired\n}}\n"
+        "{SOURCE}
+{vector_source}
+plot fixture (
+ >> left: EmbeddingVector <= 1024B
+ >> right: EmbeddingVector <= 1024B
+ result: CosineResult <= 512B >>
+) {{
+ left-elements: flow/traverse()
+ right-elements: flow/traverse()
+ zip: flow/zip/exact()
+ cosine: numeric/cosine(capacity = {count})
+ left >> left-elements.collection
+ right >> right-elements.collection
+ left-elements.values >> zip.left
+ right-elements.values >> zip.right
+ zip.paired >> cosine.pairs
+ cosine.result >> result
+}}
+"
     );
     let checked = check_syntax_document(&parse_syntax_document(&source), &startup).unwrap();
     let authored = expand_canonical_plot_for_authoring(&checked, "fixture", &profiles).unwrap();
@@ -105,30 +118,41 @@ fn checked_cosine(left: &Embedding, right: &Embedding) -> Result<Option<f64>, Ve
         expand_canonical_plot_for_authoring(&checked, "numeric/combine-cosine", &profiles).unwrap();
     let pair =
         PreparedValuePairFactory::new(&accumulator, &totals, &pair_contract, &pair_type).unwrap();
-    let fold = common_numeric_fold::prepare_fold(
+    let mut advertisement = StdHost::new().advertisement().clone();
+    let connection_bytes = connection_bytes.max(pair.offer().limits.max_queue_bytes);
+    advertisement
+        .capabilities
+        .extend([traversal, exact, pair.offer().clone()]);
+    let plan = common_numeric_fold::plan_numeric_activations(
         &checked,
         &profiles,
         &authored,
-        &combine,
-        StdHost::new().advertisement().clone(),
-        pair,
-    );
-
-    let producer =
-        expand_canonical_plot_for_authoring(&checked, "fixture/pairs", &profiles).unwrap();
-    let inputs = [("left", left), ("right", right)].map(|(port, embedding)| ExternalForeInput {
-        front_port_id: port_id(port),
-        track: ConnectionTrack::Payload,
-        bytes: common_numeric_fold::encode_vector(vector, &float, &embedding.values_f32()),
-    });
-    let deliveries = common_numeric_fold::run_producer(
-        &producer,
-        vec![traversal, exact],
+        &[&combine],
+        advertisement,
         connection_bytes,
-        &inputs,
     );
-    let value = common_numeric_fold::finish_fold_value(fold, deliveries);
-    let result = common_numeric_fold::evaluate_result(&authored, "numeric/finish-cosine", &value);
+    assert!(verify_plan(&plan));
+    let vectors = authored
+        .front
+        .inputs()
+        .iter()
+        .map(|input| {
+            let embedding = match input.port_id.as_str() {
+                "left" => left,
+                "right" => right,
+                name => panic!("unexpected input {name}"),
+            };
+            common_numeric_fold::encode_vector(vector, &float, &embedding.values_f32())
+        })
+        .collect();
+    let mut result = None;
+    collection_play::run(plan, &authored.front, pair, vectors, |sequence, bytes| {
+        assert_eq!(sequence, 0);
+        assert!(result
+            .replace(StructuredInfoValue::from_canonical_bytes(bytes).unwrap())
+            .is_none());
+    });
+    let result = result.expect("one cosine outcome");
     match result.shape() {
         StructuredInfoValueShape::Variant {
             tag: "zero_norm", ..

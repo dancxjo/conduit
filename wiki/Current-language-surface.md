@@ -405,7 +405,10 @@ nonnegative F64 and refuses inputs outside that domain. The cosine entry
 expects pairs from already validated, profile-compatible Embeddings.
 It emits a distinct zero-norm outcome before division. F64 arithmetic admits
 the full finite F32 component range for a positive U16 count. The result
-preserves the rounded quotient without clamping.
+preserves the rounded quotient without clamping. The hosted test admits
+profile-compatible vectors into one sealed Plan with traversal, exact zip,
+Fold and finalization. The Fold consumes the F32 pair's exact 235-byte
+envelope. The test also rejects a mismatched semantic space before Play.
 The [standalone norm](../semantics/ai/finite_float_norm.conduit) folds a
 single F32 collection into its F64 Euclidean length. The
 [normalization Plot](../semantics/ai/finite_float_normalize.conduit) takes

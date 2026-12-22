@@ -27,9 +27,10 @@ plot numeric/retain-cosine-totals (
     totals: CosineTotals <= 512B >>
 ) = (.)
 
+# 235B is the exact zip envelope for two 4B F32 inputs.
 plot numeric/combine-cosine (
     >> accumulator: CosineTotals <= 512B
-    >> item: EmbeddingPair <= 256B
+    >> item: EmbeddingPair <= 235B
     combined: CosineTotals <= 512B >>
 ) {
     pair: data/pair()
@@ -63,7 +64,7 @@ plot numeric/retain-cosine-result (
 plot numeric/cosine-from (
     initial: CosineTotals
     capacity: U16
-    >> pairs: EmbeddingPair...| <= 256B
+    >> pairs: EmbeddingPair...| <= 235B
     result: CosineResult <= 512B >>
 ) {
     sum: fold(initial, maximum-items = capacity) numeric/combine-cosine()
@@ -79,7 +80,7 @@ plot numeric/cosine-from (
 # embeddings. Pair generation and profile admission precede this computation.
 plot numeric/cosine (
     capacity: U16
-    >> pairs: EmbeddingPair...| <= 256B
+    >> pairs: EmbeddingPair...| <= 235B
     result: CosineResult <= 512B >>
 ) {
     reduction: numeric/cosine-from(initial = {dot: 0.0, left_squared: 0.0, right_squared: 0.0}, capacity = capacity)
