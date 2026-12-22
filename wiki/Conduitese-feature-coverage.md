@@ -55,6 +55,17 @@ identifies `N` as the failing extent and prints the resolved count and the
 allowed range. Reversed sequence bounds identify the maximum expression and
 the minimum count it must admit. These failures occur during Source checking.
 
+A nonexhaustive expression match reports the Source location of the match,
+the expected and present arm counts, and the exact case to add. For example,
+removing the absent observation arm from Pete's energy classifier identifies
+`[EnergyReserve.absent]`.
+
+The structured planner reports a different failure code for each realization
+boundary. Use `CND-PLN-012` to compare the expected Fore roles, Types, timing and
+value contracts, `CND-PLN-015` to check the selected Back's Kind revision and
+semantic laws, and `CND-PLN-006` to check whether an eligible Back is available.
+The public diagnostic keeps private Host details redacted.
+
 Run `conduit expand <source.conduit> --json` to inspect checked Fore
 ports alongside the closed Type shapes and source spans. The port view
 lists its resolved Info kind, temporal mode, checked value byte bound and
