@@ -139,13 +139,22 @@ then requests a fresh revision and Play, verifying that the committed pixels
 again match the original shared frame. Physical scanout and delivery of a
 live withdrawal event remain unverified.
 
-The fixture supplies a confirmed correction from Alex to Aleks. The owner
+The fixture drives a correction from Alex to Aleks through the native
+graphical Mask. Entry and review are separate Shows. The review displays
+only the proposed name and explains that voice samples stay unchanged.
+The confirmation action identifies the selected slot and binding revision.
+The installed introduction Plot must refuse a different participant’s
+confirmation. Declining and replaying old interactions cannot change the
+binding. Only the accepted proposal supplies the replacement text.
+
+The owner
 publishes a new binding revision and commits its reference through Body KEEP.
 A replacement Boot must reject the previous owner bytes and the old private
 label. It reads the same manifest under fresh selections and repeats the
 query. The ordered hits must remain identical while the private Chat heading
-changes to Aleks. This exercises persistence and projection. The correction
-itself is scripted and does not establish a participant-facing correction UI.
+changes to Aleks. This exercises persistence and projection. The Mask input and
+participant association are synthetic. Physical input, participant authority
+and concurrent binding changes during review remain unverified.
 
 The owner then commits withdrawal with the original manifest still current.
 The consent revision advances. The first slot loses consent and its name,
