@@ -53,7 +53,9 @@ Run `conduit check <source.conduit> --json` for located diagnostics. For
 `type Vector<N: U16> = collection U8 = N`, specializing `Vector<1025>`
 identifies `N` as the failing extent and prints the resolved count and the
 allowed range. Reversed sequence bounds identify the maximum expression and
-the minimum count it must admit. These failures occur during Source checking.
+the minimum count it must admit. A voltage literal supplied for a
+Temperature default identifies the exact literal, the expected quantity
+and the declared compatible units. These failures occur during Source checking.
 
 A nonexhaustive expression match reports the Source location of the match,
 the expected and present arm counts, and the exact case to add. For example,
