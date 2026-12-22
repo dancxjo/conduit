@@ -1,0 +1,97 @@
+//! Synthetic evidence only. The same evaluator checks admission and refusal.
+use conduit_core::{
+    encode_count, StructuredFieldValue, StructuredInfoTypeShape, StructuredInfoValue,
+    StructuredInfoValueShape,
+};
+use conduit_plot::PreparedPortableExpressionEvaluator;
+
+const SOURCE: &str = include_str!("../../../../plots/live-conversation/familiarity-sample.conduit");
+
+#[test]
+fn confirmation_and_source_evidence_precede_storage_eligibility() {
+    let program = super::program(SOURCE, "familiarity-sample");
+    let StructuredInfoTypeShape::Record { fields, .. } = program.input_type.shape() else {
+        panic!()
+    };
+    let mut evaluator = PreparedPortableExpressionEvaluator::new(&program).unwrap();
+    let mut check = |changes: &[(&str, u64)], expected: &str| {
+        let mut applied = 0;
+        let values = fields
+            .iter()
+            .map(|field| {
+                let default = match field.name() {
+                    "consent_revision" | "current_consent_revision" => Some(3),
+                    "gallery_generation" | "current_gallery_generation" => Some(9),
+                    "first_frame" => Some(100),
+                    "end_frame" => Some(300),
+                    "usable_frames" | "minimum_usable_frames" => Some(200),
+                    "retained_samples" => Some(2),
+                    "sample_capacity" => Some(3),
+                    _ => None,
+                };
+                let value = changes
+                    .iter()
+                    .find(|(name, _)| *name == field.name())
+                    .map_or(default.unwrap_or(1), |(_, v)| {
+                        applied += 1;
+                        *v
+                    });
+                let bytes = if default.is_some() {
+                    encode_count(value).to_vec()
+                } else {
+                    vec![u8::try_from(value).unwrap()]
+                };
+                let leaf = StructuredInfoValue::leaf(field.value_type().clone(), bytes).unwrap();
+                StructuredFieldValue::new(field.name(), leaf).unwrap()
+            })
+            .collect();
+        assert_eq!(applied, changes.len());
+        let input = StructuredInfoValue::record(program.input_type.clone(), values)
+            .unwrap()
+            .canonical_bytes()
+            .unwrap();
+        let output =
+            StructuredInfoValue::from_canonical_bytes(evaluator.evaluate(&input).unwrap()).unwrap();
+        let StructuredInfoValueShape::Variant { tag, .. } = output.shape() else {
+            panic!()
+        };
+        assert_eq!(tag, expected, "{changes:?}");
+    };
+    check(&[], "eligible");
+    for (field, reason) in [
+        ("local_enrollment_consent", "consent_missing"),
+        ("participant_bound", "confirmation_missing"),
+        ("sample_confirmed", "confirmation_missing"),
+        ("session_current", "stale_evidence"),
+        ("current_gallery_generation", "stale_evidence"),
+        ("consent_revision", "stale_evidence"),
+        ("compatible_profile", "unsupported_profile"),
+        ("source_bound", "uncertain_source"),
+        ("live_external_speaker", "uncertain_source"),
+        ("single_speaker", "uncertain_source"),
+        ("playback_clear", "uncertain_source"),
+        ("quality_passed", "insufficient_quality"),
+        ("minimum_usable_frames", "insufficient_speech"),
+        ("independent_origin", "repeated_evidence"),
+        ("sample_capacity", "capacity_exhausted"),
+    ] {
+        check(&[(field, 0)], reason);
+    }
+    check(&[("first_frame", 301)], "invalid_extent");
+    check(&[("end_frame", 100)], "invalid_extent");
+    check(&[("usable_frames", 201)], "invalid_extent");
+    check(&[("usable_frames", 199)], "insufficient_speech");
+    check(&[("retained_samples", 3)], "capacity_exhausted");
+    check(
+        &[("current_consent_revision", 4), ("independent_origin", 0)],
+        "stale_evidence",
+    );
+    check(
+        &[("local_enrollment_consent", 0), ("sample_capacity", 0)],
+        "consent_missing",
+    );
+    check(
+        &[("first_frame", u64::MAX - 200), ("end_frame", u64::MAX)],
+        "eligible",
+    );
+}
