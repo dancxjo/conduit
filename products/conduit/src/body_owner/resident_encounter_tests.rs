@@ -5,6 +5,9 @@ use host::body_execution::spoken_encounter::OwnerEncounter;
 use host::body_execution::spoken_follow_up::PreparedSpokenFollowUp;
 use std::time::Instant;
 
+#[path = "familiarity_introduction_tests.rs"]
+mod familiarity_introduction;
+
 const FOLLOW: &str = include_str!("../../../../plots/live-conversation/follow-up.conduit");
 const ENCOUNTER: &str = include_str!("../../../../plots/live-conversation/encounter.conduit");
 

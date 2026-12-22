@@ -55,25 +55,27 @@ graphical Mask on a memory display presents a bounded name entry followed
 by a separate local enrollment confirmation or decline. Scripted input
 submits ordinary Face interactions. The previous entry and a previous
 session’s choice must fail against the current Show. The fixture supplies
-the session-to-participant mapping. Confirmation order is reversed relative
+the private view and session-to-participant mapping. An installed
+`familiarity-introduction` Play accepts a name submission only for review.
+Confirmation requires a later revision, the exact reviewed proposal and
+the current participant binding. The owner supplies these facts after
+the Mask checks the interaction. The Plot receives no name or audio.
+Confirmation order is reversed relative
 to gallery slot order. The replacement process runs no introduction.
 
-Before projecting enrollment
-samples, an installed `familiarity-sample` Play checks each offer. The
+Before projecting enrollment samples, an installed `familiarity-sample` Play checks each offer. The
 fixture takes consent and participant binding from the matching scripted
 session and supplies sample confirmation, quality and single-speaker facts.
 Source qualification, capture frame bounds, playback reference coverage,
 accepted intervals and remaining capacity come from the controlled run.
 A decline, another participant’s confirmation, a repeated interval offered
-to the other slot, a
-replacement producer and a full slot must each get the corresponding
+to the other slot, a replacement producer and a full slot must each get the corresponding
 refusal. Those offers skip window conversion and inference. Each still
 yields a committed user message from controlled recognition. The trial
 uses one ordered capture timeline and one sample per slot. It does not
 establish real speaker quality, liveness or participant consent.
 
-A separate producer publishes two
-immutable pages and their manifest. The selected IMAGE residence Plot
+The producer publishes two immutable pages and their manifest. The selected IMAGE residence Plot
 publishes a bounded synthetic owner record and commits its reference through
 `keep ResourceRef? <= 1KiB for life`. One version covers the exact manifest
 reference, two slots with independent consent flags and optional chosen
