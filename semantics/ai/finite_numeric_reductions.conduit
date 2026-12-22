@@ -20,7 +20,11 @@ plot numeric/combine-square (
     pair: data/pair()
     accumulator >> pair.left
     item >> pair.right
-    pair.paired >> numeric/add-square() >> numeric/retain-total() >> combined
+    add: numeric/add-square()
+    retain: numeric/retain-total()
+    pair.paired >> add.pair
+    add.result >> retain.value
+    retain.total >> combined
 }
 
 plot numeric/squared-norm (

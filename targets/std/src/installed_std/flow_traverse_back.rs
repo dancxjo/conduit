@@ -42,12 +42,19 @@ fn validated(
 }
 
 fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
-    let (_, input, output) = validated(placement)?;
+    let (ty, input, output) = validated(placement)?;
+    let (_, maximum_items) = conduit_semantic_catalog::flow_traverse_shape(&ty)?;
+    // Each item can produce an emission, delivery and commit receipt. Leave
+    // room for the input admission and the terminal lifecycle events.
+    let sign_items = maximum_items
+        .checked_mul(6)
+        .and_then(|items| items.checked_add(64))
+        .ok_or("traversal Sign capacity exceeds the installed profile")?;
     Ok(BackBudget {
         value_items: 2,
         value_bytes: placement.limits.max_queue_bytes,
         host_requests: 0,
-        sign_items: 64,
+        sign_items,
         maximum_value_bytes: input.max(output.maximum_bytes),
     })
 }
