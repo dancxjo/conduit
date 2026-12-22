@@ -158,8 +158,13 @@ periodic, resonator, envelope and gain frame composition with an exact
 `48000 × 256 / frequency_hz` to the Q8 period, and starts the phase and
 filter history at zero with a 160-frame budget. The input also supplies
 the seed and two Q14 filter coefficients. This finite render profile
-does not retune a running oscillator or qualify physical output. The hosted
-fixture packs its reference-matched samples through a second sealed Plan
-using `audio/pack-pcm16`. It checks adjacent 5-, 5-, and 2-frame blocks at
-48 kHz, held-output pressure, normal closure, and zero Play allocations.
-The fixture supplies the block boundaries explicitly.
+does not retune a running oscillator or qualify physical output.
+
+`audio/block-pcm16` accepts ordered I32 sample codes on a closing Flow and
+groups them into bounded 48 kHz mono blocks. Startup parameters name the
+clock, first frame, maximum frame count and frames per block. The Gear
+checks each code before narrowing, yields under output pressure, emits a
+partial tail on normal close, and discards pending samples on cancellation.
+It consumes an already paced sample stream and owns no device or scheduler.
+The hosted instrument fixture supplies individual samples to this Gear and
+checks the exact PCM bytes and contiguous positions through sealed Play.

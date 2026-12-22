@@ -10,6 +10,7 @@ mod audio_spectral_analysis_back;
 mod audio_stream_budget;
 mod audio_time_analysis_back;
 mod audio_tone_back;
+mod pcm_block_back;
 mod back;
 mod back_capacity;
 mod back_kind;

@@ -41,6 +41,7 @@ impl InstalledBack {
             Self::TimeSample(operation) => operation.allocation_capacity(),
             Self::TimeWindow(operation) => operation.allocation_capacity(),
             Self::FlowCollect(operation) => operation.allocation_capacity(),
+            Self::Pcm16Block(operation) => core::mem::size_of_val(operation.as_ref()),
             Self::FlowTraverse(operation) => operation.allocation_capacity(),
             Self::FlowSingleton(operation) => {
                 operation.retained_backing_bytes().unwrap_or(usize::MAX)
