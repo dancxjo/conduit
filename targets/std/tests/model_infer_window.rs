@@ -54,14 +54,43 @@ fn window_through_ordinary_play() {
     let mut vectors = Vec::new();
     let mut query_turn = None;
     let mut samples = vec![0; 64000];
-    for (index, seed) in [1, 2, 1].into_iter().enumerate() {
+    // Synthetic producer identities use the same clock derivation as the
+    // installed microphone. The inference worker is not the source.
+    let source = |boot: &str| {
+        host::hosted_microphone::FiniteCaptureSource::bind(
+            &bind_active_play(
+                &"proof/plan".into(),
+                &"proof/microphone".into(),
+                &boot.into(),
+                1,
+            ),
+            &"proof/placement".into(),
+        )
+        .unwrap()
+    };
+    let active = source("boot/a");
+    let replacement = source("boot/b");
+    for (index, (seed, sequence, producer)) in [
+        (1, 1, active),
+        (2, 2, active),
+        (1, 3, active),
+        (1, 3, replacement),
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let raw = tone(seed);
-        let turn = controlled_action::controlled_samples("controlled", index as u64 + 1, &raw);
+        let turn =
+            controlled_action::controlled_on_clock("controlled", sequence, &raw, producer.clock());
         let interval = turn
             .evidence
             .bind_recognition_clip(&turn.clip)
             .unwrap()
             .interval();
+        let qualified = producer.qualify(interval).unwrap();
+        if index == 3 {
+            assert!(active.qualify(interval).is_none());
+        }
         let (window, observation) = allocation::probe::observe(|| {
             converter.project(interval, &turn.clip, 441, &mut samples)
         });
@@ -130,7 +159,7 @@ fn window_through_ordinary_play() {
             query_turn = Some(turn);
         }
         vectors.push((
-            window,
+            qualified,
             raw.as_slice()
                 .as_chunks::<4>()
                 .0
@@ -146,7 +175,11 @@ fn window_through_ordinary_play() {
     }
     drop(host);
     let query_turn = query_turn.unwrap();
-    window_gallery::verify(vectors.try_into().unwrap(), &query_turn.qualified_turn());
+    window_gallery::verify(
+        vectors.try_into().unwrap(),
+        active,
+        &query_turn.qualified_turn(),
+    );
 }
 
 fn tone(seed: i32) -> Vec<i16> {

@@ -15,9 +15,13 @@ mod gallery_search;
 mod selection;
 #[path = "window_face.rs"]
 mod window_face;
-use host::hosted_microphone::{PlaybackEchoTurn, RecognitionWindow};
+use host::hosted_microphone::{
+    FiniteCaptureSource, PlaybackEchoTurn, QualifiedRecognitionInterval,
+};
 pub(super) fn verify(
-    [(foreign, a), (_, b), (window, repeat)]: [(RecognitionWindow, Vec<f32>); 3],
+    [(foreign, a), (_, b), (window, repeat), (restarted, replay)]: [(QualifiedRecognitionInterval, Vec<f32>);
+        4],
+    active: FiniteCaptureSource,
     turn: &PlaybackEchoTurn<'_>,
 ) {
     let profile = EmbeddingProfile {
@@ -182,25 +186,27 @@ pub(super) fn verify(
     let (reader, p) = storage(r, "fetch", false);
     let record = ExactVectorSnapshot::fetch_source(&c, r, best, &reader, &p).unwrap();
     assert_eq!(record.embedding.values_f32(), query.embedding.values_f32());
-    let projection = window_face::Projection::new(turn);
+    let projection = window_face::Projection::new(turn, active);
     projection.check(&result, &m, c.generation, window, true);
-    // Equal embeddings do not imply an equal capture. Search the earlier
-    // interval independently and compare every hit before testing the join.
-    assert_ne!(foreign.source(), window.source());
-    let (earlier, _) = m
-        .reopen("process/earlier", c.clone(), grant.clone(), &pages)
-        .unwrap();
-    let other = SimilarityQuery {
-        embedding: embed(a),
-        ..query.clone()
-    };
-    let other_result = gallery_search::search(
-        earlier,
-        serde_json::to_vec(&other).unwrap(),
-        c.bounds.maximum_results,
-    );
-    assert_eq!(other_result.hits, result.hits);
-    projection.check(&other_result, &m, c.generation, foreign, false);
+    // Same tone at another offset, then the same offset on a new Boot.
+    for (process, source, values) in [
+        ("process/earlier", foreign, a),
+        ("process/restarted", restarted, replay),
+    ] {
+        assert_ne!(source, window);
+        let (other, _) = m.reopen(process, c.clone(), grant.clone(), &pages).unwrap();
+        let other_query = SimilarityQuery {
+            embedding: embed(values),
+            ..query.clone()
+        };
+        let other_result = gallery_search::search(
+            other,
+            serde_json::to_vec(&other_query).unwrap(),
+            c.bounds.maximum_results,
+        );
+        assert_eq!(other_result.hits, result.hits);
+        projection.check(&other_result, &m, c.generation, source, false);
+    }
     let candidate = deletion(&m, "reconcile");
     assert_eq!(candidate.predecessor(), &reference);
     for page in candidate.pages() {

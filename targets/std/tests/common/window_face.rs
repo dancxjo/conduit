@@ -1,9 +1,9 @@
-//! Synthetic correlation in one capture session. This is a deterministic
+//! Synthetic correlation across capture sessions. This is a deterministic
 //! repeat-input check, not a speaker threshold or evidence of identification.
 use super::{ExactVectorManifest, VectorSearchValue};
 use conduit_chat::{prepare_private_human_face, ChatFaceConfiguration, ChatFaceState};
 use conduit_std_host::hosted_microphone::{
-    PlaybackEchoTurn, RecognitionInterval, RecognitionWindow,
+    FiniteCaptureSource, PlaybackEchoTurn, QualifiedRecognitionInterval,
 };
 #[path = "gallery_expression.rs"]
 mod checked;
@@ -14,13 +14,13 @@ mod proof;
 
 pub(super) struct Projection {
     shared: conduit_face::Face,
-    interval: RecognitionInterval,
+    interval: QualifiedRecognitionInterval,
     turn: String,
     text: String,
 }
 
 impl Projection {
-    pub(super) fn new(turn: &PlaybackEchoTurn<'_>) -> Self {
+    pub(super) fn new(turn: &PlaybackEchoTurn<'_>, active: FiniteCaptureSource) -> Self {
         let event = conduit_tongues::decode_recognition_event(turn.user_event().unwrap()).unwrap();
         let message = conduit_tongues::committed_user_message(&event)
             .unwrap()
@@ -39,7 +39,7 @@ impl Projection {
             .unwrap();
         Self {
             shared: chat.face().unwrap(),
-            interval: turn.interval(),
+            interval: active.qualify(turn.interval()).unwrap(),
             turn: message.turn_identity,
             text: message.text,
         }
@@ -50,7 +50,7 @@ impl Projection {
         result: &VectorSearchValue<String>,
         manifest: &ExactVectorManifest,
         current: u64,
-        window: RecognitionWindow,
+        window: QualifiedRecognitionInterval,
         expected: bool,
     ) {
         use proof::read;
@@ -84,10 +84,7 @@ impl Projection {
             .collect();
         let state = rank(manifest.pages().len() as u64, &samples);
         let eligible = display(&[
-            (
-                "same_utterance",
-                u64::from(window.source() == self.interval),
-            ),
+            ("same_utterance", u64::from(window == self.interval)),
             ("gallery_generation", current),
             ("result_generation", read(&state, "generation")),
             ("winner_slot", read(&state, "winner")),

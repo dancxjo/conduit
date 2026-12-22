@@ -17,7 +17,16 @@ pub(crate) fn controlled_turn(text: &str, sequence: u64) -> PreparedTurn {
 }
 
 pub(crate) fn controlled_samples(text: &str, sequence: u64, samples: &[i16]) -> PreparedTurn {
-    prepare(samples, sequence, |clip| {
+    controlled_on_clock(text, sequence, samples, 8)
+}
+
+pub(crate) fn controlled_on_clock(
+    text: &str,
+    sequence: u64,
+    samples: &[i16],
+    clock: u64,
+) -> PreparedTurn {
+    prepare_clock(samples, sequence * samples.len() as u64, clock, |clip| {
         let result = conduit_tongues::recognized_result(
             Sha256::digest(clip).into(),
             clip.len() as u32,
@@ -48,11 +57,19 @@ pub(crate) fn prepare_at(
     first_frame: u64,
     recognize: impl FnOnce(&[u8]) -> Vec<u8>,
 ) -> PreparedTurn {
+    prepare_clock(raw, first_frame, 8, recognize)
+}
+fn prepare_clock(
+    raw: &[i16],
+    first_frame: u64,
+    clock: u64,
+    recognize: impl FnOnce(&[u8]) -> Vec<u8>,
+) -> PreparedTurn {
     let mut derived = vec![0_i16; raw.len()];
-    let mut evidence = PlaybackEchoEvidence::new(7, 8, first_frame).unwrap();
+    let mut evidence = PlaybackEchoEvidence::new(7, clock, first_frame).unwrap();
     let mut projection = PreparedPlaybackProjection::new(
         7,
-        8,
+        clock,
         PcmRenderAlignmentBounds {
             acoustic_delay_ns: 0,
             acoustic_uncertainty_ns: 0,
@@ -78,7 +95,7 @@ pub(crate) fn prepare_at(
         16_000,
         PcmChannelLayout::Mono,
         1,
-        8,
+        clock,
         first_frame,
         false,
     )
