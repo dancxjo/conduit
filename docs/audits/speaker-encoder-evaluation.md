@@ -153,8 +153,14 @@ A replacement Boot must reject the previous owner bytes and the old private
 label. It reads the same manifest under fresh selections and repeats the
 query. The ordered hits must remain identical while the private Chat heading
 changes to Aleks. This exercises persistence and projection. The Mask input and
-participant association are synthetic. Physical input, participant authority
-and concurrent binding changes during review remain unverified.
+participant association are synthetic. In two controlled interleavings, a second review remains on
+screen while the owner commits either the correction or withdrawal and
+recovers on a new Boot. The Mask accepts the late choice against its own
+current Show. The owner compares the original and recovered references.
+The installed Plot refuses confirmation in both cases, so neither stale
+proposal supplies a name. This covers changes before the decision. Physical
+input, participant authority and atomicity between decision and publication
+remain unverified.
 
 The owner then commits withdrawal with the original manifest still current.
 The consent revision advances. The first slot loses consent and its name,
