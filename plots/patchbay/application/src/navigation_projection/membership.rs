@@ -215,7 +215,8 @@ fn property_belongs_to_aspect(
             | "line"
             | "base"
             | "base-instance-id"
-    ) || name.starts_with("resource-")
+    ) || name.starts_with("inference-")
+        || name.starts_with("resource-")
         || name.starts_with("maximum-");
     let playing =
         matches!(name, "active-play-id" | "play-state" | "pressure") || name.starts_with("sign-");
