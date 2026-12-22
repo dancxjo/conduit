@@ -1,5 +1,6 @@
 //! Complete sealed hosted Plays for explicit and concise dot products.
 use super::*;
+use conduit_composite::{KernelCompositeError, KernelCompositeStatus};
 
 pub(super) fn compare(
     concise: &str,
@@ -45,7 +46,7 @@ pub(super) fn compare(
         assert!(verify_plan(&plan));
         plans.push(plan.clone());
         let mut result = None;
-        let vectors = authored
+        let vectors: Vec<_> = authored
             .front
             .inputs()
             .iter()
@@ -58,6 +59,18 @@ pub(super) fn compare(
                     .clone()
             })
             .collect();
+        check_cancel_with_held_result(
+            plan.clone(),
+            &authored.front,
+            pair_factory(),
+            vectors.clone(),
+        );
+        refuses_empty_collection(
+            plan.clone(),
+            &authored.front,
+            pair_factory(),
+            vectors.clone(),
+        );
         steps_to_completion.push(collection_play::run(
             plan,
             &authored.front,
@@ -153,4 +166,63 @@ fn compare_fragment(left: &PlanFragment, right: &PlanFragment) {
         assert_eq!(left.configuration, right.configuration);
         assert_eq!(left.host_calls, right.host_calls);
     }
+}
+fn check_cancel_with_held_result(
+    plan: Plan,
+    front: &CheckedFront,
+    pair: PreparedValuePairFactory,
+    vectors: Vec<Vec<u8>>,
+) {
+    let mut kernel = collection_play::prepare(plan, front, pair);
+    let output = &front.outputs()[0];
+    let mut captured = ValuePayload {
+        value_kind: output.value_kind.clone(),
+        encoded: Vec::with_capacity(256),
+    };
+    kernel.start().unwrap();
+    collection_play::admit_collections(&mut kernel, front, vectors);
+    let held = (0..32768).find_map(|_| {
+        kernel.step().unwrap();
+        kernel.output_into(&output.port_id, &mut captured).unwrap()
+    });
+    assert_eq!(held, Some(0));
+    kernel.cancel().unwrap();
+    assert_eq!(kernel.step().unwrap(), KernelCompositeStatus::Cancelled);
+    assert!(kernel.cancellation_failures().is_empty());
+    assert!(matches!(
+        kernel.complete_output(&output.port_id, 0),
+        Err(KernelCompositeError::InvalidLifecycle)
+    ));
+    assert!(kernel.output_into(&output.port_id, &mut captured).is_err());
+}
+
+fn refuses_empty_collection(
+    plan: Plan,
+    front: &CheckedFront,
+    pair: PreparedValuePairFactory,
+    mut vectors: Vec<Vec<u8>>,
+) {
+    let mut kernel = collection_play::prepare(plan, front, pair);
+    let output = &front.outputs()[0];
+    let mut captured = ValuePayload {
+        value_kind: output.value_kind.clone(),
+        encoded: Vec::with_capacity(256),
+    };
+    vectors[0].clear();
+    kernel.start().unwrap();
+    collection_play::admit_collections(&mut kernel, front, vectors);
+    let failure = (0..32768).find_map(|_| match kernel.step() {
+        Ok(KernelCompositeStatus::Active) => {
+            assert_eq!(
+                kernel.output_into(&output.port_id, &mut captured).unwrap(),
+                None
+            );
+            None
+        }
+        result => Some(result),
+    });
+    assert!(
+        matches!(failure, Some(Err(KernelCompositeError::Execution { .. }))),
+        "{failure:?}"
+    );
 }

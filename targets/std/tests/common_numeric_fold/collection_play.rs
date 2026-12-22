@@ -76,7 +76,7 @@ fn install<T: StepBack<FIXED_KERNEL_STORAGE_PORTS_PER_NODE> + Send + 'static>(
         .unwrap();
 }
 
-fn prepare(
+pub(super) fn prepare(
     plan: Plan,
     front: &CheckedFront,
     pair: PreparedValuePairFactory,
@@ -265,19 +265,8 @@ pub fn run(
         value_kind: output.value_kind.clone(),
         encoded: Vec::with_capacity(256),
     };
-    assert_eq!(vectors.len(), front.inputs().len());
     kernel.start().unwrap();
-    for (input, encoded) in front.inputs().iter().zip(vectors) {
-        let value = ValuePayload {
-            value_kind: input.value_kind.clone(),
-            encoded,
-        };
-        assert_eq!(
-            kernel.admit_input(&input.port_id, 0, &value).unwrap(),
-            RemoteIngressOutcome::Accepted { sequence: 0 }
-        );
-        kernel.close_input(&input.port_id).unwrap();
-    }
+    admit_collections(&mut kernel, front, vectors);
     for steps in 1..=32768 {
         let status = kernel.step().unwrap();
         assert!(kernel.next_host_request().is_none());
@@ -302,4 +291,23 @@ pub fn run(
         }
     }
     panic!("composed collection algorithm exhausted its finite test step envelope");
+}
+
+pub(super) fn admit_collections(
+    kernel: &mut KernelCompositeHost,
+    front: &CheckedFront,
+    vectors: Vec<Vec<u8>>,
+) {
+    assert_eq!(vectors.len(), front.inputs().len());
+    for (input, encoded) in front.inputs().iter().zip(vectors) {
+        let value = ValuePayload {
+            value_kind: input.value_kind.clone(),
+            encoded,
+        };
+        assert_eq!(
+            kernel.admit_input(&input.port_id, 0, &value).unwrap(),
+            RemoteIngressOutcome::Accepted { sequence: 0 }
+        );
+        kernel.close_input(&input.port_id).unwrap();
+    }
 }

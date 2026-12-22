@@ -44,7 +44,8 @@ The hosted dot-product comparison runs the explicit and concise Plots with
 one sealed scheduler per form at 3 and 64 elements. The test compares the
 selected Backs, clocked Fold limits, retained bytes, external Fore and
 internal queue envelopes, output under acknowledgment, and exact integer
-result. Both forms use the 209-byte Fold item envelope admitted by exact
+result. Separate Plays refuse an empty payload during traversal and cancel
+while output is awaiting acknowledgment. Both forms use the 209-byte Fold item envelope admitted by exact
 zip for two I32 components.
 
 The same hosted proof compares the number of parent scheduler calls through
