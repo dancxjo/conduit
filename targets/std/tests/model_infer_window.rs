@@ -28,6 +28,8 @@ use conduit_std_host::{hosted_native_model::prepare_native_model, ExternalForeIn
 #[path = "common/window_resource.rs"]
 mod window_resource;
 use window_resource::imported;
+#[path = "common/window_enrollment.rs"]
+mod window_enrollment;
 #[path = "common/window_gallery.rs"]
 mod window_gallery;
 
@@ -72,18 +74,20 @@ fn window_through_ordinary_play() {
     };
     let active = source("boot/a");
     let replacement = source("boot/b");
-    for (index, (seed, sequence, producer)) in [
-        (1, 1, active),
-        (2, 2, active),
-        (1, 3, active),
-        (1, 3, replacement),
-        (2, 4, active),
-        (3, 5, active),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    let mut enrollment = window_enrollment::Enrollment::prepare();
+    for (seed, sequence, producer, offer) in [
+        (3, 0, active, Some((0, false, "consent_missing"))),
+        (1, 1, active, Some((0, true, "eligible"))),
+        (1, 1, active, Some((1, true, "repeated_evidence"))),
+        (2, 2, active, Some((1, true, "eligible"))),
+        (1, 3, active, None),
+        (1, 3, replacement, None),
+        (2, 4, active, None),
+        (3, 5, active, None),
+    ] {
+        let index = vectors.len();
         let raw = tone(seed);
+
         let turn =
             controlled_action::controlled_on_clock("controlled", sequence, &raw, producer.clock());
         let interval = turn
@@ -92,6 +96,14 @@ fn window_through_ordinary_play() {
             .unwrap()
             .interval();
         let qualified = producer.qualify(interval).unwrap();
+        if let Some((slot, consent, expected)) = offer {
+            let decision = enrollment.offer(slot, consent, qualified, turn.evidence.summary());
+            assert_eq!(decision, expected);
+            if decision != "eligible" {
+                assert!(turn.qualified_turn().user_event().is_some());
+                continue;
+            }
+        }
         if index == 3 {
             assert!(active.qualify(interval).is_none());
         }
