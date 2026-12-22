@@ -188,7 +188,7 @@ ask a related question without the name. Each window allows up to eight
 seconds including endpoint silence. No enrollment occurs. Before the first Chat input,
 silence or an unrelated utterance opens a fresh interval on the same
 microphone, up to three address windows total. No samples from the missed
-interval are resubmitted. The follow-up still has one window. The scripted mode still requires the exact ice cue.
+interval are resubmitted. Each follow-up still has one window. The scripted mode still requires the exact ice cue.
 
 In a physical trial a separate Forebrain speaker process asked “Hey Pete,
 tell me the capital of Japan.” and “And what about France?” over the air.
@@ -210,3 +210,26 @@ again found Tokyo and Paris in the respective replies. Both players
 drained in the same run. Recognition took 328 and 313 ms for the two
 admitted turns. Recovery did not require a microphone or process restart.
 This demonstrates recovery after a missed address, not a lower miss rate.
+
+### Four turns in one Play
+
+Participant mode accepts an optional final turn count of 2, 3 or 4 after
+the bundle path. The default remains two. Each new listen starts after
+the preceding reply drains. The observer checks the turn number and the
+test compares every acknowledged segment with its committed Face text.
+The Play closes its input when the last selected question is admitted.
+Four is the existing generated-turn bound. There is no automatic rollover.
+
+To repeat the separate acoustic regression, select
+`--authorize-context-audio` with the same executable and bundle and no
+turn count. Forebrain asks for Japan's capital and follows with “And what
+about France?”, “What about Italy?” and “And Germany?” on the same USB
+capture. Only the first cue addresses Pete. Expected city names are
+checked in committed output only. The cue text is never submitted to Chat.
+
+In the first integrated run all four expected names appeared in order and
+Ryan playback drained for each. The independent microphone check identified
+Tokyo only. An empty marker list is inconclusive. Recognition took 297–331
+ms, first commit 222–274 ms after submission and first Ryan packet 25–45
+ms after handoff. These measurements exclude endpoint silence and do not
+establish audible latency, human intelligibility or a standing owner Wake.

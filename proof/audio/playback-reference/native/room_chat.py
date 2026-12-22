@@ -20,7 +20,7 @@ import time
 import wave
 from pathlib import Path
 
-parser = argparse.ArgumentParser(description=__doc__)
+parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
 mode = parser.add_mutually_exclusive_group(required=True)
 mode.add_argument('--authorize-room-audio', action='store_true')
 mode.add_argument('--authorize-context-audio', action='store_true')
@@ -69,7 +69,7 @@ def packets(text):
         yield read(engine.stdout, n)
     assert total
 
-# Only the two independent stimulus clips need to be prepared before capture.
+# Only the independent stimulus clips need to be prepared before capture.
 def play_reply(text):
     args = ssh + ['timeout 32 aplay -q --fatal-errors -D plughw:Device,0 -t raw -f S16_LE -r 22050 -c1']
     total = 0
@@ -255,7 +255,7 @@ with ThreadPoolExecutor(max_workers=1) as diagnostics, tempfile.TemporaryDirecto
                         cue.join(timeout=5)
                         assert not cue.is_alive()
                     turn, index, size = struct.unpack('<III', h)
-                    assert turn == opened and 0 < size <= 1024
+                    assert 1 <= turn == opened and 0 < size <= 1024
                     text = read(f, size).decode()
                     if context_trial and capitals[turn - 1] in re.findall('[a-z]+', text.lower()):
                         matched.add(turn)
