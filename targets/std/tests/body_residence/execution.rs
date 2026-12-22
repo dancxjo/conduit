@@ -48,6 +48,23 @@ pub fn run(
     stop_after: usize,
     precancel: bool,
 ) -> RunResult {
+    run_guarded(
+        host, session, root, selection, inputs, capacity, stop_after, precancel, None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn run_guarded(
+    host: &mut StdHost,
+    session: &BodyPlanningSession,
+    root: &Path,
+    selection: Option<&conduit_std_host::json_snapshot_file::SelectedJsonSnapshotResidence>,
+    inputs: &[ExternalForeInput],
+    capacity: u16,
+    stop_after: usize,
+    precancel: bool,
+    state_precondition: Option<conduit_std_host::body_execution::StatePrecondition<'_>>,
+) -> RunResult {
     let control = RunControl::default();
     if precancel {
         control
@@ -71,6 +88,7 @@ pub fn run(
             keyboard: None,
         },
         BodyExecutionResidence {
+            state_precondition,
             state_root: root,
             json_snapshot: selection,
             recording_recovery_digest: None,
