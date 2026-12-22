@@ -1,0 +1,5 @@
+name: Check live Pages artifact selection
+description: Use the production deploy action's selector without deploying a site
+runs:
+  using: node24
+  main: verify.cjs
