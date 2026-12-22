@@ -15,14 +15,11 @@ pub(super) fn verify_margin(
     expected: usize,
 ) {
     use proof::read;
-    let mut rank = proof::ranker(
-        expression(
-            include_str!("../../../../plots/live-conversation/familiarity-ranking.conduit"),
-            "familiarity-ranking",
-        ),
-        generation,
-        1,
+    let ranking = expression(
+        include_str!("../../../../plots/live-conversation/familiarity-ranking.conduit"),
+        "familiarity-ranking",
     );
+    let mut rank = proof::ranker(ranking.clone(), generation, 1);
     let mut display = proof::display(expression(
         include_str!("../../../../plots/live-conversation/familiarity-display.conduit"),
         "familiarity-display",
@@ -51,6 +48,14 @@ pub(super) fn verify_margin(
     };
     let incomplete = samples(partial);
     let samples = samples(result);
+    // The reopened gallery has three distinct records for slot 7.
+    // Increase the support requirement without changing the search.
+    for (required, score, margin) in [(2, 127, 2), (3, 126, 1), (4, 126, 0)] {
+        let state = proof::ranker(ranking.clone(), generation, required)(expected as u64, &samples);
+        assert_eq!(read(&state, "comparison_complete"), 1);
+        assert_eq!(read(&state, "score"), score);
+        assert_eq!(read(&state, "separation"), margin);
+    }
     let mut eligible = |hits: &[proof::RankedSample], current, consent, minimum, slot, revision| {
         let state = rank(expected as u64, hits);
         let visible = display(&[
