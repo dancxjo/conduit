@@ -158,9 +158,18 @@ screen while the owner commits either the correction or withdrawal and
 recovers on a new Boot. The Mask accepts the late choice against its own
 current Show. The owner compares the original and recovered references.
 The installed Plot refuses confirmation in both cases, so neither stale
-proposal supplies a name. This covers changes before the decision. Physical
-input, participant authority and atomicity between decision and publication
-remain unverified.
+proposal supplies a name. This covers changes before the decision.
+
+A separate correction to Alec completes confirmation before withdrawal.
+The fixture delays that write until the withdrawn owner has been recovered.
+Each update requires the exact reviewed KEEP bytes in the selected Body
+residence. Initial creation requires absence. The delayed writer receives
+`StaleRecovery` before Play starts, emits no Current and leaves every file
+unchanged. A matching predecessor pins its generation through recovery.
+Linux writers serialize the subsequent generation check and publication
+on the binding directory. This protects one State among cooperating writers.
+It does not make the biography, index pages and KEEP one atomic transaction.
+Physical input and participant authority remain unverified.
 
 The owner then commits withdrawal with the original manifest still current.
 The consent revision advances. The first slot loses consent and its name,
