@@ -1,7 +1,7 @@
 # Fixed collection extents in activation bounds
 
-A generic numerical Plot can name the finite extent of its resolved collection
-Type when its own algorithm clocks one activation per element.
+The [integer dot product](../../semantics/ai/finite_integer_dot.conduit) names the finite extent of its resolved collection
+Type because its algorithm clocks one activation per element.
 
 ```conduit
 sum: fold(0, maximum-items = extent(samples)) numeric/combine-product()
@@ -25,3 +25,10 @@ Ordinary one-input paired Fore and inline Cords already remove much of the
 naming ceremony. Multi-input expression bodies currently require the ordinary
 checked pair-and-expression composition. The retention stages in the numerical
 examples carry finite port contracts and remain part of the graph.
+
+The hosted dot-product test checks the derived and explicit forms at three and
+64 items. Both expand to the same checked operation and run on the same Host
+advertisement with the same selected element reduction. Their Source
+identities remain distinct. The test also supplies a smaller explicit bound
+and observes the Fold refuse the excess item. The checker test specializes a
+Text map with `extent(TextBatch)` and an existing checked behavior parameter.
