@@ -54,6 +54,16 @@ fn invalid_constructor_arguments_refuse_at_the_existing_type_boundary() {
 }
 
 #[test]
+fn nested_extent_diagnostics_select_the_invalid_value_argument() {
+    let source = "# π keeps offsets byte-based\ntype Broken = collection<sequence<U8, 0>, 3>\n";
+    let parsed = parse_syntax_document(source);
+    let error = check_syntax_document(&parsed, &StartupCatalog::new()).unwrap_err();
+    assert!(error.message.contains("finite profile"), "{error:?}");
+    assert_eq!(&source[error.span.start..error.span.end], "0");
+    assert_eq!(error.span.line, 2);
+}
+
+#[test]
 fn sequence_capacity_and_exact_collection_length_stay_distinct_at_decode() {
     use conduit_core::{StructuredInfoTypeShape, StructuredInfoValue};
 
