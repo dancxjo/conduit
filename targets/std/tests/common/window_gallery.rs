@@ -332,6 +332,59 @@ pub(super) fn verify(
         assert_eq!(other_result.hits, result.hits);
         projection.check(&other_result, &m, c.generation, &owner, source, false);
     }
+    drop(prepared);
+    let correction = owner.corrected_first_binding("Aleks");
+    let bytes = serde_json::to_vec(&correction).unwrap();
+    super::gallery_current::commit(
+        root,
+        &Current::reference(&bytes),
+        &bytes,
+        Some((&prior, body, 12)),
+    );
+    let (corrected_ref, stored, body) = super::gallery_current::recover(root, 13);
+    assert_eq!(corrected_ref, Current::reference(&bytes));
+    assert!(Current::open(&corrected_ref, &json).is_none());
+    let corrected = Current::open(&corrected_ref, &stored).unwrap();
+    assert_eq!(corrected.manifest, owner.manifest);
+    projection.check(&result, &m, c.generation, &corrected, window, false);
+    let (reader, gear) = storage(&reference, "corrected", false);
+    let selected = ExactVectorManifest::read(&c, &reader, &gear).unwrap();
+    let reads: Vec<_> = selected
+        .pages()
+        .iter()
+        .map(|r| storage(r, "corrected", false))
+        .collect();
+    let (adapter, _) = policy
+        .with_search(&corrected, &selected, || {
+            selected
+                .reopen("process/corrected", c.clone(), grant.clone(), &reads)
+                .unwrap()
+        })
+        .unwrap();
+    let mut prepared = gallery_search::PreparedSearch::prepare(adapter, c.bounds.maximum_results);
+    let mut corrected_search = |current: &Current| {
+        policy.with_search(current, &selected, || {
+            prepared.run(serde_json::to_vec(&query).unwrap())
+        })
+    };
+    let refreshed = corrected_search(&corrected).unwrap();
+    assert_eq!(refreshed.hits, result.hits);
+    let [renamed, _, _] =
+        window_face::Projection::turns([turn, second, unknown], active, &corrected);
+    assert_eq!(
+        renamed
+            .check(
+                &refreshed,
+                &selected,
+                c.generation,
+                &corrected,
+                window,
+                true
+            )
+            .unwrap()
+            .1,
+        "Aleks"
+    );
     // Consent changes independently of index maintenance. Recover on a new
     // Boot before granting the editor any opportunity to finish deletion.
     let withdrawn = Current {
@@ -339,22 +392,23 @@ pub(super) fn verify(
         consent_revision: 6,
         indexed_consent_revision: owner.indexed_consent_revision,
         consent_current: [false, true],
-        binding_revision: 4,
+        binding_revision: 5,
         bindings: [None, owner.bindings[1].clone()],
     };
-    assert!(search(&mut policy, &withdrawn, &query).is_none());
+    assert!(corrected_search(&withdrawn).is_none());
     drop(prepared);
     let encoded = serde_json::to_vec(&withdrawn).unwrap();
     super::gallery_current::commit(
         root,
         &Current::reference(&encoded),
         &encoded,
-        Some((&prior, body, 12)),
+        Some((&corrected_ref, body, 15)),
     );
-    let (withdrawal, persisted, body) = super::gallery_current::recover(root, 13);
+    let (withdrawal, persisted, body) = super::gallery_current::recover(root, 16);
     assert_eq!(withdrawal, Current::reference(&encoded));
     assert!(Current::open(&withdrawal, &json).is_none());
     let revoked = Current::open(&withdrawal, &persisted).unwrap();
+    renamed.check(&refreshed, &selected, c.generation, &revoked, window, false);
     assert_eq!(revoked.manifest, owner.manifest);
     assert!(policy
         .with_search(&revoked, &m, || panic!("withdrawn gallery opened"))
@@ -383,9 +437,9 @@ pub(super) fn verify(
         root,
         &Current::reference(&revised_bytes),
         &revised_bytes,
-        Some((&withdrawal, body, 15)),
+        Some((&withdrawal, body, 18)),
     );
-    let (latest, bytes, biography) = super::gallery_current::recover(root, 16);
+    let (latest, bytes, biography) = super::gallery_current::recover(root, 19);
     assert!(Current::open(&latest, &json).is_none());
     assert!(Current::open(&prior, &bytes).is_none());
     let recovered = Current::open(&latest, &bytes).unwrap();
@@ -393,7 +447,7 @@ pub(super) fn verify(
     assert_eq!(recovered.bindings, [None, Some("Sam".into())]);
     assert_eq!(
         (recovered.consent_revision, recovered.binding_revision),
-        (6, 4)
+        (6, 5)
     );
     let current = BoundedResourceRef::decode(&recovered.manifest).unwrap();
     assert_eq!(&current, candidate.manifest().root().reference());

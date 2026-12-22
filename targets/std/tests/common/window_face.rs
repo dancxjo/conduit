@@ -163,7 +163,7 @@ impl<'a> Projection<'a> {
             });
             let mut labels = ["Human"; 3];
             if named {
-                labels[self.index] = ["Alex", "Sam"][self.index];
+                labels[self.index] = latest.bindings[self.index].as_deref().unwrap();
             }
             self.check_view(approval.as_slice(), labels);
             approval

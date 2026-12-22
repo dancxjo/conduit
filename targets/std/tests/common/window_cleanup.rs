@@ -53,7 +53,7 @@ pub(super) fn withdraw_remaining(
         ..current
     };
     let snapshots = root.join("snapshots");
-    for (sequence, expected) in [(18, 2), (21, 1), (24, 0)] {
+    for (sequence, expected) in [(21, 2), (24, 1), (27, 0)] {
         let bytes = serde_json::to_vec(&owner).unwrap();
         gallery_current::commit(
             root,
