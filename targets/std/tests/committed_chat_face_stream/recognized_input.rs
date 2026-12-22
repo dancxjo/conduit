@@ -56,8 +56,7 @@ pub(super) fn submit_question(
     Ok(action.message().turn_identity.clone())
 }
 
-#[test]
-fn spoken_action_keeps_exact_capture_interval_without_publishing_audio() {
+fn connected_face() -> Face {
     use conduit_chat::{ChatConnectionState, ChatFaceConfiguration, ChatFaceState};
     let mut chat = ChatFaceState::new(ChatFaceConfiguration {
         title: "Chat".into(),
@@ -70,7 +69,37 @@ fn spoken_action_keeps_exact_capture_interval_without_publishing_audio() {
     })
     .unwrap();
     chat.set_connection(ChatConnectionState::Connected).unwrap();
-    let face = chat.face().unwrap();
+    chat.face().unwrap()
+}
+
+#[test]
+fn physical_encounter_opens_only_on_admission_and_expires_at_the_plot_boundary() {
+    let face = connected_face();
+    let show = face_fixture::available_mask_show(&face);
+    let mut encounter = room_encounter::Encounter::prepare("Pete Oakesworth");
+    let play = conduit_core::ActivePlayId::from("play/room");
+    let now = Instant::now();
+    let text = "Hey, Pete, tell me about Mars.";
+    let addressed = controlled::controlled_turn(text, 0);
+    let question = controlled::controlled_turn("And Venus?", 1);
+    let provisional = addressed
+        .route(&face, &show, 0, Some(encounter.turn(&play, now)))
+        .unwrap();
+    assert_eq!(provisional.message().text, text);
+    assert!(question
+        .route(&face, &show, 1, Some(encounter.turn(&play, now)))
+        .is_err());
+    encounter.accepted(&play, now);
+    for (seconds, eligible) in [(29, true), (30, false)] {
+        let at = now + std::time::Duration::from_secs(seconds);
+        let result = question.route(&face, &show, 1, Some(encounter.turn(&play, at)));
+        assert_eq!(result.is_ok(), eligible);
+    }
+}
+
+#[test]
+fn spoken_action_keeps_exact_capture_interval_without_publishing_audio() {
+    let face = connected_face();
     let show = face_fixture::available_mask_show(&face);
     let first = controlled::controlled_turn("Hello", 1);
     let action = first.action(&face, &show, 1).unwrap();
