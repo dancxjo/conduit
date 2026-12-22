@@ -39,6 +39,10 @@ pub(crate) struct Proposal {
     expected_body: String,
     #[arg(long)]
     expected_workload_revision: u64,
+    /// Recheck every proposed entry against the complete retained Source inventory.
+    /// This performs no journal recovery, equipment preparation, or adoption.
+    #[arg(long)]
+    check_complete_sources: bool,
     /// Remove one exact resident. Supply a Source as well to replace it.
     #[arg(long, required_unless_present = "source")]
     remove_checked_plot: Option<String>,
@@ -103,8 +107,9 @@ impl Proposal {
             }
             desired.remove(index);
         }
-        let report = self.check_source()?;
-        if let Some(report) = &report {
+        let checked_source = self.check_source()?;
+        let report = checked_source.as_ref().map(|(report, _)| report);
+        if let Some(report) = report {
             let checked = report
                 .candidate
                 .checked_plot_id
@@ -115,29 +120,43 @@ impl Proposal {
                 checked.into(),
             ));
         }
-        propose_checked_workset(
+        let proposal = propose_checked_workset(
             body,
             &body.body_id,
             self.expected_workload_revision,
             desired,
-            report.as_ref().map(|report| CheckedWorksetCandidate {
+            report.map(|report| CheckedWorksetCandidate {
                 snapshot: &report.snapshot,
                 context: &report.context,
                 report,
             }),
         )
-        .map_err(|error| format!("workset review refused: {error:?}"))
+        .map_err(|error| format!("workset review refused: {error:?}"))?;
+        if self.check_complete_sources {
+            super::owner::review_sources(
+                &self.state_dir,
+                &body.workset,
+                &proposal.proposed_workset,
+                self.remove_checked_plot.as_deref(),
+                checked_source.map(|(report, source)| (source, report.requested_entry)),
+            )?;
+            if installation_read::retained_body_for_review(&self.state_dir)? != *body {
+                return Err("workset review refused: StaleWorkset".into());
+            }
+        }
+        Ok(proposal)
     }
 
-    fn check_source(&self) -> Result<Option<SourceCheckInfoV1>, String> {
+    fn check_source(&self) -> Result<Option<(SourceCheckInfoV1, String)>, String> {
         let Some(path) = &self.source else {
             return Ok(None);
         };
         let source = bounded_read(path, conduit_plot::MAXIMUM_PLOT_SOURCE_BYTES as u64)?;
+        let source = String::from_utf8(source).map_err(|_| "Source must be UTF-8")?;
         let mut projection = SourceCheckProjection::new(
             self.source_owner.as_deref().ok_or("missing Source owner")?,
             self.source_generation.ok_or("missing Source generation")?,
-            std::str::from_utf8(&source).map_err(|_| "Source must be UTF-8")?,
+            &source,
             conduit::source_check_worker::standard_context()?,
         )
         .map_err(|e| format!("Source preparation refused: {e:?}"))?;
@@ -149,7 +168,7 @@ impl Proposal {
         };
         projection
             .project(&request)
-            .map(Some)
+            .map(|report| Some((report, source)))
             .map_err(|e| format!("Source check refused: {e:?}"))
     }
 }

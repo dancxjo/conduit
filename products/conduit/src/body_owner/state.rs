@@ -29,6 +29,7 @@ pub(super) use workset_sources::captured as capture_workset_sources;
 pub(super) use workset_sources::retain_revision as retain_workset_revision;
 #[allow(unused_imports)] // Owner revision action will select the complete transaction.
 pub(super) use workset_sources::retain_session as retain_session_with_workset_sources;
+pub(in crate::durable_host) use workset_sources::review_sources;
 use workset_sources::SourceUpdate;
 pub(super) use workset_sources::WorksetSources;
 pub(super) const MAXIMUM_STATE: u64 = 2 * 1024 * 1024;
