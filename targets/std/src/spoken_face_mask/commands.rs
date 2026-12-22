@@ -78,7 +78,7 @@ fn addressed_request<'a>(
         return Ok(None);
     };
     Ok(names
-        .detect_borrowed(text)
+        .detect_spoken_borrowed(text)
         .map_err(|_| SpokenFaceRefusal::InvalidValue)?
         .map(|(_, request)| request))
 }

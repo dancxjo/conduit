@@ -348,7 +348,12 @@ impl ExternalForeOutputAdapter for Replies<'_> {
                 self.ingress,
                 self.first_question,
                 0,
-                self.first_capture.as_ref().zip(self.encounter.as_mut()),
+                self.first_capture.as_ref().map(|capture| {
+                    (
+                        capture,
+                        self.encounter.as_mut().expect("physical encounter"),
+                    )
+                }),
             )?);
             return Ok(());
         }
@@ -417,7 +422,12 @@ impl ExternalForeOutputAdapter for Replies<'_> {
                         self.ingress,
                         QUESTION,
                         self.closed as u64,
-                        next_capture.as_ref().zip(self.encounter.as_mut()),
+                        next_capture.as_ref().map(|capture| {
+                            (
+                                capture,
+                                self.encounter.as_mut().expect("physical encounter"),
+                            )
+                        }),
                     )?
                 };
                 self.current = Some(next);

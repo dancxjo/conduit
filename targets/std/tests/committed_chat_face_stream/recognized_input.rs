@@ -123,13 +123,8 @@ fn unrelated_intervals_do_not_authorize_the_next_question() {
 fn verify_room_address(text: &str, sequence: u64) -> Result<(), String> {
     let addresses =
         conduit_text::AddressSet::new(&["Pete", "Hey Pete"]).map_err(|e| format!("{e:?}"))?;
-    let normalized = text
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
     let addressed = addresses
-        .detect_borrowed(&normalized)
+        .detect_spoken_borrowed(text)
         .map_err(|e| format!("{e:?}"))?;
     match (sequence, addressed) {
         (0, Some((_, request))) if !request.trim().is_empty() => Ok(()),

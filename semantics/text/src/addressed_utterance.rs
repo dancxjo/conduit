@@ -109,6 +109,23 @@ impl AddressSet {
         &self,
         recognized: &'a str,
     ) -> Result<Option<(u8, &'a str)>, AddressDetectionRefusal> {
+        self.detect_prefix(recognized, false)
+    }
+
+    /// A recognizer may insert a vocative comma before the space in a
+    /// configured multiword address. Preserve the original request slice.
+    pub fn detect_spoken_borrowed<'a>(
+        &self,
+        recognized: &'a str,
+    ) -> Result<Option<(u8, &'a str)>, AddressDetectionRefusal> {
+        self.detect_prefix(recognized, true)
+    }
+
+    fn detect_prefix<'a>(
+        &self,
+        recognized: &'a str,
+        spoken: bool,
+    ) -> Result<Option<(u8, &'a str)>, AddressDetectionRefusal> {
         if recognized.len() > MAX_TEXT_BYTES as usize {
             return Err(AddressDetectionRefusal::RecognizedTextTooLarge);
         }
@@ -116,7 +133,7 @@ impl AddressSet {
         // Keep configured indices stable even when the given name comes first.
         let mut longest = None;
         for (index, name) in self.names().get().iter().enumerate() {
-            let Some(consumed) = matching_prefix_bytes(candidate, name.get()) else {
+            let Some(consumed) = matching_prefix_bytes(candidate, name.get(), spoken) else {
                 continue;
             };
             let remainder = &candidate[consumed..];
@@ -230,11 +247,15 @@ where
     Ok(value)
 }
 
-fn matching_prefix_bytes(text: &str, name: &str) -> Option<usize> {
+fn matching_prefix_bytes(text: &str, name: &str, spoken: bool) -> Option<usize> {
     let mut text_characters = text.char_indices();
     let mut consumed = 0;
     for expected in name.chars() {
-        let (offset, actual) = text_characters.next()?;
+        let mut pair = text_characters.next()?;
+        if spoken && expected == ' ' && pair.1 == ',' {
+            pair = text_characters.next()?;
+        }
+        let (offset, actual) = pair;
         if actual != expected && !actual.eq_ignore_ascii_case(&expected) {
             return None;
         }
@@ -245,4 +266,24 @@ fn matching_prefix_bytes(text: &str, name: &str) -> Option<usize> {
 
 fn is_address_boundary(character: char) -> bool {
     character.is_whitespace() || matches!(character, ',' | ':' | ';' | '-' | '—' | '.' | '!' | '?')
+}
+
+#[test]
+fn spoken_comma_needs_a_configured_phrase_and_preserves_the_request() {
+    let names = AddressSet::new(&["Pete", "Hey Pete"]).unwrap();
+    let text = "Hey, Pete, read A, B and C.";
+    assert_eq!(names.detect_borrowed(text).unwrap(), None);
+    assert_eq!(
+        names.detect_spoken_borrowed(text).unwrap(),
+        Some((1, "read A, B and C."))
+    );
+    for other in [
+        "Hey, Peter",
+        "Hey,Pete",
+        "Hey. Pete",
+        "Hi, Pete",
+        "Hey,, Pete",
+    ] {
+        assert_eq!(names.detect_spoken_borrowed(other).unwrap(), None);
+    }
 }
