@@ -1299,6 +1299,17 @@ fn checked_activation(
     catalog: &StartupCatalog,
     resolver: &mut Resolver<'_>,
 ) -> Result<crate::CheckedActivation, SyntaxCheckDiagnostic> {
+    if let crate::ActivationCapacity::Parameter(name) = mode.capacity() {
+        if !resolver.is_u16_parameter(name) {
+            return Err(SyntaxCheckDiagnostic {
+                code: "CND-FRM-062",
+                span: invocation.span,
+                message: format!(
+                    "activation capacity '{name}' must be a declared U16 startup parameter"
+                ),
+            });
+        }
+    }
     let front = plot_fronts
         .get(&invocation.kind.text)
         .ok_or_else(|| SyntaxCheckDiagnostic {

@@ -34,6 +34,8 @@ mod model_native_inference;
 mod native_law_custody;
 #[path = "../suites/native_source_laws.rs"]
 mod native_source_laws;
+#[path = "../suites/numerical_collections.rs"]
+mod numerical_collections;
 #[path = "../suites/parser_scorer.rs"]
 mod parser_scorer;
 #[path = "../suites/pete_cognition.rs"]
@@ -124,6 +126,7 @@ pub fn run(args: CheckArgs, opts: &GlobalOpts) -> Result<(), StepError> {
         CheckSuite::KernelTakeover => run_suite(KERNEL_TAKEOVER_STEPS, &root, opts),
         CheckSuite::PlanningS2 => run_suite(PLANNING_S2_STEPS, &root, opts),
         CheckSuite::FixedNumericDsp => run_suite(fixed_numeric_dsp::STEPS, &root, opts),
+        CheckSuite::NumericalCollections => run_suite(numerical_collections::STEPS, &root, opts),
         CheckSuite::CrechePreparation => run_suite(creche_preparation::STEPS, &root, opts),
         CheckSuite::NativeSourceLaws => run_suite(native_source_laws::STEPS, &root, opts),
         CheckSuite::SemanticEffects => run_suite(semantic_effects::STEPS, &root, opts),

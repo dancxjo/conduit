@@ -16,6 +16,62 @@ pub fn plan_expanded_authoring_with_activations(
     options: PlanningOptions<'_>,
     boundary_limits: &BTreeMap<ForeBoundaryKey, ConnectionQueueLimits>,
 ) -> Result<Plan, PlannerError> {
+    plan_authoring_activations(
+        document,
+        plot,
+        catalog,
+        backs,
+        hosts,
+        placements,
+        bases,
+        options,
+        None,
+        boundary_limits,
+    )
+}
+
+/// Seal the authored Fore and activation children while admitting each parent
+/// Cord with its exact queue. Child Cords use the supplied planning policy.
+#[allow(clippy::too_many_arguments)]
+pub fn plan_expanded_authoring_with_activations_and_connection_limits(
+    document: &CheckedSyntaxDocument,
+    plot: &ExpandedAuthoringPlot,
+    catalog: &ProfileCatalog,
+    backs: &CanonicalBackCatalog,
+    hosts: &[HostAdvertisement],
+    placements: &PlacementChoices,
+    bases: &[BaseImplementationId],
+    options: PlanningOptions<'_>,
+    connection_limits: &BTreeMap<ConnectionEndpoints, ConnectionQueueLimits>,
+    boundary_limits: &BTreeMap<ForeBoundaryKey, ConnectionQueueLimits>,
+) -> Result<Plan, PlannerError> {
+    plan_authoring_activations(
+        document,
+        plot,
+        catalog,
+        backs,
+        hosts,
+        placements,
+        bases,
+        options,
+        Some(connection_limits),
+        boundary_limits,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn plan_authoring_activations(
+    document: &CheckedSyntaxDocument,
+    plot: &ExpandedAuthoringPlot,
+    catalog: &ProfileCatalog,
+    backs: &CanonicalBackCatalog,
+    hosts: &[HostAdvertisement],
+    placements: &PlacementChoices,
+    bases: &[BaseImplementationId],
+    options: PlanningOptions<'_>,
+    connection_limits: Option<&BTreeMap<ConnectionEndpoints, ConnectionQueueLimits>>,
+    boundary_limits: &BTreeMap<ForeBoundaryKey, ConnectionQueueLimits>,
+) -> Result<Plan, PlannerError> {
     let checked = expand_canonical_plot_for_authoring_with_backs(
         document,
         &plot.expanded.name,
@@ -28,16 +84,39 @@ pub fn plan_expanded_authoring_with_activations(
             "authoring Plot differs from its exact checked source and Back catalog".into(),
         ));
     }
-    let plan = plan_expanded_canonical_with_activations(
-        document,
-        &plot.expanded,
-        catalog,
-        backs,
-        hosts,
-        placements,
-        bases,
-        options,
-    )?;
+    let plan = match connection_limits {
+        Some(connection_limits) => {
+            let parent = plan_expanded_canonical_with_connection_limits(
+                &plot.expanded,
+                hosts,
+                placements,
+                bases,
+                options,
+                connection_limits,
+            )?;
+            super::activations::attach_activations(
+                document,
+                &plot.expanded,
+                catalog,
+                backs,
+                hosts,
+                bases,
+                options,
+                parent,
+                0,
+            )?
+        }
+        None => plan_expanded_canonical_with_activations(
+            document,
+            &plot.expanded,
+            catalog,
+            backs,
+            hosts,
+            placements,
+            bases,
+            options,
+        )?,
+    };
     seal_fore(plot, plan, boundary_limits)
 }
 
