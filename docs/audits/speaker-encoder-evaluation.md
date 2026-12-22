@@ -150,8 +150,9 @@ equal revisions. This conservative rule pauses the entire gallery when
 the search would include an ineligible profile.
 
 Before opening a search adapter the fixture owner compares the selected
-manifest reference with the recovered one. That fact and both revisions
-enter the checked query Plot. The harness prepares two Plans for the same
+manifest reference with the recovered one. That fact, both revisions,
+the count of consenting profiles and the indexed sample count enter
+the checked query Plot. The harness prepares two Plans for the same
 Plot with distinct installed expression Backs and reuses them across
 revisions. Both must complete with a single decision matching the reference
 evaluation. The installed decision controls whether the adapter is opened.
@@ -159,12 +160,23 @@ The refusal cases fail if the opening callback runs. Running both Plans
 is a conformance check. The harness still connects separate Plays and
 does not implement continuous admission on a live microphone route.
 
-The owner then reconciles the staged page under fresh write authority,
+The owner then reconciles the staged pages under fresh write authority,
 publishes the new manifest and records the applied consent revision.
 Another Boot recovers both samples of the remaining profile. The old manifest still
 fails the query check. The new one passes under separate query authority.
 The recovered state feeds the display decision for the old result and
-the remaining profile. The fixture retains completed Wakes through the bounded biography archive,
+the remaining profile.
+
+The second withdrawal removes the remaining binding before either sample
+is deleted. Each recovery inventories source identities by exact slot value
+under fresh page reads. An incomplete selection or wrong manifest reference
+must fail instead of reporting an empty inventory. Separate delete authority
+is required for each mutation. The fixture recovers two samples, then one,
+then zero under three new Boots. Neither a similarity search nor a retained
+deletion cursor is needed. The policy refuses to open a query adapter
+throughout, including after the revisions agree on the empty gallery.
+
+The fixture retains completed Wakes through the bounded biography archive,
 synchronizing and validating each segment before using the compacted Body.
 This is logical removal from the current index. Historical pages and owner records remain.
 No participant data enters this fixture.
