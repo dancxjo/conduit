@@ -10,6 +10,9 @@ impl HostedLocalModelAdapter for FixtureAdapter {
     fn offer(&self) -> &conduit_ai::LocalModelOffer {
         &self.offer
     }
+    fn current_pool_health(&self) -> PoolRealizationHealth {
+        PoolRealizationHealth::Ready
+    }
     fn begin_stream_step(
         &mut self,
         _: &PlannedGear,
