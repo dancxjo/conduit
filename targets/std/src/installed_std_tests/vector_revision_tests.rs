@@ -132,3 +132,80 @@ fn mutation_denials_and_overflow_leave_only_the_original_generation() {
         "value/alpha"
     );
 }
+
+#[test]
+fn dense_256_component_record_reopens_under_a_new_query_grant() {
+    let root = tempfile::tempdir().unwrap();
+    let mut contract = state().contract;
+    contract.embedding_profile.dimensions = 256;
+    let mut candidate = candidates().remove(0);
+    // Exactly unit norm and exactly representable. This tests the dimension,
+    // not arbitrary weight encodings or a multi-participant gallery.
+    candidate.record.embedding =
+        Embedding::from_values(contract.embedding_profile.clone(), vec![0.0625; 256]).unwrap();
+    let empty = publish(root.path(), &contract, &[]);
+    let (reader, read) = storage(root.path(), "reader", false, &empty);
+    let (auth, handle) = editor(&contract);
+    let revision = PreparedVectorRevision::prepare(
+        &contract,
+        &empty,
+        &reader,
+        &read,
+        auth,
+        &handle,
+        "mutation/dense".into(),
+        Change::Insert(&candidate),
+    )
+    .unwrap();
+    let (writer, write) = storage(root.path(), "writer", true, revision.reference());
+    let receipt = revision.publish(&writer, &write).unwrap();
+    contract.generation = receipt.mutation.generation;
+    drop(revision);
+    let (selected, placement) = storage(root.path(), "replacement", false, &receipt.successor);
+    let reopen = || {
+        ExactVectorSearchAdapter::reopen_snapshot(
+            "process/dense",
+            contract.clone(),
+            grant(),
+            &selected,
+            &placement,
+        )
+        .unwrap()
+    };
+    let installed = host(Box::new(reopen()), "replacement");
+    let planned = plan(&installed);
+    let search = planned.fragments[0]
+        .placements
+        .iter()
+        .find(|p| p.kind_id.as_str() == conduit_ai::VECTOR_SEARCH_KIND)
+        .unwrap();
+    let query = serde_json::to_vec(&conduit_ai::SimilarityQuery {
+        embedding: candidate.record.embedding.clone(),
+        metric: SimilarityMetric::CosineSimilarity,
+        top_k: 1,
+        threshold: None,
+        filters: conduit_ai::MetadataFilters::from_values(vec![]).unwrap(),
+        temporal_intent: None,
+    })
+    .unwrap();
+    let mut output = Vec::new();
+    assert_eq!(
+        reopen().execute(search, &query, &mut output),
+        HostedVectorSearchTerminal::Produced
+    );
+    let result: VectorSearchValue<String> = serde_json::from_slice(&output).unwrap();
+    assert_eq!(result.hits.len(), 1);
+    let hit = &result.hits[0];
+    assert_eq!(hit.score.value(), 1.0);
+    assert_eq!(
+        ExactVectorSnapshot::fetch_source(
+            &contract,
+            &receipt.successor,
+            hit,
+            &selected,
+            &placement
+        )
+        .unwrap(),
+        candidate.record
+    );
+}
