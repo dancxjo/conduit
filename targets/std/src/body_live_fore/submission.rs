@@ -1,6 +1,19 @@
 //! Finite producer staging; queue acceptance is not document mutation.
 use super::*;
 
+const BODY_PLAY_ID_BYTES: usize = "body-play/sha256:".len() + 64;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum QueuePlayBinding {
+    Body {
+        identity: [u8; BODY_PLAY_ID_BYTES],
+        accepted_chat: Option<conduit_kernel::RequestId>,
+    },
+    Fragment(u64),
+    #[cfg(test)]
+    Test,
+}
+
 impl BodyLiveForeQueue {
     pub fn submit(&self, canonical: &[u8]) -> Result<BodyLiveForeAdmission, String> {
         if self.control.stop_requested() {
@@ -44,10 +57,21 @@ impl BodyLiveForeQueue {
         &self,
         stage: impl FnOnce(&mut Vec<u8>) -> Result<(), String>,
     ) -> Result<BodyLiveForeAdmission, String> {
+        self.stage_for_publication(None, stage)
+    }
+
+    pub(super) fn stage_for_publication(
+        &self,
+        publication: Option<&crate::body_execution::CommittedFaceContribution>,
+        stage: impl FnOnce(&mut Vec<u8>) -> Result<(), String>,
+    ) -> Result<BodyLiveForeAdmission, String> {
+        let mut state = self.state.lock().expect("live Fore queue lock poisoned");
         if self.control.stop_requested() {
             return Err("live Fore Play is cancelling".into());
         }
-        let mut state = self.state.lock().expect("live Fore queue lock poisoned");
+        if self.resident_chat && publication.is_none() {
+            return Err("resident Chat requires a current Face publication".into());
+        }
         if state.play.is_none()
             && self.port.value_kind.as_str() == conduit_face::FACE_INTERACTION_VALUE_KIND
         {
@@ -71,6 +95,17 @@ impl BodyLiveForeQueue {
             return Ok(BodyLiveForeAdmission::Full);
         };
         stage(&mut state.slots[index])?;
+        if let Some(committed) = publication {
+            // Recheck under the same lock that commits the slot. Two Masks
+            // can both have validated their Shows before either gets here.
+            if !self.admits_chat_locked(&state, committed) {
+                return Err("resident Chat publication is no longer available".into());
+            }
+            let Some(QueuePlayBinding::Body { accepted_chat, .. }) = &mut state.play else {
+                return Err("resident Chat requires a started Body Play".into());
+            };
+            *accepted_chat = Some(committed.request());
+        }
         state.free.pop();
         let sequence = u64::from(state.submitted);
         state.queued.push_back(index);

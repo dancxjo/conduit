@@ -42,6 +42,7 @@ impl BodyLiveForeQueue {
             maximum_items,
             control,
             initial: None,
+            resident_chat: false,
             wait_timeout: None,
             state: Arc::new(Mutex::new(QueueState {
                 slots: vec![Vec::with_capacity(port.byte_capacity as usize)],

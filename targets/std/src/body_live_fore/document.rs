@@ -83,6 +83,7 @@ impl BodyLiveForeQueue {
             maximum_items: 1,
             control,
             initial: Some((document.clone(), current)),
+            resident_chat: false,
             wait_timeout: Some(wait_timeout),
             state: Arc::new(Mutex::new(QueueState {
                 slots: vec![Vec::with_capacity(edit.byte_capacity as usize)],
@@ -171,6 +172,7 @@ impl BodyLiveForeQueue {
             maximum_items: maximum_edits,
             control,
             initial: None,
+            resident_chat: false,
             wait_timeout: None,
             state: Arc::new(Mutex::new(QueueState {
                 slots,
