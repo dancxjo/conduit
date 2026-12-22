@@ -134,24 +134,44 @@ pub const STEPS: &[Step] = &[
 ];
 
 // Keep external checkpoint custody separate from the bundled fixture suite.
-pub const WINDOW: &[Step] = &[Step::new(
-    "model.native-window",
-    "Run the selected CPU encoder through ordinary Play with synthetic windows",
-    "cargo",
-    &[
-        "test",
-        "--locked",
-        "-p",
-        "conduit-std-host",
-        "--features",
-        "native-model-backing",
-        "--test",
-        "model_infer_window",
-        "--",
-        "--include-ignored",
-        "--test-threads=1",
-    ],
-)];
+pub const WINDOW: &[Step] = &[
+    Step::new(
+        "model.native-planned-capture",
+        "Encode the selected synthetic microphone Cord in the sealed worker",
+        "cargo",
+        &[
+            "test",
+            "--locked",
+            "-p",
+            "conduit-std-host",
+            "--features",
+            "native-model-backing",
+            "--lib",
+            "--",
+            "selected_window_runs_in_the_sealed_worker",
+            "--ignored",
+            "--test-threads=1",
+        ],
+    ),
+    Step::new(
+        "model.native-window",
+        "Run the selected CPU encoder through ordinary Play with synthetic windows",
+        "cargo",
+        &[
+            "test",
+            "--locked",
+            "-p",
+            "conduit-std-host",
+            "--features",
+            "native-model-backing",
+            "--test",
+            "model_infer_window",
+            "--",
+            "--include-ignored",
+            "--test-threads=1",
+        ],
+    ),
+];
 
 #[cfg(test)]
 mod tests {

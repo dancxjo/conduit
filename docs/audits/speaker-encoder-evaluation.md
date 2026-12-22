@@ -34,6 +34,15 @@ finite microphone producer’s Play and placement. The simulated producer uses
 the installed clock derivation. Live routing still needs to carry that
 qualification from the admitted capture branch.
 
+A separate step in the same check sends a synthetic tone through the selected
+finite microphone provider and planned speech window Cord. It verifies all
+21 delivered blocks against the original PCM, including the 16-frame tail.
+The Host rejects an interval one frame beyond delivery and refuses new
+qualification after retirement. Changing one byte of the clip fails before
+overwriting the projected tensor. The sealed worker consumes that tensor
+and returns a finite feature vector. This step uses a fixture executable,
+without physical capture, personal enrollment or a live speaker decision.
+
 `audio/s16-mono-16000-to-f32-22050-hann-sinc32@1` maps target index k
 to source position 320k/441. Each of the 441 precomputed fractional phases
 uses a DC-normalized Hann-windowed sinc over 32 source frames, from 15 before
