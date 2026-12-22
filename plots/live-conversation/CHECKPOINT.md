@@ -185,8 +185,10 @@ skips Forebrain cue generation, mixer access and reply transcription, and
 prints each listening window. Start with “Pete” or “Hey Pete” and a
 question. Wait for “Listening for follow-up” after the reply drains and
 ask a related question without the name. Each window allows up to eight
-seconds including endpoint silence. No enrollment occurs. A missed
-address ends the run. The scripted mode still requires the exact ice cue.
+seconds including endpoint silence. No enrollment occurs. Before the first Chat input,
+silence or an unrelated utterance opens a fresh interval on the same
+microphone, up to three address windows total. No samples from the missed
+interval are resubmitted. The follow-up still has one window. The scripted mode still requires the exact ice cue.
 
 In a physical trial a separate Forebrain speaker process asked “Hey Pete,
 tell me the capital of Japan.” and “And what about France?” over the air.
@@ -198,3 +200,13 @@ handoff. This excludes endpoint silence and speaker startup. Two previous
 attempts failed the first-address gate. These were synthetic stimuli,
 not a human trial or independent confirmation of audible words. The two
 turns share a fixture context and Play, with no standing listener after exit.
+
+
+A subsequent participant-mode run left the first window silent and played
+“The window is open” from a separate process in the second. Neither
+produced a Chat input. The third window accepted the Japan question.
+The France follow-up required no new address. The temporary text check
+again found Tokyo and Paris in the respective replies. Both players
+drained in the same run. Recognition took 328 and 313 ms for the two
+admitted turns. Recovery did not require a microphone or process restart.
+This demonstrates recovery after a missed address, not a lower miss rate.
