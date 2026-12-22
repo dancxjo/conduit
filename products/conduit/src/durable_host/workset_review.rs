@@ -180,9 +180,6 @@ impl Proposal {
     }
 }
 
-#[cfg(test)]
-mod tests;
-
 // Snapshot evidence is local to review. Never include it in the proposal or
 // carry choices across the owner's independent preparation boundary.
 fn check_snapshots(
@@ -219,3 +216,6 @@ fn check_snapshots(
         ))
     }
 }
+
+#[cfg(test)]
+mod tests;
