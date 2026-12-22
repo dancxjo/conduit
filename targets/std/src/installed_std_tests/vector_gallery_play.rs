@@ -9,7 +9,7 @@ const SOURCE: &str = r#"plot query-gallery (
     >> query: retrieval/similarity-query@1
     hits: retrieval/similarity-hits@1 >>
 ) {
-    search: retrieval/vector-search(4096, 16384, 6144, 24)
+    search: retrieval/vector-search(4096, 16384, 65536, 24)
     query >> search.query
     search.hits >> hits
 }
