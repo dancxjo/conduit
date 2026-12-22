@@ -20,10 +20,12 @@ mod common;
 mod fixture;
 
 use conduit_std_host as host;
-use host::hosted_microphone::{PreparedRecognitionWindow, WindowRefusal};
+use host::hosted_microphone::{BoundPlaybackEcho, PreparedRecognitionWindow, WindowRefusal};
 #[allow(dead_code)]
 #[path = "committed_chat_face_stream/controlled_action.rs"]
 mod controlled_action;
+#[path = "common/window_playback.rs"]
+mod window_playback;
 use conduit_core::*;
 use conduit_data::*;
 use conduit_plot::rust_binding::{BoundedBytes, BoundedSequence, NativeRustBinding};
@@ -59,6 +61,7 @@ fn window_through_ordinary_play() {
         },
     );
     let converter = PreparedRecognitionWindow::prepare().unwrap();
+    let mut playback_clear = window_playback::prepare();
     let mut prior = None;
     let mut vectors = Vec::new();
     let mut query_turn = None;
@@ -120,11 +123,13 @@ fn window_through_ordinary_play() {
 
         let turn =
             controlled_action::controlled_on_clock("controlled", sequence, &raw, producer.clock());
-        let interval = turn
-            .evidence
-            .bind_recognition_clip(&turn.clip)
-            .unwrap()
-            .interval();
+        let bound = turn.evidence.bind_recognition_clip(&turn.clip).unwrap();
+        let interval = bound.interval();
+        // This isolated tone source has no output device. A live owner
+        // would need independent output coverage for the same interval.
+        if !playback_clear(&bound, true) {
+            continue;
+        }
         let qualified = producer.qualify(interval).unwrap();
         if let Some((slot, session, expected)) = offer {
             if let Some(enrollment) = enrollment.as_mut() {
@@ -133,7 +138,7 @@ fn window_through_ordinary_play() {
                     introductions.as_ref().unwrap().evidence(session, slot),
                     active.qualify(interval) == Some(qualified),
                     qualified,
-                    turn.evidence.summary(),
+                    bound.summary(),
                 );
                 assert_eq!(decision, expected);
                 if decision != "eligible" {

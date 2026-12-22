@@ -79,6 +79,12 @@ impl std::fmt::Debug for RecognitionInterval {
 }
 
 impl BoundPlaybackEcho {
+    /// Evidence sealed with this exact clip, available before recognition.
+    /// Zero reference frames alone do not establish that playback was idle.
+    pub fn summary(&self) -> PlaybackEchoSummary {
+        self.summary
+    }
+
     /// Supply the same opaque key to parallel consumers before ASR completes.
     pub fn interval(&self) -> RecognitionInterval {
         RecognitionInterval {
