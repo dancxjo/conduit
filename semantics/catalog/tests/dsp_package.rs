@@ -45,6 +45,7 @@ fn owned_source_package_checks_all_public_component_bodies_and_exact_fronts() {
         "mix-two",
         "mix-four",
         "one-pole",
+        "one-pole-value",
         "noise-gain-example",
     ] {
         let export = package
@@ -155,6 +156,7 @@ fn declared_value_profiles_preserve_the_exact_owned_flow_programs() {
         ("dsp/noise-step-candidate", "dsp/noise-step-value"),
         ("dsp/envelope", "dsp/envelope-value"),
         ("dsp/gain", "dsp/gain-value"),
+        ("dsp/one-pole", "dsp/one-pole-value"),
         ("dsp/mix-two", "dsp/mix-two-value"),
     ] {
         let owner =

@@ -14,6 +14,13 @@ fn ordinary_callers_check_and_expand_public_dsp_components_without_private_alias
     for (leaf, input, output, port, flow) in [
         ("gain", "GainControl", "GainOutcome", "control", "...|"),
         (
+            "one-pole-value",
+            "OnePoleFrame",
+            "OnePoleOutcome",
+            "frame",
+            "",
+        ),
+        (
             "one-pole",
             "OnePoleFrame",
             "OnePoleOutcome",

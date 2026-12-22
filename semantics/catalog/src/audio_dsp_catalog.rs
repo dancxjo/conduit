@@ -19,6 +19,7 @@ const COMPONENTS: &[&str] = &[
     "mix-two-value",
     "mix-four",
     "one-pole",
+    "one-pole-value",
     "noise-gain-example",
     "experimental-q14-frame",
     "experimental-q14-control-frame",

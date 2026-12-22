@@ -48,6 +48,7 @@ pack audio/dsp (
     ship MixerOutcome
     ship noise-gain-example
     ship one-pole
+    ship one-pole-value
     ship OnePoleFrame
     ship OnePoleOutcome
 }

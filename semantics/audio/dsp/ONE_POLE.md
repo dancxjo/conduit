@@ -35,6 +35,12 @@ coefficient sequence is retained separately.
 This component does not establish physical playback, calibrated pressure,
 band-limited oscillation, or completion of the parent DSP issue.
 
+Use `audio/dsp/one-pole-value` inside a checked Value-to-Value step such as a
+Scan combine Plot. Its `frame` and `result` ports retain the exact
+`OnePoleFrame` and `OnePoleOutcome` Types. The enclosing Scan owns
+initialization, history, and its finite activation count. The closing-Flow
+`audio/dsp/one-pole` export remains available for caller-supplied frame state.
+
 The installed proof derives an explicitly named Value temporal profile from
 the unchanged owned equation and verifies their canonical expression programs
 are identical. Production local-expression factories execute it in the ordinary
