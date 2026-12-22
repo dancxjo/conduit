@@ -27,24 +27,28 @@ pub(super) struct BodyChatPromptBack {
     maximum_message_bytes: usize,
     context_ready: bool,
     committed_turn: bool,
-    pending: Option<RequestId>,
+    pending: Option<(RequestId, u16)>,
     next_request: u32,
     queued_human: Option<ValueRef>,
     forwarded_human: bool,
-    emit_human: bool,
     closed: [bool; 3],
 }
 
 impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
     fn step(&mut self, io: &mut StepIo<PORTS>, _: &StepInputBytes<'_, PORTS>) -> StepOutcome {
         if let Some((request, outcome)) = io.host_completion() {
-            if self.pending != Some(request) {
+            let Some((pending_request, port)) = self.pending else {
+                return step_fail(FailureCode::InvalidLifecycle, 4);
+            };
+            if pending_request != request {
                 return step_fail(FailureCode::InvalidLifecycle, 4);
             }
             match (outcome.disposition, outcome.output, outcome.failure) {
-                (HostCallDisposition::Completed, Some(output), None) => {
+                (HostCallDisposition::Completed, Some(output), None) if port != 2 => {
                     if let Some(human) = self.queued_human {
-                        if !io.output_ready(PortId(0)) || !io.output_ready(PortId(1)) {
+                        if !io.output_ready_for(PortId(0), output.value.byte_len)
+                            || !io.output_ready_for(PortId(1), human.byte_len)
+                        {
                             return StepOutcome::Await;
                         }
                         io.consume_host_completion()
@@ -57,7 +61,7 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
                         // to the outgoing Cord in the committed step.
                         self.forwarded_human = true;
                     } else {
-                        if !io.output_ready(PortId(2)) {
+                        if !io.output_ready_for(PortId(2), output.value.byte_len) {
                             return StepOutcome::Await;
                         }
                         io.consume_host_completion()
@@ -68,7 +72,7 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
                     self.pending = None;
                     return StepOutcome::Progress;
                 }
-                (HostCallDisposition::Completed, None, None) => {
+                (HostCallDisposition::Completed, None, None) if port == 2 => {
                     io.consume_host_completion()
                         .expect("observed Body Chat state completion");
                     self.pending = None;
@@ -81,6 +85,17 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
                 (_, _, Some(failure)) => return StepOutcome::Fail(failure),
                 _ => return step_fail(FailureCode::HostCallFailed, 3),
             }
+        }
+        if self.pending.is_some() {
+            return StepOutcome::Await;
+        }
+        if !self.context_ready
+            && self.closed[2]
+            && [PortId(0), PortId(1)]
+                .iter()
+                .any(|port| io.input(*port).is_some())
+        {
+            return step_fail(FailureCode::InvalidLifecycle, 7);
         }
         // Fold an available completed response before the next human turn.
         let order = if self.committed_turn {
@@ -122,7 +137,7 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
             io.request_host_call(request, INPUT_HOST_CALLS[usize::from(port)], input)
                 .expect("Body Chat prompt Host Call");
             self.next_request = next;
-            self.pending = Some(request);
+            self.pending = Some((request, port));
             return StepOutcome::Progress;
         }
         for port in 0..3_u16 {
@@ -152,7 +167,7 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
         self.pending = None;
         self.queued_human = None;
         self.forwarded_human = false;
-        self.emit_human = false;
+        self.context_ready = false;
     }
 }
 
@@ -346,10 +361,13 @@ fn prepare(
         next_request: 0,
         queued_human: None,
         forwarded_human: false,
-        emit_human: false,
         closed: [false; 3],
     }))
 }
+
+#[cfg(test)]
+#[path = "body_chat_prompt_pressure_tests.rs"]
+mod pressure_tests;
 
 #[cfg(test)]
 mod tests {
