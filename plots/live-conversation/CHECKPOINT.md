@@ -575,10 +575,10 @@ Use the same owner test executable and bundle with the internal room
 observer. Choose exactly one mode.
 
 - `--authorize-dialogue-audio` uses the independent Forebrain speaker.
-  It asks the time before admission, waits nine seconds after the
+  It asks the time and full name without an address, waits nine seconds after the
   next listen opens, addresses Pete for his full name,
   asks why the sky is blue, asks the time again and asks why clouds are
-  white. After playback the audit requires perception only first, then
+  white. After playback the audit requires two perception-only inputs, then
   reading, Chat, reading and Chat. The observer checks the full name,
   civil minute format and topic words. These checks do not grade the
   explanation or verify each word acoustically.
@@ -592,7 +592,9 @@ observer. Choose exactly one mode.
 
 Both use the same owner encounter. The selected Mask decides whether
 an observation stays perception only, reads the Face or submits to the
-resident Chat Fore. A perception-only result can reopen once per turn.
+resident Chat Fore. Participant listening reopens after each perception-only
+result within the service budget. The synthetic sequence sends each
+prompt once and fails on an unexpected reopening.
 The 65-second owner service budget includes listening and playback.
 While waiting for a resident turn, the listener keeps the detector and
 bounded clip history across quiet periods. It checks owner shutdown
@@ -622,7 +624,7 @@ was performed in this check.
 
 In the synthetic dialogue trial the independent observer now compares
 the intended English cue, its direct digital transcription and the
-committed microphone event. Five fixed SHA-256 digests leave the test
+committed microphone event. Six fixed SHA-256 digests leave the test
 owner only after the last drain through a fresh file in the private
 temporary directory. The observer removes the file before comparison.
 It compares ordered ASCII alphanumeric words, ignoring case and
@@ -681,3 +683,37 @@ All eight segments per trial drained. The experimental 120 ms buffer
 with 30 ms periods gave weaker acoustic comparisons on several segments
 and inconsistent post-capture gains. The default player remains selected.
 These are single observations with fresh renders and varying clock text.
+
+### Reusing the resident viewer
+
+The observer prepares one viewing Host and one terminal Mask Plan before
+service. It validates the Host advertisement, closes any preceding
+no-input Play and presents each revision through a new Play and Show.
+This remains a terminal presentation with an external acoustic observer.
+The owner decision interval starts after recognition and ends after
+routing and any admission. It fell from 212–238 ms to 22–35 ms in these
+runs. It excludes time waiting for the Chat reply.
+
+One intermediate trial routed the clock to Chat and answered “One time
+is it.” Another detected a second perception-only interval before the
+scheduled address and stopped. The audit now writes its comparisons
+before asserting final routes. The current synthetic run deliberately
+tests two unaddressed inputs before the delayed address.
+
+All six committed inputs matched in the subsequent trial. The direct
+digital decoder differed on cues two and three. Both initial questions
+remained perception only. All eight reply segments drained and each
+forward correlation exceeded its reverse. Times below are rounded
+milliseconds. The first two columns are observer intervals. The final
+column uses independent microphone alignment.
+
+| Reply | Last packet sent to first reply header | Header to Ryan PCM | Acoustic response |
+| --- | ---: | ---: | ---: |
+| Name | 304 | 111 | 1247 |
+| Sky | 1497 | 271 | 2223 |
+| Time | 297 | 130 | 921 |
+| Clouds | 1228 | 286 | 1898 |
+
+From admission to the first committed Face readout, the two generated
+replies took 1212 and 932 ms. These intervals include model work, text
+commitment and presentation. They are not first-token measurements.
