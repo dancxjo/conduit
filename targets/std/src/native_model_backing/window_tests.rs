@@ -10,7 +10,7 @@ use std::{
 };
 use window_resource::{imported, synthetic_window};
 #[test]
-#[ignore = "requires externally supplied pinned graph, native worker and runtime"]
+#[ignore = "requires the model-native-window suite, pinned graph and runtime"]
 fn selected_window_runs_in_the_sealed_worker() -> Result<(), NativeBackingRefusal> {
     let port = |name: &str, axes: Vec<(u64, A)>, bytes| {
         ModelPortConstraint::from_parts(
@@ -61,12 +61,20 @@ fn selected_window_runs_in_the_sealed_worker() -> Result<(), NativeBackingRefusa
         maximum_fixed_mapping_bytes: 256 * 1024 * 1024,
     };
 
-    let executable = std::env::var("CONDUIT_TEST_WINDOW_WORKER").unwrap();
-    let worker = std::path::Path::new(&executable);
+    // Cargo sets CARGO_BIN_EXE only in the integration test. Its preceding
+    // build puts the binary beside this unit test's deps directory, even
+    // with a custom target directory. Never search PATH for another build.
+    let executable = std::env::current_exe().map_err(|_| NativeBackingRefusal::Io)?;
+    let worker = executable
+        .parent()
+        .filter(|p| p.file_name().is_some_and(|name| name == "deps"))
+        .and_then(std::path::Path::parent)
+        .ok_or(NativeBackingRefusal::Io)?
+        .join("conduit-native-model-worker");
     assert!(matches!(
         crate::hosted_native_model::prepare_native_model(
             imported(signature(A::Feature)),
-            worker,
+            &worker,
             profile.clone(),
             grant
         ),
@@ -77,12 +85,7 @@ fn selected_window_runs_in_the_sealed_worker() -> Result<(), NativeBackingRefusa
         )
     ));
     let model = imported(signature(A::Time));
-    let mut native = PreparedNativeModel::prepare(
-        std::path::Path::new(&executable),
-        profile,
-        grant,
-        Arc::new(model),
-    )?;
+    let mut native = PreparedNativeModel::prepare(&worker, profile, grant, Arc::new(model))?;
     let mut prior = None;
     let planned = crate::hosted_microphone::tests::finite_remote::planned_window();
     for (bytes, repeats_first) in [
