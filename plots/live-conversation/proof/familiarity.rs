@@ -50,11 +50,13 @@ pub type RankedSample = (u64, u64, u64, u64);
 pub fn ranker(
     program: PortableExpressionProgram,
     gallery: u64,
+    required_support: u64,
 ) -> impl FnMut(u64, &[RankedSample]) -> StructuredInfoValue {
     let mut evaluator = PreparedPortableExpressionEvaluator::new(&program).unwrap();
     move |expected: u64, hits: &[RankedSample]| {
         let mut state = record(&program.output_type, |name, ty| match name {
             "generation" => count(ty, gallery),
+            "required_support" => count(ty, required_support),
             "expected" => count(ty, expected),
             "valid" | "competitor_seen" | "comparison_complete" => {
                 StructuredInfoValue::leaf(ty.clone(), vec![u8::from(name == "valid")]).unwrap()

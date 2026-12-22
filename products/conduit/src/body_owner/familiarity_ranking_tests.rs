@@ -6,7 +6,9 @@ fn margin_uses_the_first_distinct_profile_in_a_complete_exact_ranking() {
         include_str!("../../../../plots/live-conversation/familiarity-ranking.conduit"),
         "familiarity-ranking",
     );
-    let mut reduce = ranker(program, 9);
+    let mut two = ranker(program.clone(), 9, 2);
+    let mut zero = ranker(program.clone(), 9, 0);
+    let mut reduce = ranker(program, 9, 1);
     let mut display = super::display_policy();
     let mut visible = |state: &StructuredInfoValue, slot| {
         display(&[
@@ -26,6 +28,19 @@ fn margin_uses_the_first_distinct_profile_in_a_complete_exact_ranking() {
     assert!(visible(&result, 42));
     assert!(!visible(&reduce(4, &scored[..3]), 42));
     let hits = [(1, 9, 0, 98), (2, 9, 0, 97), (3, 9, 4, 85), (4, 9, 8, 63)];
+    let supported = two(4, &hits);
+    assert_eq!(read(&supported, "score"), 97);
+    assert_eq!(read(&supported, "separation"), 12);
+    assert!(visible(&supported, 0));
+    assert!(!visible(&zero(4, &hits), 0));
+    let isolated = [(1, 9, 0, 98), (2, 9, 4, 85), (3, 9, 0, 84)];
+    assert!(visible(&reduce(3, &isolated), 0));
+    let insufficient = two(3, &isolated);
+    assert_eq!(read(&insufficient, "comparison_complete"), 1);
+    assert_eq!(read(&insufficient, "separation"), 0);
+    assert!(!visible(&insufficient, 0));
+    let narrow = [hits[0], (2, 9, 0, 90), hits[2]];
+    assert!(!visible(&two(3, &narrow), 0));
     let ranked = reduce(4, &hits);
     assert_eq!(read(&ranked, "winner"), 0);
     assert!(visible(&ranked, 0));

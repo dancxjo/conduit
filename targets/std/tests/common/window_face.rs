@@ -90,6 +90,7 @@ impl<'a> Projection<'a> {
                 "familiarity-ranking",
             ),
             result.index_generation,
+            1,
         );
         let mut display = proof::display(checked::expression(
             include_str!("../../../../plots/live-conversation/familiarity-display.conduit"),
