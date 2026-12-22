@@ -34,7 +34,7 @@ impl Port<'_> {
         Port {
             name: names[index],
             graph: graphs[index],
-            element: elements[index].clone(),
+            element: elements[index],
             axes: match (layout, output) {
                 (Layout::Window, false) => &[
                     (TensorAxisRole::Time, Extent::Fixed(16000)),

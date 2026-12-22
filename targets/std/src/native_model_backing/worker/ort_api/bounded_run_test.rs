@@ -31,14 +31,30 @@ fn extent(
     axes: &[i64],
     capacity: usize,
 ) -> Result<usize, NativeBackingRefusal> {
-    let [1, 1, 1, n] = axes else {
-        return Err(InvalidOutput);
-    };
-    let n = usize::try_from(*n).map_err(|_| InvalidOutput)?;
-    if kind != ELEMENT || n == 0 || n > capacity {
+    let (expected, port) = Checkpoint::Exact.port(true, 0);
+    if kind != expected || axes.len() != port.len() {
         return Err(InvalidOutput);
     }
-    Ok(n)
+    // Only this budgeted result symbol can vary. Never infer the
+    // batch or a fixed axis from the runtime's returned dimensions.
+    let samples = *axes.last().ok_or(InvalidOutput)?;
+    let binding = Binding {
+        symbols: &[(c"batch_size", 1), (c"Unsqueezeoutput_dim_3", samples)],
+    };
+    let mut shape = [0; conduit_data::MAXIMUM_TENSOR_RANK];
+    let resolved = shape.get_mut(..port.len()).ok_or(InvalidOutput)?;
+    let bytes = binding
+        .resolve_bytes(expected, port, resolved)
+        .map_err(|_| InvalidOutput)?;
+    if resolved != axes
+        || bytes
+            > capacity
+                .checked_mul(size_of::<f32>())
+                .ok_or(InvalidOutput)?
+    {
+        return Err(InvalidOutput);
+    }
+    Ok(bytes / size_of::<f32>())
 }
 
 #[test]
@@ -48,11 +64,23 @@ fn reject_incorrect_result_geometry_before_accessing_samples() {
         &[1, 1, 1, 0],
         &[1, 1, 1, 9],
         &[1, 1, 8, 1],
+        &[2, 1, 1, 4],
+        &[1, 1, 1, i64::MAX],
+        &[],
         &[1, 1, 8],
     ] {
         assert_eq!(extent(ELEMENT, axes, 8), Err(InvalidOutput));
     }
     assert_eq!(extent(ELEMENT, &[1, 1, 1, 8], 8), Ok(8));
+    assert_eq!(extent(ELEMENT, &[1, 1, 1, 3], 8), Ok(3));
+    assert_eq!(
+        extent(
+            ONNXTensorElementDataType::ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64,
+            &[1, 1, 1, 4],
+            8
+        ),
+        Err(InvalidOutput)
+    );
 }
 
 // SAFETY: caller owns a synchronous CPU Run result through this copy.
@@ -118,27 +146,14 @@ unsafe fn run(
                 )
                 .unwrap();
         }
-        let names = [
-            c"input".as_ptr(),
-            c"input_lengths".as_ptr(),
-            c"scales".as_ptr(),
-        ];
-        let values = inputs.map(|v| v.cast_const());
-        check(
+        let result = super::super::super::run::bound(
             api,
-            (api.Run)(
-                session,
-                ptr::null(),
-                names.as_ptr(),
-                values.as_ptr(),
-                3,
-                [c"output".as_ptr()].as_ptr(),
-                1,
-                &mut output,
-            ),
+            session,
+            Checkpoint::Exact,
+            &inputs,
+            std::array::from_mut(&mut output),
         )
-        .unwrap();
-        let result = copy_result(api, output, dst);
+        .and_then(|()| copy_result(api, output, dst));
         for value in inputs.into_iter().chain([output]) {
             if !value.is_null() {
                 (api.ReleaseValue)(value)
@@ -170,6 +185,7 @@ extern "C" fn child() {
     // The parent supplies a private full-duplex test socket as stdin.
     // File uses read/write, both already in the worker syscall set.
     let mut pipe = std::fs::File::from(std::io::stdin().as_fd().try_clone_to_owned().unwrap());
+    let mut output = pipe.try_clone().unwrap();
     let bootstrap: protocol::Bootstrap = protocol::receive(&mut pipe).unwrap();
     let profile = bootstrap.profile;
     profile.validate().unwrap();
@@ -206,32 +222,35 @@ extern "C" fn child() {
         drop(reserve);
         ledger_test::freeze(&mut pipe, bootstrap.grant, io);
         let mut sizes = [0usize; 4];
-        for (sequence, slot) in sizes.iter_mut().enumerate() {
-            pipe.read_exact(&mut request).unwrap();
-            reader.bind(&request, sequence as u32 + 1, input).unwrap();
-            dst.fill(f32::NAN);
-            *slot = run(api, session, memory, input, dst);
-            if !dst[..*slot].iter().any(|x| x.abs() > 0.0001)
-                || !dst[*slot..].iter().all(|x| x.is_nan())
-            {
-                libc::_exit(43);
-            }
-            // SAFETY: only initialized, checked F32 elements are borrowed.
-            // This worker profile is little-endian Linux x86-64.
-            let bytes = std::slice::from_raw_parts(dst.as_ptr().cast::<u8>(), *slot * 4);
-            crate::native_model_backing::protocol::reply::send(
-                &mut pipe,
-                sequence as u32 + 1,
-                bytes,
-                true,
-            )
-            .unwrap();
-            let mut ack = [0];
-            pipe.read_exact(&mut ack).unwrap();
-            if ack != *b"C" {
-                libc::_exit(45);
-            }
-        }
+        use crate::native_model_backing::worker::requests::{serve, End, Limits};
+        let mut slots = sizes.iter_mut();
+        let limits = Limits {
+            calls: 4,
+            bounded: true,
+            maximum_bytes: size_of_val(dst),
+        };
+        let end = serve(
+            &mut pipe,
+            &mut output,
+            &mut request,
+            limits,
+            dst,
+            |dst, body| {
+                reader.bind_payload(body, input)?;
+                dst.fill(f32::NAN);
+                let n = run(api, session, memory, input, dst);
+                *slots.next().unwrap() = n;
+                if !dst[..n].iter().any(|x| x.abs() > 0.0001)
+                    || !dst[n..].iter().all(|x| x.is_nan())
+                {
+                    return Err(InvalidOutput);
+                }
+                // Only initialized, checked F32 bytes in the frozen mapping.
+                Ok(std::slice::from_raw_parts(dst.as_ptr().cast::<u8>(), n * 4))
+            },
+        )
+        .unwrap();
+        assert_eq!(end, End::Exhausted);
         if sizes.iter().all(|n| *n == sizes[0]) {
             libc::_exit(44);
         }

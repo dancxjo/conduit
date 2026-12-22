@@ -1,4 +1,5 @@
 //! Optional API23 bindings loaded from one caller-identified installed artifact.
+mod run;
 mod signature;
 mod storage;
 use super::super::{NativeBackingRefusal, NativeCpuProfile};
@@ -214,14 +215,6 @@ impl NativeSession {
     }
     pub fn infer(&mut self, values: &[u8]) -> Result<&[u8], NativeBackingRefusal> {
         let count = self.layout.outputs().len();
-        let mut input_names = [ptr::null(); MAX_PORTS];
-        let mut output_names = [ptr::null(); MAX_PORTS];
-        for (slot, name) in input_names.iter_mut().zip(self.layout.inputs()) {
-            *slot = name.as_ptr();
-        }
-        for (slot, name) in output_names.iter_mut().zip(self.layout.outputs()) {
-            *slot = name.as_ptr();
-        }
         let bytes = values.len();
         let width = self.layout.width_for(bytes)?;
         let output_width = self.layout.output_width(width);
@@ -254,21 +247,16 @@ impl NativeSession {
                 }
             }
         }
-        let inputs = binding.input.map(|p| p.cast_const());
         let mut outputs = binding.output;
+        // SAFETY: the selected width owns all active input and output
+        // bindings. Fixed profiles never request runtime-owned storage.
         unsafe {
-            check(
+            run::bound(
                 self.api,
-                (self.api.Run)(
-                    self.session,
-                    ptr::null(),
-                    input_names.as_ptr(),
-                    inputs.as_ptr(),
-                    self.layout.inputs().len(),
-                    output_names.as_ptr(),
-                    count,
-                    outputs.as_mut_ptr(),
-                ),
+                self.session,
+                self.layout,
+                &binding.input,
+                &mut outputs,
             )?;
         }
         if outputs != binding.output {

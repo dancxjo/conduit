@@ -1,13 +1,11 @@
 //! Controlled sample offers only. Synthetic consent, speaker and quality
 //! facts have no meaning for a microphone or a participant.
+use crate::installed;
 use conduit_core::*;
 use conduit_std_host::{
     hosted_microphone::{PlaybackEchoSummary, QualifiedRecognitionInterval},
     ExternalForeInput, StdHostConfig,
 };
-#[path = "../replan_common/expression.rs"]
-#[allow(dead_code)]
-mod installed;
 
 pub struct Enrollment {
     case: installed::Case,

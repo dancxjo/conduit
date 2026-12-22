@@ -72,9 +72,7 @@ impl Current {
     }
 }
 
-#[path = "../replan_common/expression.rs"]
-#[allow(dead_code)]
-mod installed;
+use crate::installed;
 #[path = "../../../../plots/live-conversation/proof/query.rs"]
 mod query;
 use conduit_std_host::{ExternalForeInput, StdHostConfig};
