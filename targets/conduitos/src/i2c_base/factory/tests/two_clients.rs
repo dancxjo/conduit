@@ -59,6 +59,15 @@ fn request(ty: &StructuredInfoType, address: u8) -> ValuePayload {
 }
 #[test]
 fn two_clients_keep_their_own_bus_results_across_early_close() {
+    run(false);
+}
+
+#[test]
+fn both_clients_retain_success_and_failure_while_outputs_wait() {
+    run(true);
+}
+
+fn run(pressured: bool) {
     let reference = |name: &str| ProtocolValueReference {
         type_name: name.into(),
         maximum_bytes: 4096,
@@ -90,41 +99,72 @@ fn two_clients_keep_their_own_bus_results_across_early_close() {
             .clone(),
         encoded: Vec::with_capacity(4096),
     };
-    let trace = Arc::new(Mutex::new(Vec::with_capacity(2)));
-    let mut play = common::prepare_bus(source, Bus(trace.clone()), 2);
+    let count = if pressured { 4 } else { 2 };
+    let trace = Arc::new(Mutex::new(Vec::with_capacity(count)));
+    let mut play = common::prepare_bus(source, Bus(trace.clone()), count as u32);
     play.start().unwrap();
-    for (name, address) in [("second", 0x71), ("first", 0x70)] {
+    let inputs = [
+        ("second", 0x71),
+        ("first", 0x70),
+        ("first", 0x71),
+        ("second", 0x70),
+    ];
+    for (index, &(name, address)) in inputs[..count].iter().enumerate() {
         let port = port_id(name);
-        play.admit_input(&port, 0, &request(&ty, address)).unwrap();
-        play.close_input(&port).unwrap();
+        let sequence = if index < 2 { 0 } else { 1 };
+        play.admit_input(&port, sequence, &request(&ty, address))
+            .unwrap();
+        if !pressured || index >= 2 {
+            play.close_input(&port).unwrap();
+        }
         for _ in 0..64 {
             play.step().unwrap();
         }
     }
-    let mut seen = [false; 2];
+    // Keep both first replies pending while the later transactions progress.
+    if pressured {
+        for name in ["first-result", "second-result"] {
+            assert_eq!(
+                play.output_into(&port_id(name), &mut output).unwrap(),
+                Some(0)
+            );
+            let original = output.clone();
+            for _ in 0..64 {
+                play.step().unwrap();
+            }
+            assert_eq!(
+                play.output_into(&port_id(name), &mut output).unwrap(),
+                Some(0)
+            );
+            assert_eq!(output, original);
+        }
+    }
+    let mut seen = [0usize; 2];
     for _ in 0..512 {
         let status = play.step().unwrap();
-        for (index, (name, expected)) in [
-            ("first-result", "completed"),
-            ("second-result", "not-acknowledged"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        for (index, name) in ["first-result", "second-result"].into_iter().enumerate() {
             let port = port_id(name);
             if let Some(seq) = play.output_into(&port, &mut output).unwrap() {
-                assert!(!seen[index]);
+                assert_eq!(seq as usize, seen[index]);
+                let expected = if index == seen[index] {
+                    "completed"
+                } else {
+                    "not-acknowledged"
+                };
                 let value = StructuredInfoValue::from_canonical_bytes(&output.encoded).unwrap();
                 assert!(
                     matches!(value.shape(),StructuredInfoValueShape::Variant{tag,..} if tag==expected)
                 );
-                seen[index] = true;
+                seen[index] += 1;
                 play.complete_output(&port, seq).unwrap();
             }
         }
         if status == conduit_composite::KernelCompositeStatus::Complete {
-            assert_eq!(seen, [true, true]);
-            assert_eq!(*trace.lock().unwrap(), [0x71, 0x70]);
+            assert_eq!(seen, [count / 2; 2]);
+            assert_eq!(
+                trace.lock().unwrap().as_slice(),
+                &[0x71, 0x70, 0x71, 0x70][..count]
+            );
             return;
         }
     }
