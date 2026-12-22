@@ -151,6 +151,16 @@ impl NativeSession {
             // Shape specializations share one I/O mapping. The worker has exactly
             // one in-flight call, and selects only one set of bindings per Run.
             for &width in layout.widths() {
+                let sequence = [(c"sequence", width as i64)];
+                let binding = signature::Binding {
+                    symbols: match layout {
+                        Layout::Window => {
+                            &[(c"samples", 16_000), (c"channels", 1), (c"Ifse_dim_0", 1)]
+                        }
+                        Layout::Sequence => &sequence,
+                        _ => &[],
+                    },
+                };
                 let mut input = [ptr::null_mut(); MAX_PORTS];
                 let mut output = [ptr::null_mut(); MAX_PORTS];
                 for (index, slot) in input.iter_mut().chain(output.iter_mut()).enumerate() {
@@ -180,18 +190,7 @@ impl NativeSession {
                         elements[port].byte_width() as usize,
                     )?;
                     let region = io.add(offset).cast();
-                    *slot = signature::Binding {
-                        symbols: if layout == Layout::Window {
-                            if is_output {
-                                &[(c"Ifse_dim_0", 1)]
-                            } else {
-                                &[(c"samples", 16000), (c"channels", 1)]
-                            }
-                        } else {
-                            &[(c"sequence", width as i64)]
-                        },
-                    }
-                    .create(
+                    *slot = binding.create(
                         api,
                         memory,
                         layout.port(is_output, port),
