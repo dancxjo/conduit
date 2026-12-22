@@ -131,3 +131,23 @@ recognized message. Three reply segments drained. Independent microphone
 checks found ice, water, dense and float in the first, no tracked keywords
 in the second and water in the third. These observations do not establish
 verbatim acoustic reproduction of the full reply.
+
+### Playback timing and remaining waits
+
+The room fixture now writes each bounded Ryan packet as it arrives over a
+private SSH connection shared with capture. It checks partial writes and
+requires the speaker process to drain successfully before reporting bytes.
+The diagnostic microphone reader takes its post-roll and runs Whisper on a
+separate thread. At most two observations are outstanding. An unavailable
+or overwritten range cannot be reported as observed.
+
+In the 22 December streaming run the first Ryan packet arrived 148 ms
+after the fixture began processing the name reply and 180 ms into the
+first follow-up segment. These are packet times, not time to audible sound.
+Whisper took 1.22 and 1.24 s before Chat submission. The follow-up's three
+segments committed 336, 444 and 461 ms after submission. The last speaker
+drain was at 8.18 s for 292,352 PCM bytes (6.63 s of audio). The microphone
+recovered all six question words, both name markers and selected words
+from the first and third response segments. The middle segment drained
+without matching a tracked keyword. The fixture still opens one player per
+segment and waits for its drain before requesting the next synthesis.
