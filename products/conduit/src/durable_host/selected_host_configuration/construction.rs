@@ -210,9 +210,13 @@ mod tests {
                 assert!(resources.contains(&pool));
             }
         }
+        let face = TEMPLATE
+            .lines()
+            .find(|line| line.contains(conduit_core::FACE_RESOURCE_CLASS))
+            .unwrap();
         let collision = TEMPLATE.replace(
-            "conduit.resource/timer-slot@1",
-            conduit_core::FACE_RESOURCE_CLASS,
+            face,
+            &format!("{face}\n{}", face.replace("ambient/face", "second/face")),
         );
         assert!(
             source_for_offer(&check(&collision).unwrap(), &streaming(), true)
