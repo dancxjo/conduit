@@ -51,12 +51,17 @@ is needed for longer trials. Overlapping windows share evidence.
 
 `cargo xtask check model-native-window` also runs two independent instances
 of the pinned encoder on synthetic tones. A separate producer publishes two
-immutable pages. The selected IMAGE residence Plot publishes their manifest
-and commits its reference through `keep ResourceRef? <= 1KiB for life`.
+immutable pages and their manifest. The selected IMAGE residence Plot
+publishes a bounded synthetic owner record and commits its reference through
+`keep ResourceRef? <= 1KiB for life`. One version covers the exact manifest
+reference, consent flag and revision, binding revision and optional slot
+and chosen name. No authority accompanies the record.
 The producer then prepares an authorized deletion, writes the remaining
 page at the successor generation and exits before publishing its manifest.
 A replacement Boot runs the read-only Plot with no manifest input. Its recovered Current
-selects an independent snapshot read Play. Exact content, generation and
+selects an independent snapshot read Play. The fixture checks the owner
+record against the retained reference, then selects a separate read of
+the referenced manifest. Exact content, generation and
 profile checks precede opening both pages under fresh read grants. With
 query authority, an installed exact-search Play ranks the repeated tone
 first. A separate source read must return all 256 components unchanged.
@@ -76,7 +81,8 @@ search and committed row. Switching to a shared view, withdrawing consent,
 renewing consent at a later revision or correcting the binding each returns
 the original shared Face unchanged. The native graphical commands must show
 “Human” above the text and omit the fixture name everywhere. The fixture
-supplies those revisions directly. It does not persist participant consent.
+uses the recovered revisions as its baseline and supplies these hypothetical
+changes directly.
 
 The scanout trial uses a synthetic Chat Body and Wake and a single native
 read-only Mask on a cooperative 1280 × 800 memory display. It commits the
@@ -93,18 +99,21 @@ again match the original shared frame. Physical scanout and delivery of a
 live withdrawal event remain unverified.
 
 The owner reconciles the staged page under fresh write authority and
-publishes the new manifest through the same KEEP. Another Boot must recover
-only the remaining tone and reject the prior hit and generation. The
+publishes a new manifest. It commits a successor owner record with consent
+withdrawn, both revisions advanced and the name binding removed. Another
+Boot must recover those facts and only the remaining tone. Neither record
+may open under the other’s reference. The recovered state feeds the checked
+display decision for the old result and the new singleton. The
 fixture retains completed Wakes through the bounded biography archive,
 synchronizing and validating each segment before using the compacted Body.
-This is logical removal from the current index. Historical pages remain.
+This is logical removal from the current index. Historical pages and owner records remain.
 No participant data enters this fixture.
 
 The harness supplies the retained Body, synthetic consent and quality facts,
 selects grants and connects separate Plays. Ranking and display run through
 the checked expression evaluators after the installed search. No microphone
 or participant enrollment is involved.
-This exercises hosted Body-lived KEEP for a manifest reference after a
+This exercises hosted Body-lived KEEP for an owner record reference after a
 completed publication. It does not establish power-loss safety, an atomic
 multi-file transaction, a recoverable consent ledger or identification
 accuracy. A live consumer needs a current
