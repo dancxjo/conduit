@@ -16,7 +16,9 @@ use serde::{Deserialize, Serialize};
 mod pages;
 pub use pages::{ExactVectorManifest, ExactVectorPageLookup, MAXIMUM_EXACT_PAGES};
 mod revision;
-pub use revision::{ExactVectorChange, PreparedVectorRevision, PublishedVectorRevision};
+pub use revision::{
+    ExactVectorChange, PreparedPagedRevision, PreparedVectorRevision, PublishedVectorRevision,
+};
 
 const LIMIT: usize = conduit_std_offers::JSON_SNAPSHOT_MAXIMUM_BYTES as usize;
 type Candidate = ExactVectorSearchCandidate<String>;

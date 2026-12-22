@@ -41,60 +41,16 @@ impl PreparedVectorRevision {
         if current != selected.reference() {
             return Err(SnapshotRefusal::WrongContent);
         }
-        let (mut records, membership) =
-            ExactVectorSnapshot::read_checked(contract, selected, read)?;
-        let mut state = VectorIndexState::from_retained_members(
-            contract.clone(),
-            vec![authorization],
+        let (records, membership) = ExactVectorSnapshot::read_checked(contract, selected, read)?;
+        let (state, records, mutation) = revise(
+            contract,
+            records,
             membership,
-        )
-        .map_err(SnapshotRefusal::Resource)?;
-        let operation = match change {
-            ExactVectorChange::Insert(item) | ExactVectorChange::Upsert(item) => {
-                let stored_bytes = encode(item, &mut [0; LIMIT])? as u64;
-                let source_identity = item.record.source_identity.clone();
-                if matches!(change, ExactVectorChange::Insert(_)) {
-                    VectorIndexMutation::Insert {
-                        mutation_identity,
-                        source_identity,
-                        stored_bytes,
-                    }
-                } else {
-                    VectorIndexMutation::Upsert {
-                        mutation_identity,
-                        source_identity,
-                        stored_bytes,
-                    }
-                }
-            }
-            ExactVectorChange::Delete(source) => {
-                if source.len() > conduit_ai::MAXIMUM_VECTOR_IDENTITY_BYTES {
-                    return Err(SnapshotRefusal::Resource(
-                        VectorIndexResourceRefusal::InvalidIdentity,
-                    ));
-                }
-                VectorIndexMutation::Delete {
-                    mutation_identity,
-                    source_identity: source.into(),
-                }
-            }
-        };
-        let mutation = state
-            .mutate(handle, operation)
-            .map_err(SnapshotRefusal::Resource)?;
-        match change {
-            ExactVectorChange::Insert(item) => records.push(item.clone()),
-            ExactVectorChange::Upsert(item) => {
-                let prior = records
-                    .iter_mut()
-                    .find(|v| v.record.source_identity == mutation.source_identity)
-                    .ok_or(SnapshotRefusal::SourceMismatch)?;
-                *prior = item.clone();
-            }
-            ExactVectorChange::Delete(_) => {
-                records.retain(|v| v.record.source_identity != mutation.source_identity)
-            }
-        }
+            authorization,
+            handle,
+            mutation_identity,
+            change,
+        )?;
         let (next, members) = ExactVectorSnapshot::prepare_with_members(&state.contract, &records)?;
         if state.members() != members {
             return Err(SnapshotRefusal::SourceMismatch);
@@ -128,5 +84,131 @@ impl PreparedVectorRevision {
     ) -> Result<PublishedVectorRevision, SnapshotRefusal> {
         self.next.reconcile_publication(selected, write)?;
         Ok(self.receipt.clone())
+    }
+}
+
+fn revise(
+    contract: &VectorIndexContract,
+    mut records: Vec<Candidate>,
+    membership: Vec<VectorIndexMember>,
+    authorization: VectorIndexAuthorization,
+    handle: &VectorIndexHandle,
+    mutation_identity: String,
+    change: ExactVectorChange<'_>,
+) -> Result<(VectorIndexState, Vec<Candidate>, VectorIndexMutationReceipt), SnapshotRefusal> {
+    let mut state =
+        VectorIndexState::from_retained_members(contract.clone(), vec![authorization], membership)
+            .map_err(SnapshotRefusal::Resource)?;
+    let operation = match change {
+        ExactVectorChange::Insert(item) | ExactVectorChange::Upsert(item) => {
+            let stored_bytes = encode(item, &mut [0; LIMIT])? as u64;
+            let source_identity = item.record.source_identity.clone();
+            if matches!(change, ExactVectorChange::Insert(_)) {
+                VectorIndexMutation::Insert {
+                    mutation_identity,
+                    source_identity,
+                    stored_bytes,
+                }
+            } else {
+                VectorIndexMutation::Upsert {
+                    mutation_identity,
+                    source_identity,
+                    stored_bytes,
+                }
+            }
+        }
+        ExactVectorChange::Delete(source) => {
+            if source.len() > conduit_ai::MAXIMUM_VECTOR_IDENTITY_BYTES {
+                return Err(SnapshotRefusal::Resource(
+                    VectorIndexResourceRefusal::InvalidIdentity,
+                ));
+            }
+            VectorIndexMutation::Delete {
+                mutation_identity,
+                source_identity: source.into(),
+            }
+        }
+    };
+    let mutation = state
+        .mutate(handle, operation)
+        .map_err(SnapshotRefusal::Resource)?;
+    match change {
+        ExactVectorChange::Insert(item) => records.push(item.clone()),
+        ExactVectorChange::Upsert(item) => {
+            let prior = records
+                .iter_mut()
+                .find(|v| v.record.source_identity == mutation.source_identity)
+                .ok_or(SnapshotRefusal::SourceMismatch)?;
+            *prior = item.clone();
+        }
+        ExactVectorChange::Delete(_) => {
+            records.retain(|v| v.record.source_identity != mutation.source_identity)
+        }
+    }
+    Ok((state, records, mutation))
+}
+
+/// An authorized candidate, never evidence of publication or a Current change.
+/// Pages carry their generation, so every retained record is encoded anew.
+/// The owner must select individual writes before publishing the manifest.
+pub struct PreparedPagedRevision {
+    predecessor: BoundedResourceRef,
+    manifest: ExactVectorManifest,
+    pages: Vec<ExactVectorSnapshot>,
+    mutation: VectorIndexMutationReceipt,
+}
+
+impl PreparedPagedRevision {
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare(
+        contract: &VectorIndexContract,
+        current: &BoundedResourceRef,
+        manifest: &ExactVectorManifest,
+        selections: &[(SelectedJsonSnapshotResidence, PlannedGear)],
+        authorization: VectorIndexAuthorization,
+        handle: &VectorIndexHandle,
+        mutation_identity: String,
+        change: ExactVectorChange<'_>,
+    ) -> Result<Self, SnapshotRefusal> {
+        if current != manifest.root().reference() {
+            return Err(SnapshotRefusal::WrongContent);
+        }
+        let (records, membership) = manifest.read_members(contract, selections)?;
+        let (state, mut records, mutation) = revise(
+            contract,
+            records,
+            membership,
+            authorization,
+            handle,
+            mutation_identity,
+            change,
+        )?;
+        records.sort_unstable_by(|a, b| a.record.source_identity.cmp(&b.record.source_identity));
+        let manifest = ExactVectorManifest::prepare(&state.contract, &records)?;
+        if state.members() != members(&state.contract, &records)? {
+            return Err(SnapshotRefusal::SourceMismatch);
+        }
+        let pages = records
+            .iter()
+            .map(|item| ExactVectorSnapshot::prepare(&state.contract, std::slice::from_ref(item)))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self {
+            predecessor: current.clone(),
+            manifest,
+            pages,
+            mutation,
+        })
+    }
+    pub fn predecessor(&self) -> &BoundedResourceRef {
+        &self.predecessor
+    }
+    pub fn manifest(&self) -> &ExactVectorManifest {
+        &self.manifest
+    }
+    pub fn pages(&self) -> &[ExactVectorSnapshot] {
+        &self.pages
+    }
+    pub fn proposed_mutation(&self) -> &VectorIndexMutationReceipt {
+        &self.mutation
     }
 }

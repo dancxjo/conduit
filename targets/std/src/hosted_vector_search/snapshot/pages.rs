@@ -180,39 +180,7 @@ impl ExactVectorManifest {
                 VectorIndexResourceRefusal::QueryNotAuthorized,
             ));
         }
-        if selections.len() != self.pages.len() {
-            return Err(SnapshotRefusal::WrongContent);
-        }
-        // Check the current contract and aggregate budget before opening any
-        // page, even for an empty manifest.
-        let descriptors = self
-            .pages
-            .iter()
-            .map(|r| (r.lifetime.version, r.extent.bytes))
-            .collect();
-        if Self::assemble(&contract, descriptors)?.root.reference != self.root.reference {
-            return Err(SnapshotRefusal::WrongContent);
-        }
-        let mut records = Vec::with_capacity(self.pages.len());
-        let mut membership = Vec::with_capacity(self.pages.len());
-        for (expected, (selected, placement)) in self.pages.iter().zip(selections) {
-            if expected != selected.reference() {
-                return Err(SnapshotRefusal::WrongContent);
-            }
-            let (mut page, mut members) =
-                ExactVectorSnapshot::read_checked(&contract, selected, placement)?;
-            if page.len() != 1 || members.len() != 1 {
-                return Err(SnapshotRefusal::SourceMismatch);
-            }
-            records.append(&mut page);
-            membership.append(&mut members);
-        }
-        if records
-            .windows(2)
-            .any(|p| p[0].record.source_identity >= p[1].record.source_identity)
-        {
-            return Err(SnapshotRefusal::WrongContent);
-        }
+        let (records, membership) = self.read_members(&contract, selections)?;
         let lookup = ExactVectorPageLookup {
             generation: contract.generation,
             entries: records
@@ -229,5 +197,46 @@ impl ExactVectorManifest {
         let adapter = ExactVectorSearchAdapter::new(process, state, handle, records, false)
             .map_err(SnapshotRefusal::Adapter)?;
         Ok((adapter, lookup))
+    }
+
+    pub(super) fn read_members(
+        &self,
+        contract: &VectorIndexContract,
+        selections: &[(SelectedJsonSnapshotResidence, PlannedGear)],
+    ) -> Result<(Vec<Candidate>, Vec<VectorIndexMember>), SnapshotRefusal> {
+        if selections.len() != self.pages.len() {
+            return Err(SnapshotRefusal::WrongContent);
+        }
+        // Check the current contract and aggregate budget before opening any
+        // page, even for an empty manifest.
+        let descriptors = self
+            .pages
+            .iter()
+            .map(|r| (r.lifetime.version, r.extent.bytes))
+            .collect();
+        if Self::assemble(contract, descriptors)?.root.reference != self.root.reference {
+            return Err(SnapshotRefusal::WrongContent);
+        }
+        let mut records = Vec::with_capacity(self.pages.len());
+        let mut membership = Vec::with_capacity(self.pages.len());
+        for (expected, (selected, placement)) in self.pages.iter().zip(selections) {
+            if expected != selected.reference() {
+                return Err(SnapshotRefusal::WrongContent);
+            }
+            let (mut page, mut members) =
+                ExactVectorSnapshot::read_checked(contract, selected, placement)?;
+            if page.len() != 1 || members.len() != 1 {
+                return Err(SnapshotRefusal::SourceMismatch);
+            }
+            records.append(&mut page);
+            membership.append(&mut members);
+        }
+        if records
+            .windows(2)
+            .any(|p| p[0].record.source_identity >= p[1].record.source_identity)
+        {
+            return Err(SnapshotRefusal::WrongContent);
+        }
+        Ok((records, membership))
     }
 }
