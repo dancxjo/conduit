@@ -95,10 +95,12 @@ impl Room {
 
     fn await_address(&mut self, reopen: bool) -> Capture {
         for attempt in 0..if reopen { 2 } else { 3 } {
-            if let Some(capture) = self.interval(Listen::Address, reopen || attempt > 0) {
-                if matches!(self.source, Source::Readdress) && reopen && attempt == 0 {
-                    super::recognized_input::verify_unaddressed_cue(&capture.turn);
-                }
+            let interval = self.interval(Listen::Address, reopen || attempt > 0);
+            if matches!(self.source, Source::Readdress) && reopen && attempt == 0 {
+                let ambient = interval.as_ref().expect("missing ambient cue");
+                super::recognized_input::verify_unaddressed_cue(&ambient.turn);
+            }
+            if let Some(capture) = interval {
                 if super::recognized_input::has_address(&capture.turn) {
                     return capture;
                 }

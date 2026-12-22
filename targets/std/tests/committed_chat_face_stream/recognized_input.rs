@@ -35,8 +35,8 @@ pub(super) fn submit_question(
                 SpokenRecognitionInteraction::Chat(action) => {
                     if matches!(capture.source, room::Source::Readdress) {
                         let expected = match ordinal {
-                            0 => "pete what is the capital of japan",
-                            1 => "pete what is the capital of france",
+                            0 => "hey pete what is the capital of japan",
+                            1 => "hey pete what is the capital of france",
                             2 => "what about italy",
                             _ => return Err("unexpected renewal turn".into()),
                         };
