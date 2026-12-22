@@ -200,18 +200,9 @@ fn run_residents(
             let active = owner.session.realization().unwrap();
             assert_eq!(active.plan.plots.len(), 3);
             context::assert_started(&owner, &mailbox);
-            if let Some(lab) = output.as_mut().filter(|lab| lab.dialogue) {
-                let current = encounter
-                    .get_or_insert_with(|| prepared.take().unwrap().bind(&owner.session).unwrap());
-                if dialogue.progress(&mut owner, current, &mut questions, lab) {
-                    started = true;
-                    answered = true;
-                    worker.request_lull().unwrap();
-                }
-                std::thread::sleep(Duration::from_millis(5));
-                continue;
-            }
-            if readings < 2 {
+            if output.as_ref().is_some_and(|lab| lab.dialogue) {
+                encounter = Some(prepared.take().unwrap().bind(&owner.session).unwrap());
+            } else if readings < 2 {
                 let (question, property) = if readings == 0 {
                     ("Pete, what time is it?", "local-time")
                 } else {
@@ -245,6 +236,17 @@ fn run_residents(
                 continue;
             }
             started = true;
+        }
+        if let Some(lab) = output.as_mut().filter(|lab| lab.dialogue) {
+            if started
+                && !answered
+                && dialogue.progress(&mut owner, encounter.as_mut().unwrap(), &mut questions, lab)
+            {
+                answered = true;
+                worker.request_lull().unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(5));
+            continue;
         }
         if let Some(turn) = expected_turn.as_mut() {
             if let Some(reply) = turn.progress(&owner, output.as_ref()) {

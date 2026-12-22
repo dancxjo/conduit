@@ -23,6 +23,8 @@ from pathlib import Path
 
 parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
 mode = parser.add_mutually_exclusive_group(required=True)
+mode.add_argument('--authorize-dialogue-audio', action='store_true')
+mode.add_argument('--authorize-dialogue-participant', action='store_true')
 mode.add_argument('--authorize-resident-stream-audio', action='store_true')
 mode.add_argument('--authorize-resident-audio', action='store_true')
 mode.add_argument('--authorize-room-audio', action='store_true')
@@ -34,15 +36,18 @@ parser.add_argument('bundle')
 parser.add_argument('turns', nargs='?', type=int, choices=(2, 3, 4))
 args = parser.parse_args()
 resident_stream = args.authorize_resident_stream_audio
-resident = args.authorize_resident_audio or resident_stream
-participant = args.authorize_participant_audio
+dialogue = args.authorize_dialogue_audio or args.authorize_dialogue_participant
+resident = args.authorize_resident_audio or resident_stream or dialogue
+participant = args.authorize_participant_audio or args.authorize_dialogue_participant
 readdress = args.authorize_readdress_audio
 context_trial = args.authorize_context_audio
-if not __debug__ or (args.turns is not None and not participant):
+if not __debug__ or (args.turns is not None and not args.authorize_participant_audio):
     parser.error('checks required and only participant mode accepts a turn count')
-turns = 4 if context_trial or resident_stream else 3 if readdress or resident else (args.turns or 2)
+turns = 4 if context_trial or resident_stream or dialogue else 3 if readdress or resident else (args.turns or 2)
 test_name = 'microphone_intervals_reach_two'
-if resident_stream:
+if dialogue:
+    test_name = 'resident_dialogue_routes_each_microphone_turn'
+elif resident_stream:
     test_name = 'resident_stream_accepts_another_spoken_turn_after_drain'
 elif resident:
     test_name = 'microphone_questions_share_one_resumed_owner_wake'
@@ -125,6 +130,9 @@ if resident:
                'What are you doing right now?']
 if resident_stream:
     prompts[2:] = ['Explain rain in three sentences.', 'What about snow?']
+if dialogue:
+    prompts = ['Hey Pete, what is your full name?', 'Why is the sky blue?',
+               'What time is it?', 'What makes clouds white?']
 if resident:
     prompts.insert(0, 'What time is it?')
 # Give quiet consonants enough level at the distant microphone. Limit
@@ -171,7 +179,7 @@ if not participant:
 # Tie the private SSH control socket to the lifetime of this capture.
 control_dir = tempfile.TemporaryDirectory()
 ssh[1:1] = ['-S', control_dir.name + '/capture.sock']
-recent = collections.deque(maxlen=360 if resident else 120)
+recent = collections.deque(maxlen=360 if resident and not participant else 120)
 count = 0
 lock = threading.Condition()
 
@@ -270,6 +278,8 @@ def resident_reply(c, f, turn, size, overlapping, diagnostics, checks):
             index = len(sizes)
             assert index < 32 and 0 < size <= 1024
             text = read(f, size).decode()
+            if dialogue and not participant:
+                print('observed clause', turn, index, repr(text), flush=True)
             before = total
             for packet in packets(text):
                 if total == before:
@@ -297,6 +307,8 @@ def resident_reply(c, f, turn, size, overlapping, diagnostics, checks):
         end = count
     for index, length in enumerate(sizes):
         c.sendall(struct.pack('<III', turn, index, length))
+    if participant:
+        return
     while checks and checks[0].done():
         checks.popleft().result()
     if len(checks) < 2:
@@ -441,7 +453,7 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                         c.sendall(next_packet(cursor))
                         cursor += 1
                         continue
-                    if resident:
+                    if resident and not participant:
                         assert renewal_checked, 'response before initial address'
                     if readdress and opened == 2:
                         assert reopens == 2, 'response before fresh address'
@@ -456,7 +468,7 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                     else:
                         assert turn + readings == opened
                     assert 0 < size <= 1024
-                    if resident and turn >= 3:
+                    if dialogue or (resident and turn >= 3):
                         assert index == 0 and not replied and active is None
                         resident_reply(c, f, turn, size, overlapping, diagnostics, checks)
                         replied = True
