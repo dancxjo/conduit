@@ -90,6 +90,7 @@ impl<'a> Projection<'a> {
                 "familiarity-ranking",
             ),
             result.index_generation,
+            1,
         );
         let mut display = proof::display(checked::expression(
             include_str!("../../../../plots/live-conversation/familiarity-display.conduit"),
@@ -136,6 +137,7 @@ impl<'a> Projection<'a> {
             ("binding_slot", slot as u64),
             ("result_consent_revision", self.owner.consent_revision),
             ("binding_revision", self.owner.binding_revision),
+            ("support_met", read(&state, "support_met")),
             ("score", read(&state, "score")),
             ("minimum_score", 2_000_000),
             ("separation", read(&state, "separation")),

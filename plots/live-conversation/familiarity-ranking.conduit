@@ -2,9 +2,14 @@
 # Start with valid=true, seen=0, no competitor, and the admitted generation
 # and eligible record count. Keep this state private to one query. Profile
 # slots are opaque within that generation. Scores share a calibrated scale.
+# Set required_support from the admitted calibration. The winning profile
+# must occupy the first required_support ranks. Its weakest required sample
+# sets both the score and the margin against the best competing profile.
+# Each rank represents a distinct previously admitted enrollment record.
 type FamiliarityRanking = {
     generation: Count
     expected: Count
+    required_support: Count
     seen: Count
     valid: Boolean
     previous_score: Count
@@ -12,6 +17,7 @@ type FamiliarityRanking = {
     score: Count
     competitor_seen: Boolean
     separation: Count
+    support_met: Boolean
     comparison_complete: Boolean
 }
 type FamiliarityRankedSample = {
@@ -27,7 +33,7 @@ plot familiarity-ranking (
 ) = (
     let first = .prior.seen == 0
     let consecutive = .rank > 0 ? .rank - 1 == .prior.seen : false
-    let valid = .prior.valid && consecutive && .rank <= .prior.expected &&
+    let valid = .prior.valid && .prior.required_support > 0 && consecutive && .rank <= .prior.expected &&
         .result_generation == .prior.generation &&
         (first || .sample_score <= .prior.previous_score)
     let competitor = !first && .profile_slot != .prior.winner
@@ -35,15 +41,17 @@ plot familiarity-ranking (
     in {
         generation: .prior.generation,
         expected: .prior.expected,
+        required_support: .prior.required_support,
         seen: .rank,
         valid: valid,
         previous_score: .sample_score,
         winner: first ? .profile_slot : .prior.winner,
-        score: first ? .sample_score : .prior.score,
+        score: first || (!found && !.prior.support_met) ? .sample_score : .prior.score,
         competitor_seen: found,
         separation: !valid || first ? 0 :
             competitor && !.prior.competitor_seen ? .prior.score - .sample_score :
             .prior.separation,
+        support_met: valid && (found ? .prior.support_met : .rank >= .prior.required_support),
         comparison_complete: valid && found && .rank == .prior.expected
     }
 )
