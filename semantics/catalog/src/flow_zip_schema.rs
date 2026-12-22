@@ -5,7 +5,7 @@ use conduit_core::{
     KindConfigurationRule, StructuredInfoType,
 };
 pub const FLOW_ZIP_MAXIMUM_SCHEMA_BYTES: usize = 4096;
-fn encode(ty: &StructuredInfoType) -> Result<String, &'static str> {
+pub(super) fn encode(ty: &StructuredInfoType) -> Result<String, &'static str> {
     let bytes = ty
         .canonical_bytes()
         .map_err(|_| "invalid flow/zip schema")?;
@@ -20,7 +20,7 @@ fn encode(ty: &StructuredInfoType) -> Result<String, &'static str> {
     }
     Ok(text)
 }
-fn decode(value: &ConfigurationValue) -> Result<StructuredInfoType, &'static str> {
+pub(super) fn decode(value: &ConfigurationValue) -> Result<StructuredInfoType, &'static str> {
     let ConfigurationValue::Text(text) = value else {
         return Err("flow/zip schema must be canonical hexadecimal text");
     };

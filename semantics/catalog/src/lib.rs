@@ -277,6 +277,8 @@ mod flow_each;
 pub use flow_each::*;
 mod flow_collect;
 pub use flow_collect::*;
+mod flow_traverse;
+pub use flow_traverse::*;
 mod flow_select;
 pub use flow_select::*;
 mod flow_fold;

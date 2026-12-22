@@ -382,6 +382,15 @@ with `capacity = 3` or `capacity = 64`. The admitted capacity bounds the number
 of items the activation accepts over the Play. The closing flow supplies the
 actual count, and a fixed collection Type separately owns its exact length.
 
+A catalog that installs an exact `flow/traverse` specialization can connect a
+collection Value to a closing Flow. The traversal validates the complete input
+against the selected collection Type and element envelope before emitting any
+element, then emits in collection order. The closing flow has one item per
+encoded element. The receiving activation still admits its own finite count.
+The [integer squared-norm example](../semantics/ai/finite_numeric_reductions.conduit)
+uses this conversion and an I64 fold over widened I32 samples. Arithmetic that
+exceeds the I64 range refuses through the checked expression Back.
+
 The predicate/combine declarations in the checking fixtures are contract
 fixtures, not complete useful algorithms. Their execution is proved separately
 through the selected target backs.

@@ -94,7 +94,7 @@ use super::vision_describe_back::VisionDescribeBack;
 use super::vision_experience_back::VisionExperienceBack;
 use super::wav_artifact_back::WavArtifactBack;
 use conduit_composite::KernelScanBack as BodyScanBack;
-use conduit_data::FlowCollectBack;
+use conduit_data::{FlowCollectBack, FlowTraverseBack};
 use conduit_todo_plot::TodoCombineBack;
 
 // Todo's fixed scratch is prepared on the heap before Play so every installed
@@ -170,6 +170,7 @@ pub(super) enum InstalledBack {
     FlowZip(FlowZipBack),
     FlowMergeText(conduit_composite::FlowMergeFiniteBack),
     FlowCollect(Box<FlowCollectBack>),
+    FlowTraverse(Box<FlowTraverseBack>),
     BodyScan(Box<BodyScanBack>),
     BodyEach(Box<conduit_composite::KernelEachBack>),
     FlowJoinByKey(Box<FlowJoinByKeyBack>),
