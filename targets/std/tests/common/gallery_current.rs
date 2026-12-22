@@ -29,6 +29,34 @@ pub(super) fn commit(
     bytes: &[u8],
     prior: Option<(&BoundedResourceRef, History, u64)>,
 ) {
+    publish(root, reference, bytes, prior, false);
+}
+
+pub(super) fn reject_stale(
+    root: &Path,
+    reference: &BoundedResourceRef,
+    bytes: &[u8],
+    reviewed: &BoundedResourceRef,
+    body: &History,
+) {
+    let before = residence::images(root);
+    publish(
+        root,
+        reference,
+        bytes,
+        Some((reviewed, body.clone(), 18)),
+        true,
+    );
+    assert_eq!(residence::images(root), before);
+}
+
+fn publish(
+    root: &Path,
+    reference: &BoundedResourceRef,
+    bytes: &[u8],
+    prior: Option<(&BoundedResourceRef, History, u64)>,
+    expect_stale: bool,
+) {
     let (sequence, expected, previous) = match prior {
         None => (1, None, None),
         Some((reference, body, sequence)) => (sequence, Some(reference), Some(body)),
@@ -51,7 +79,13 @@ pub(super) fn commit(
         "residence",
     );
     let session = body::session(plan, Some(staged.clone()), sequence, "residence");
-    let run = execution::run(
+    use conduit_std_host::body_execution::StatePrecondition;
+    let prior_bytes = execution::expected(&compiled, expected);
+    let condition = match expected {
+        None => StatePrecondition::Absent,
+        Some(_) => StatePrecondition::Exact(&prior_bytes),
+    };
+    let run = execution::run_guarded(
         &mut host,
         &session,
         &root.join("state"),
@@ -60,7 +94,15 @@ pub(super) fn commit(
         2,
         2,
         false,
+        Some(condition),
     );
+    if expect_stale {
+        let error = run.report.err().unwrap();
+        assert!(error.contains("StaleRecovery"), "{error}");
+        assert!(!run.started && !run.timer.started());
+        assert!(run.output.values.is_empty());
+        return;
+    }
     let report = run.report.unwrap();
     assert!(!matches!(
         report.report().terminal,

@@ -219,7 +219,7 @@ pub(super) fn exercise() -> Decisions {
     }
 }
 
-pub(super) fn correction(slot: usize, binding_revision: u64) -> String {
+pub(super) fn correction(slot: usize, binding_revision: u64, proposed: &'static str) -> String {
     let [declined, foreign, accepted] = review(
         Purpose::Correct {
             slot,
@@ -229,7 +229,7 @@ pub(super) fn correction(slot: usize, binding_revision: u64) -> String {
         [
             ("rename/decline", 1, "Unused", false, Some(slot)),
             ("rename/foreign", 3, "Other", true, Some(slot ^ 1)),
-            ("rename/first", 5, "Aleks", true, Some(slot)),
+            ("rename/first", 5, proposed, true, Some(slot)),
         ],
     );
     assert!(declined.2.is_none() && foreign.2.is_none());

@@ -333,7 +333,7 @@ pub(super) fn verify(
         projection.check(&other_result, &m, c.generation, &owner, source, false);
     }
     drop(prepared);
-    let correction = owner.corrected_first_binding();
+    let correction = owner.corrected_first_binding("Aleks");
     let bytes = serde_json::to_vec(&correction).unwrap();
     let (corrected_ref, stored, body) = crate::introduction::during_review(
         root,
@@ -387,16 +387,9 @@ pub(super) fn verify(
             .1,
         "Aleks"
     );
-    // Consent changes independently of index maintenance. Recover on a new
-    // Boot before granting the editor any opportunity to finish deletion.
-    let withdrawn = Current {
-        manifest: owner.manifest.clone(),
-        consent_revision: 6,
-        indexed_consent_revision: owner.indexed_consent_revision,
-        consent_current: [false, true],
-        binding_revision: 5,
-        bindings: [None, owner.bindings[1].clone()],
-    };
+    // Confirm before withdrawal but delay the write until the new Boot.
+    let delayed = serde_json::to_vec(&corrected.corrected_first_binding("Alec")).unwrap();
+    let withdrawn = corrected.withdraw_first();
     assert!(corrected_search(&withdrawn).is_none());
     drop(prepared);
     let encoded = serde_json::to_vec(&withdrawn).unwrap();
@@ -411,6 +404,13 @@ pub(super) fn verify(
     );
     assert_eq!(withdrawal, Current::reference(&encoded));
     assert!(Current::open(&withdrawal, &json).is_none());
+    super::gallery_current::reject_stale(
+        root,
+        &Current::reference(&delayed),
+        &delayed,
+        &corrected_ref,
+        &body,
+    );
     let revoked = Current::open(&withdrawal, &persisted).unwrap();
     renamed.check(&refreshed, &selected, c.generation, &revoked, window, false);
     assert_eq!(revoked.manifest, owner.manifest);
@@ -441,9 +441,9 @@ pub(super) fn verify(
         root,
         &Current::reference(&revised_bytes),
         &revised_bytes,
-        Some((&withdrawal, body, 18)),
+        Some((&withdrawal, body, 19)),
     );
-    let (latest, bytes, biography) = super::gallery_current::recover(root, 19);
+    let (latest, bytes, biography) = super::gallery_current::recover(root, 20);
     assert!(Current::open(&latest, &json).is_none());
     assert!(Current::open(&prior, &bytes).is_none());
     let recovered = Current::open(&latest, &bytes).unwrap();

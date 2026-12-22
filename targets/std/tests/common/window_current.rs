@@ -14,9 +14,9 @@ pub(super) struct Current {
 impl Current {
     // A confirmed spelling change replaces the binding alone. No new
     // embedding, grant or search result travels in the durable owner row.
-    pub(super) fn corrected_first_binding(&self) -> Self {
+    pub(super) fn corrected_first_binding(&self, proposed: &'static str) -> Self {
         assert!(self.consent_current[0] && self.bindings[0].is_some());
-        let name = crate::introduction::correction(0, self.binding_revision);
+        let name = crate::introduction::correction(0, self.binding_revision, proposed);
         Self {
             manifest: self.manifest.clone(),
             consent_revision: self.consent_revision,
@@ -24,6 +24,17 @@ impl Current {
             consent_current: self.consent_current,
             binding_revision: self.binding_revision + 1,
             bindings: [Some(name), self.bindings[1].clone()],
+        }
+    }
+
+    pub(super) fn withdraw_first(&self) -> Self {
+        Self {
+            manifest: self.manifest.clone(),
+            consent_revision: self.consent_revision + 1,
+            indexed_consent_revision: self.indexed_consent_revision,
+            consent_current: [false, self.consent_current[1]],
+            binding_revision: self.binding_revision + 1,
+            bindings: [None, self.bindings[1].clone()],
         }
     }
 
