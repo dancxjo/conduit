@@ -564,7 +564,15 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                             # Exactly one presentation of each synthetic prompt.
                             # Never resubmit an address after a failed recognition.
                             if reopen:
-                                assert ordinal < reply_cues[opened - 1], 'expected address or follow-up was declined'
+                                if ordinal >= reply_cues[opened - 1]:
+                                    prefix = audit_path.read_bytes()
+                                    assert len(prefix) == 32 * (ordinal + len(ambient) + 1)
+                                    actual = prefix[-32:]
+                                    print('declined cue', ordinal + 1,
+                                          'committed', actual != bytes(32),
+                                          'room matches prompt', actual == phrase_digest(prompts[ordinal]),
+                                          'room matches digital', actual == digital[ordinal], flush=True)
+                                    raise AssertionError('expected address or follow-up was declined')
                                 cue.result(timeout=5)
                             ordinal += 1
                             renewal_checked = ordinal == reply_cues[opened - 1]

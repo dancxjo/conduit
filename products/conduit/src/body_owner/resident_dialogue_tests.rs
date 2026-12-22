@@ -17,8 +17,7 @@ enum Route {
 pub(super) struct Dialogue {
     observation: u64,
     routes: [Option<Route>; 6],
-    // Nine scheduled cues plus at most eight independent perceptions.
-    observed: [[u8; 32]; 17],
+    audit_file: Option<std::fs::File>,
     reply: Option<reply::Readout>,
     draining: bool,
 }
@@ -42,17 +41,12 @@ impl Dialogue {
     fn audit(&self, renewal: bool) {
         // The independent stimulus audit is retrospective. No cue
         // or expected route participates in dispatch or playback.
-        if let Some(path) = std::env::var_os("CONDUIT_PROOF_ROOM_AUDIT") {
-            use std::io::Write;
+        if self.audit_file.is_some() {
             use Route::{Chat, Reading};
 
             let count = usize::try_from(self.observation).unwrap();
             let scheduled = if renewal { 9 } else { 6 };
             assert!((scheduled..=scheduled + 8).contains(&count));
-            std::fs::File::create_new(path)
-                .unwrap()
-                .write_all(self.observed[..count].as_flattened())
-                .unwrap();
             assert_eq!(self.routes[..4], [Reading, Chat, Reading, Chat].map(Some));
             if renewal {
                 assert_eq!(self.routes[4..], [Reading, Reading].map(Some));
@@ -117,16 +111,23 @@ impl Dialogue {
                 },
             )
             .unwrap();
-        if std::env::var_os("CONDUIT_PROOF_ROOM_AUDIT").is_some() {
-            if let Some(slot) = self.observed.get_mut((self.observation - 1) as usize) {
-                if let Some(bytes) = turn.user_event() {
-                    let event = conduit_tongues::decode_recognition_event(bytes).unwrap();
-                    if let Some(message) = conduit_tongues::committed_user_message(&event).unwrap()
-                    {
-                        *slot = phrase_digest(&message.text);
-                    }
+        if let Some(path) = std::env::var_os("CONDUIT_PROOF_ROOM_AUDIT") {
+            use std::io::Write;
+
+            // Keep a bounded prefix even when the observer stops at a refusal.
+            // No expected text or cue positions enter the owner.
+            assert!(self.observation <= 17);
+            let mut digest = [0; 32];
+            if let Some(bytes) = turn.user_event() {
+                let event = conduit_tongues::decode_recognition_event(bytes).unwrap();
+                if let Some(message) = conduit_tongues::committed_user_message(&event).unwrap() {
+                    digest = phrase_digest(&message.text);
                 }
             }
+            self.audit_file
+                .get_or_insert_with(|| std::fs::File::create_new(path).unwrap())
+                .write_all(&digest)
+                .unwrap();
         }
         match route {
             OwnerSpokenRoute::PerceptionOnly => {
