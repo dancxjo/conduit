@@ -303,3 +303,21 @@ Whisper recovered the complete unaddressed question. Both generated
 segments drained with a 171 ms estimated buffer gap. The microphone
 correlated with the reading but returned no name keywords. Only the
 opening interval supports a deterministic reading in this fixture.
+
+### Paired recognition check
+
+Eight independent physical cue intervals (four name questions and four
+ice questions) were decoded in memory with the same Whisper CLI, English
+and four threads on Forebrain. Each pair used identical complete microphone
+samples with 4× gain. Model order alternated between pairs of questions.
+Both Tiny English and Base English recovered all eight normalized word
+sequences. Median CLI times were 318 and 636 ms respectively, rounded to
+milliseconds. This compares complete clips outside Host admission. Base
+has no selected coverage declaration in this run. Keep Tiny selected.
+
+Two more two-turn runs compared the Tongues interval with the same audio
+extended to the start, end or both edges of the supplied 100 ms blocks.
+All four recognized sequences agreed across all four cuts. This does not
+resolve earlier occasional misses. Optional lead-in is capped by both the
+start of this listen and remaining capacity in the 96,000-frame clip.
+An eight-second listening window does not admit eight seconds of speech.
