@@ -259,10 +259,20 @@ pub(crate) fn is_source_import_path(text: &str) -> bool {
             .is_some_and(|relative| relative.contains('/') && is_operation(relative))
 }
 
+/// Version 1 of the mathematical Gear glyph repertoire. Each entry is one
+/// Unicode scalar (at most three UTF-8 bytes). Spelling alone assigns no Kind.
+pub(crate) fn mathematical_gear_glyph_v1(character: char) -> bool {
+    matches!(character, '⋅' | '⊙' | '⊗' | '×' | '⊕' | '∧' | '∨')
+}
+
 /// A punctuation-only lexical Gear name. Core grammar punctuation remains
 /// unavailable as a binding, so a glyph can never redefine cord, terminal,
 /// cancellation, route, grouping, or completion syntax.
 pub(crate) fn is_glyph(text: &str) -> bool {
+    let mut scalars = text.chars();
+    if scalars.next().is_some_and(mathematical_gear_glyph_v1) && scalars.next().is_none() {
+        return true;
+    }
     text == "=?"
         || !text.is_empty()
             && text.len() <= 8
