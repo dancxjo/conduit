@@ -219,6 +219,11 @@ pub(super) fn verify(
             binding_revision: owner.binding_revision,
             bindings: owner.bindings.clone(),
         };
+        // A successful earlier search may finish after a different gallery
+        // with identical generation, binding and consent revisions takes over.
+        assert_eq!(c.generation, tied_contract.generation);
+        assert_ne!(owner.manifest, tied_owner.manifest);
+        projection.check(&result, &m, c.generation, &tied_owner, window, false);
         let reads: Vec<_> = tied
             .pages()
             .iter()

@@ -94,6 +94,7 @@ pub fn display(program: PortableExpressionProgram) -> impl FnMut(&[(&str, u64)])
                     "score" | "minimum_score" => 80,
                     "separation" | "minimum_separation" => 9,
                     "private_view"
+                    | "current_manifest"
                     | "consent_current"
                     | "confirmed_binding"
                     | "same_utterance"

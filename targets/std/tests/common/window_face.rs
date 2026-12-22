@@ -123,7 +123,12 @@ impl<'a> Projection<'a> {
             assert_eq!(read(&state, "comparison_complete"), 0);
         }
         let slot = usize::try_from(read(&state, "winner")).unwrap();
+        let selected = manifest.root().reference().encode().unwrap();
         let evidence = [
+            (
+                "current_manifest",
+                u64::from(self.owner.manifest == selected && latest.manifest == selected),
+            ),
             ("same_utterance", u64::from(window == self.interval)),
             ("gallery_generation", current),
             ("result_generation", read(&state, "generation")),
