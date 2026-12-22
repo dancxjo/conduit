@@ -100,6 +100,34 @@ pub(super) fn receive(
     let mut references = Vec::with_capacity(4);
     let mut request = super::named_request::frame();
     let mut projector = project.then(super::projection_test::Projector::prepare);
+    // Optional independent local observation of these four synthetic clauses
+    // only. Never route microphone input or write audio to a recording.
+    let mut observer = project
+        .then(|| std::env::var_os("CONDUIT_TEST_SYNTHETIC_OBSERVER"))
+        .flatten()
+        .map(|path| {
+            let socket = UnixStream::connect(path).unwrap();
+            socket
+                .set_write_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            socket
+        });
+    let started = std::time::Instant::now();
+    let mut pending: Option<usize> = None;
+    let mut deliver = |(sequence, reference): (u32, &[u8]),
+                       store: &PreparedTensorGenerationStore| {
+        let bytes = store.load_encoded(reference).unwrap();
+        if let Some(socket) = &mut observer {
+            socket
+                .write_all(&u32::try_from(bytes.len()).unwrap().to_le_bytes())
+                .unwrap();
+            socket.write_all(bytes).unwrap();
+            eprintln!(
+                "observer sequence={sequence} elapsed_us={}",
+                started.elapsed().as_micros()
+            );
+        }
+    };
     // The second sequence was never used during worker warmup.
     let unseen = &[1, 0, 35, 0, 120, 0, 62, 0, 88, 0, 24, 0, 17, 0, 10, 0, 2];
     for (sequence, ids) in (1u32..=4).zip([super::LONG, unseen, super::LONG, super::SHORT]) {
@@ -113,6 +141,12 @@ pub(super) fn receive(
             .unwrap()
         {}
 
+        // The worker can compute this request while the observer consumes
+        // its predecessor. Only retained, published generations are visible.
+        if let Some(index) = pending.take() {
+            let (reference, _): &(Vec<u8>, _) = &references[index];
+            deliver((sequence - 1, reference), &store);
+        }
         let mut received = 0;
         while !reply::poll_bounded(
             &mut pipe,
@@ -136,23 +170,15 @@ pub(super) fn receive(
             .to_vec();
         assert_eq!(store.load_encoded(&reference).unwrap(), payload);
         references.push((reference, tensor.content_digest));
+        pending = Some(references.len() - 1);
         total += payload.len();
         pipe.write_all(b"C").unwrap();
     }
+    let last = pending.unwrap();
+    deliver((references.len() as u32, &references[last].0), &store);
+    drop(observer);
     assert_eq!(store.retained_bytes(), total);
     assert_eq!(store.generation_count(), 4);
-    // Optional independent local observation of these four synthetic clauses
-    // only. Never route microphone input or write audio to a recording.
-    let mut observer = project
-        .then(|| std::env::var_os("CONDUIT_TEST_SYNTHETIC_OBSERVER"))
-        .flatten()
-        .map(|path| {
-            let socket = UnixStream::connect(path).unwrap();
-            socket
-                .set_write_timeout(Some(std::time::Duration::from_secs(5)))
-                .unwrap();
-            socket
-        });
     // Earlier results must still resolve after the receive buffer is reused.
     let mut artifact = project
         .then(|| std::env::var_os("CONDUIT_TEST_RYAN_WAV"))
@@ -164,14 +190,8 @@ pub(super) fn receive(
         if let Some((_, frames)) = &mut artifact {
             frames.append(bytes);
         }
-        if let Some(socket) = &mut observer {
-            socket
-                .write_all(&u32::try_from(bytes.len()).unwrap().to_le_bytes())
-                .unwrap();
-            socket.write_all(bytes).unwrap();
-        }
     }
-    drop(observer);
+
     if let Some((path, frames)) = artifact {
         frames.play(std::path::Path::new(&path));
     }
