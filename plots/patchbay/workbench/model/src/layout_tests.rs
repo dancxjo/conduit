@@ -138,10 +138,9 @@ fn composite_filter_layout_preserves_source_and_checked_identity() {
         .expand_plot_for_authoring("dsp/one-pole")
         .unwrap()
         .expanded;
-    let edited = source.replace(
-        "let difference = .sample - low",
-        "let difference = .sample - low - 1",
-    );
+    let subtraction = ".sample - low";
+    assert_eq!(source.matches(subtraction).count(), 1);
+    let edited = source.replacen(subtraction, ".sample - low - 1", 1);
     editor.replace_source(edited).unwrap();
     editor.recheck().unwrap();
     let revised = editor
