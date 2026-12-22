@@ -112,13 +112,13 @@ pub(super) fn compare(
         HostedSharedPool::<2, 256, 32>::new(plan, 0, pool_id.clone(), NodeId(10), 1).unwrap();
     let mut occupied = Vec::new();
     let mut assignments = Vec::new();
-    // Controlled service curves cross at 32 bytes. These are policy probes,
+    // Controlled service curves cross at 256 bytes. These are policy probes,
     // never estimates of either physical provider's measured performance.
     for (turn, size, expected) in [
         (1u8, exchange::REQUESTS[0].len(), Some(0)),
         (2, exchange::REQUESTS[1].len(), Some(1)),
         (3, 1, None),
-        (4, 64, Some(1)),
+        (4, 512, Some(1)),
     ] {
         let value = ValuePayload {
             value_kind: kind.clone(),
@@ -147,7 +147,7 @@ pub(super) fn compare(
                     &metric,
                     point(if i == 0 { 2 } else { 1 }),
                     CostNonServiceStages {
-                        setup: Some(point(if i == 0 { 0 } else { 32 })),
+                        setup: Some(point(if i == 0 { 0 } else { 256 })),
                         queue: Some(point(0)),
                         transfer: Some(point(0)),
                     },
@@ -251,19 +251,31 @@ pub(super) fn compare(
                 PoolSelectionDisposition::CapacityRefused
             );
             assert_eq!(pool.population(), 2);
-            sessions::handshake(plan, hosts, &assignments, workers.take(), || {
-                for member in &occupied {
-                    pool.trigger(*member).unwrap();
-                }
-            });
+            let mut remaining = occupied.len();
+            sessions::handshake(
+                plan,
+                hosts,
+                &assignments,
+                workers.take(),
+                |progress| match progress {
+                    sessions::Progress::Ready => {
+                        for member in &occupied {
+                            pool.trigger(*member).unwrap();
+                        }
+                    }
+                    sessions::Progress::Released(i) => {
+                        pool.release(occupied[i]).unwrap();
+                        remaining -= 1;
+                        assert_eq!(pool.population() as usize, remaining);
+                    }
+                },
+            );
+            assert_eq!(remaining, 0);
+            occupied.clear();
         }
-        if turn >= 3 {
+        if turn == 4 {
             for member in occupied.drain(..) {
-                if turn == 3 {
-                    pool.release(member).unwrap();
-                } else {
-                    pool.fail_preparation(member).unwrap();
-                }
+                pool.fail_preparation(member).unwrap();
             }
             assert_eq!(pool.population(), 0);
         }

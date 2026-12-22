@@ -8,6 +8,9 @@
 //! The relay owns the process deadline. These captures are evaluated at each
 //! producer's recorded instant. Replaying them cannot establish present health.
 //! Both workers negotiate the selected sessions and execute one operation each.
+//! After both requests, relay each tagged worker record in arrival order.
+//! Return one coordinator record to that sender for Result and Terminal.
+//! Released requires no reply. Never wait on the other worker to forward one.
 //! Costs are controlled. The operator relay is outside production transport.
 use conduit_core::*;
 use conduit_kernel::{shared_pool::MemberKey, NodeId};
