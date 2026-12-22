@@ -103,52 +103,48 @@ fn selected_local_stream_retains_first_chunk_and_completion_after_release() {
         .initialize(4096, vec![LocalModelKindProfile::StreamGenerate])
         .unwrap();
     let digest = adapter.offer().identity.model_content_identity.clone();
-    let NativeFixture {
-        mut host,
-        plan,
-        selection,
-        consumer,
-        gear,
-        ..
-    } = native_with_adapter(Box::new(adapter), true, Arc::default());
+    let fixture = native_with_adapter(Box::new(adapter), true, Arc::default());
     let input = b"Briefly explain how clouds form in two short sentences.";
-    with_demand(&gear, input, |demand| {
-        let mut member = host
-            .prepare_local_model_pool_member_with_demand(&plan, selection, &consumer, demand)
-            .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(45);
-        let mut next = host
-            .begin_local_model_pool_stream(&mut member, input)
-            .unwrap();
-        let mut chunks = 0;
-        let mut bytes = 0;
-        loop {
-            match next {
-                Some(LocalModelStreamStep::Chunk(chunk)) => {
-                    assert_eq!(*chunk.sequence(), chunks);
-                    bytes += chunk.text().len();
-                    member.retain_undelivered_chunk(chunk).unwrap();
-                    member.acknowledge_stream_chunk(chunks).unwrap();
-                    chunks += 1;
+    inspection::inspect_dispatch(
+        fixture,
+        input,
+        LocalModelAdapterTerminal::Produced,
+        |host, mut member| {
+            let deadline = Instant::now() + Duration::from_secs(45);
+            let mut next = host
+                .begin_local_model_pool_stream(&mut member, input)
+                .unwrap();
+            let mut chunks = 0;
+            let mut bytes = 0;
+            loop {
+                match next {
+                    Some(LocalModelStreamStep::Chunk(chunk)) => {
+                        assert_eq!(*chunk.sequence(), chunks);
+                        bytes += chunk.text().len();
+                        member.retain_undelivered_chunk(chunk).unwrap();
+                        member.acknowledge_stream_chunk(chunks).unwrap();
+                        chunks += 1;
+                    }
+                    Some(LocalModelStreamStep::Terminal(_)) => break,
+                    None => std::thread::sleep(Duration::from_millis(1)),
                 }
-                Some(LocalModelStreamStep::Terminal(_)) => break,
-                None => std::thread::sleep(Duration::from_millis(1)),
+                if Instant::now() >= deadline {
+                    host.cancel_local_model_pool_stream(&mut member);
+                    host.release_local_model_pool_member(member).unwrap();
+                    panic!("selected local stream exceeded the proof deadline");
+                }
+                next = host.poll_local_model_pool_stream(&mut member).unwrap();
             }
-            if Instant::now() >= deadline {
-                host.cancel_local_model_pool_stream(&mut member);
-                host.release_local_model_pool_member(member).unwrap();
-                panic!("selected local stream exceeded the proof deadline");
-            }
-            next = host.poll_local_model_pool_stream(&mut member).unwrap();
-        }
-        let owned = member.prepare_completed_work().unwrap().into_owned();
-        host.release_local_model_pool_member(member).unwrap();
-        let receipt = owned.as_borrowed();
-        assert_eq!(receipt.terminal(), LocalModelAdapterTerminal::Produced);
-        assert_eq!(receipt.output_bytes() as usize, bytes);
-        assert!(chunks > 1);
-        let first = receipt.first_chunk_latency().unwrap();
-        assert!(first.ticks() <= receipt.elapsed().ticks());
-        println!("model={digest} first_admitted_chunk_ticks={} completed_ticks={} scale={:?} chunks={chunks} bytes={bytes}",first.ticks(),receipt.elapsed().ticks(),first.scale());
-    });
+            let owned = member.prepare_completed_work().unwrap().into_owned();
+            host.release_local_model_pool_member(member).unwrap();
+            let receipt = owned.as_borrowed();
+            assert_eq!(receipt.terminal(), LocalModelAdapterTerminal::Produced);
+            assert_eq!(receipt.output_bytes() as usize, bytes);
+            assert!(chunks > 1);
+            let first = receipt.first_chunk_latency().unwrap();
+            assert!(first.ticks() <= receipt.elapsed().ticks());
+            println!("model={digest} first_admitted_chunk_ticks={} completed_ticks={} scale={:?} chunks={chunks} bytes={bytes}",first.ticks(),receipt.elapsed().ticks(),first.scale());
+            owned
+        },
+    );
 }

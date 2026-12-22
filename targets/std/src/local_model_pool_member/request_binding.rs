@@ -28,6 +28,50 @@ pub struct LocalModelPoolDemand {
 }
 
 impl LocalModelPoolDemand {
+    /// Bind an atomic dispatch to the request shared by every compared
+    /// realization. A capacity fallback can have no forecast, but still
+    /// carries the checked request. No selection or reservation occurs here.
+    pub fn from_dispatch(
+        plan: &conduit_core::Plan,
+        dispatch: &conduit_plan_lowering::shared_pool_runtime::CostAwareSharedPoolAdmissionOutcome,
+        forecasts: &[conduit_planner::resource_cost::PoolForecastPreparationAccount],
+        demand_identity: [u8; 32],
+        demand: CostDemand<'_>,
+    ) -> Result<Self, String> {
+        use conduit_plan_lowering::shared_pool_runtime::SharedPoolAdmissionOutcome;
+        let selection = &dispatch.account;
+        selection
+            .validate(plan)
+            .map_err(|error| format!("validate local-model cost selection: {error:?}"))?;
+        let SharedPoolAdmissionOutcome::Selected { member, evidence } = &dispatch.admission else {
+            return Err("local-model dispatch did not admit a member".into());
+        };
+        if evidence != &selection.evidence
+            || evidence.selected_realization != Some(member.placement.realization)
+            || selection.demand != demand_identity
+            || forecasts.len() != selection.sources.len()
+        {
+            return Err("local-model dispatch differs from the admitted operation".into());
+        }
+        let pool = plan.fragments[0]
+            .shared_pools
+            .iter()
+            .find(|pool| pool.pool_id == evidence.pool_id)
+            .ok_or("local-model pool missing from Plan")?;
+        if demand.class().gear().checked_front() != pool.member_front {
+            return Err("local-model request differs from the planned pool Fore".into());
+        }
+        let binding = Self::from_checked(evidence, demand)?;
+        for source in &selection.sources {
+            let forecast = forecasts
+                .iter()
+                .find(|forecast| forecast.binding.realization == source.realization)
+                .ok_or("local-model dispatch is missing a forecast")?;
+            binding.check_forecast(selection, forecast, demand)?;
+        }
+        Ok(binding)
+    }
+
     /// Bind the exact request accounted for by the generic cost selector.
     /// This correlates a completed admission decision without reranking it.
     pub fn from_forecast(
@@ -40,6 +84,19 @@ impl LocalModelPoolDemand {
             .validate(plan)
             .map_err(|error| format!("validate local-model cost selection: {error:?}"))?;
         let binding = Self::from_checked(&selection.evidence, demand)?;
+        if forecast.binding.realization != binding.realization {
+            return Err("local-model forecast differs from the selected realization".into());
+        }
+        binding.check_forecast(selection, forecast, demand)?;
+        Ok(binding)
+    }
+
+    fn check_forecast(
+        &self,
+        selection: &conduit_core::PoolCostSelectionAccount,
+        forecast: &conduit_planner::resource_cost::PoolForecastPreparationAccount,
+        demand: CostDemand<'_>,
+    ) -> Result<(), String> {
         let [input] = forecast.inputs.as_slice() else {
             return Err("local-model forecast does not describe one input".into());
         };
@@ -56,26 +113,26 @@ impl LocalModelPoolDemand {
         if !same_work
             || forecast.input_count != demand.inputs().len()
             || forecast.input_bytes != demand.input_bytes()
-            || forecast.source.kind_id != binding.kind
-            || forecast.source.kind_contract_revision != binding.kind_revision
-            || forecast.binding.plan != binding.plan
-            || forecast.binding.pool != binding.pool
-            || forecast.binding.operation != binding.operation
-            || forecast.binding.realization != binding.realization
+            || forecast.source.kind_id != self.kind
+            || forecast.source.kind_contract_revision != self.kind_revision
+            || forecast.binding.plan != self.plan
+            || forecast.binding.pool != self.pool
+            || forecast.binding.operation != self.operation
             || forecast.binding.demand != selection.demand
-            || !selection.sources.iter().any(|source| {
-                source.realization == binding.realization && source.sign == forecast.source.sign_id
-            })
+            || !selection
+                .sources
+                .iter()
+                .any(|source| forecast.matches_pool_source(source))
             || forecast.configuration_digest
-                != conduit_core::pool_operation_configuration_digest(&binding.configuration)
-            || input.port != binding.input_port
-            || input.kind != binding.input_kind
-            || input.bytes != binding.input_bytes as usize
-            || input.digest != binding.input_digest
+                != conduit_core::pool_operation_configuration_digest(&self.configuration)
+            || input.port != self.input_port
+            || input.kind != self.input_kind
+            || input.bytes != self.input_bytes as usize
+            || input.digest != self.input_digest
         {
             return Err("local-model request differs from the selected forecast".into());
         }
-        Ok(binding)
+        Ok(())
     }
 
     pub fn from_checked(
