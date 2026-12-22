@@ -110,7 +110,32 @@ fn mutation_denials_and_overflow_leave_only_the_original_generation() {
             change,
         )
     };
+    // A sibling version at the same generation must not pass the owner fence.
+    let sibling = ExactVectorSnapshot::prepare(&contract, &records[1..]).unwrap();
+    assert!(matches!(
+        PreparedVectorRevision::prepare(
+            &contract,
+            sibling.reference(),
+            &reader,
+            &read,
+            permission.clone(),
+            &handle,
+            "mutation/wrong-base".into(),
+            Change::Delete("source/alpha")
+        ),
+        Err(SnapshotRefusal::WrongContent)
+    ));
     let mut denied = permission.clone();
+    denied.authority.insert = false;
+    denied.authority.upsert = false;
+    assert!(matches!(
+        prepare(denied.clone(), Change::Insert(&records[0])),
+        Err(SnapshotRefusal::Resource(R::InsertNotAuthorized))
+    ));
+    assert!(matches!(
+        prepare(denied.clone(), Change::Upsert(&records[0])),
+        Err(SnapshotRefusal::Resource(R::UpsertNotAuthorized))
+    ));
     denied.authority.delete = false;
     assert!(matches!(
         prepare(denied, Change::Delete("source/alpha")),
@@ -160,7 +185,7 @@ fn dense_256_component_record_reopens_under_a_new_query_grant() {
     let (writer, write) = storage(root.path(), "writer", true, revision.reference());
     let receipt = revision.publish(&writer, &write).unwrap();
     contract.generation = receipt.mutation.generation;
-    drop(revision);
+
     let (selected, placement) = storage(root.path(), "replacement", false, &receipt.successor);
     let reopen = || {
         ExactVectorSearchAdapter::reopen_snapshot(
