@@ -1,0 +1,67 @@
+# Decide whether one confirmed sample may be offered to local storage.
+# The owner resolves participant, source, session and all prior intervals.
+# Counts are frames on the original capture grid, before resampling.
+# The complete history lookup supplies one unused half-open gap on that
+# same source timeline. A derived copy still shares its original lineage.
+# The policy receives no names, waveforms, embeddings or match scores.
+type FamiliaritySampleEvidence = {
+    local_enrollment_consent: Boolean
+    sample_confirmed: Boolean
+    participant_bound: Boolean
+    session_current: Boolean
+    consent_revision: Count
+    current_consent_revision: Count
+    gallery_generation: Count
+    current_gallery_generation: Count
+    source_bound: Boolean
+    compatible_profile: Boolean
+    live_external_speaker: Boolean
+    single_speaker: Boolean
+    playback_clear: Boolean
+    quality_passed: Boolean
+    first_frame: Count
+    end_frame: Count
+    usable_frames: Count
+    minimum_usable_frames: Count
+    history_complete: Boolean
+    unseen_lineage: Boolean
+    free_first: Count
+    free_end: Count
+    retained_samples: Count
+    sample_capacity: Count
+}
+type FamiliaritySampleDecision =
+    consent_missing
+    | confirmation_missing
+    | stale_evidence
+    | unsupported_profile
+    | uncertain_source
+    | insufficient_quality
+    | invalid_extent
+    | insufficient_speech
+    | incomplete_history
+    | repeated_evidence
+    | capacity_exhausted
+    | eligible
+plot familiarity-sample (
+    >> evidence: FamiliaritySampleEvidence
+    decision: FamiliaritySampleDecision >>
+) = (
+    let independent = .unseen_lineage &&
+        .first_frame >= .free_first && .end_frame <= .free_end
+    in !.local_enrollment_consent ? FamiliaritySampleDecision.consent_missing :
+    !.sample_confirmed || !.participant_bound ? FamiliaritySampleDecision.confirmation_missing :
+    !.session_current || .consent_revision != .current_consent_revision ||
+    .gallery_generation != .current_gallery_generation ? FamiliaritySampleDecision.stale_evidence :
+    !.compatible_profile ? FamiliaritySampleDecision.unsupported_profile :
+    !.source_bound || !.live_external_speaker || !.single_speaker || !.playback_clear ? FamiliaritySampleDecision.uncertain_source :
+    !.quality_passed ? FamiliaritySampleDecision.insufficient_quality :
+    .end_frame <= .first_frame ? FamiliaritySampleDecision.invalid_extent :
+    .usable_frames > .end_frame - .first_frame ? FamiliaritySampleDecision.invalid_extent :
+    .minimum_usable_frames == 0 || .usable_frames < .minimum_usable_frames ?
+        FamiliaritySampleDecision.insufficient_speech :
+    !.history_complete ? FamiliaritySampleDecision.incomplete_history :
+    !independent ? FamiliaritySampleDecision.repeated_evidence :
+    .retained_samples >= .sample_capacity ? FamiliaritySampleDecision.capacity_exhausted :
+    FamiliaritySampleDecision.eligible
+)

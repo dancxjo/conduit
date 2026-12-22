@@ -320,3 +320,6 @@ fn assert_unadmitted_stays_closed(
 
 #[path = "familiarity_display_tests.rs"]
 mod familiarity_display;
+
+#[path = "familiarity_sample_tests.rs"]
+mod familiarity_sample;
