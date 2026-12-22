@@ -46,3 +46,23 @@ fn invalid_source_and_output_expansion_refuse_at_finite_boundaries() {
         Err(SyntaxFormatRefusal::OutputLimit)
     );
 }
+
+#[test]
+fn variant_case_indentation_preserves_nested_records_and_following_plots() {
+    let source = "type Outcome =\n\t value {\n  item: I32\n }\n         | absent\nplot demo {\n}\n";
+    let catalog = StartupCatalog::new();
+    let formatted = format_syntax(source, &catalog).unwrap();
+    assert_eq!(
+        formatted,
+        "type Outcome =\n    value {\n        item: I32\n    }\n    | absent\nplot demo {\n}\n"
+    );
+    assert_eq!(format_syntax(&formatted, &catalog).unwrap(), formatted);
+    let checked = |source| check_syntax_document(&parse_syntax_document(source), &catalog).unwrap();
+    let before = checked(source);
+    let after = checked(&formatted);
+    assert_ne!(before.source_document_id, after.source_document_id);
+    assert_eq!(
+        before.native_types[0].value_type,
+        after.native_types[0].value_type
+    );
+}
