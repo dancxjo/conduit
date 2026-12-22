@@ -293,6 +293,19 @@ def inspect_unanswered(ordinal, first, last):
     print('aligned cue thirds', ordinal + 1, cue_scores(cues[ordinal], captured), flush=True)
 
 
+cancel_cues = threading.Event()
+cue_launch = [None] * len(cues)
+
+
+def check_launch(ordinal, cursor):
+    # This is the observer's launch boundary, not an acoustic receipt.
+    # A window closed before launch cannot be evidence for that cue.
+    with lock:
+        launch = cue_launch[ordinal]
+    if launch is None or cursor <= launch:
+        raise AssertionError(f'observation ended before cue {ordinal + 1} launch')
+
+
 def play_cue(i):
     # Cross the former eight-second cutoff on the first context follow-up.
     # The synthetic dialogue also waits beyond the old eight-second
@@ -301,9 +314,11 @@ def play_cue(i):
     if renewal and i == 6:
         # The encounter expires at 30 seconds. Wait from the next listen
         # after the previous drain, with no signal sent to the owner.
-        time.sleep(32)
+        delay = 32
     else:
-        time.sleep(9.0 if delayed else 0.35)
+        delay = 9.0 if delayed else 0.35
+    if cancel_cues.wait(delay):
+        return
     try:
         sp.run(mixer + ['--', '-9dB'], check=True, timeout=3)
         # Digital silence left the first ~200 ms at room-noise level on
@@ -313,6 +328,11 @@ def play_cue(i):
                   * min(1, k / 400, (11024 - k) / 400))
             for k in range(11025)
         )).tobytes()
+        with lock:
+            if cancel_cues.is_set():
+                return
+            cue_launch[i] = count
+        print('cue launch', i + 1, 'capture blocks', cue_launch[i], flush=True)
         sp.run('aplay -q --fatal-errors -D plughw:CARD=sofhdadsp,DEV=0 -t raw -r22050 -c1 -f S16_LE'.split(), input=lead_in + cues[i], check=True, timeout=5)
     finally:
         sp.run(mixer + ['56'], check=True, timeout=3)
@@ -514,6 +534,7 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                         if reopen:
                             assert (participant or readdress or resident) and opened and not replied
                             if synthetic_dialogue and opened <= turns:
+                                check_launch(ordinal, cursor)
                                 inspect_unanswered(ordinal, listen_start, cursor)
                             assert listening or args.authorize_dialogue_participant or reopens < 2
                             reopens += 1
@@ -569,6 +590,8 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                         last_sent = time.monotonic()
                         cursor += 1
                         continue
+                    if synthetic_dialogue and opened <= turns:
+                        check_launch(ordinal, cursor)
                     if resident and not participant:
                         assert renewal_checked, 'response before required address'
                     if readdress and opened == 2:
@@ -663,5 +686,6 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
             for check in checks:
                 check.result(timeout=20)
         finally:
+            cancel_cues.set()
             if test.poll() is None:
                 test.kill()
