@@ -232,3 +232,19 @@ fn finite_widening_and_square_root_agree_in_prepared_and_portable_evaluation() {
         ));
     }
 }
+
+#[test]
+fn square_root_and_widening_preserve_the_enclosing_lexical_scope() {
+    let program = program(
+        "plot proof (\n >> value: F32\n result: F64 >>\n) = (\n\
+         let positive = . > 0x00000000\n\
+         in math/sqrt-f64(value/f64(positive ? . : 0x3f800000))\n)\n",
+    )
+    .unwrap();
+    let mut prepared = PreparedPortableExpressionEvaluator::new(&program).unwrap();
+    for (input, expected) in [(9.0f32, 3.0f64), (0.0, 1.0)] {
+        let input = input.to_le_bytes();
+        assert_eq!(program.evaluate(&input).unwrap(), expected.to_le_bytes());
+        assert_eq!(prepared.evaluate(&input).unwrap(), expected.to_le_bytes());
+    }
+}

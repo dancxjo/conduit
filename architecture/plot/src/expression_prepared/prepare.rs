@@ -170,7 +170,7 @@ pub(super) fn prepare_scoped(
             let [argument] = arguments.as_slice() else {
                 return Err(Refusal::InvalidProgram);
             };
-            let operand = prepare_node(argument, input_type, prepared_input)?;
+            let operand = child(argument)?;
             if kind != PrimitiveInfoKind::F64 || kind_name(operand.kind) != call.source_kind() {
                 return Err(Refusal::InvalidProgram);
             }
