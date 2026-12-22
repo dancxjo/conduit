@@ -227,6 +227,15 @@ The pinned Tongues source already provides plan-to-phoneme projection before
 the ONNX backend. The installed path must couple that projection to the
 committed speech intent and admit limits for the symbolic axes explicitly.
 
+The shared API23 loader on Forebrain reports a more specific signature
+after opening this checkpoint. The second output axis becomes the fixed
+extent 1 with no symbol. The loaded shape is therefore
+`[batch_size, 1, 1, Unsqueezeoutput_dim_3]`. The installed metadata test
+checks the loaded ports independently and rejects the unresolved graph
+declaration at this later boundary. Keep the original graph declaration
+for import. Neither observation bounds the final sample count or admits
+the checkpoint for execution.
+
 On Forebrain the exact 63,201,294-byte Ryan graph passed
 `ImportedOnnxResource::bind_with_inspection_budget` with a 64 MiB preparation
 budget on candidate `adea9d27fd`. The local test retained custody of the

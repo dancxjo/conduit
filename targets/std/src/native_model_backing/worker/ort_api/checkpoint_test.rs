@@ -10,6 +10,7 @@ enum Checkpoint {
     WrongLengthType,
     WrongScaleWidth,
     SwappedSymbols,
+    UnresolvedTime,
 }
 
 impl Signature for Checkpoint {
@@ -32,6 +33,7 @@ impl Signature for Checkpoint {
             (false, 1, _) => (INT64, &[BATCH]),
             (false, 2, Self::WrongScaleWidth) => (ELEMENT, &[Fixed(2)]),
             (false, 2, _) => (ELEMENT, &[Fixed(3)]),
+            (true, 0, Self::UnresolvedTime) => (ELEMENT, &[BATCH, TIME, Fixed(1), LAST]),
             (true, 0, Self::SwappedSymbols) => (ELEMENT, &[BATCH, LAST, Fixed(1), TIME]),
             (true, 0, _) => (ELEMENT, &[BATCH, Fixed(1), Fixed(1), LAST]),
             _ => unreachable!(),
@@ -73,6 +75,7 @@ fn installed_checkpoint_checks_each_port_before_binding() {
             Checkpoint::WrongLengthType,
             Checkpoint::WrongScaleWidth,
             Checkpoint::SwappedSymbols,
+            Checkpoint::UnresolvedTime,
         ] {
             assert_eq!(
                 verify_ports(api, session, wrong),
