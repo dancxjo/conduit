@@ -22,6 +22,7 @@ const PAIR_DIGEST: [u8; 32] = [
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Layout {
+    Window,
     Scalar,
     Expand,
     Pair,
@@ -48,6 +49,10 @@ impl Layout {
     }
     pub(super) fn graph_digest(self) -> [u8; 32] {
         match self {
+            Self::Window => [
+                64, 38, 194, 95, 50, 137, 70, 87, 129, 18, 54, 89, 232, 1, 60, 83, 225, 222, 29,
+                106, 151, 186, 65, 199, 18, 230, 136, 72, 118, 140, 113, 14,
+            ],
             Self::Scalar => super::profile::MODEL_SHA256,
             Self::Expand => [
                 235, 54, 139, 79, 35, 96, 125, 166, 76, 181, 194, 170, 83, 193, 0, 115, 168, 134,
@@ -60,6 +65,7 @@ impl Layout {
     }
     pub(crate) fn model_bytes(self) -> usize {
         match self {
+            Self::Window => 3_273_561,
             Self::Scalar => 77,
             Self::Expand => 101,
             Self::Pair => 115,
@@ -69,6 +75,7 @@ impl Layout {
     }
     pub(super) fn backing_profile(self) -> &'static str {
         match self {
+            Self::Window => "std/linux-x86_64-glibc/ort-1.23.2-cpu-window-f32@1",
             Self::Scalar => super::profile::PROFILE,
             Self::Expand => "std/linux-x86_64-glibc/ort-1.23.2-cpu-expand-f32@1",
             Self::Sequence => "std/linux-x86_64-glibc/ort-1.23.2-cpu-bounded-i64@1",
@@ -78,6 +85,7 @@ impl Layout {
     }
     pub(crate) fn names(self) -> &'static [&'static str] {
         match self {
+            Self::Window => &["window"],
             Self::Scalar | Self::Expand => &["scalar"],
             Self::Sequence => &["input"],
             Self::Pair | Self::Mixed => &["left", "right"],
@@ -86,19 +94,22 @@ impl Layout {
     pub(crate) fn inputs(self) -> &'static [&'static CStr] {
         match self {
             Self::Scalar | Self::Expand | Self::Sequence => &[c"x"],
+            Self::Window => &[c"audio"],
             Self::Pair | Self::Mixed => &[c"a", c"b"],
         }
     }
     pub(crate) fn outputs(self) -> &'static [&'static CStr] {
         match self {
             Self::Scalar | Self::Expand | Self::Sequence => &[c"y"],
+            Self::Window => &[c"se"],
             Self::Pair | Self::Mixed => &[c"c", c"d"],
         }
     }
     pub(crate) fn count(self) -> usize {
         self.names().len()
     }
-    pub(super) const ALL: [Self; 5] = [
+    pub(super) const ALL: [Self; 6] = [
+        Self::Window,
         Self::Expand,
         Self::Scalar,
         Self::Pair,
@@ -108,7 +119,7 @@ impl Layout {
     pub(crate) fn elements(self) -> &'static [TensorElement] {
         use TensorElement::*;
         match self {
-            Self::Scalar | Self::Expand => &[F32],
+            Self::Window | Self::Scalar | Self::Expand => &[F32],
             Self::Pair => &[F32, F32],
             Self::Mixed => &[I64, F32],
             Self::Sequence => &[I64],
@@ -116,13 +127,16 @@ impl Layout {
     }
     pub(crate) fn widths(self) -> &'static [usize] {
         match self {
+            Self::Window => &[16_000],
             Self::Sequence => &[1, 2],
             _ => &[1],
         }
     }
     pub(crate) const EXPANDED: usize = 29_696;
     pub(crate) fn output_width(self, width: usize) -> usize {
-        if self == Self::Expand {
+        if self == Self::Window {
+            256
+        } else if self == Self::Expand {
             Self::EXPANDED
         } else {
             width
@@ -135,10 +149,18 @@ impl Layout {
         self.output_bytes() + usize::from(self == Self::Sequence)
     }
     pub(crate) fn output_rank(self) -> usize {
-        usize::from(matches!(self, Self::Expand | Self::Sequence))
+        if self == Self::Window {
+            2
+        } else {
+            usize::from(matches!(self, Self::Expand | Self::Sequence))
+        }
     }
     pub(crate) fn rank(self) -> usize {
-        usize::from(self == Self::Sequence)
+        if self == Self::Window {
+            2
+        } else {
+            usize::from(self == Self::Sequence)
+        }
     }
     pub(crate) fn range(self, index: usize) -> std::ops::Range<usize> {
         self.active_range(index, *self.widths().last().unwrap())
@@ -229,9 +251,15 @@ impl Layout {
         }
         Ok(&frame[..n])
     }
+    pub(super) fn valid_output(self, bytes: &[u8]) -> bool {
+        bytes.len() == self.output_bytes()
+            && bytes
+                .chunks_exact(4)
+                .all(|v| f32::from_le_bytes(v.try_into().unwrap()).is_finite())
+    }
     pub(super) fn source_index(self, output: usize) -> usize {
         match self {
-            Self::Scalar | Self::Expand | Self::Mixed | Self::Sequence => output,
+            Self::Window | Self::Scalar | Self::Expand | Self::Mixed | Self::Sequence => output,
             Self::Pair => 1 - output,
         }
     }

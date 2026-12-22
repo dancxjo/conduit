@@ -108,6 +108,13 @@ impl Exchange {
         Ok(true)
     }
     fn check_inline_reply(&self) -> Result<(), NativeBackingRefusal> {
+        if self.layout == Layout::Window {
+            return if self.layout.valid_output(&self.reply[4..]) {
+                Ok(())
+            } else {
+                Err(NativeBackingRefusal::InvalidOutput)
+            };
+        }
         if self.layout == Layout::Sequence
             && self.request[5 + self.layout.bytes()] != self.reply[4 + self.layout.bytes()]
         {
@@ -139,7 +146,7 @@ impl Exchange {
         }
         // Only lend the checked payload. Padding and the width tag stay in
         // the transport, and reuse requires a complete overwrite before another borrow.
-        let value = if self.layout == Layout::Expand {
+        let value = if matches!(self.layout, Layout::Expand | Layout::Window) {
             &self.reply[4..]
         } else {
             self.layout.unpack(&self.reply[4..])?

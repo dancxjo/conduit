@@ -180,6 +180,9 @@ impl PreparedNativeModel {
         if self.current.is_some() {
             return Err(NativeBackingRefusal::Capacity);
         }
+        if self.layout.wire_bytes() > MAX_WIRE {
+            return Err(NativeBackingRefusal::UnsupportedProfile);
+        }
         let mut request = [0u8; 5 + MAX_WIRE];
         request[0] = 2;
         request[1..5].copy_from_slice(&self.next.to_le_bytes());

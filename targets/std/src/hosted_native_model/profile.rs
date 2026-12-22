@@ -7,6 +7,7 @@ use conduit_plot::rust_binding::{BoundedBytes, BoundedSequence};
 
 pub(super) fn artifact(layout: Layout) -> &'static str {
     match layout {
+        Layout::Window => "proof/window-pending@1",
         Layout::Expand => "adapter/std-ort-1.23.2-cpu-expand-f32@1",
         Layout::Scalar => "adapter/std-ort-1.23.2-cpu-inline-scalar-f32@1",
         Layout::Pair => "adapter/std-ort-1.23.2-cpu-inline-pair-f32@1",
@@ -16,6 +17,7 @@ pub(super) fn artifact(layout: Layout) -> &'static str {
 }
 fn identity(layout: Layout) -> &'static str {
     match layout {
+        Layout::Window => "proof/window-pending@1",
         Layout::Expand => "std/ort-cpu-expand-f32@1",
         Layout::Scalar => "std/ort-cpu-inline-scalar-f32@1",
         Layout::Pair => "std/ort-cpu-inline-pair-f32@1",
@@ -25,6 +27,7 @@ fn identity(layout: Layout) -> &'static str {
 }
 fn determinism(layout: Layout) -> &'static str {
     match layout {
+        Layout::Window => "proof/window-pending@1",
         Layout::Expand => "deterministic/f32-expand@1",
         Layout::Scalar => "deterministic/ieee754-f32-identity@1",
         Layout::Pair => "deterministic/ieee754-f32-swap@1",
@@ -48,6 +51,9 @@ pub(super) fn validate_model(
     model: &ImportedOnnxResource,
     layout: Layout,
 ) -> Result<(), ModelComputeRefusal> {
+    if layout == Layout::Window {
+        return Err(ModelComputeRefusal::UnsupportedShape);
+    }
     let signature = model.resource().signature();
     if model.resource().artifact().precision_profile != precision(layout) {
         return Err(ModelComputeRefusal::UnsupportedShape);

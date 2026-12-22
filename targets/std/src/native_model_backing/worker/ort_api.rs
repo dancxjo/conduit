@@ -53,7 +53,7 @@ impl NativeSession {
     ) -> Result<Self, NativeBackingRefusal> {
         let regions = layout.tensor_regions()?;
         regions.span(io.addr())?;
-        if layout.bytes() > MAX_PAYLOAD {
+        if layout != Layout::Window && layout.bytes() > MAX_PAYLOAD {
             return Err(NativeBackingRefusal::UnsupportedProfile);
         }
         // SAFETY: the worker mapped the exact checked span for this layout.
@@ -149,7 +149,10 @@ impl NativeSession {
                     } else {
                         width
                     };
-                    let dimensions = [extent as i64];
+                    let dimensions = match (layout, is_output) {
+                        (Layout::Window, true) => [1, extent as i64],
+                        _ => [extent as i64, 1],
+                    };
                     let rank = if is_output {
                         layout.output_rank()
                     } else {
@@ -219,13 +222,19 @@ impl NativeSession {
             // Pre-fill each output with the complement of its expected
             // bytes so an unwritten port cannot pass even for an all-ones input.
             let output = std::slice::from_raw_parts_mut(self.output_base, output_bytes);
-            for i in 0..count {
-                let source = &values[self.layout.active_range(self.layout.source_index(i), width)];
-                for (dst, src) in output[self.layout.active_range(i, output_width)]
-                    .iter_mut()
-                    .zip(source.iter().cycle())
-                {
-                    *dst = !*src;
+            if self.layout == Layout::Window {
+                // All-ones is NaN, so every element must be overwritten.
+                output.fill(0xff);
+            } else {
+                for i in 0..count {
+                    let source =
+                        &values[self.layout.active_range(self.layout.source_index(i), width)];
+                    for (dst, src) in output[self.layout.active_range(i, output_width)]
+                        .iter_mut()
+                        .zip(source.iter().cycle())
+                    {
+                        *dst = !*src;
+                    }
                 }
             }
         }
@@ -253,7 +262,11 @@ impl NativeSession {
         // Preparation checked the pointer and exact extent for this width.
         // The worker owns the mapping for the session lifetime. Borrowing
         // the session prevents another Run while the reply is being packed.
-        Ok(unsafe { std::slice::from_raw_parts(self.output_base, output_bytes) })
+        let output = unsafe { std::slice::from_raw_parts(self.output_base, output_bytes) };
+        if self.layout == Layout::Window && !self.layout.valid_output(output) {
+            return Err(NativeBackingRefusal::InvalidOutput);
+        }
+        Ok(output)
     }
 }
 unsafe fn check(api: &OrtApi, status: OrtStatusPtr) -> Result<(), NativeBackingRefusal> {
