@@ -20,7 +20,7 @@ pub(super) fn submit_question(
         None => controlled::controlled_turn(text, sequence).action(face, &show, sequence)?,
     };
     if captured.is_some() {
-        let addresses = conduit_text::AddressSet::new(&["Pete"]).unwrap();
+        let addresses = conduit_text::AddressSet::new(&["Pete", "Hey Pete", "Hey, Pete"]).unwrap();
         let addressed = addresses
             .detect_borrowed(&action.message().text)
             .map_err(|e| format!("{e:?}"))?;
