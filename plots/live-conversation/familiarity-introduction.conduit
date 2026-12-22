@@ -1,3 +1,5 @@
+# Entry and confirmation must still refer to the reviewed owner state.
+# A decline has no write effect and remains available after a change.
 # A name entry is a proposal. Only the participant's subsequent choice
 # on the exact private review may confirm local enrollment. The owner
 # validates the Show, participant and draft. No name or audio enters here.
@@ -28,8 +30,6 @@ plot familiarity-introduction (
     let entry = .interaction_revision == .entry_revision
     let reviewed = .same_proposal && .participant_bound &&
         .interaction_revision > .entry_revision
-    # Entry and confirmation must still refer to the reviewed owner state.
-    # A decline has no write effect and remains available after a change.
     let valid = .owner_current && .private_view && .name_valid
     in !.session_current ? IntroductionDecision.refused : (
         .action >> ? {
