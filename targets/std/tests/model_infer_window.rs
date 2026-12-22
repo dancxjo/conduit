@@ -54,6 +54,7 @@ fn window_through_ordinary_play() {
     let mut vectors = Vec::new();
     let mut query_turn = None;
     let mut second_turn = None;
+    let mut unknown_turn = None;
     let mut samples = vec![0; 64000];
     // Synthetic producer identities use the same clock derivation as the
     // installed microphone. The inference worker is not the source.
@@ -77,6 +78,7 @@ fn window_through_ordinary_play() {
         (1, 3, active),
         (1, 3, replacement),
         (2, 4, active),
+        (3, 5, active),
     ]
     .into_iter()
     .enumerate()
@@ -161,6 +163,8 @@ fn window_through_ordinary_play() {
             query_turn = Some(turn);
         } else if index == 4 {
             second_turn = Some(turn);
+        } else if index == 5 {
+            unknown_turn = Some(turn);
         }
         vectors.push((
             qualified,
@@ -184,6 +188,7 @@ fn window_through_ordinary_play() {
         active,
         &query_turn.qualified_turn(),
         &second_turn.unwrap().qualified_turn(),
+        &unknown_turn.unwrap().qualified_turn(),
     );
 }
 

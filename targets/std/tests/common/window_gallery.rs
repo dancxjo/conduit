@@ -22,11 +22,12 @@ use host::hosted_microphone::{
 };
 use window_current::Current;
 pub(super) fn verify(
-    [(foreign, a), (_, b), (window, repeat), (restarted, replay), (other_window, other_repeat)]: [(QualifiedRecognitionInterval, Vec<f32>);
-        5],
+    [(foreign, a), (_, b), (window, repeat), (restarted, replay), (other_window, other_repeat), (unknown_window, unseen)]: [(QualifiedRecognitionInterval, Vec<f32>);
+        6],
     active: FiniteCaptureSource,
     turn: &PlaybackEchoTurn<'_>,
     second: &PlaybackEchoTurn<'_>,
+    unknown: &PlaybackEchoTurn<'_>,
 ) {
     let profile = EmbeddingProfile {
         identity: "proof/window-f32@1".into(),
@@ -207,7 +208,38 @@ pub(super) fn verify(
     let (reader, p) = storage(r, "fetch", false);
     let record = ExactVectorSnapshot::fetch_source(&c, r, best, &reader, &p).unwrap();
     assert_eq!(record.embedding.values_f32(), query.embedding.values_f32());
-    let [projection, later] = window_face::Projection::pair([turn, second], active, &owner);
+    let [projection, later, stranger] =
+        window_face::Projection::turns([turn, second, unknown], active, &owner);
+    // The held-out tone has its own valid committed interval and the same
+    // words. A complete, ordered search alone cannot justify a label.
+    let (unseen_adapter, _) = policy
+        .with_search(&owner, &m, || {
+            m.reopen("process/unseen", c.clone(), grant.clone(), &pages)
+                .unwrap()
+        })
+        .unwrap();
+    let unseen_query = SimilarityQuery {
+        embedding: embed(unseen),
+        ..query.clone()
+    };
+    let unseen_result = gallery_search::search(
+        unseen_adapter,
+        serde_json::to_vec(&unseen_query).unwrap(),
+        c.bounds.maximum_results,
+    );
+    assert_eq!(unseen_result.hits.len(), 2);
+    assert!(unseen_result.hits[0].score.value() > unseen_result.hits[1].score.value());
+    assert_eq!(unknown_window, active.qualify(unknown.interval()).unwrap());
+    assert!(stranger
+        .check(
+            &unseen_result,
+            &m,
+            c.generation,
+            &owner,
+            unknown_window,
+            false
+        )
+        .is_none());
     let (other_adapter, _) = policy
         .with_search(&owner, &m, || {
             m.reopen("process/second", c.clone(), grant.clone(), &pages)

@@ -24,11 +24,11 @@ pub(super) struct Projection<'a> {
 }
 
 impl<'a> Projection<'a> {
-    pub(super) fn pair(
-        turns: [&PlaybackEchoTurn<'_>; 2],
+    pub(super) fn turns(
+        turns: [&PlaybackEchoTurn<'_>; 3],
         active: FiniteCaptureSource,
         owner: &'a super::Current,
-    ) -> [Self; 2] {
+    ) -> [Self; 3] {
         let mut chat = ChatFaceState::new(ChatFaceConfiguration {
             title: "Chat".into(),
             history_label: "History".into(),
@@ -54,6 +54,9 @@ impl<'a> Projection<'a> {
         });
         assert_eq!(messages[0].text, messages[1].text);
         assert_ne!(messages[0].turn_identity, messages[1].turn_identity);
+        assert_eq!(messages[0].text, messages[2].text);
+        assert_ne!(messages[0].turn_identity, messages[2].turn_identity);
+        assert_ne!(messages[1].turn_identity, messages[2].turn_identity);
         let context = scanout::context();
         let face = chat.face_for_body(&context).unwrap();
         let basis = conduit_face::FaceBasis {
@@ -150,7 +153,7 @@ impl<'a> Projection<'a> {
                     self.owner.bindings[slot].as_deref().unwrap(),
                 )
             });
-            let mut labels = ["Human"; 2];
+            let mut labels = ["Human"; 3];
             if named {
                 labels[self.index] = ["Alex", "Sam"][self.index];
             }
@@ -178,10 +181,10 @@ impl<'a> Projection<'a> {
     }
 
     pub(super) fn check_pair(&self, approvals: [(&str, &str); 2]) {
-        self.check_view(&approvals, ["Alex", "Sam"]);
+        self.check_view(&approvals, ["Alex", "Sam", "Human"]);
     }
 
-    fn check_view(&self, approvals: &[(&str, &str)], expected: [&str; 2]) {
+    fn check_view(&self, approvals: &[(&str, &str)], expected: [&str; 3]) {
         let view = prepare_private_human_turns(
             &self.shared,
             &self.shared.identity,
