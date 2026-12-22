@@ -94,13 +94,14 @@ impl PreparedNativeModel {
         let deadline = preparation_io::Deadline::new(
             std::time::Instant::now() + super::profile::PREPARATION_IO_TIMEOUT,
         );
-        protocol::send(
+        protocol::send_bootstrap(
             &mut deadline.io(&mut input),
             &Bootstrap {
                 profile,
                 grant,
-                graph: resource.resource().bytes().to_vec(),
+                graph_sha256: layout.graph_digest(),
             },
+            resource.resource().bytes(),
         )
         .map_err(|error| deadline.classify(error))?;
         let ready: Prepared = protocol::receive(&mut deadline.io(&mut output))
@@ -147,9 +148,9 @@ impl PreparedNativeModel {
             failed: false,
         })
     }
-    /// Parent-owned receive storage lies outside the child mapping ledger.
-    pub(crate) fn reply_capacity(&self) -> u64 {
-        self.exchange.reply_capacity() as u64
+    /// Parent-owned request and reply storage lies outside the child mapping ledger.
+    pub(crate) fn frame_capacity(&self) -> u64 {
+        self.exchange.frame_capacity()
     }
     pub fn ledger(&self) -> &BackingLedger {
         &self.ledger
@@ -204,11 +205,11 @@ impl PreparedNativeModel {
     }
     /// Reserve the sole in-flight slot; poll performs at most one write/read.
     pub fn begin_f32(&mut self, value: f32) -> Result<NativeRequestId, NativeBackingRefusal> {
-        self.begin_values(&value.to_le_bytes())
+        self.begin_values(&[&value.to_le_bytes()])
     }
     pub(crate) fn begin_values(
         &mut self,
-        values: &[u8],
+        values: &[&[u8]],
     ) -> Result<NativeRequestId, NativeBackingRefusal> {
         if self.failed {
             return Err(NativeBackingRefusal::ProviderLost);
@@ -223,7 +224,7 @@ impl PreparedNativeModel {
             transport: self.transport,
             sequence: self.next,
         };
-        self.exchange.begin(self.next, values)?;
+        self.exchange.begin_parts(self.next, values)?;
         self.current = Some(id);
         Ok(id)
     }
