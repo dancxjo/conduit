@@ -14,6 +14,10 @@ mod common;
 #[allow(dead_code)]
 mod fixture;
 
+use conduit_audio::{
+    encode_contiguous_pcm_clip_into, PcmChannelLayout, PcmClipView, PcmFrameHeader,
+    PcmSampleRepresentation,
+};
 use conduit_core::*;
 use conduit_data::*;
 use conduit_plot::rust_binding::{BoundedBytes, BoundedSequence, NativeRustBinding};
@@ -41,8 +45,27 @@ fn window_through_ordinary_play() {
         },
     );
     let mut prior = None;
-    for seed in [1, 2, 1] {
-        let samples = synthetic_window(seed);
+    let mut encoded = vec![0; 65536];
+    let mut samples = vec![0; 64000];
+    for (index, seed) in [1, 2, 1].into_iter().enumerate() {
+        let start = 91 + index as u64 * 16000;
+        let header = PcmFrameHeader::new(
+            PcmSampleRepresentation::Float32LittleEndian,
+            16000,
+            PcmChannelLayout::Mono,
+            1,
+            7,
+            start,
+            false,
+        )
+        .unwrap();
+        let source = synthetic_window(seed);
+        let used = encode_contiguous_pcm_clip_into(header, &source, &mut encoded).unwrap();
+        let clip = PcmClipView::decode(&encoded[..used]).unwrap();
+        assert_eq!(clip.block_count(), 8);
+        assert_eq!(*clip.profile().clock_id(), 7);
+        assert_eq!(clip.copy_payload_into(&mut samples).unwrap(), start);
+        assert_eq!(samples, source);
         let input = NamedTensorBundle::from_values(vec![NamedTensor {
             name: "window".into(),
             value: TensorValue {

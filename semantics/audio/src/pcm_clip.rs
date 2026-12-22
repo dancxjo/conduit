@@ -198,6 +198,26 @@ impl<'a> PcmClipView<'a> {
     pub fn block_count(&self) -> usize {
         self.block_count
     }
+    /// Copy the complete interleaved payload into an exact, caller-owned
+    /// window. A size mismatch leaves the destination untouched. The view
+    /// retains clock, layout and representation. Return the first frame index.
+    pub fn copy_payload_into(&self, output: &mut [u8]) -> Result<u64, PcmClipError> {
+        let width = usize::from(self.profile.layout().channels())
+            * usize::from(self.profile.representation().bytes_per_sample());
+        if (self.frame_count as usize).checked_mul(width) != Some(output.len()) {
+            return Err(PcmClipError::DeclaredExtentMismatch);
+        }
+        let mut frames = self.frames();
+        let first = frames.next().ok_or(PcmClipError::Empty)?;
+        let mut offset = 0;
+        for frame in core::iter::once(first).chain(frames) {
+            let end = offset + frame.payload.len();
+            output[offset..end].copy_from_slice(frame.payload);
+            offset = end;
+        }
+        Ok(first.header.start_frame())
+    }
+
     /// Returns each original encoded frame, retaining its clock and offset.
     pub fn encoded_frames(&self) -> PcmClipEncodedFrames<'a> {
         PcmClipEncodedFrames {
