@@ -22,6 +22,8 @@ pub(super) struct Projection<'a> {
     capture: CapturedChatTurn,
     text: String,
     index: usize,
+    required_support: u64,
+    minimum_score: u64,
 }
 
 impl<'a> Projection<'a> {
@@ -86,10 +88,19 @@ impl<'a> Projection<'a> {
                 owner,
                 shared: shared.clone(),
                 index,
+                required_support: 1,
+                minimum_score: 2_000_000,
                 capture,
                 text,
             }
         })
+    }
+
+    // Numerical controls for this pinned tone fixture only.
+    pub(super) fn require_pair(mut self) -> Self {
+        self.required_support = 2;
+        self.minimum_score = 1_990_000;
+        self
     }
 
     pub(super) fn check(
@@ -108,7 +119,7 @@ impl<'a> Projection<'a> {
                 "familiarity-ranking",
             ),
             result.index_generation,
-            1,
+            self.required_support,
         );
         let mut display = proof::display(checked::expression(
             include_str!("../../../../plots/live-conversation/familiarity-display.conduit"),
@@ -134,7 +145,13 @@ impl<'a> Projection<'a> {
         let state = rank(manifest.pages().len() as u64, &samples);
         if let [winner, runner_up, third] = samples.as_slice() {
             if winner.2 == runner_up.2 && third.2 != winner.2 {
-                assert_eq!(read(&state, "separation"), winner.3 - third.3);
+                let weakest = if self.required_support == 2 {
+                    runner_up
+                } else {
+                    winner
+                };
+                assert_eq!(read(&state, "score"), weakest.3);
+                assert_eq!(read(&state, "separation"), weakest.3 - third.3);
             }
         }
         if samples.len() < manifest.pages().len() || samples.iter().all(|hit| hit.2 == samples[0].2)
@@ -159,7 +176,7 @@ impl<'a> Projection<'a> {
             ("result_consent_revision", self.owner.consent_revision),
             ("binding_revision", self.owner.binding_revision),
             ("score", read(&state, "score")),
-            ("minimum_score", 2_000_000),
+            ("minimum_score", self.minimum_score),
             ("separation", read(&state, "separation")),
             ("minimum_separation", 1),
             ("comparison_complete", read(&state, "comparison_complete")),
@@ -181,7 +198,10 @@ impl<'a> Projection<'a> {
             }
             current.extend_from_slice(changes);
             let eligible = display(&current);
-            assert_eq!(eligible, named, "changed evidence: {changes:?}");
+            assert_eq!(
+                eligible, named,
+                "changed evidence: {changes:?}, tone ranks: {samples:?}"
+            );
             let approval = eligible.then(|| {
                 (
                     self.capture.turn_for(window).unwrap(),
