@@ -54,8 +54,9 @@ of the pinned encoder on synthetic tones. A separate producer publishes two
 immutable pages and their manifest. The selected IMAGE residence Plot
 publishes a bounded synthetic owner record and commits its reference through
 `keep ResourceRef? <= 1KiB for life`. One version covers the exact manifest
-reference, consent flag and revision, indexed consent revision, binding revision and optional slot
-and chosen name. No authority accompanies the record.
+reference, two slots with independent consent flags and optional chosen
+names, the gallery consent and binding revisions, and the indexed consent
+revision. No authority accompanies the record.
 The producer then prepares an authorized deletion, writes the remaining
 page at the successor generation and exits before publishing its manifest.
 A replacement Boot runs the read-only Plot with no manifest input. Its recovered Current
@@ -66,8 +67,12 @@ profile checks precede opening both pages under fresh read grants. With
 query authority, an installed exact-search Play ranks the repeated tone
 first. A separate source read must return all 256 components unchanged.
 
-The controlled recognition event supplies the committed turn identity and
-text. Three searches of identical tones must yield identical ranked hits.
+Two controlled recognition events commit identical words under distinct
+turn identities. Independent searches of repeated 440 Hz and 880 Hz tones
+select different slots. The fixture applies the later result first, checks
+each label alone, then displays both recovered names on a single private
+Face in turn order. Crossing the two intervals leaves both rows unnamed.
+The three searches of the 440 Hz tone must yield identical ranked hits.
 Only the matching interval and producer can put the fixture name above the
 text in the native graphical Mask. An earlier interval from the same Play
 and the same frame offset on a replacement microphone Boot both leave the
@@ -99,7 +104,8 @@ again match the original shared frame. Physical scanout and delivery of a
 live withdrawal event remain unverified.
 
 The owner first commits withdrawal with the original manifest still current.
-The consent revision advances and the binding is removed. A new Boot
+The consent revision advances. The first slot loses consent and its name,
+while the second slot retains both. A new Boot
 recovers that state before deletion proceeds. The in-flight hit stays
 unnamed even at the unchanged gallery generation. The checked
 `familiarity-query` Plot holds complete searches because the indexed
