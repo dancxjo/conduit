@@ -16,6 +16,7 @@ pub(super) struct Output {
     packets: SyncSender<Option<(ChatReplyPosition, String)>>,
     complete: Receiver<()>,
     opening: SyncSender<bool>,
+    pub(super) dialogue: bool,
     pub(super) turn: u64,
     pub(super) last: u64,
 }
@@ -57,16 +58,22 @@ impl Output {
 #[test]
 #[ignore = "requires explicitly selected acoustic observer, Motherbrain USB, Whisper, Ryan and Ollama"]
 fn microphone_questions_share_one_resumed_owner_wake() {
-    run_room(3);
+    run_room(3, false);
 }
 
 #[test]
 #[ignore = "requires the resident streaming acoustic observer and selected equipment"]
 fn resident_stream_accepts_another_spoken_turn_after_drain() {
-    run_room(4);
+    run_room(4, false);
 }
 
-fn run_room(last: u64) {
+#[test]
+#[ignore = "requires explicit room consent and the selected acoustic observer"]
+fn resident_dialogue_routes_each_microphone_turn() {
+    run_room(4, true);
+}
+
+fn run_room(last: u64, dialogue: bool) {
     let mut input = RoomInput::new(super::whisper::whisper_adapter());
     let mut stream =
         UnixStream::connect(std::env::var_os("CONDUIT_PROOF_ROOM_SOCKET").unwrap()).unwrap();
@@ -82,7 +89,8 @@ fn run_room(last: u64) {
         opening,
         packets,
         complete,
-        turn: 3,
+        dialogue,
+        turn: if dialogue { 1 } else { 3 },
         last,
     };
     std::thread::scope(|scope| {
@@ -92,7 +100,7 @@ fn run_room(last: u64) {
                 loop {
                     let Ok(sequence) = start.recv() else { return };
                     assert_eq!(sequence, turn);
-                    let listen = if turn == 1 {
+                    let listen = if turn == 1 || reopen {
                         Listen::Address
                     } else {
                         Listen::FollowUp
@@ -101,7 +109,7 @@ fn run_room(last: u64) {
                         .interval(&mut stream, listen, reopen)
                         .expect("missing room question");
                     ready.send(capture).unwrap();
-                    if turn != 1 {
+                    if turn != 1 && !dialogue {
                         break;
                     }
                     let Ok(admitted) = decision.recv() else {
@@ -113,10 +121,10 @@ fn run_room(last: u64) {
                     assert!(!reopen, "no address in either opening interval");
                     reopen = true;
                 }
-                if !play_turn(&mut stream, &output, turn).unwrap() {
+                if !play_turn(&mut stream, &output, turn, dialogue).unwrap() {
                     return;
                 }
-                if turn >= 3 {
+                if dialogue || turn >= 3 {
                     done.send(()).unwrap();
                 }
             }
@@ -131,6 +139,7 @@ fn play_turn(
     stream: &mut UnixStream,
     output: &Receiver<Option<(ChatReplyPosition, String)>>,
     turn: u64,
+    dialogue: bool,
 ) -> Result<bool, String> {
     let mut index = 0;
     loop {
@@ -138,7 +147,7 @@ fn play_turn(
             return Ok(false);
         };
         let Some((position, text)) = packet else {
-            assert!(turn >= 3 && index > 0);
+            assert!((dialogue || turn >= 3) && index > 0);
             for field in [u32::try_from(turn).unwrap(), u32::from(index), 0] {
                 stream.write_all(&field.to_le_bytes()).unwrap();
             }
@@ -155,7 +164,7 @@ fn play_turn(
             .unwrap();
         stream.write_all(text.as_bytes()).unwrap();
         index += 1;
-        if turn < 3 {
+        if !dialogue && turn < 3 {
             break;
         }
     }
@@ -190,7 +199,7 @@ fn turn_requires_ordered_drains_after_the_last_clause() {
             .unwrap();
         }
         tx.send(None).unwrap();
-        let worker = std::thread::spawn(move || play_turn(&mut sender, &rx, 3));
+        let worker = std::thread::spawn(move || play_turn(&mut sender, &rx, 3, false));
         let read = |stream: &mut UnixStream, index: u32| {
             let mut frame = [0; 17];
             stream.read_exact(&mut frame).unwrap();

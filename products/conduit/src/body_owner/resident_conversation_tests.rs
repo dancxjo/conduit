@@ -24,6 +24,8 @@ use std::time::{Duration, Instant};
 #[path = "resident_equipment_tests.rs"]
 mod equipment;
 use equipment::{prepare, reopen};
+#[path = "resident_dialogue_tests.rs"]
+mod dialogue;
 #[path = "resident_room_tests.rs"]
 mod room;
 
@@ -67,9 +69,14 @@ struct Questions {
 
 impl Questions {
     fn poll(&mut self, sequence: u64, text: &str) -> Option<PreparedTurn> {
-        let Some((request, turns)) = &self.recorded else {
+        if self.recorded.is_none() {
             return Some(controlled::controlled_turn(text, sequence));
-        };
+        }
+        self.poll_recorded(sequence)
+    }
+
+    fn poll_recorded(&mut self, sequence: u64) -> Option<PreparedTurn> {
+        let (request, turns) = self.recorded.as_ref().unwrap();
         if !self.requested {
             request.try_send(sequence).unwrap();
             self.requested = true;
@@ -161,6 +168,7 @@ fn run_residents(
     let mut worker = owner.start_service_run(&root, budget, false, 0).unwrap();
     let until = Instant::now() + Duration::from_millis(budget + 10_000);
     let mut encounter = None;
+    let mut dialogue = dialogue::Dialogue::default();
     let mut readings = 0;
     let mut started = false;
     let mut expected_turn: Option<reply::Readout> = None;
@@ -192,6 +200,17 @@ fn run_residents(
             let active = owner.session.realization().unwrap();
             assert_eq!(active.plan.plots.len(), 3);
             context::assert_started(&owner, &mailbox);
+            if let Some(lab) = output.as_mut().filter(|lab| lab.dialogue) {
+                let current = encounter
+                    .get_or_insert_with(|| prepared.take().unwrap().bind(&owner.session).unwrap());
+                if dialogue.progress(&mut owner, current, &mut questions, lab) {
+                    started = true;
+                    answered = true;
+                    worker.request_lull().unwrap();
+                }
+                std::thread::sleep(Duration::from_millis(5));
+                continue;
+            }
             if readings < 2 {
                 let (question, property) = if readings == 0 {
                     ("Pete, what time is it?", "local-time")
@@ -255,7 +274,7 @@ fn run_residents(
             answered = true;
             worker.request_lull().unwrap();
         }
-        if started && submitted < 2 && expected_turn.is_none() {
+        if started && !answered && submitted < 2 && expected_turn.is_none() {
             // Recorded speech must reach Chat without a typed greeting priming it.
             // Keep the opposite Mask order in the controlled run.
             let queue = submitted;
