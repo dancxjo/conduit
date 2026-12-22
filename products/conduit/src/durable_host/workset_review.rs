@@ -1,4 +1,4 @@
-//! Local workset commands. Only the existing stopped Ambient migration
+//! Local workset commands. Only the stopped Root migration
 //! holds authority to change retained state. A proposal is descriptive Info.
 use super::{ambient_owner_upgrade, bounded_read, installation_read};
 use conduit_body::{Body, ResidentPlot};
@@ -26,6 +26,15 @@ pub(crate) enum WorksetCommand {
         /// Verify private IMAGE preparation without changing the resident workset.
         #[arg(long)]
         prepare_only: bool,
+    },
+    /// Install stock resident Chat alongside current Ambient and Patchbay on a stopped owner.
+    InstallResidentChat {
+        #[arg(long)]
+        state_dir: PathBuf,
+        #[arg(long)]
+        expected_body: String,
+        #[arg(long)]
+        expected_workload_revision: u64,
     },
     /// Check a conditional workset change without adopting it or waking the Body.
     ProposeWorkset(Proposal),
@@ -75,6 +84,16 @@ impl WorksetCommand {
                 expected_workload_revision,
                 prepare_only,
                 add_patchbay,
+            ),
+            Self::InstallResidentChat {
+                state_dir,
+                expected_body,
+                expected_workload_revision,
+            } => ambient_owner_upgrade::upgrade(
+                &state_dir,
+                &expected_body,
+                expected_workload_revision,
+                ambient_owner_upgrade::Upgrade::Chat,
             ),
             Self::ProposeWorkset(request) => {
                 let body = installation_read::retained_body_for_review(&request.state_dir)?;

@@ -43,29 +43,7 @@ pub(in crate::durable_host) fn migrate_stopped_ambient_workset(
         return Err("retained Ambient Source or entry differs from the reviewed resident".into());
     }
 
-    let installation = read_installation(&root.join("installation.json"))?;
-    let manifest = &installation
-        .selected_host_configuration
-        .as_ref()
-        .and_then(|selected| selected.host_image())
-        .ok_or("Ambient migration requires the installed checked owner IMAGE")?
-        .manifest;
-    let image = host
-        .image_identity()
-        .ok_or("Ambient migration requires an initialized owner IMAGE")?;
-    let ad = host.advertisement();
-    if ad.host_id.as_str() != installation.host_id
-        || image.host_id != ad.host_id
-        || image.boot_id != ad.boot_id
-        || image.offer_generation != ad.offer_generation
-        || image.image_id != manifest.image_id
-        || image.build_id != manifest.build_id
-        || image.profile_id != manifest.profile_id
-    {
-        return Err("prepared Ambient migration Host differs from the installed IMAGE".into());
-    }
-    let host_id = ad.host_id.clone();
-    let preparation_boot_id = ad.boot_id.clone();
+    let (host_id, preparation_boot_id) = prepared_identity(root, &host)?;
     let source = crate::plot_source::parse(CURRENT_SOURCE)?;
     let checked = source.expand_named_for_authoring(ENTRY_NAME)?;
     let current_plot = ResidentPlot::new(
@@ -141,4 +119,99 @@ fn prior_basis(
         return Err("Ambient migration requires the one reviewed Ambient resident Plot".into());
     };
     Ok(prior.clone())
+}
+
+fn prepared_identity(root: &Path, host: &StdHost) -> Result<(HostId, BootId), String> {
+    let installation = read_installation(&root.join("installation.json"))?;
+    let manifest = &installation
+        .selected_host_configuration
+        .as_ref()
+        .and_then(|selected| selected.host_image())
+        .ok_or("Ambient migration requires the installed checked owner IMAGE")?
+        .manifest;
+    let image = host
+        .image_identity()
+        .ok_or("Ambient migration requires an initialized owner IMAGE")?;
+    let ad = host.advertisement();
+    if ad.host_id.as_str() != installation.host_id
+        || image.host_id != ad.host_id
+        || image.boot_id != ad.boot_id
+        || image.offer_generation != ad.offer_generation
+        || image.image_id != manifest.image_id
+        || image.build_id != manifest.build_id
+        || image.profile_id != manifest.profile_id
+    {
+        return Err("prepared Ambient migration Host differs from the installed IMAGE".into());
+    }
+    let host_id = ad.host_id.clone();
+    let preparation_boot_id = ad.boot_id.clone();
+    Ok((host_id, preparation_boot_id))
+}
+
+/// Stopped Root policy. No caller-selected candidate or replacement list.
+/// Check every predecessor against retained bytes and the current catalog.
+pub(in crate::durable_host) fn install_stopped_resident_chat(
+    root: &Path,
+    host: StdHost,
+    expected_body: &str,
+    revision: u64,
+) -> Result<serde_json::Value, String> {
+    let before = state::load(root)?.ok_or("resident Chat requires retained evidence")?;
+    if before.body_id.as_str() != expected_body
+        || before.body.workload_revision != revision
+        || before.body.state != BodyState::Lulled
+    {
+        return Err("resident Chat requires the exact Lulled owner revision".into());
+    }
+    let (host_id, boot) = prepared_identity(root, &host)?;
+    let inventory = state::capture_workset_sources(root, &before)?
+        .ok_or("resident Chat requires complete retained Sources")?;
+    inventory.into_expanded(&before)?;
+    let stock = [
+        (CURRENT_SOURCE, ENTRY_NAME),
+        (
+            include_str!("../../../../plots/patchbay/main.conduit"),
+            "patchbay",
+        ),
+        (
+            include_str!("../../../../plots/live-conversation/main.conduit"),
+            "resident-chat-turns",
+        ),
+    ]
+    .into_iter()
+    .map(|(text, name)| {
+        let source = crate::plot_source::parse(text)?;
+        let plot = source.expand_named_for_authoring(name)?;
+        Ok((source, plot))
+    })
+    .collect::<Result<Vec<_>, String>>()?;
+    let required = stock[..2].iter().map(|(_, plot)| {
+        ResidentPlot::new(
+            plot.expanded.source_document_id.clone(),
+            plot.expanded.checked_plot_id.clone(),
+        )
+    });
+    let old = &before.body.workset;
+    let legacy = ResidentPlot::new(
+        "f1e032861bccbf4ae977a1f70eb779de0800cc601386a428a4f96d652e7ee0c3".into(),
+        "abda20617bf7a166268fd87548117094df90521a1a613ec7e7d8eedcd359276d".into(),
+    );
+    if !required.into_iter().all(|plot| old.contains(&plot))
+        || !(old.plots().len() == 2 || (old.plots().len() == 3 && old.contains(&legacy)))
+    {
+        return Err("resident Chat requires current Ambient and Patchbay with only the optional reviewed finite conversation".into());
+    }
+    let mut owner = Owner::resume(host, before.clone())?;
+    owner.restore_execution(root)?;
+    let desired = stock
+        .iter()
+        .map(|(source, plot)| (source, plot))
+        .collect::<Vec<_>>();
+    owner.commit_ready_workset_revision(root, &before, &desired)?;
+    let after = owner.session.evidence();
+    Ok(serde_json::json!({
+        "body_id": after.body_id, "host_id": host_id, "preparation_boot_id": boot,
+        "prior_workload_revision": revision, "workload_revision": after.body.workload_revision,
+        "prior_workset": before.body.workset, "workset": after.body.workset, "state": after.body.state
+    }))
 }
