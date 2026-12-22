@@ -81,6 +81,13 @@ impl<'a> Projection<'a> {
             ..face.basis.clone()
         };
         let shared = face.with_basis(basis).unwrap();
+        for ((capture, _), input) in captures.iter().zip(turns) {
+            let key = active.qualify(input.interval()).unwrap();
+            let id = capture.turn_for(key).unwrap();
+            assert!(conduit_chat::committed_human_subject(&shared, id)
+                .unwrap()
+                .is_some());
+        }
         let mut rows = captures.into_iter().enumerate();
         std::array::from_fn(|_| {
             let (index, (capture, text)) = rows.next().unwrap();
