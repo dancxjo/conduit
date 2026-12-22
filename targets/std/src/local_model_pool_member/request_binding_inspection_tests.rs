@@ -146,10 +146,29 @@ pub(super) fn inspect_dispatch(
         let sample = host
             .observe_local_model_execution(&mut sampler, &current_sign, revision, &mut timer)
             .unwrap();
-        let current = sample.execution_observation().unwrap();
+        let frame = serde_json::to_vec(&sample.report().unwrap()).unwrap();
+        let received: crate::hosted_local_model::ModelExecutionReport =
+            serde_json::from_slice(&frame).unwrap();
+        let worker: conduit_core::HostAdvertisement =
+            serde_json::from_slice(&serde_json::to_vec(&advertisement).unwrap()).unwrap();
+        let offer = worker
+            .capabilities
+            .iter()
+            .find(|o| o.capability_id == envelope.capability_id)
+            .unwrap();
+        let memory = worker
+            .resources
+            .iter()
+            .find(|r| r.pool_id.as_str() == "std/local-model-memory")
+            .unwrap();
         let now = timer
             .monotonic_observation(&advertisement.host_id, &advertisement.boot_id)
             .unwrap();
+        let bound = received
+            .bind(&worker, offer, memory, &current_sign, revision, &now)
+            .unwrap();
+        let current = bound.execution_observation().unwrap();
+        println!("report_bytes={}", frame.len());
         println!(
             "execution_condition={:?} sample_us={} resident_bytes={:?} vram_bytes={:?}",
             current.condition(),
