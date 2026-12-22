@@ -255,7 +255,7 @@ impl<'a> Projection<'a> {
             assert_ne!(view.identity, self.shared.identity);
         }
         if approvals.len() == 2 {
-            scanout::replace(&self.shared, &view);
+            scanout::replace(&self.shared, &view, approvals);
         }
         let rows = graphics::headings(view);
         let labels: Vec<_> = rows
