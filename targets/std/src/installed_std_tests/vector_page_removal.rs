@@ -152,7 +152,14 @@ fn verify_removal(count: usize) {
         assert!(manifest.pages().is_empty());
         let missing = tempfile::tempdir().unwrap();
         let (reader, gear) = storage(missing.path(), "fresh", false, manifest.root().reference());
-        assert!(ExactVectorManifest::read(&c, &reader, &gear).is_err());
+        assert!(matches!(
+            ExactVectorManifest::read(&c, &reader, &gear),
+            Err(SnapshotRefusal::Storage(
+                crate::json_snapshot_file::JsonSnapshotFileRefusal::File(
+                    conduit_linux_snapshot_store::FileSnapshotRefusal::Missing
+                )
+            ))
+        ));
         return;
     }
     assert_eq!(fresh.candidate_count, 1);
