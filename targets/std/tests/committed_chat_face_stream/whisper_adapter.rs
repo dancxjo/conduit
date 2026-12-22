@@ -1,5 +1,11 @@
 //! Installed Whisper adapter shared by recorded and live acoustic proofs.
 pub(crate) fn whisper_adapter() -> super::host::hosted_speech_recognition::WhisperSpeechAdapter {
+    whisper_adapter_with_threads(4)
+}
+
+pub(crate) fn whisper_adapter_with_threads(
+    threads: u8,
+) -> super::host::hosted_speech_recognition::WhisperSpeechAdapter {
     use super::host::hosted_speech_recognition::{
         read_language_coverage, WhisperDiscovery, WhisperLimits,
     };
@@ -9,7 +15,7 @@ pub(crate) fn whisper_adapter() -> super::host::hosted_speech_recognition::Whisp
         .declare_language_coverage(read_language_coverage(&root.join("coverage.bin")).unwrap())
         .unwrap()
         .initialize(WhisperLimits::clip_recognition(
-            4,
+            threads,
             std::time::Duration::from_secs(10),
         ))
         .unwrap()

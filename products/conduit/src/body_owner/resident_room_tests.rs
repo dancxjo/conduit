@@ -74,7 +74,10 @@ fn resident_dialogue_routes_each_microphone_turn() {
 }
 
 fn run_room(last: u64, dialogue: bool) {
-    let mut input = RoomInput::new(super::whisper::whisper_adapter());
+    // The resident acoustic rig selects a larger decoder thread budget.
+    // Keep the full audio context and the same declared English provider.
+    let adapter = super::whisper::equipment::whisper_adapter_with_threads(8);
+    let mut input = RoomInput::new(adapter);
     let mut stream =
         UnixStream::connect(std::env::var_os("CONDUIT_PROOF_ROOM_SOCKET").unwrap()).unwrap();
     let timeout = Some(Duration::from_secs(35));

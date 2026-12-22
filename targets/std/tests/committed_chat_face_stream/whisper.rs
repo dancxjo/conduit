@@ -1,6 +1,6 @@
 //! Recorded-clip proof through the local Whisper adapter.
 #[path = "whisper_adapter.rs"]
-mod equipment;
+pub(super) mod equipment;
 use super::host;
 pub(super) use equipment::whisper_adapter;
 
