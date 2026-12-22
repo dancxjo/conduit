@@ -242,7 +242,8 @@ fn run_residents(recorded: Option<(std::sync::mpsc::SyncSender<u64>, Receiver<Pr
     let mut started = false;
     let mut expected_turn = None;
     let mut answered = false;
-    let mut spoken = false;
+    let mut submitted = 0;
+    let speech_first = questions.recorded.is_some();
     while !worker.progress(&mut owner, &root).unwrap() {
         assert!(Instant::now() < until);
         if let Ok((stream, _)) = weather.accept() {
@@ -296,35 +297,42 @@ fn run_residents(recorded: Option<(std::sync::mpsc::SyncSender<u64>, Receiver<Pr
                 continue;
             }
             started = true;
-            expected_turn = Some(reply::Readout::new(send(
-                &mut owner,
-                &face,
-                "Hello, how are you?",
-                1,
-            )));
         }
         if let Some(turn) = expected_turn.as_mut() {
             if let Some(reply) = turn.progress(&owner) {
                 assert!(!reply.trim().is_empty());
                 eprintln!("Closed Chat reply in resident Play: {reply:?}");
                 expected_turn = None;
-                if spoken {
+                if submitted == 2 {
                     answered = true;
                     worker.request_lull().unwrap();
                 }
             }
         }
-        if started && !spoken && expected_turn.is_none() {
-            if let Some(input) = questions.poll(3, "What are you doing right now?") {
+        if started && submitted < 2 && expected_turn.is_none() {
+            // Recorded speech must reach Chat without a typed greeting priming it.
+            // Keep the opposite Mask order in the controlled run.
+            let queue = submitted;
+            let identity = if (submitted == 0) == speech_first {
+                let Some(input) = questions.poll(3, "What are you doing right now?") else {
+                    std::thread::sleep(Duration::from_millis(5));
+                    continue;
+                };
                 let face = owner.local_face_snapshot().unwrap();
                 let current = encounter.as_mut().unwrap();
-                let turn = current.turn(&owner.session, Instant::now()).unwrap();
-                assert!(turn.current_follow_up);
-                expected_turn = Some(reply::Readout::new(send_recognition(
-                    &mut owner, &face, &input, current,
-                )));
-                spoken = true;
-            }
+                assert!(
+                    current
+                        .turn(&owner.session, Instant::now())
+                        .unwrap()
+                        .current_follow_up
+                );
+                send_recognition(&mut owner, &face, &input, current, queue)
+            } else {
+                let face = owner.local_face_snapshot().unwrap();
+                send(&mut owner, &face, "How do tides work?", 1, queue)
+            };
+            submitted += 1;
+            expected_turn = Some(reply::Readout::new(identity));
         }
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -338,7 +346,13 @@ fn run_residents(recorded: Option<(std::sync::mpsc::SyncSender<u64>, Receiver<Pr
     fs::remove_dir_all(root).unwrap();
 }
 
-fn send(owner: &mut Owner, face: &conduit_face::Face, text: &str, sequence: u64) -> String {
+fn send(
+    owner: &mut Owner,
+    face: &conduit_face::Face,
+    text: &str,
+    sequence: u64,
+    queue: u64,
+) -> String {
     use conduit_face::{FaceInteraction, FaceInteractionArgument};
     use conduit_std_host::terminal_face_mask::TerminalMaskExecution;
     let (mask, mut execution) = present(face);
@@ -363,6 +377,7 @@ fn send(owner: &mut Owner, face: &conduit_face::Face, text: &str, sequence: u64)
     .unwrap();
     let interaction = execution.interact(interaction).unwrap().interaction;
     let receipt = owner.apply_runtime_chat_action(show, &interaction).unwrap();
+    assert_eq!(receipt["queue_sequence"], queue);
     assert!(owner.apply_runtime_chat_action(show, &interaction).is_err());
     assert_eq!(
         receipt["turn_identity"],
@@ -371,7 +386,7 @@ fn send(owner: &mut Owner, face: &conduit_face::Face, text: &str, sequence: u64)
     receipt["turn_identity"].as_str().unwrap().to_owned()
 }
 
-// Submit the second Chat turn through the same live Fore, preserving its
+// Submit a spoken Chat turn through the same live Fore, preserving its
 // recognition identity all the way through the closed Body reply.
 fn send_recognition(
     owner: &mut Owner,
@@ -380,6 +395,7 @@ fn send_recognition(
     encounter: &mut host::body_execution::spoken_encounter::OwnerEncounter<
         host::body_execution::spoken_follow_up::ActiveSpokenFollowUp,
     >,
+    queue: u64,
 ) -> String {
     let (mask, _execution) = present(face);
     let show = mask.show().unwrap();
@@ -408,7 +424,7 @@ fn send_recognition(
         "What are you doing right now?"
     );
     let receipt = owner.apply_runtime_chat_action(show, pending).unwrap();
-    assert_eq!(receipt["queue_sequence"], 1);
+    assert_eq!(receipt["queue_sequence"], queue);
     assert_eq!(
         receipt["interaction_id"],
         action.interaction().identity.as_str()
