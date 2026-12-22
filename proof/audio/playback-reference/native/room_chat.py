@@ -530,6 +530,10 @@ with ThreadPoolExecutor(max_workers=1) as stimulus, ThreadPoolExecutor(max_worke
                           'room matches prompt', actual == expected,
                           'room matches digital', actual == digital[i], flush=True)
                     if actual != expected:
+                        words = re.findall(r'[A-Za-z0-9]+', prompt)
+                        missing = [j + 1 for j in range(len(words))
+                                   if phrase_digest(' '.join(words[:j] + words[j + 1:])) == actual]
+                        print('cue', i + 1, 'matching single-word omission positions', missing, flush=True)
                         mismatches.append(i + 1)
                 assert replies[1] == 'My name is Pete Oakesworth.', replies[1]
                 assert re.fullmatch(r'It is (?:[1-9]|1[0-2]):[0-5][0-9] [AP]M[.]', replies[3]), replies[3]

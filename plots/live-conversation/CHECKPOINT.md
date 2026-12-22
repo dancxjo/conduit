@@ -613,3 +613,24 @@ Estimated join offsets were 1.6, −0.3, 0.4 and 0.5 ms. The USB handle
 closed and both mixers returned to their original settings. The prior
 misroute remains evidence of variability. No human participant trial
 was performed in this check.
+
+### Checking what entered the spoken encounter
+
+In the synthetic dialogue trial the independent observer now compares
+the intended English cue, its direct digital transcription and the
+committed microphone event. Five fixed SHA-256 digests leave the test
+owner only after the last drain through a fresh file in the private
+temporary directory. The observer removes the file before comparison.
+It compares ordered ASCII alphanumeric words, ignoring case and
+punctuation. A missing committed event cannot match. A mismatch fails
+the trial even if the reply passes its topic check. Matching single-word
+omission positions are one-based and describe text differences only.
+They cannot establish where an acoustic loss occurred. Participant mode
+receives no audit destination and produces no such evidence.
+
+In the first physical run with these comparisons all five direct
+transcriptions matched. The third microphone turn differed from both
+the cue and the direct transcription of “Why is the sky blue?” Pete
+answered “Because he’s a Smurf.” The four other microphone turns matched.
+The owner completed the expected routes in one Wake. The independent
+trial failed. Single-word omission diagnostics were added afterward.
