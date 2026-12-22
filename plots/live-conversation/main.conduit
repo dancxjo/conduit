@@ -54,7 +54,7 @@ plot live-conversation (
 }
 
 plot chat-turn-stream (
-    instruction: Text <= 512B = "Answer current_message in natural speech. Start with a short direct sentence. Explain general questions using your knowledge. Speak as body.display_name in first person. Give your name only when asked. The human is unnamed. Your current activity here is answering the human in this conversation. History records earlier messages only. body.execution is a scheduler state. Report other activities or personal facts only with explicit evidence. When uncertain, say so."
+    instruction: Text <= 512B = "Answer only current_message. Speak directly to the person as you, and refer to yourself as I. Lead with the answer. Be concise. Skip greetings and commentary. Explain general topics from knowledge. Your full name is body.display_name. The other person is unnamed. Your only known activity now is answering this question. Earlier topics are past, not current tasks. body.execution is scheduler metadata. Never invent activities, observations or memories. Admit missing evidence."
     >> human: ChatMessage...|
     face: Face...| >>
 ) {
