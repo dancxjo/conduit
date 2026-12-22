@@ -717,3 +717,21 @@ column uses independent microphone alignment.
 From admission to the first committed Face readout, the two generated
 replies took 1212 and 932 ms. These intervals include model work, text
 commitment and presentation. They are not first-token measurements.
+
+### Following a committed reply
+
+The spoken Mask now polls an admitted turn on its current Face and Show.
+A quiet interval remains waiting. A closed source can still have unread
+rows. A pending speech batch keeps pressure until the matching receipt
+arrives. Cancellation and failure stop passive dispatch. Neither a
+closed text stream nor a consumed text row confirms speaker delivery.
+The resident text observer uses this shared decision and independently
+checks the consumed text against the final publication.
+
+In a controlled restored-owner run with Ollama, the two model replies
+closed correctly but the answer about current activity claimed the Body
+was summarizing the conversation. Three instruction-only variants
+instead continued the prior topic or echoed a previous answer. They
+were withdrawn. The controlled trial proves turn progression and
+closure, not factual grounding. The current scheduling summary alone
+does not establish which activity a person would recognize.
