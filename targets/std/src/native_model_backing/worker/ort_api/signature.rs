@@ -134,36 +134,55 @@ unsafe fn verify_tensor(
         check(api, (api.GetTensorElementType)(tensor, &mut element))?;
         check(api, (api.GetDimensionsCount)(tensor, &mut rank))?;
     }
-    if output && layout == Layout::Expand {
-        if rank != 1 || element != expected {
-            return Err(NativeBackingRefusal::IdentityMismatch);
+    let axes: &[Axis] = match (layout, output) {
+        (Layout::Expand, true) => &[Axis::Fixed(Layout::EXPANDED as i64)],
+        (Layout::Sequence, _) => &[Axis::Named(c"sequence")],
+        (Layout::Scalar | Layout::Pair | Layout::Mixed | Layout::Expand, _) => {
+            return check_scalar(expected, element, rank)
         }
-        let mut dimension = 0;
-        unsafe {
-            check(api, (api.GetDimensions)(tensor, &mut dimension, 1))?;
-        }
-        return if dimension == Layout::EXPANDED as i64 {
-            Ok(())
-        } else {
-            Err(NativeBackingRefusal::IdentityMismatch)
+    };
+    if element != expected || rank != axes.len() || rank > conduit_data::MAXIMUM_TENSOR_RANK {
+        return Err(NativeBackingRefusal::IdentityMismatch);
+    }
+    let mut dimensions = [0i64; conduit_data::MAXIMUM_TENSOR_RANK];
+    let mut symbols = [ptr::null(); conduit_data::MAXIMUM_TENSOR_RANK];
+    // SAFETY: both buffers cover the checked rank. ORT owns the strings
+    // until the caller releases the enclosing type information.
+    unsafe {
+        check(
+            api,
+            (api.GetDimensions)(tensor, dimensions.as_mut_ptr(), rank),
+        )?;
+        check(
+            api,
+            (api.GetSymbolicDimensions)(tensor, symbols.as_mut_ptr(), rank),
+        )?;
+    }
+    for ((axis, dimension), symbol) in axes.iter().zip(dimensions).zip(symbols) {
+        let name = (!symbol.is_null()).then(|| unsafe { CStr::from_ptr(symbol) });
+        axis.verify(dimension, name)?;
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum Axis {
+    Fixed(i64),
+    Named(&'static CStr),
+}
+
+impl Axis {
+    fn verify(self, extent: i64, name: Option<&CStr>) -> Result<(), NativeBackingRefusal> {
+        // ORT can report an absent dim_param as a null or empty string.
+        let symbol = name.filter(|value| !value.to_bytes().is_empty());
+        let valid = match self {
+            Self::Fixed(n) => n > 0 && extent == n && symbol.is_none(),
+            Self::Named(expected) => extent == -1 && symbol == Some(expected),
         };
+        valid
+            .then_some(())
+            .ok_or(NativeBackingRefusal::IdentityMismatch)
     }
-    if layout == Layout::Sequence {
-        if rank != 1 || element != expected {
-            return Err(NativeBackingRefusal::IdentityMismatch);
-        }
-        let mut dimension = 0i64;
-        let mut symbol = ptr::null();
-        unsafe {
-            check(api, (api.GetDimensions)(tensor, &mut dimension, 1))?;
-            check(api, (api.GetSymbolicDimensions)(tensor, &mut symbol, 1))?;
-            if dimension != -1 || symbol.is_null() {
-                return Err(NativeBackingRefusal::IdentityMismatch);
-            }
-            return check_name(CStr::from_ptr(symbol), c"sequence");
-        }
-    }
-    check_scalar(expected, element, rank)
 }
 
 #[cfg(test)]
@@ -171,6 +190,38 @@ mod tests {
     use super::*;
     const INPUT: &CStr = c"x";
     const OUTPUT: &CStr = c"y";
+
+    #[test]
+    fn mixed_axes_require_the_exact_symbol_or_positive_fixed_extent() {
+        let batch = Axis::Named(c"batch_size");
+        let time = Axis::Named(c"time");
+        let channel = Axis::Fixed(1);
+        let samples = Axis::Named(c"Unsqueezeoutput_dim_3");
+        for (axis, extent, name) in [
+            (batch, -1, Some(c"batch_size")),
+            (time, -1, Some(c"time")),
+            (channel, 1, None),
+            (channel, 1, Some(c"")),
+            (samples, -1, Some(c"Unsqueezeoutput_dim_3")),
+        ] {
+            assert_eq!(axis.verify(extent, name), Ok(()));
+        }
+        for (axis, extent, name) in [
+            (batch, -1, Some(c"time")),
+            (time, 1, Some(c"time")),
+            (time, -1, None),
+            (time, -1, Some(c"")),
+            (channel, 1, Some(c"time")),
+            (channel, -1, None),
+            (Axis::Fixed(0), 0, None),
+            (samples, -1, Some(c"Unsqueezeoutput_dim_2")),
+        ] {
+            assert_eq!(
+                axis.verify(extent, name),
+                Err(NativeBackingRefusal::IdentityMismatch)
+            );
+        }
+    }
 
     #[test]
     fn exact_ports_exclude_extras_missing_bindings_and_overridable_initializers() {
