@@ -170,10 +170,7 @@ fn pair_waits_for_both_outputs_and_rejects_a_corrupt_second_value_before_ack() {
             Err(NativeBackingRefusal::InvalidInput)
         );
         exchange
-            .begin(
-                1,
-                &[1.25f32.to_le_bytes(), (-2.5f32).to_le_bytes()].concat(),
-            )
+            .begin_parts(1, &[&1.25f32.to_le_bytes(), &(-2.5f32).to_le_bytes()])
             .unwrap();
         let first = [1u32.to_le_bytes(), (-2.5f32).to_le_bytes()].concat();
         let mut fragment = first.as_slice();
@@ -212,7 +209,9 @@ fn mixed_reply_requires_every_integer_and_float_byte_before_ack() {
             exchange.begin(1, &payload[..8]),
             Err(NativeBackingRefusal::InvalidInput)
         );
-        exchange.begin(1, &payload).unwrap();
+        exchange
+            .begin_parts(1, &[&payload[..8], &payload[8..]])
+            .unwrap();
         let mut reply = [1u32.to_le_bytes().as_slice(), &payload].concat();
         if let Some(index) = corrupt {
             reply[4 + index] ^= 0x80;
@@ -341,6 +340,19 @@ fn borrowed_mixed_ports_share_one_prepared_envelope_and_revoke_clears_both_frame
         exchange.begin_parts(4, &[&integer]),
         Err(NativeBackingRefusal::InvalidInput)
     );
+    let payload = [0xa5; 12];
+    for wrong in [
+        &[&payload[..]][..],
+        &[&payload[..4], &payload[4..]],
+        &[&payload[..7], &payload[7..]],
+        &[&payload[..8], &payload[8..], &[]],
+    ] {
+        assert_eq!(
+            exchange.begin_parts(4, wrong),
+            Err(NativeBackingRefusal::InvalidInput)
+        );
+        assert!(exchange.request.iter().all(|&v| v == 0));
+    }
     exchange.begin_parts(4, &[&integer, &scalar]).unwrap();
     assert_eq!(&exchange.request[5..13], &integer);
     assert_eq!(&exchange.request[13..], &scalar);

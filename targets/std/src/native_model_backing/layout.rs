@@ -217,28 +217,26 @@ impl Layout {
         if frame.len() != self.wire_bytes() {
             return Err(NativeBackingRefusal::Protocol);
         }
-        let bytes = parts
+        if parts.len() != self.inputs().len() {
+            return Err(NativeBackingRefusal::InvalidInput);
+        }
+        // Aggregate bytes do not establish the boundary between typed ports.
+        // Select one specialization for the whole request before any writes.
+        let width = self
+            .widths()
             .iter()
-            .try_fold(0usize, |n, p| n.checked_add(p.len()))
-            .filter(|&n| n <= frame.len())
+            .copied()
+            .find(|&width| {
+                parts
+                    .iter()
+                    .enumerate()
+                    .all(|(index, part)| part.len() == self.active_range(index, width).len())
+            })
             .ok_or(NativeBackingRefusal::InvalidInput)?;
-        self.write_trailer(bytes, &mut frame[bytes..])?;
-        let mut cursor = 0;
-        for part in parts {
-            frame[cursor..cursor + part.len()].copy_from_slice(part);
-            cursor += part.len();
+        for (index, part) in parts.iter().enumerate() {
+            frame[self.active_range(index, width)].copy_from_slice(part);
         }
-        Ok(())
-    }
-    pub(super) fn write_trailer(
-        self,
-        bytes: usize,
-        trailer: &mut [u8],
-    ) -> Result<(), NativeBackingRefusal> {
-        let width = self.width_for(bytes)?;
-        if bytes.checked_add(trailer.len()) != Some(self.wire_bytes()) {
-            return Err(NativeBackingRefusal::Protocol);
-        }
+        let trailer = &mut frame[self.payload_bytes(width)..];
         trailer.fill(0);
         if self == Self::Sequence {
             *trailer.last_mut().ok_or(NativeBackingRefusal::Protocol)? = width as u8;
