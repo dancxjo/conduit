@@ -575,7 +575,8 @@ Use the same owner test executable and bundle with the internal room
 observer. Choose exactly one mode.
 
 - `--authorize-dialogue-audio` uses the independent Forebrain speaker.
-  It asks the time before admission, addresses Pete for his full name,
+  It asks the time before admission, waits nine seconds after the
+  next listen opens, addresses Pete for his full name,
   asks why the sky is blue, asks the time again and asks why clouds are
   white. After playback the audit requires perception only first, then
   reading, Chat, reading and Chat. The observer checks the full name,
@@ -593,8 +594,11 @@ Both use the same owner encounter. The selected Mask decides whether
 an observation stays perception only, reads the Face or submits to the
 resident Chat Fore. A perception-only result can reopen once per turn.
 The 65-second owner service budget includes listening and playback.
-An empty capture or an exhausted budget can end the trial early. The
-microphone ring is bounded and the observer is external lab equipment.
+While waiting for a resident turn, the listener keeps the detector and
+bounded clip history across quiet periods. It checks owner shutdown
+between packets. This does not extend the semantic follow-up window.
+Exhausting the service budget without completing the dialogue still
+fails the trial. The observer is external lab equipment.
 The temporary owner is separate from the installed service.
 
 The first mixed run delivered four replies but failed the intended
@@ -634,3 +638,14 @@ the cue and the direct transcription of “Why is the sky blue?” Pete
 answered “Because he’s a Smurf.” The four other microphone turns matched.
 The owner completed the expected routes in one Wake. The independent
 trial failed. Single-word omission diagnostics were added afterward.
+
+The resident rig selects eight decoder threads and full audio context.
+In the first delayed-address run, 147,520 microphone frames (9.22 s)
+separated the first clip end and the second clip start. All five committed
+inputs matched their prompts. The independent digital check misheard
+the second cue as “AP, what is your full name?” It never supplied words
+to the owner. The four replies covered Pete Oakesworth, Rayleigh
+scattering, the clock and cloud color. All eight acoustic comparisons
+exceeded their reversed controls. Median recognition was 260 ms.
+The trial ended in Lull after four replies. Continuous installed
+listening and recovery after unattended service shutdown remain open.
