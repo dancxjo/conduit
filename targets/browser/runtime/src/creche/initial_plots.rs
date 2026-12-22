@@ -428,10 +428,13 @@ pub(super) fn reviewed_browser_host_with_inventory(
                 if activation.input.value_kind.as_str() != conduit_thermostat_plot::COMMAND_KIND {
                     continue;
                 }
-                let conduit_plot::ActivationSyntax::Scan { maximum_items, .. } = activation.mode
-                else {
+                let conduit_plot::ActivationSyntax::Scan { .. } = activation.mode else {
                     continue;
                 };
+                let maximum_items = activation
+                    .mode
+                    .maximum_items()
+                    .ok_or("thermostat scan capacity is absent")?;
                 let initial = conduit_thermostat_plot::ThermostatState::decode(
                     activation
                         .initial_accumulator_bytes
