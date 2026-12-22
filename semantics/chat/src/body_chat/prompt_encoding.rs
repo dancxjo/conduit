@@ -31,6 +31,7 @@ struct Prompt<'a, S> {
     request_identity: &'a str,
     instruction: &'static str,
     current_message: &'a str,
+    current_chat_activity: &'static str,
     history: &'a [HistoryItem<'a>],
     body: &'a S,
 }
@@ -56,7 +57,7 @@ pub(super) fn render(
     output: &mut [u8; MAXIMUM_BODY_CHAT_PROMPT_BYTES],
 ) -> Result<(RequestIdentity, usize), BodyChatRefusal> {
     let mut basis = Sha256::new();
-    basis.update(b"conduit-body-chat-request-v1\0");
+    basis.update(BODY_CHAT_REQUEST_DOMAIN);
     basis.update(body_digest);
     basis.update(message.as_bytes());
     for skip in 0..=history.len() {
@@ -67,10 +68,11 @@ pub(super) fn render(
         }
         let identity = RequestIdentity::from_digest(digest.finalize().into());
         let prompt = Prompt {
-            schema: "conduit.body/chat-prompt-value@2",
+            schema: BODY_CHAT_PROMPT_SCHEMA,
             request_identity: identity.as_str(),
-            instruction: "Answer as this body, briefly and only from the supplied current body truth and explicitly labeled conversation history. Never claim an action occurred merely because it was requested.",
+            instruction: BODY_CHAT_INSTRUCTION,
             current_message: message,
+            current_chat_activity: BODY_CHAT_CURRENT_ACTIVITY,
             history: &history[skip..],
             body,
         };

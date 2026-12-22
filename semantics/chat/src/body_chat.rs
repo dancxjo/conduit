@@ -26,6 +26,11 @@ mod prompt_encoding;
 
 pub use prepared_prompt::PreparedBodyChatPrompt;
 
+const BODY_CHAT_PROMPT_SCHEMA: &str = "conduit.body/chat-prompt-value@4";
+const BODY_CHAT_REQUEST_DOMAIN: &[u8] = b"conduit-body-chat-request-v3\0";
+const BODY_CHAT_CURRENT_ACTIVITY: &str = "I am talking with you.";
+const BODY_CHAT_INSTRUCTION: &str = "Speak as the Body. Answer only the question asked and avoid preambles. Your name is body.display_name. Your current activity is the conversation. The fields about hosts, lines, and running plots name runtime status only. For a game, personal goal, or recollection, give only facts actually present in this record. If a requested fact is missing, say I do not know. For an introduction, use the requested number of short sentences, one supplied fact each.";
+
 pub const BODY_CHAT_PROMPT_KIND: &str = "body/chat-prompt";
 pub const BODY_CONVERSATION_CONTEXT_KIND: &str = "body/conversation-context";
 pub const BODY_CONVERSATION_CONTEXT_REVISION: &str = "conduit.body/conversation-context@2";
@@ -275,6 +280,7 @@ struct Prompt<'a> {
     request_identity: &'a str,
     instruction: &'static str,
     current_message: &'a str,
+    current_chat_activity: &'static str,
     history: &'a VecDeque<BodyChatHistoryItem>,
     body: &'a BodyConversationalSummary,
 }
@@ -328,7 +334,7 @@ impl BodyChatPromptState {
         let mut recent_history = self.history.clone();
         let (request_identity, encoded_request) = loop {
             let mut digest = Sha256::new();
-            digest.update(b"conduit-body-chat-request-v1\0");
+            digest.update(BODY_CHAT_REQUEST_DOMAIN);
             digest.update(model_context_sha256);
             digest.update(message.get().as_bytes());
             for item in &recent_history {
@@ -337,10 +343,11 @@ impl BodyChatPromptState {
             }
             let request_identity = format!("body-chat-request/{:x}", digest.finalize());
             let prompt = Prompt {
-                schema: "conduit.body/chat-prompt-value@2",
+                schema: BODY_CHAT_PROMPT_SCHEMA,
                 request_identity: &request_identity,
-                instruction: "Answer as this body, briefly and only from the supplied current body truth and explicitly labeled conversation history. Never claim an action occurred merely because it was requested.",
+                instruction: BODY_CHAT_INSTRUCTION,
                 current_message: message.get(),
+                current_chat_activity: BODY_CHAT_CURRENT_ACTIVITY,
                 history: &recent_history,
                 body: &self.model_context,
             };

@@ -52,7 +52,21 @@ fn prompt_uses_bounded_owned_history_and_current_body_truth() {
     let encoded = serde_json::to_vec(&context()).unwrap();
     let mut state = BodyChatPromptState::new(&encoded, 4).unwrap();
     let first = state.request(b"What are you doing?").unwrap();
+    let mut prepared = conduit_chat::PreparedBodyChatPrompt::prepare(4).unwrap();
+    prepared.replace_context(&encoded).unwrap();
+    let mut bytes = [0; MAXIMUM_BODY_CHAT_PROMPT_BYTES];
+    let length = prepared
+        .request_into(b"What are you doing?", &mut bytes)
+        .unwrap();
+    assert_eq!(first.encoded_request, bytes[..length]);
     let prompt = String::from_utf8(first.encoded_request).unwrap();
+    let value: serde_json::Value = serde_json::from_str(&prompt).unwrap();
+    assert_eq!(value["schema"], "conduit.body/chat-prompt-value@4");
+    assert_eq!(value["current_chat_activity"], "I am talking with you.");
+    assert!(value["instruction"]
+        .as_str()
+        .unwrap()
+        .contains("If a requested fact is missing"));
     assert!(prompt.contains("Roseau"));
     assert!(prompt.contains("\"present_hosts\":1"));
     assert!(prompt.contains("\"active_plots\":1"));
