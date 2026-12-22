@@ -144,7 +144,7 @@ impl PreparedTcpMemberCord {
             if let MemberCordEvent::Pressure { sequence } = event {
                 self.transport.pressured = Some(sequence);
             }
-            self.transport.report_ingress(local, event)?;
+            self.transport.report_data_event(local, event)?;
             return Ok(Turn::Received(event));
         }
         if let Some(sequence) = self.transport.pressured {
@@ -226,7 +226,7 @@ impl CommittedTcpMemberCord {
     ) -> Result<MemberCordEvent, MemberCordRefusal> {
         let local = self.transport.committed_endpoint(committed)?;
         let event = self.transport.receive(local, timeout_millis)?;
-        self.transport.report_ingress(local, event)?;
+        self.transport.report_data_event(local, event)?;
         Ok(event)
     }
 
@@ -294,7 +294,7 @@ impl TcpMemberCord {
         )
     }
 
-    fn report_ingress(
+    fn report_data_event(
         &mut self,
         local: &mut AdmittedRemoteFragment,
         event: MemberCordEvent,
@@ -310,6 +310,11 @@ impl TcpMemberCord {
             }
             MemberCordEvent::Ingress(RemoteIngressOutcome::Full { sequence }) => {
                 SessionMessage::Pressure { sequence }
+            }
+            MemberCordEvent::Delivered { sequence } => {
+                return local
+                    .runtime_mut()
+                    .retire_confirmed_egress_signs(self.cord.endpoint(), sequence);
             }
             _ => return Ok(()),
         };
@@ -329,6 +334,9 @@ impl TcpMemberCord {
         let sequence = evidence.sequence;
         self.send(local, SessionMessage::Delivered { sequence })?;
         self.delivery = None;
+        local
+            .runtime_mut()
+            .retire_confirmed_ingress_signs(self.cord.endpoint(), sequence)?;
         Ok(true)
     }
 
