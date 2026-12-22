@@ -4,16 +4,12 @@ use conduit_face::*;
 use conduitos::{native_face_mask::NativeFaceMask, native_face_scene::FaceControl};
 
 #[derive(Clone, Copy)]
-enum Purpose<'a> {
+enum Purpose {
     Enroll,
-    Correct {
-        slot: usize,
-        previous: &'a str,
-        binding_revision: u64,
-    },
+    Correct { slot: usize, binding_revision: u64 },
 }
 
-fn form(session: &str, revision: u64, proposed: Option<&str>, purpose: Purpose<'_>) -> Face {
+fn form(session: &str, revision: u64, proposed: Option<&str>, purpose: Purpose) -> Face {
     let context = scanout::context();
     let action = |id: &str, name: &str, arguments| FaceAction {
         identity: id.into(),
@@ -29,9 +25,9 @@ fn form(session: &str, revision: u64, proposed: Option<&str>, purpose: Purpose<'
             "Voice introduction",
             "Choose a private display name.".to_owned(),
         ),
-        Purpose::Correct { previous, .. } => (
+        Purpose::Correct { .. } => (
             "Correct display name",
-            format!("Choose a replacement for {previous}."),
+            "Choose a new private display name.".to_owned(),
         ),
     };
     let (role, text, primary) = match proposed {
@@ -48,12 +44,11 @@ fn form(session: &str, revision: u64, proposed: Option<&str>, purpose: Purpose<'
         ),
         Some(name) => match purpose {
             Purpose::Correct {
-                previous,
                 slot,
                 binding_revision,
             } => (
                 FaceRole::Item,
-                format!("Change {previous} to {name}? Voice samples stay unchanged."),
+                format!("Use {name} as your private display name? Voice samples stay unchanged."),
                 action(
                     &format!("correct/{slot}/{binding_revision}"),
                     "Confirm name change",
@@ -186,7 +181,7 @@ fn decide(
 }
 
 pub(super) struct Decisions {
-    sessions: [(&'static str, Option<usize>, Option<String>); 3],
+    sessions: [Outcome; 3],
 }
 impl Decisions {
     pub fn evidence(&self, session: &str, slot: usize) -> (bool, bool) {
@@ -223,16 +218,15 @@ pub(super) fn exercise() -> Decisions {
     }
 }
 
-pub(super) fn correction(slot: usize, previous: &str, binding_revision: u64) -> String {
+pub(super) fn correction(slot: usize, binding_revision: u64) -> String {
     let [declined, foreign, accepted] = review(
         Purpose::Correct {
             slot,
-            previous,
             binding_revision,
         },
         [
             ("rename/decline", 1, "Unused", false, Some(slot)),
-            ("rename/foreign", 3, "Other", true, Some(1)),
+            ("rename/foreign", 3, "Other", true, Some(slot ^ 1)),
             ("rename/first", 5, "Aleks", true, Some(slot)),
         ],
     );
@@ -240,7 +234,7 @@ pub(super) fn correction(slot: usize, previous: &str, binding_revision: u64) -> 
     accepted.2.unwrap()
 }
 
-fn review<const N: usize>(purpose: Purpose<'_>, trials: [Trial; N]) -> [Outcome; N] {
+fn review<const N: usize>(purpose: Purpose, trials: [Trial; N]) -> [Outcome; N] {
     let (mut case, program) = installed::case_for_source(
         conduit_std_host::StdHostConfig {
             host_id: "host/introduction".into(),

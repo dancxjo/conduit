@@ -15,11 +15,8 @@ impl Current {
     // A confirmed spelling change replaces the binding alone. No new
     // embedding, grant or search result travels in the durable owner row.
     pub(super) fn corrected_first_binding(&self) -> Self {
-        let name = crate::introduction::correction(
-            0,
-            self.bindings[0].as_deref().unwrap(),
-            self.binding_revision,
-        );
+        assert!(self.consent_current[0] && self.bindings[0].is_some());
+        let name = crate::introduction::correction(0, self.binding_revision);
         Self {
             manifest: self.manifest.clone(),
             consent_revision: self.consent_revision,
