@@ -14,14 +14,19 @@ pub(super) struct Current {
 impl Current {
     // A confirmed spelling change replaces the binding alone. No new
     // embedding, grant or search result travels in the durable owner row.
-    pub(super) fn corrected_first_binding(&self, name: &str) -> Self {
+    pub(super) fn corrected_first_binding(&self) -> Self {
+        let name = crate::introduction::correction(
+            0,
+            self.bindings[0].as_deref().unwrap(),
+            self.binding_revision,
+        );
         Self {
             manifest: self.manifest.clone(),
             consent_revision: self.consent_revision,
             indexed_consent_revision: self.indexed_consent_revision,
             consent_current: self.consent_current,
             binding_revision: self.binding_revision + 1,
-            bindings: [Some(name.into()), self.bindings[1].clone()],
+            bindings: [Some(name), self.bindings[1].clone()],
         }
     }
 

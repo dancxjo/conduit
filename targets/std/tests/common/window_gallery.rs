@@ -333,7 +333,7 @@ pub(super) fn verify(
         projection.check(&other_result, &m, c.generation, &owner, source, false);
     }
     drop(prepared);
-    let correction = owner.corrected_first_binding("Aleks");
+    let correction = owner.corrected_first_binding();
     let bytes = serde_json::to_vec(&correction).unwrap();
     super::gallery_current::commit(
         root,
