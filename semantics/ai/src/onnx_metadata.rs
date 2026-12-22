@@ -3,6 +3,8 @@
 //! The first profile admits primitive and inline tensor attributes. It excludes
 //! nested graphs, sparse tensors, local functions and training graphs.
 
+mod branches;
+pub use branches::inspect_onnx_with_branches;
 mod defaults;
 #[cfg(target_has_atomic = "ptr")]
 pub mod external;
@@ -25,6 +27,11 @@ pub enum OnnxMetadataRefusal {
     ByteBound,
     Malformed,
     Unsupported,
+    /// Zero-based wire positions in the outer graph. The payload was not traversed.
+    NestedGraph {
+        node: usize,
+        attribute: usize,
+    },
     MissingField,
     DuplicateField,
     PortBound,
@@ -71,6 +78,28 @@ pub(crate) fn inspect_onnx_with_limit(
     bytes: &[u8],
     expected_sha256: [u8; 32],
     maximum_bytes: usize,
+) -> Result<OnnxMetadata, Refusal> {
+    inspect_graph(bytes, expected_sha256, maximum_bytes, inspect_flat_node)
+}
+
+fn inspect_flat_node(bytes: &[u8], node: usize, _ir: u64) -> Result<(), Refusal> {
+    let mut attribute = 0;
+    visit(bytes, |f, v| match f {
+        5 => {
+            inspect_attribute(raw(v)?, node, attribute)?;
+            attribute += 1;
+            Ok(())
+        }
+        10 => Err(Refusal::Unsupported),
+        _ => Ok(()),
+    })
+}
+
+fn inspect_graph(
+    bytes: &[u8],
+    expected_sha256: [u8; 32],
+    maximum_bytes: usize,
+    mut inspect_node: impl FnMut(&[u8], usize, u64) -> Result<(), Refusal>,
 ) -> Result<OnnxMetadata, Refusal> {
     if bytes.is_empty() || bytes.len() > maximum_bytes {
         return Err(Refusal::ByteBound);
@@ -126,13 +155,13 @@ pub(crate) fn inspect_onnx_with_limit(
     };
     let mut graph_name = None;
     let graph = graph.ok_or(Refusal::MissingField)?;
+    let mut node = 0;
     visit(graph, |field, value| {
         match field {
-            1 => visit(raw(value)?, |f, v| match f {
-                5 => inspect_attribute(raw(v)?),
-                10 => Err(Refusal::Unsupported),
-                _ => Ok(()),
-            })?,
+            1 => {
+                inspect_node(raw(value)?, node, ir_version)?;
+                node += 1;
+            }
             2 => set(&mut graph_name, text(value, false)?)?,
             5 => inspect_inline_tensor(raw(value)?)?,
             11 | 12 => {
@@ -172,7 +201,7 @@ fn inspect_inline_tensor(bytes: &[u8]) -> Result<(), Refusal> {
     })
 }
 
-fn inspect_attribute(bytes: &[u8]) -> Result<(), Refusal> {
+fn inspect_attribute(bytes: &[u8], node: usize, attribute: usize) -> Result<(), Refusal> {
     let mut name = None;
     let mut remaining = MAXIMUM_ONNX_FIELDS;
     let mut attribute_type = None;
@@ -189,6 +218,9 @@ fn inspect_attribute(bytes: &[u8]) -> Result<(), Refusal> {
                 inspect_inline_tensor(tensor)?;
                 4
             }
+            // AttributeProto.g and .graphs can conceal more operators and
+            // initializers. Never return a partial outer operator inventory.
+            (6 | 11, Value::Bytes(_)) => return Err(Refusal::NestedGraph { node, attribute }),
             (7, Value::Bytes(data)) => {
                 if !data.len().is_multiple_of(4) {
                     return Err(Refusal::Malformed);
@@ -371,20 +403,7 @@ pub(crate) fn inspected_onnx_operators(bytes: &[u8]) -> Result<Vec<OnnxOperator>
         if field != 1 {
             return Ok(());
         }
-        let mut name = None;
-        let mut domain = None;
-        visit(raw(value)?, |f, v| {
-            match f {
-                4 => set(&mut name, text(v, false)?)?,
-                7 => set(&mut domain, text(v, true)?)?,
-                _ => {}
-            }
-            Ok(())
-        })?;
-        let operator = OnnxOperator {
-            domain: domain.unwrap_or_default(),
-            name: name.ok_or(Refusal::MissingField)?,
-        };
+        let operator = operator(raw(value)?)?;
         if !operators.contains(&operator) {
             operators.push(operator);
         }
@@ -392,6 +411,23 @@ pub(crate) fn inspected_onnx_operators(bytes: &[u8]) -> Result<Vec<OnnxOperator>
     })?;
     operators.sort();
     Ok(operators)
+}
+
+fn operator(bytes: &[u8]) -> Result<OnnxOperator, Refusal> {
+    let mut name = None;
+    let mut domain = None;
+    visit(bytes, |f, v| {
+        match f {
+            4 => set(&mut name, text(v, false)?)?,
+            7 => set(&mut domain, text(v, true)?)?,
+            _ => {}
+        }
+        Ok(())
+    })?;
+    Ok(OnnxOperator {
+        domain: domain.unwrap_or_default(),
+        name: name.ok_or(Refusal::MissingField)?,
+    })
 }
 
 fn visit<'a>(
