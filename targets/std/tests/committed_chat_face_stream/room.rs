@@ -179,12 +179,12 @@ impl Room {
     }
 }
 
-pub(super) fn observe(
+pub(super) fn send_segment(
     stream: &mut UnixStream,
     face: &Face,
     position: ChatReplyPosition,
     text: &str,
-) -> Result<u32, String> {
+) -> Result<(), String> {
     let show = face_fixture::available_mask_show(face);
     let mask = SpokenFaceSession::new(face.clone(), show.clone()).map_err(|e| format!("{e:?}"))?;
     let replies = mask
@@ -197,7 +197,7 @@ pub(super) fn observe(
     if reply.text() != text || !(1..=1024).contains(&text.len()) {
         return Err("invalid submitted segment".into());
     }
-    let mut ack = [0; 12];
+
     let mut header = [0; 12];
     header[..4].copy_from_slice(&u32::try_from(position.turn).unwrap().to_le_bytes());
     header[4..8].copy_from_slice(&u32::from(position.index).to_le_bytes());
@@ -205,10 +205,20 @@ pub(super) fn observe(
     stream
         .write_all(&header)
         .and_then(|_| stream.write_all(text.as_bytes()))
-        .and_then(|_| stream.read_exact(&mut ack))
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())
+}
+
+pub(super) fn drain(stream: &mut UnixStream, position: ChatReplyPosition) -> Result<u32, String> {
+    let mut ack = [0; 12];
+    stream.read_exact(&mut ack).map_err(|e| e.to_string())?;
+    let turn = u32::from_le_bytes(ack[..4].try_into().unwrap());
+    let index = u32::from_le_bytes(ack[4..8].try_into().unwrap());
     let bytes = u32::from_le_bytes(ack[8..].try_into().unwrap());
-    if header[..8] != ack[..8] || !(2..=1_323_000).contains(&bytes) || !bytes.is_multiple_of(2) {
+    if turn != u32::try_from(position.turn).unwrap()
+        || index != u32::from(position.index)
+        || !(2..=1_323_000).contains(&bytes)
+        || !bytes.is_multiple_of(2)
+    {
         return Err("invalid external drain report".into());
     }
     Ok(bytes)

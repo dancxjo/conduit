@@ -153,7 +153,7 @@ fn run_face(
     .unwrap();
     let artifacts = tempfile::tempdir().unwrap();
     // Admit storage for every segment in the selected turn budget.
-    let (speech, pending) = mpsc::sync_channel(segments);
+    let (speech, pending) = mpsc::sync_channel::<SpeechWork>(segments);
     let reader = Replies {
         context,
         ingress: &ingress,
@@ -173,6 +173,24 @@ fn run_face(
     let (text, acknowledged) = std::thread::scope(|scope| {
         let mut reader = reader;
         let artifact_path = artifacts.path();
+        // Reserve one successor slot before writing. Only the drain reader
+        // releases credit, and only after checking the preceding position.
+        let (staged, incoming) = mpsc::sync_channel(1);
+        let mut writer = external.as_ref().map(|s| s.try_clone().unwrap());
+        let sender = scope.spawn(move || -> Result<(), String> {
+            for work in pending {
+                if let Some(stream) = writer.as_mut() {
+                    let position = work.position;
+                    let text = work.text.clone();
+                    let face = work.face.clone();
+                    staged.send(work).map_err(|_| "drain reader closed")?;
+                    room::send_segment(stream, &face, position, &text)?;
+                } else {
+                    staged.send(work).map_err(|_| "speaker closed")?;
+                }
+            }
+            Ok(())
+        });
         let playback = scope.spawn(move || -> Result<Vec<(ChatReplyPosition, String)>, String> {
             let mut mask = (!acoustic).then(|| {
                 let provider = selected_speech_provider();
@@ -183,10 +201,10 @@ fn run_face(
                 }
             });
             let mut acknowledged = Vec::with_capacity(segments);
-            for reply in pending {
+            for reply in incoming {
                 let SpeechWork { face, position, text, submitted, committed } = reply;
                 let bytes = if let Some(stream) = external.as_mut() {
-                    room::observe(stream, &face, position, &text)?
+                    room::drain(stream, position)?
                 } else {
                     mask.as_mut().unwrap().produce(&face, position, &text)?
                 };
@@ -237,6 +255,7 @@ fn run_face(
                 .map(|event| &event.kind)
                 .collect::<Vec<_>>()
         );
+        sender.join().unwrap().unwrap();
         let acknowledged = playback.join().unwrap().unwrap();
         for (index, expected) in reader.text.iter().enumerate() {
             let actual: String = acknowledged

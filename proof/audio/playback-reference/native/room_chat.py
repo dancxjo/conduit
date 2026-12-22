@@ -11,6 +11,7 @@ import io
 import math
 import os
 import re
+import queue
 import socket
 import struct
 import subprocess as sp
@@ -74,16 +75,16 @@ def packets(text):
     assert total
 
 # Only the independent stimulus clips need to be prepared before capture.
-def play_reply(text):
+def play_reply(audio):
     reference = None if participant else bytearray()
     args = ssh + ['timeout 32 aplay -q --fatal-errors -D plughw:Device,0 -t raw -f S16_LE -r 22050 -c1']
     total = 0
-    started = time.monotonic()
     with sp.Popen(args, stdin=sp.PIPE, bufsize=0) as speaker:
         try:
-            for packet in packets(text):
-                if not total:
-                    print('first Ryan packet ms', round(1000 * (time.monotonic() - started)), flush=True)
+            while True:
+                packet = audio.get(timeout=25)
+                if packet is None:
+                    break
                 if reference is not None:
                     reference.extend(packet)
                 view = memoryview(packet)
@@ -224,10 +225,32 @@ def next_packet(cursor):
     clip = array.array('h', (min(32767, max(-32768, x * 4)) for x in samples))
     return struct.pack('<Q', cursor * 1600) + clip.tobytes()
 
+def play_and_report(c, header, audio, diagnostics, checks):
+    turn, index, _ = struct.unpack('<III', header)
+    with lock:
+        start = count
+    try:
+        size, reference = play_reply(audio)
+    except BaseException:
+        c.shutdown(socket.SHUT_RDWR)
+        raise
+    with lock:
+        end = count
+    c.sendall(header[:8] + struct.pack('<I', size))
+    if participant:
+        return
+    while checks and checks[0].done():
+        checks.popleft().result()
+    if len(checks) < 2:
+        checks.append(diagnostics.submit(check_return, turn, index, start, end, reference))
+    else:
+        print('acoustic observation busy', turn, index, flush=True)
+
+
 # Independent diagnostic reads must not hold the next committed segment.
 # One active and one queued observation, each with one bounded reference.
 # Microphone PCM stays in the ring until inspection.
-with ThreadPoolExecutor(max_workers=1) as diagnostics, tempfile.TemporaryDirectory() as td, socket.socket(socket.AF_UNIX) as server:
+with ThreadPoolExecutor(max_workers=1) as diagnostics, ThreadPoolExecutor(max_workers=1) as speaker, tempfile.TemporaryDirectory() as td, socket.socket(socket.AF_UNIX) as server:
     checks = collections.deque()
     path = td + '/room.sock'
     server.bind(path)
@@ -249,6 +272,7 @@ with ThreadPoolExecutor(max_workers=1) as diagnostics, tempfile.TemporaryDirecto
             with c, c.makefile('rb') as f:
                 c.settimeout(55)
                 matched = set()
+                active = None
                 opened = 0
                 reopens = 0
                 replied = False
@@ -258,6 +282,9 @@ with ThreadPoolExecutor(max_workers=1) as diagnostics, tempfile.TemporaryDirecto
                         break
                     reopen = h == bytes([254]) * 12
                     if reopen or h == bytes(12):
+                        if active is not None:
+                            active.result(timeout=35)
+                            active = None
                         if reopen:
                             assert participant and opened == 1 and not replied and reopens < 2
                             reopens += 1
@@ -286,21 +313,20 @@ with ThreadPoolExecutor(max_workers=1) as diagnostics, tempfile.TemporaryDirecto
                     if context_trial and capitals[turn - 1] in re.findall('[a-z]+', text.lower()):
                         matched.add(turn)
                     print('committed', turn, index, 'bytes', size, flush=True)
-                    with lock:
-                        output_start = count
-                    pcm_bytes, reference = play_reply(text)
+                    started = time.monotonic()
+                    audio = queue.Queue(maxsize=2)
+                    for number, packet in enumerate(packets(text)):
+                        if number == 0:
+                            print('first Ryan packet ms', round(1000 * (time.monotonic() - started)),
+                                  'during previous playback', active is not None and not active.done(), flush=True)
+                            if active is not None:
+                                active.result(timeout=35)
+                            active = speaker.submit(play_and_report, c, h, audio, diagnostics, checks)
+                        audio.put(packet, timeout=25)
+                    audio.put(None, timeout=25)
                     replied = True
-                    with lock:
-                        output_end = count
-                    c.sendall(h[:8] + struct.pack('<I', pcm_bytes))
-                    if participant:
-                        continue
-                    while checks and checks[0].done():
-                        checks.popleft().result()
-                    if len(checks) < 2:
-                        checks.append(diagnostics.submit(check_return, turn, index, output_start, output_end, reference))
-                    else:
-                        print('acoustic observation busy', turn, index, flush=True)
+                if active is not None:
+                    active.result(timeout=35)
             assert opened == turns and replied
             assert test.wait(timeout=5) == 0
             if context_trial:
