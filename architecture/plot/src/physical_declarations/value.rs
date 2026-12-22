@@ -151,7 +151,7 @@ pub(crate) fn parse_value(
                 &expected_names
             };
             return Err(invalid(format!(
-                "physical value '{text}' does not satisfy the declared family and role for '{expected_role}'; declared Units: {choices}"
+                "physical value '{text}' does not satisfy the declared quantity family and role for '{expected_role}'; declared Units: {choices}"
             )));
         }
     }
