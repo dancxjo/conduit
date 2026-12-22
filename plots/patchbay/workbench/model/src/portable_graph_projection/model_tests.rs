@@ -153,3 +153,33 @@ fn mismatched_back_cannot_claim_the_checkpoint_correspondence() {
         "inference-graph" | "inference-graph-id" | "inference-input" | "inference-output"
     )));
 }
+
+#[test]
+fn linear_mask_renders_correspondence_only_in_plan() {
+    let (expanded, plan) = fixture(true);
+    let render = |aspect| {
+        let (face, nav, cursor) =
+            super::super::plan_test_support::focused_gear(&expanded, &plan, aspect);
+        conduit_face::render_linear_navigation(&face, &nav.navigation, &nav.projection, &cursor)
+            .unwrap()
+            .lines
+    };
+    let lines = render(FaceAspect::Plan);
+    for fields in [
+        &["inference-input", "left", "graph=", "max=4 bytes"][..],
+        &["inference-output", "lower", "difference"],
+        &["inference-back-profile", "proof/reviewed"],
+        &["inference-graph-id", &"01".repeat(32)],
+        &["inference-signature-id"],
+    ] {
+        assert!(
+            lines
+                .iter()
+                .any(|line| fields.iter().all(|field| line.contains(*field))),
+            "{fields:?} missing from {lines:?}"
+        );
+    }
+    assert!(!render(FaceAspect::Structure)
+        .iter()
+        .any(|line| line.contains("inference-")));
+}

@@ -4,11 +4,11 @@ use conduit_face::{
 };
 use patchbay_application::PatchbayNavigationProjection;
 
-pub(crate) fn projected_property_names(
+pub(crate) fn focused_gear(
     expanded: &conduit_plot::ExpandedCanonicalPlot,
     plan: &conduit_core::Plan,
     aspect: FaceAspect,
-) -> Vec<(String, FacePropertyValue)> {
+) -> (Face, PatchbayNavigationProjection, conduit_face::FaceCursor) {
     let graph = PatchbayGraph::from_expanded(expanded).unwrap();
     let mut content = ContentBuilder::new();
     let body_subject =
@@ -68,6 +68,15 @@ pub(crate) fn projected_property_names(
     cursor.aspect = aspect;
     cursor.focus = Some(gear.identity.clone());
     cursor.depth = FaceDepth::Exact;
+    (face, navigation, cursor)
+}
+
+pub(crate) fn projected_property_names(
+    expanded: &conduit_plot::ExpandedCanonicalPlot,
+    plan: &conduit_core::Plan,
+    aspect: FaceAspect,
+) -> Vec<(String, FacePropertyValue)> {
+    let (face, navigation, cursor) = focused_gear(expanded, plan, aspect);
     navigation
         .projection
         .project(&face, &navigation.navigation, &cursor)
@@ -77,7 +86,7 @@ pub(crate) fn projected_property_names(
         .filter_map(|membership| match membership.item {
             ProjectionItem::Property(index) => {
                 let property = &face.properties[usize::from(index)];
-                (property.subject == gear.identity)
+                (Some(&property.subject) == cursor.focus.as_ref())
                     .then(|| (property.name.clone(), property.value.clone()))
             }
             _ => None,
