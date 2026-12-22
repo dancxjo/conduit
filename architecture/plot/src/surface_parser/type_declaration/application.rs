@@ -5,19 +5,16 @@ impl Parser<'_> {
     pub(super) fn parse_container_application(
         &self,
         constructor: &str,
-        arguments: &[&str],
         source: &str,
         span: Span,
         depth: usize,
     ) -> Result<TypeExpressionSyntax, (PlotError, Span)> {
-        let [element, extent] = arguments else {
-            return Err((
-                PlotError::InvalidSyntax(format!(
-                    "{constructor} expects exactly two arguments in {constructor}<Element, N>"
-                )),
-                span,
-            ));
+        let (_, arguments) = split_generic_application(source)
+            .ok_or_else(|| container_argument_error(constructor, span))?;
+        let [element, extent] = arguments.as_slice() else {
+            return Err(container_argument_error(constructor, span));
         };
+        // Both arguments are slices of this exact Source token range.
         let element_start = element.as_ptr() as usize - source.as_ptr() as usize;
         let element = Box::new(self.parse_type_expression_at_depth(
             element,
@@ -48,6 +45,15 @@ impl Parser<'_> {
             },
         })
     }
+}
+
+fn container_argument_error(constructor: &str, span: Span) -> (PlotError, Span) {
+    (
+        PlotError::InvalidSyntax(format!(
+            "{constructor} expects exactly two arguments in {constructor}<Element, N>"
+        )),
+        span,
+    )
 }
 
 pub(super) fn split_generic_application(source: &str) -> Option<(&str, Vec<&str>)> {

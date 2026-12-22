@@ -330,18 +330,15 @@ impl Parser<'_> {
                 span,
             });
         }
+        if let Some((constructor, _)) = source.split_once('<') {
+            let constructor = constructor.trim_end();
+            if matches!(constructor, "collection" | "sequence") {
+                return self.parse_container_application(constructor, source, span, depth);
+            }
+        }
         if let Some((value_type, argument_sources)) =
             split_generic_application(source).filter(|(_, arguments)| !arguments.is_empty())
         {
-            if matches!(value_type, "collection" | "sequence") {
-                return self.parse_container_application(
-                    value_type,
-                    &argument_sources,
-                    source,
-                    span,
-                    depth,
-                );
-            }
             if !is_name(value_type) && !value_type.split('/').all(is_name) {
                 return Err(self.invalid_statement(line, start));
             }

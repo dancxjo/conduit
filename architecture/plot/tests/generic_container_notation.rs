@@ -35,6 +35,9 @@ fn invalid_constructor_arguments_refuse_at_the_existing_type_boundary() {
     let catalog = StartupCatalog::new();
     for (application, diagnostic) in [
         ("collection<U8>", "expects exactly two arguments"),
+        ("collection<>", "expects exactly two arguments"),
+        ("sequence<U8,>", "expects exactly two arguments"),
+        ("sequence<,3>", "expects exactly two arguments"),
         ("sequence<U8, 3, 4>", "expects exactly two arguments"),
         ("collection<U8, 65535 + 1>", "overflows U16"),
         ("sequence<U8, 0>", "finite profile"),
