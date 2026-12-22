@@ -314,3 +314,41 @@ fn primitive_locations_preserve_exact_inputs_and_do_not_skip_unselected_validati
         parity(&mut prepared, &program, &bytes);
     }
 }
+
+#[test]
+fn fixed_variant_payload_projection_checks_the_exact_tag() {
+    let octet = leaf("value/u8");
+    let payload = record("test/variant-payload", vec![("sample", octet.clone())]);
+    let ty = Type::variant(
+        kind_id("test/fixed-variant"),
+        ["left", "next"]
+            .into_iter()
+            .map(|tag| conduit_core::StructuredVariantCase::new(tag, payload.clone()).unwrap())
+            .collect(),
+    )
+    .unwrap();
+    let program = Program {
+        input_maximum_bytes: None,
+        input_type: ty.clone(),
+        output_type: octet.clone(),
+        root: field(field(input(&ty), "left", &payload), "sample", &octet),
+    };
+    let encode = |tag| {
+        let value = Value::record(
+            payload.clone(),
+            vec![Field::new("sample", Value::leaf(octet.clone(), vec![42]).unwrap()).unwrap()],
+        )
+        .unwrap();
+        Value::variant(ty.clone(), tag, value)
+            .unwrap()
+            .canonical_bytes()
+            .unwrap()
+    };
+    let mut prepared = Evaluator::new(&program).unwrap();
+    parity(&mut prepared, &program, &encode("left"));
+    assert_eq!(
+        prepared.evaluate(&encode("next")),
+        Err(conduit_plot::PortableExpressionEvaluationRefusal::InvalidInput)
+    );
+    parity(&mut prepared, &program, &encode("left"));
+}
