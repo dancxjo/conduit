@@ -52,8 +52,7 @@ fn window_through_ordinary_play() {
     let converter = PreparedRecognitionWindow::prepare().unwrap();
     let mut prior = None;
     let mut vectors = Vec::new();
-    let mut windows = Vec::new();
-    let mut turns = Vec::new();
+    let mut query_turn = None;
     let mut samples = vec![0; 64000];
     for (index, seed) in [1, 2, 1].into_iter().enumerate() {
         let raw = tone(seed);
@@ -127,16 +126,18 @@ fn window_through_ordinary_play() {
             .0
             .iter()
             .all(|v| f32::from_le_bytes(*v).is_finite()));
-        windows.push(window);
-        turns.push(turn);
-        vectors.push(
+        if index == 2 {
+            query_turn = Some(turn);
+        }
+        vectors.push((
+            window,
             raw.as_slice()
                 .as_chunks::<4>()
                 .0
                 .iter()
                 .map(|b| f32::from_le_bytes(*b))
                 .collect(),
-        );
+        ));
         if let Some(ref first) = prior {
             assert_eq!(first == &output, seed == 1);
         } else {
@@ -144,14 +145,8 @@ fn window_through_ordinary_play() {
         }
     }
     drop(host);
-    let committed = turns[2].qualified_turn();
-    assert_ne!(windows[0].source(), committed.interval());
-    window_gallery::verify(
-        vectors.try_into().unwrap(),
-        windows[2],
-        windows[0],
-        &committed,
-    );
+    let query_turn = query_turn.unwrap();
+    window_gallery::verify(vectors.try_into().unwrap(), &query_turn.qualified_turn());
 }
 
 fn tone(seed: i32) -> Vec<i16> {

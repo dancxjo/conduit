@@ -17,9 +17,7 @@ mod selection;
 mod window_face;
 use host::hosted_microphone::{PlaybackEchoTurn, RecognitionWindow};
 pub(super) fn verify(
-    [a, b, repeat]: [Vec<f32>; 3],
-    window: RecognitionWindow,
-    foreign: RecognitionWindow,
+    [(foreign, a), (_, b), (window, repeat)]: [(RecognitionWindow, Vec<f32>); 3],
     turn: &PlaybackEchoTurn<'_>,
 ) {
     let profile = EmbeddingProfile {
@@ -47,26 +45,6 @@ pub(super) fn verify(
         },
     };
     let embed = |v| Embedding::from_values(profile.clone(), v).unwrap();
-    let records = || {
-        [a, b]
-            .into_iter()
-            .enumerate()
-            .map(|(i, v)| ExactVectorSearchCandidate {
-                record: VectorRecord {
-                    value: format!("slot/{i}"),
-                    embedding: embed(v),
-                    source_identity: format!("tone/{i}"),
-                    resource_identity: format!("record/{i}"),
-                    metadata: vec![],
-                    temporal_provenance: None,
-                },
-                temporal_source: TemporalSource::Event,
-                boundary: None,
-                transition: None,
-                validity: TemporalValidity::Current,
-            })
-            .collect::<Vec<_>>()
-    };
     const PRODUCER: &str = "CONDUIT_TEST_TONE_PRODUCER_ROOT";
     const STAGED: i32 = 73;
     let producer = std::env::var_os(PRODUCER);
@@ -118,7 +96,27 @@ pub(super) fn verify(
     if producer.is_some() {
         std::fs::create_dir(&snapshots).unwrap();
         std::fs::create_dir(root.join("state")).unwrap();
-        let records = records();
+        let records = {
+            [a, b]
+                .into_iter()
+                .enumerate()
+                .map(|(i, v)| ExactVectorSearchCandidate {
+                    record: VectorRecord {
+                        value: format!("slot/{i}"),
+                        embedding: embed(v),
+                        source_identity: format!("tone/{i}"),
+                        resource_identity: format!("record/{i}"),
+                        metadata: vec![],
+                        temporal_provenance: None,
+                    },
+                    temporal_source: TemporalSource::Event,
+                    boundary: None,
+                    transition: None,
+                    validity: TemporalValidity::Current,
+                })
+                .collect::<Vec<_>>()
+        };
+
         let m = ExactVectorManifest::prepare(&c, &records).unwrap();
         for item in &records {
             publish(&ExactVectorSnapshot::prepare(&c, std::slice::from_ref(item)).unwrap());
@@ -130,7 +128,7 @@ pub(super) fn verify(
         // Exit after the successor page, before the manifest or KEEP change.
         std::process::exit(STAGED);
     }
-    drop(records);
+    drop(b);
     let child = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
@@ -186,7 +184,23 @@ pub(super) fn verify(
     assert_eq!(record.embedding.values_f32(), query.embedding.values_f32());
     let projection = window_face::Projection::new(turn);
     projection.check(&result, &m, c.generation, window, true);
-    projection.check(&result, &m, c.generation, foreign, false);
+    // Equal embeddings do not imply an equal capture. Search the earlier
+    // interval independently and compare every hit before testing the join.
+    assert_ne!(foreign.source(), window.source());
+    let (earlier, _) = m
+        .reopen("process/earlier", c.clone(), grant.clone(), &pages)
+        .unwrap();
+    let other = SimilarityQuery {
+        embedding: embed(a),
+        ..query.clone()
+    };
+    let other_result = gallery_search::search(
+        earlier,
+        serde_json::to_vec(&other).unwrap(),
+        c.bounds.maximum_results,
+    );
+    assert_eq!(other_result.hits, result.hits);
+    projection.check(&other_result, &m, c.generation, foreign, false);
     let candidate = deletion(&m, "reconcile");
     assert_eq!(candidate.predecessor(), &reference);
     for page in candidate.pages() {
