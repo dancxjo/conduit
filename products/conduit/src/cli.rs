@@ -442,6 +442,9 @@ pub(crate) enum BodyCommand {
         /// Authorize the selected speaker to play the retained Startup Chime on this Wake.
         #[arg(long, conflicts_with_all = ["todo_new_list", "startup_member", "renewals"])]
         authorize_startup_chime: bool,
+        /// Authorize the selected finite microphone on this local Wake.
+        #[arg(long, conflicts_with_all = ["todo_new_list", "startup_member", "renewals"])]
+        authorize_microphone_capture: bool,
         /// Additional finite Plays after confirmed deadline release on this Boot.
         #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u16).range(0..=96), conflicts_with = "todo_new_list")]
         renewals: u16,
