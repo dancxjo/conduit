@@ -26,10 +26,8 @@ impl IncomingClip<'_> {
     /// must wait for the clip. Drop to cancel and close both descriptors.
     pub fn poll_verification(&mut self) -> Result<Poll<()>, WhisperFailure> {
         let mut check = self.check.take().ok_or(WhisperFailure::ProviderChanged)?;
-        if !check.at_final_read() {
-            if check.poll(&self.adapter.discovery)?.is_ready() {
-                return Err(WhisperFailure::ProviderChanged);
-            }
+        if !check.at_final_read() && check.poll(&self.adapter.discovery)?.is_ready() {
+            return Err(WhisperFailure::ProviderChanged);
         }
         let status = if check.at_final_read() {
             Poll::Ready(())

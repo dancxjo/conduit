@@ -142,3 +142,42 @@ fn replacement_after_executable_check_cannot_launch_the_new_path() {
     drop(adapter);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn capture_overlap_rechecks_both_paths_and_cannot_reuse_a_preceding_scan() {
+    for replace_executable in [false, true] {
+        let (root, executable, model) = fixture("#!/bin/sh\ntouch \"$0.launched\"\nexit 1\n");
+        fs::write(&model, vec![42; 131_073]).unwrap();
+        let mut adapter = discover(&executable, &model)
+            .initialize(WhisperLimits::clip_recognition(1, Duration::from_secs(2)))
+            .unwrap();
+        let clip = conduit_audio::encode_pcm_clip(&[&pcm(&[1, 2])]).unwrap();
+        let request = crate::hosted_language::tests::request("language/english");
+        let mut incoming = adapter.incoming_clip().unwrap();
+        assert!(incoming.poll_verification().unwrap().is_pending());
+        drop(incoming);
+        let mut incoming = adapter.incoming_clip().unwrap();
+        for _ in 0..2 {
+            assert!(incoming.poll_verification().unwrap().is_pending());
+        }
+        assert!(incoming.poll_verification().unwrap().is_ready());
+        assert!(incoming.poll_verification().unwrap().is_ready());
+        let path = if replace_executable {
+            &executable
+        } else {
+            &model
+        };
+        let replacement = root.join("replacement");
+        fs::copy(path, &replacement).unwrap();
+        fs::rename(replacement, path).unwrap();
+        assert!(matches!(
+            incoming.recognize_clip(&clip, &request, || false),
+            Err(WhisperFailure::ProviderChanged)
+        ));
+        assert!(!root.join("whisper-cli.launched").exists());
+        assert!(adapter.take_receipt().is_none());
+        assert_eq!(fs::read_dir(&adapter.workspace).unwrap().count(), 0);
+        drop(adapter);
+        fs::remove_dir_all(root).unwrap();
+    }
+}
