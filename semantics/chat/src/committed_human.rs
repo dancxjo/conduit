@@ -75,7 +75,8 @@ pub fn committed_human_subject<'a>(
 /// The admitting owner supplies a freshly authorized label for this exact
 /// Face and turn, after checking source lineage and current disclosure policy.
 /// Never feed a previous private view back as the shared source. On absence,
-/// refusal or withdrawal discard the private view and use the shared Face.
+/// refusal or withdrawal discard the private view. On an existing surface,
+/// use [prepare_shared_chat_successor] to advance past the private revision.
 /// Its actions and Shows remain bound to their own distinct Face identities.
 pub fn prepare_private_human_face(
     shared: &Face,
@@ -109,4 +110,27 @@ pub fn prepare_private_human_face(
     private.revision = revision;
     private.reseal_prepared().map_err(|_| InvalidFace)?;
     Ok(Some(private))
+}
+
+/// Return to the owner's current shared Chat content on a surface that has
+/// already shown a newer private revision. Only the owner can identify the
+/// canonical shared source and the surface's last revision. Never derive the
+/// replacement from a previously named view. A refused or failed replacement
+/// is not evidence that private pixels have been cleared.
+pub fn prepare_shared_chat_successor(
+    shared: &Face,
+    expected: &conduit_face::FaceContentId,
+    last_surface_revision: u64,
+) -> Result<Face, ChatStateRefusal> {
+    use ChatStateRefusal::InvalidFace;
+    if &shared.identity != expected {
+        return Err(InvalidFace);
+    }
+    shared.validate().map_err(|_| InvalidFace)?;
+    let mut next = shared.clone();
+    if next.revision <= last_surface_revision {
+        next.revision = last_surface_revision.checked_add(1).ok_or(InvalidFace)?;
+        next.reseal_prepared().map_err(|_| InvalidFace)?;
+    }
+    Ok(next)
 }

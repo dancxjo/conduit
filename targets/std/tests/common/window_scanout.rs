@@ -113,7 +113,10 @@ pub(super) fn replace(shared: &Face, private: &Face) {
     let named = present(private, 2, &mut output);
     assert_ne!(first, named);
     assert!(clean != output.0);
-    let restored = present(shared, 3, &mut output);
+    let replacement =
+        conduit_chat::prepare_shared_chat_successor(shared, &shared.identity, private.revision)
+            .unwrap();
+    let restored = present(&replacement, 3, &mut output);
     assert_ne!(restored, named);
     assert!(clean == output.0, "withdrawal left different pixels");
 }
