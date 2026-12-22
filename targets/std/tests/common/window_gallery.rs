@@ -323,6 +323,25 @@ pub(super) fn verify(
     assert_eq!(second_result.hits[2].source_identity, "tone/0");
     assert_eq!(second_result.hits[0].value, second_result.hits[1].value);
     assert_ne!(second_result.hits[0].value, second_result.hits[2].value);
+    let (limited, _) = policy
+        .with_search(&owner, &m, || {
+            m.reopen("process/limited", c.clone(), grant.clone(), &pages)
+                .unwrap()
+        })
+        .unwrap();
+    let limited_query = SimilarityQuery {
+        top_k: 2,
+        ..other_query.clone()
+    };
+    let prefix = gallery_search::search(
+        limited,
+        serde_json::to_vec(&limited_query).unwrap(),
+        c.bounds.maximum_results,
+    );
+    assert_eq!(prefix.hits.as_slice(), &second_result.hits[..2]);
+    assert!(later
+        .check(&prefix, &m, c.generation, &owner, other_window, false)
+        .is_none());
     // The later result arrives first. Identical transcripts cannot select a row.
     let sam = later.check(&second_result, &m, c.generation, &owner, other_window, true);
     let alex = projection.check(&result, &m, c.generation, &owner, window, true);

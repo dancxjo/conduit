@@ -113,6 +113,15 @@ impl<'a> Projection<'a> {
             })
             .collect();
         let state = rank(manifest.pages().len() as u64, &samples);
+        if let [winner, runner_up, third] = samples.as_slice() {
+            if winner.2 == runner_up.2 && third.2 != winner.2 {
+                assert_eq!(read(&state, "separation"), winner.3 - third.3);
+            }
+        }
+        if samples.len() < manifest.pages().len() || samples.iter().all(|hit| hit.2 == samples[0].2)
+        {
+            assert_eq!(read(&state, "comparison_complete"), 0);
+        }
         let slot = usize::try_from(read(&state, "winner")).unwrap();
         let evidence = [
             ("same_utterance", u64::from(window == self.interval)),
