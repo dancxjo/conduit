@@ -176,3 +176,51 @@ fn index_and_storage_authority_are_independent_and_snapshots_are_bounded() {
         ))
     ));
 }
+
+#[test]
+fn a_valid_json_file_with_the_expected_size_cannot_substitute_for_the_corpus() {
+    let root = tempfile::tempdir().unwrap();
+    let contract = state().contract;
+    let snapshot = ExactVectorSnapshot::prepare(&contract, &candidates()).unwrap();
+    let reference = snapshot.reference();
+    let (selected, placement) = storage(root.path(), "writer", true, reference);
+    let mut unrelated = vec![b' '; reference.extent.bytes as usize];
+    unrelated[0] = b'0';
+    selected
+        .prepare_operation(&placement)
+        .unwrap()
+        .publish(&placement.authority[0], &unrelated)
+        .unwrap();
+    let (selected, placement) = storage(root.path(), "reader", false, reference);
+    assert!(matches!(
+        ExactVectorSearchAdapter::reopen_snapshot(
+            "process/test",
+            contract,
+            grant(),
+            &selected,
+            &placement
+        ),
+        Err(SnapshotRefusal::WrongContent)
+    ));
+}
+
+#[test]
+fn an_empty_replacement_still_pins_the_encoder_profile() {
+    let root = tempfile::tempdir().unwrap();
+    let mut contract = state().contract;
+    let reference = publish(root.path(), &contract, &[]);
+    let (selected, placement) = storage(root.path(), "reader", false, &reference);
+    contract.embedding_profile.provider_identity = "other/provider".into();
+    assert!(matches!(
+        ExactVectorSearchAdapter::reopen_snapshot(
+            "process/test",
+            contract,
+            grant(),
+            &selected,
+            &placement
+        ),
+        Err(SnapshotRefusal::Resource(
+            conduit_ai::VectorIndexResourceRefusal::InvalidEmbeddingProfile
+        ))
+    ));
+}

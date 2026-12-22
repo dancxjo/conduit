@@ -39,6 +39,7 @@ impl From<JsonSnapshotFileRefusal> for SnapshotRefusal {
 struct Corpus<T> {
     index: String,
     generation: u64,
+    profile: conduit_ai::EmbeddingProfile,
     records: T,
 }
 
@@ -92,6 +93,13 @@ impl ExactVectorSnapshot {
         contract: &VectorIndexContract,
         records: &[Candidate],
     ) -> Result<Self, SnapshotRefusal> {
+        Self::prepare_with_members(contract, records).map(|(snapshot, _)| snapshot)
+    }
+
+    fn prepare_with_members(
+        contract: &VectorIndexContract,
+        records: &[Candidate],
+    ) -> Result<(Self, Vec<VectorIndexMember>), SnapshotRefusal> {
         let mut membership = members(contract, records)?;
         membership.sort_unstable_by(|a, b| a.source_identity.cmp(&b.source_identity));
         if membership
@@ -107,6 +115,7 @@ impl ExactVectorSnapshot {
             &Corpus {
                 index: contract.index_identity.clone(),
                 generation: contract.generation,
+                profile: contract.embedding_profile.clone(),
                 records,
             },
             &mut bytes,
@@ -132,7 +141,7 @@ impl ExactVectorSnapshot {
                 expires_at: None,
             },
         };
-        Ok(Self { bytes, reference })
+        Ok((Self { bytes, reference }, membership))
     }
 
     pub fn reference(&self) -> &BoundedResourceRef {
@@ -189,11 +198,16 @@ impl ExactVectorSearchAdapter {
         if corpus.index != contract.index_identity || corpus.generation != contract.generation {
             return Err(SnapshotRefusal::WrongGeneration);
         }
-        let canonical = ExactVectorSnapshot::prepare(&contract, &corpus.records)?;
+        if corpus.profile != contract.embedding_profile {
+            return Err(SnapshotRefusal::Resource(
+                VectorIndexResourceRefusal::InvalidEmbeddingProfile,
+            ));
+        }
+        let (canonical, membership) =
+            ExactVectorSnapshot::prepare_with_members(&contract, &corpus.records)?;
         if canonical.reference() != reference || &canonical.bytes[..bytes.len()] != bytes {
             return Err(SnapshotRefusal::WrongContent);
         }
-        let membership = members(&contract, &corpus.records)?;
         let name = authorization.authority_identity.clone();
         let state =
             VectorIndexState::from_retained_members(contract, vec![authorization], membership)
