@@ -37,8 +37,8 @@ pub struct PlaybackEchoTurn<'a> {
     pub recognition: &'a [u8],
     pub echo: PlaybackEchoSummary,
     pub disposition: PlaybackEchoTurnDisposition,
-    /// Only this event enters the ordinary addressing/commit path.
     interval: super::RecognitionInterval,
+    /// Only this event enters the ordinary addressing/commit path.
     user_event: Option<Vec<u8>>,
 }
 

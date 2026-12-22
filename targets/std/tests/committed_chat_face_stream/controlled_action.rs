@@ -97,14 +97,16 @@ pub(crate) fn prepare_at(
 impl PreparedTurn {
     pub(crate) fn qualified_turn(&self) -> super::host::hosted_microphone::PlaybackEchoTurn<'_> {
         let bound = self.evidence.bind_recognition_clip(&self.clip).unwrap();
-        PlaybackEchoTurnLimits {
+        let turn = PlaybackEchoTurnLimits {
             minimum_projected_frames: 1_600,
             minimum_projected_power_permille: 950,
             maximum_residual_power_permille: 180,
             minimum_addressing_residual_power_permille: 750,
         }
         .route(&self.recognition, &bound)
-        .unwrap()
+        .unwrap();
+        assert_eq!(turn.interval(), bound.interval());
+        turn
     }
 
     pub(crate) fn action(
