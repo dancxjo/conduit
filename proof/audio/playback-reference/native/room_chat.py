@@ -6,6 +6,7 @@ import array
 import atexit
 import collections
 import io
+import math
 import os
 import re
 import socket
@@ -50,7 +51,13 @@ def synth(text):
     assert data
     return bytes(data)
 prompts = ['Hey Pete, what is your full name?', 'Why does ice float in water?']
-cues = [synth(q) for q in prompts]
+# Give quiet consonants enough level at the distant microphone. Limit
+# peaks on the independent cue speaker only. Do not alter Pete's output.
+def cue_pcm(question):
+    source = array.array('h', synth(question))
+    return array.array('h', (round(25000 * math.tanh(v / 10000)) for v in source)).tobytes()
+
+cues = [cue_pcm(q) for q in prompts]
 print('cue frames', [len(c) // 2 for c in cues], flush=True)
 recog = H / '.local/share/conduit/pete-forebrain-recognition'
 
