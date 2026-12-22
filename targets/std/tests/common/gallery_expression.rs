@@ -1,5 +1,5 @@
 use conduit_plot::{check_syntax_document, parse_syntax_document, ProfileCatalog, StartupCatalog};
-pub(super) fn expression(source: &str, entry: &str) -> conduit_plot::PortableExpressionProgram {
+pub(crate) fn expression(source: &str, entry: &str) -> conduit_plot::PortableExpressionProgram {
     let checked =
         check_syntax_document(&parse_syntax_document(source), &StartupCatalog::new()).unwrap();
     let plan =

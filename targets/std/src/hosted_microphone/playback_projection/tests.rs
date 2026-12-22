@@ -1,4 +1,7 @@
 use super::*;
+use crate::installed_std_tests::gallery_expression as checked;
+#[path = "../../../tests/common/window_playback.rs"]
+mod window_playback;
 use conduit_core::{BootId, HostId, MonotonicClockIdentity, MonotonicInstant, TemporalScale};
 
 fn fixture_clock() -> MonotonicClockIdentity {
@@ -303,6 +306,14 @@ fn echo_correlated_recognition_stays_in_perception_and_independent_words_reach_c
         maximum_residual_power_permille: 180,
         minimum_addressing_residual_power_permille: 750,
     };
+    let program = checked::expression(window_playback::SOURCE, window_playback::ENTRY);
+    let mut evaluator = conduit_plot::PreparedPortableExpressionEvaluator::new(&program).unwrap();
+    let mut playback_clear = |bound: &BoundPlaybackEcho, accounted| {
+        let input = window_playback::input(&program, bound, accounted);
+        let decision = evaluator.evaluate(&input).unwrap();
+        assert_eq!(decision, program.evaluate(&input).unwrap());
+        decision == [1]
+    };
     for (residual, reference, projection, words, expected) in [
         (
             700_i16,
@@ -366,6 +377,10 @@ fn echo_correlated_recognition_stays_in_perception_and_independent_words_reach_c
         let length = encode_contiguous_pcm_clip_into(header, &pcm, &mut clip).unwrap();
         let clip = &clip[..length];
         let bound = evidence.bind_recognition_clip(clip).unwrap();
+        // Even an addressable interruption must not lend the Body's own
+        // speech to a speaker match. Missing coverage also fails closed.
+        assert!(!playback_clear(&bound, false));
+        assert_eq!(playback_clear(&bound, true), !reference);
         let result = conduit_tongues::recognized_result(
             Sha256::digest(clip).into(),
             length as u32,

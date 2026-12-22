@@ -17,6 +17,8 @@ pub(crate) mod experience_evidence;
 mod external_fore_conformance;
 mod face_composition;
 mod final_normalized_pattern_conformance;
+#[path = "../tests/common/gallery_expression.rs"]
+pub(crate) mod gallery_expression;
 mod gate_conformance;
 mod graphics_conformance;
 mod image_text_conformance;
