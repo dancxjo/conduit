@@ -48,7 +48,7 @@ impl Port<'_> {
         &self,
         port: &ModelPortConstraint,
         binding: &imported_onnx::ImportedPortBinding,
-    ) -> Result<(), ModelComputeRefusal> {
+    ) -> Result<u64, ModelComputeRefusal> {
         use ModelComputeRefusal::UnsupportedShape;
         let ModelValueConstraint::Tensor(value) = &port.value else {
             return Err(UnsupportedShape);
@@ -65,7 +65,7 @@ impl Port<'_> {
         {
             return Err(UnsupportedShape);
         }
-        let mut bytes = self.element.byte_width() as u64;
+        let mut bytes = self.element.byte_width();
         for (actual, (role, expected)) in tensor.axes.get().iter().zip(self.axes) {
             if actual.role != *role {
                 return Err(UnsupportedShape);
@@ -88,6 +88,6 @@ impl Port<'_> {
         if tensor.maximum_bytes != bytes {
             return Err(UnsupportedShape);
         }
-        Ok(())
+        Ok(bytes)
     }
 }

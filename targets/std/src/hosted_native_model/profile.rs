@@ -75,7 +75,16 @@ pub(super) fn validate_model(
             return Err(ModelComputeRefusal::UnsupportedShape);
         }
         for (index, port) in ports.iter().enumerate() {
-            super::port::Port::installed(layout, output, index).check(port, &bindings[index])?;
+            let bytes = super::port::Port::installed(layout, output, index)
+                .check(port, &bindings[index])?;
+            let region = if output {
+                layout.output_range(index, layout.output_width(*layout.widths().last().unwrap()))
+            } else {
+                layout.range(index)
+            };
+            if bytes != region.len() as u64 {
+                return Err(ModelComputeRefusal::UnsupportedShape);
+            }
         }
     }
     Ok(())
