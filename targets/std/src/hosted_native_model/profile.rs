@@ -237,14 +237,14 @@ pub(super) fn output_template(layout: Layout, width: usize) -> NamedTensorBundle
                         .unwrap(),
                         content_digest: tensor_content_digest(payload),
                         backing: TensorBacking::Inline(
-                            BoundedBytes::new(payload).expect("fixed scalar"),
+                            BoundedBytes::new(payload).expect("fixed tensor"),
                         ),
                     },
                 }
             })
             .collect(),
     )
-    .expect("fixed scalar template")
+    .expect("fixed tensor template")
 }
 pub(super) fn exact(
     layout: Layout,

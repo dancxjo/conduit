@@ -6,72 +6,22 @@
     target_env = "gnu"
 ))]
 #[path = "native_model_infer/allocation.rs"]
+#[allow(dead_code)]
 mod allocation;
 #[path = "common_model_infer/mod.rs"]
 mod common;
 #[path = "native_model_infer/fixture.rs"]
 #[allow(dead_code)]
 mod fixture;
-use conduit_ai::{imported_onnx::*, *};
+
 use conduit_core::*;
 use conduit_data::*;
 use conduit_plot::rust_binding::{BoundedBytes, BoundedSequence, NativeRustBinding};
 use conduit_std_host::{hosted_native_model::prepare_native_model, ExternalForeInput};
-use std::sync::Arc;
-fn imported(signature: ModelSignature) -> ImportedOnnxResource {
-    let path = std::env::var("CONDUIT_TEST_WINDOW_GRAPH").unwrap();
-    let bytes: Arc<[u8]> = std::fs::read(path).unwrap().into();
-    let binding = |a: &str, b: &str| ImportedPortBinding {
-        semantic_port: a.into(),
-        graph_name: b.into(),
-    };
-    let sidecar = OnnxSidecar {
-        graph_sha256: [
-            64, 38, 194, 95, 50, 137, 70, 87, 129, 18, 54, 89, 232, 1, 60, 83, 225, 222, 29, 106,
-            151, 186, 65, 199, 18, 230, 136, 72, 118, 140, 113, 14,
-        ],
-        graph_name: "main_graph".into(),
-        signature_identity: signature.semantic_digest().unwrap(),
-        inputs: vec![binding("window", "audio")],
-        outputs: vec![binding("features", "se")],
-    };
-    let reference = BoundedResourceRef {
-        identity: ResourceSemanticIdentity::from_digest(model_content_digest(&bytes)),
-        content_profile: ONNX_FORMAT_PROFILE.into(),
-        access_class: "proof/native-immutable-model".into(),
-        extent: ResourceExtent {
-            bytes: bytes.len() as u64,
-            items: None,
-        },
-        lifetime: ResourceLifetime {
-            version: ResourceVersionIdentity::from_digest([7; 32]),
-            expires_at: None,
-        },
-    };
-    let binding = ResourceReferenceBinding {
-        identity: reference.identity,
-        version: reference.lifetime.version,
-        content_profile: reference.content_profile.clone(),
-        access_class: reference.access_class.clone(),
-        handle: "proof/native-model".into(),
-        authority_contract: MODEL_READ_AUTHORITY.into(),
-        authority_grant: "proof/immutable-model-read".into(),
-        maximum_bytes: reference.extent.bytes,
-        maximum_items: None,
-        availability: ResourceReferenceAvailability::Available,
-    };
-    let artifact = ModelArtifact {
-        architecture_profile: "model/window-embedding@1".into(),
-        format_profile: ONNX_FORMAT_PROFILE.into(),
-        precision_profile: "tensor/f32@1".into(),
-        state_schema_version: 1,
-        signature_identity: signature.semantic_digest().unwrap(),
-        content: reference,
-    };
-    let resource = AdmittedModelResource::adopt(artifact, signature, bytes, &binding).unwrap();
+#[path = "common/window_resource.rs"]
+mod window_resource;
+use window_resource::{imported, synthetic_window};
 
-    ImportedOnnxResource::bind_with_branches(resource, &sidecar).unwrap()
-}
 #[test]
 #[ignore = "requires explicit pinned graph and installed ORT"]
 fn window_through_ordinary_play() {
@@ -92,9 +42,7 @@ fn window_through_ordinary_play() {
     );
     let mut prior = None;
     for seed in [1, 2, 1] {
-        let samples: Vec<u8> = (0..16000)
-            .flat_map(|i| (((i * seed) as f32 * 0.043).sin() * 0.03).to_le_bytes())
-            .collect();
+        let samples = synthetic_window(seed);
         let input = NamedTensorBundle::from_values(vec![NamedTensor {
             name: "window".into(),
             value: TensorValue {
