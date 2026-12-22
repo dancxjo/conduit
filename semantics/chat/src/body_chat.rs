@@ -353,7 +353,7 @@ impl BodyChatPromptState {
             let mut digest = Sha256::new();
             digest.update(b"conduit-body-chat-request-context-first-v1\0");
             if let Some(identity) = source_turn_identity {
-                digest.update(b"admitted-turn/current-exchange-v1\0");
+                digest.update(b"admitted-turn/current-exchange-v2\0");
                 digest.update((identity.len() as u64).to_le_bytes());
                 digest.update(identity.as_bytes());
             }

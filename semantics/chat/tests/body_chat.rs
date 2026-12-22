@@ -3,15 +3,15 @@ use conduit_body::{
     BodyConversationLine,
 };
 use conduit_chat::{
-    install_body_chat_catalog, BodyChatPromptState, BodyChatRole, BODY_CHAT_PROMPT_KIND,
-    MAXIMUM_BODY_CHAT_HISTORY_ITEMS, MAXIMUM_BODY_CHAT_PROMPT_BYTES,
+    BODY_CHAT_PROMPT_KIND, BodyChatPromptState, BodyChatRole, MAXIMUM_BODY_CHAT_HISTORY_ITEMS,
+    MAXIMUM_BODY_CHAT_PROMPT_BYTES, install_body_chat_catalog,
 };
 use conduit_core::{
     ActivePlayId, CheckedPlotId, HostId, LineAvailability, PlanId, SignId, SourceDocumentId,
 };
 use conduit_plot::{
-    check_syntax_document, expand_canonical_plot_for_authoring, parse_syntax_document,
-    ProfileCatalog, StartupCatalog,
+    ProfileCatalog, StartupCatalog, check_syntax_document, expand_canonical_plot_for_authoring,
+    parse_syntax_document,
 };
 
 fn context() -> BodyConversationContext {
@@ -193,10 +193,12 @@ fn each_request_binds_the_context_basis_it_consumed_without_erasing_history() {
     assert_eq!(second.context_basis.revision, 1);
     assert_ne!(first.model_context_sha256, second.model_context_sha256);
     assert_ne!(first.request_identity, second.request_identity);
-    assert!(state
-        .history()
-        .iter()
-        .any(|item| item.text().get() == "Earlier response"));
+    assert!(
+        state
+            .history()
+            .iter()
+            .any(|item| item.text().get() == "Earlier response")
+    );
 }
 
 #[test]
@@ -256,16 +258,20 @@ fn canonical_body_chat_is_an_ordinary_checked_plot() {
     );
     assert_eq!(authored.output_bindings.len(), 1);
     assert_eq!(authored.output_bindings[0].front_port_id.as_str(), "face");
-    assert!(authored
-        .expanded
-        .gears
-        .iter()
-        .any(|gear| gear.kind_id.as_str() == BODY_CHAT_PROMPT_KIND));
-    assert!(authored
-        .expanded
-        .gears
-        .iter()
-        .any(|gear| gear.kind_id.as_str() == conduit_chat::BODY_CONVERSATION_CONTEXT_KIND));
+    assert!(
+        authored
+            .expanded
+            .gears
+            .iter()
+            .any(|gear| gear.kind_id.as_str() == BODY_CHAT_PROMPT_KIND)
+    );
+    assert!(
+        authored
+            .expanded
+            .gears
+            .iter()
+            .any(|gear| gear.kind_id.as_str() == conduit_chat::BODY_CONVERSATION_CONTEXT_KIND)
+    );
     for forbidden in [
         "ollama",
         "http",
@@ -301,6 +307,15 @@ fn identical_wording_in_distinct_admitted_turns_yields_distinct_model_requests()
         let prompt: serde_json::Value = serde_json::from_slice(&request.encoded_request).unwrap();
         assert_eq!(prompt["schema"], "conduit.body/chat-prompt-value@5");
         assert_eq!(prompt["current_activity"], "answering_current_message");
+        let raw = std::str::from_utf8(&request.encoded_request).unwrap();
+        let positions = [
+            "history",
+            "instruction",
+            "current_activity",
+            "current_message",
+        ]
+        .map(|field| raw.find(&format!("\"{field}\":")).unwrap());
+        assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
         assert_eq!(prompt["source_turn_identity"], identity);
         assert_eq!(prompt["request_identity"], request.request_identity);
     }

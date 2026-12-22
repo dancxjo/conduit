@@ -1,6 +1,6 @@
 //! Unscripted room progression. The spoken encounter owns routing. The
 //! observer only learns when to listen and which committed text to render.
-use super::{host, reply, room, Instant, Owner, Questions, Viewer};
+use super::{Instant, Owner, Questions, Viewer, host, reply, room};
 use host::body_execution::{
     spoken_encounter::{OwnerEncounter, OwnerSpokenRoute, SpokenObservation},
     spoken_follow_up::ActiveSpokenFollowUp,

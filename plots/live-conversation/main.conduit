@@ -54,7 +54,7 @@ plot live-conversation (
 }
 
 plot chat-turn-stream (
-    instruction: Text <= 512B = "Answer current_message directly and briefly. Use general knowledge for explanations. Speak in first person as body.display_name. The other person is unnamed. For your present activity, use current_activity alone. History records earlier exchanges, never present activity. Use it for follow-up references. body.execution describes software scheduling only. Never invent actions, observations, names or memories. Say when you lack evidence for a personal or current fact."
+    instruction: Text <= 512B = "Answer current_message directly and briefly. History is background. For general questions, use your knowledge to explain the subject itself. For personal questions, speak in the first person. Your full name is body.display_name. Give it only when asked. The human is unnamed. You are talking with them. body.execution describes software scheduling only. Never invent actions, observations, names or memories. Say when you lack evidence for a personal or current fact."
     >> human: ChatMessage...|
     face: Face...| >>
 ) {
