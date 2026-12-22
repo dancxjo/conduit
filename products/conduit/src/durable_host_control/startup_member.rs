@@ -46,7 +46,7 @@ pub(super) struct MemberRun {
     cancellation_request: Option<conduit_std_host::RunControlRequestId>,
     cancellation_play: [u8; 64],
     remaining_frames: u32,
-    checked_drive_image: Option<[u8; 32]>,
+    checked_image: Option<[u8; 32]>,
     #[cfg(unix)]
     selected_tcp_cords: selected_tcp::SelectedTcpCords,
 }
@@ -283,7 +283,13 @@ impl DurableHostRuntime {
                     .birth_root
                     .as_deref()
                     .ok_or("member service has no installed state")?;
-                authentication::validate_current(&current.session, authenticated, actual, root)?;
+                authentication::validate_current(
+                    &current.session,
+                    authenticated,
+                    actual,
+                    root,
+                    &mut current.checked_image,
+                )?;
                 // A constructor refusal is known pre-effect, not an unknown ticket.
                 let prepared = self.host.prepare_delegated_body(
                     DelegatedBodyRequest {

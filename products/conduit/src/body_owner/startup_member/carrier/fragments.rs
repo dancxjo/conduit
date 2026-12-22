@@ -105,6 +105,7 @@ impl Carrier {
         })?;
         match self.receive()? {
             Reply::FragmentCordArmed { cord: actual } if actual.as_ref() == cord => Ok(()),
+            Reply::Refused { code } => Err(format!("member refused to arm protected Cord: {code}")),
             _ => Err("startup member armed a different protected Cord".into()),
         }
     }
@@ -126,6 +127,9 @@ impl Carrier {
     ) -> Result<(), String> {
         match self.receive()? {
             Reply::FragmentCordPrepared { cord: actual } if actual.as_ref() == cord => Ok(()),
+            Reply::Refused { code } => {
+                Err(format!("member refused to prepare protected Cord: {code}"))
+            }
             _ => Err("startup member retained a different protected Cord".into()),
         }
     }
@@ -140,6 +144,9 @@ impl Carrier {
         })?;
         match self.receive()? {
             Reply::FragmentCordsReady { receipt: actual } if actual.as_ref() == receipt => Ok(()),
+            Reply::Refused { code } => Err(format!(
+                "member refused to confirm protected Cord readiness: {code}"
+            )),
             _ => Err("startup Cord readiness differs from the fragment preparation".into()),
         }
     }

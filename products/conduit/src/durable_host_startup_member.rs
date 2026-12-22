@@ -1,6 +1,7 @@
 //! Original joined custody and typed member startup authentication.
 use super::*;
 /// Read the independently selected owner pin, matched to original joined custody.
+#[cfg(test)]
 pub(crate) fn current_joined_owner_pin(
     state_dir: &Path,
 ) -> Result<conduit_body::FederationPeer, String> {
@@ -33,26 +34,6 @@ pub(crate) fn current_joined_credential(
 ) -> Result<conduit_body::MembershipCredential, String> {
     let installation = read_installation(&state_dir.join("installation.json"))?;
     membership::load_joined_credential(state_dir, &installation)
-}
-
-/// Reuse only deterministic IMAGE checks for identical installation bytes.
-pub(crate) fn current_joined_drive_custody(
-    state: &Path,
-    checked_image: &mut Option<[u8; 32]>,
-) -> Result<
-    (
-        conduit_body::MembershipCredential,
-        conduit_body::FederationPeer,
-    ),
-    String,
-> {
-    let installation = installation_read::read_installation_for_member_drive(
-        &state.join("installation.json"),
-        checked_image,
-    )?;
-    let (credential, contact) =
-        membership::selected_custody_for_installation(state, &installation)?;
-    Ok((credential, contact.owner))
 }
 
 /// Credential and pinned owner verified together for one startup command.
@@ -104,8 +85,15 @@ impl JoinedStartupCustody {
     }
 }
 
-pub(crate) fn current_joined_startup_custody(state: &Path) -> Result<JoinedStartupCustody, String> {
-    let installation = read_installation(&state.join("installation.json"))?;
+/// Reuse only deterministic IMAGE checks for identical installation bytes.
+pub(crate) fn current_joined_startup_custody(
+    state: &Path,
+    checked_image: &mut Option<[u8; 32]>,
+) -> Result<JoinedStartupCustody, String> {
+    let installation = installation_read::read_installation_for_member_drive(
+        &state.join("installation.json"),
+        checked_image,
+    )?;
     let (credential, contact) =
         membership::selected_custody_for_installation(state, &installation)?;
     Ok(JoinedStartupCustody {

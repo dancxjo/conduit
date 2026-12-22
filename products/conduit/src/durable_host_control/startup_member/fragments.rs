@@ -34,7 +34,13 @@ impl MemberRun {
             return Err("fragment preparation differs from authenticated Body Play".into());
         }
         let actual = host.advertisement();
-        authentication::validate_current(&self.session, authenticated, actual, root)?;
+        authentication::validate_current(
+            &self.session,
+            authenticated,
+            actual,
+            root,
+            &mut self.checked_image,
+        )?;
         let local_fragments = plan
             .plots
             .iter()
@@ -94,7 +100,13 @@ impl MemberRun {
         let Authentication::Authenticated(authenticated) = &self.authentication else {
             return Err("startup original owner is not authenticated".into());
         };
-        authentication::validate_current(&self.session, authenticated, host.advertisement(), root)?;
+        authentication::validate_current(
+            &self.session,
+            authenticated,
+            host.advertisement(),
+            root,
+            &mut self.checked_image,
+        )?;
         if self.active_fragments.is_some() {
             return Err("member Cord requires the original uncommitted preparation".into());
         }
@@ -129,7 +141,7 @@ impl MemberRun {
     }
 
     pub(super) fn confirm_fragment_cords(
-        &self,
+        &mut self,
         host: &StdHost,
         root: &Path,
         receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
@@ -137,7 +149,13 @@ impl MemberRun {
         let Authentication::Authenticated(authenticated) = &self.authentication else {
             return Err("startup original owner is not authenticated".into());
         };
-        authentication::validate_current(&self.session, authenticated, host.advertisement(), root)?;
+        authentication::validate_current(
+            &self.session,
+            authenticated,
+            host.advertisement(),
+            root,
+            &mut self.checked_image,
+        )?;
         if self.scope.is_none() || self.active_fragments.is_some() {
             return Err("member Cord readiness requires an uncommitted preparation".into());
         }
@@ -164,7 +182,13 @@ impl MemberRun {
         let Authentication::Authenticated(authenticated) = &self.authentication else {
             return Err("startup original owner is not authenticated".into());
         };
-        authentication::validate_current(&self.session, authenticated, host.advertisement(), root)?;
+        authentication::validate_current(
+            &self.session,
+            authenticated,
+            host.advertisement(),
+            root,
+            &mut self.checked_image,
+        )?;
         let committed = self.committed_startup(biography)?;
         let (_, plan, _) = self.scope.as_ref().ok_or("startup scope is absent")?;
         let prepared = self
@@ -190,7 +214,13 @@ impl MemberRun {
         let Authentication::Authenticated(authenticated) = &self.authentication else {
             return Err("startup original owner is not authenticated".into());
         };
-        authentication::validate_current(&self.session, authenticated, host.advertisement(), root)?;
+        authentication::validate_current(
+            &self.session,
+            authenticated,
+            host.advertisement(),
+            root,
+            &mut self.checked_image,
+        )?;
         if self
             .fragments
             .as_ref()
@@ -261,7 +291,13 @@ impl MemberRun {
         let Authentication::Authenticated(authenticated) = &self.authentication else {
             return Err("startup original owner is not authenticated".into());
         };
-        authentication::validate_current(&self.session, authenticated, host.advertisement(), root)?;
+        authentication::validate_current(
+            &self.session,
+            authenticated,
+            host.advertisement(),
+            root,
+            &mut self.checked_image,
+        )?;
         if &authenticated.global_play != global_play {
             return Err("abort belongs to a different authenticated Body Play".into());
         }
