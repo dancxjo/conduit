@@ -3,8 +3,8 @@ mod cord_stages;
 use crate::checked_syntax::{
     CanonicalStartupValue, CheckedCanonicalCord, CheckedCanonicalGear, CheckedCanonicalPlot,
     CheckedCordStage, CheckedStartupBinding, CheckedStartupParameter, CheckedSyntaxDocument,
-    KindSignature, SourceSugarExpansion, SourceSugarOperandBinding, StartupCatalog,
-    StartupParameterSignature, SyntaxCheckDiagnostic, SyntaxCheckError,
+    KindSignature, SourceSugarOperandBinding, StartupCatalog, StartupParameterSignature,
+    SyntaxCheckDiagnostic, SyntaxCheckError,
 };
 use crate::prelude::*;
 use crate::syntax::{
@@ -24,6 +24,7 @@ mod lexical_plots;
 mod matched_route;
 mod resolution;
 mod shared_pool;
+mod source_sugar;
 mod specialization;
 mod structured_selector;
 use resolution::is_atomic_literal;
@@ -106,7 +107,8 @@ pub(crate) fn check_document(
         &unresolved_plot_signatures,
         &plot_fronts,
     )?;
-    let plots = specialize_named_type_parameters(plots, catalog)?;
+    let specialization::SpecializedPlots { plots, instances } =
+        specialize_named_type_parameters(plots, catalog)?;
     let plot_signatures = plot_signatures(&plots)?;
     let mut plot_fronts = BTreeMap::new();
     for plot in &plots {
@@ -120,30 +122,15 @@ pub(crate) fn check_document(
         checked_plots.push(check_plot(plot, catalog, &plot_signatures, &plot_fronts)?);
     }
     checked_plots.sort_by(|left, right| left.name.cmp(&right.name));
-    let source_sugar_expansions = pending_source_sugar_expansions
-        .into_iter()
-        .chain(
+    let source_sugar_expansions = source_sugar::bind(
+        pending_source_sugar_expansions.into_iter().chain(
             plots
                 .iter()
                 .filter_map(|plot| expression_body_expansion(plot, &glyph_notation_scope)),
-        )
-        .map(|expansion| SourceSugarExpansion {
-            checked_plot_id: checked_plots
-                .iter()
-                .find(|plot| plot.name == expansion.plot)
-                .expect("source sugar names the Plot checked in this document")
-                .checked_plot_id
-                .clone(),
-            plot: expansion.plot,
-            authored: expansion.authored,
-            source_span: expansion.source_span,
-            ordinary_kind: expansion.ordinary_kind,
-            input_ports: expansion.input_ports,
-            output_ports: expansion.output_ports,
-            operand_bindings: expansion.operand_bindings,
-            canonical_replacement: expansion.canonical_replacement,
-        })
-        .collect();
+        ),
+        &checked_plots,
+        &instances,
+    );
     let mut structured_types =
         catalog
             .structured_types_by_value_kind()

@@ -56,6 +56,12 @@ and refuses a mismatched collection Type. With `sans glyphs` the same checked
 operation can instead be bound explicitly as `&>`; outside that local scope
 the standard `&>` retains its ordinary `flow/zip` meaning.
 
+The hosted proof also runs both aliases inside the complete sealed dot-product
+Plan, through traversal, pairing, Fold and held result acknowledgment. Both
+aliases produce the same integer result and reserve the same checked queues
+and Fold storage as the named Gear at each size. Inspection pairs the glyph's
+authored span with its exact checked generic Plot instance.
+
 The Unicode and explicitly rebound ASCII spellings have identical checked and
 expanded Plot identities. Each sealed Plan retains its own authored Source
 identity. The named version exposes the intermediate Gear and its ports, which
