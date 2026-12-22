@@ -74,6 +74,7 @@ fn recover(root: &Path, reference: &BoundedResourceRef) {
     let result = gallery_play::search(adapter, query);
     assert_eq!(result.hits.len(), N);
     assert_eq!(result.candidate_count, N as u32);
+    gallery_play::verify_margin(&result, c.generation, manifest.pages().len());
     assert_eq!(result.hits[0].score.value(), 1.0);
     let mut stale = result.hits[0].clone();
     stale.index_generation += 1;
