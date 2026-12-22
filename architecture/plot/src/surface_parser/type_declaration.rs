@@ -1,6 +1,9 @@
 //! Lossless syntax for authored nominal semantic Types.
 
+mod application;
 mod integer;
+
+use application::split_generic_application;
 
 use super::Parser;
 use crate::prelude::*;
@@ -330,6 +333,15 @@ impl Parser<'_> {
         if let Some((value_type, argument_sources)) =
             split_generic_application(source).filter(|(_, arguments)| !arguments.is_empty())
         {
+            if matches!(value_type, "collection" | "sequence") {
+                return self.parse_container_application(
+                    value_type,
+                    &argument_sources,
+                    source,
+                    span,
+                    depth,
+                );
+            }
             if !is_name(value_type) && !value_type.split('/').all(is_name) {
                 return Err(self.invalid_statement(line, start));
             }
@@ -368,58 +380,6 @@ impl Parser<'_> {
             span,
         })
     }
-}
-
-fn split_generic_application(source: &str) -> Option<(&str, Vec<&str>)> {
-    let source = source.trim();
-    let Some(open) = source.find('<') else {
-        return Some((source, Vec::new()));
-    };
-    if !source.ends_with('>') || open == 0 {
-        return None;
-    }
-    let name = source[..open].trim();
-    let body = &source[open + 1..source.len() - 1];
-    let mut arguments = Vec::new();
-    let mut depth = 0_u16;
-    let mut parentheses = 0_u16;
-    let mut brackets = 0_u16;
-    let mut start = 0;
-    for (index, character) in body.char_indices() {
-        match character {
-            '<' if body.as_bytes().get(index + 1) != Some(&b'=')
-                && body.as_bytes().get(index.wrapping_sub(1)) != Some(&b'.') =>
-            {
-                depth = depth.checked_add(1)?;
-            }
-            '>' => depth = depth.checked_sub(1)?,
-            '(' => parentheses = parentheses.checked_add(1)?,
-            ')' => parentheses = parentheses.checked_sub(1)?,
-            '[' => brackets = brackets.checked_add(1)?,
-            ']' => brackets = brackets.checked_sub(1)?,
-            ',' if depth == 0 && parentheses == 0 && brackets == 0 => {
-                let argument = body[start..index].trim();
-                if argument.is_empty() {
-                    return None;
-                }
-                if arguments.len() >= 15 {
-                    return None;
-                }
-                arguments.push(argument);
-                start = index + 1;
-            }
-            _ => {}
-        }
-    }
-    if depth != 0 || parentheses != 0 || brackets != 0 {
-        return None;
-    }
-    let argument = body[start..].trim();
-    if argument.is_empty() {
-        return None;
-    }
-    arguments.push(argument);
-    Some((name, arguments))
 }
 
 impl Parser<'_> {

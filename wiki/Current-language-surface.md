@@ -200,14 +200,20 @@ A typed parameter binds an exact checking-time Info value; an unannotated
 parameter still binds a Type:
 
 ```conduit
-type Vector<T, N: U16> = collection T = N
-type Tier<T, Capacity: U16> = sequence T <= Capacity
+type Vector<T, N: U16> = collection<T, N>
+type Tier<T, Capacity: U16> = sequence<T, Capacity>
 type Window<H: U16, D: U16> = {
     window: Vector<U8, (H + 1) * D>
     history: Vector<Vector<U8, D>, H>
 }
 type Window2x64 = Window<2, 64>
 ```
+
+`collection<T, N>` requires exactly N elements. `sequence<T, N>` admits
+zero through N elements. The formatter retains existing `collection T = N`
+and `sequence T <= N` spellings, which remain accepted. Use
+`sequence T in Min..=Max` when the lower bound matters. Changing spellings
+changes the Source identity and preserves the checked Type.
 
 The Window computes 192 items and a two-by-64 history. The first Info profile
 uses U16 or a checked U16 refinement. Literals, `+`, `*`, and parentheses have
