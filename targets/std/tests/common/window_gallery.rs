@@ -36,24 +36,26 @@ pub(super) fn verify([a, b, repeat]: [Vec<f32>; 3]) {
         },
     };
     let embed = |v| Embedding::from_values(profile.clone(), v).unwrap();
-    let records: Vec<_> = [a, b]
-        .into_iter()
-        .enumerate()
-        .map(|(i, v)| ExactVectorSearchCandidate {
-            record: VectorRecord {
-                value: format!("slot/{i}"),
-                embedding: embed(v),
-                source_identity: format!("tone/{i}"),
-                resource_identity: format!("record/{i}"),
-                metadata: vec![],
-                temporal_provenance: None,
-            },
-            temporal_source: TemporalSource::Event,
-            boundary: None,
-            transition: None,
-            validity: TemporalValidity::Current,
-        })
-        .collect();
+    let records = || {
+        [a, b]
+            .into_iter()
+            .enumerate()
+            .map(|(i, v)| ExactVectorSearchCandidate {
+                record: VectorRecord {
+                    value: format!("slot/{i}"),
+                    embedding: embed(v),
+                    source_identity: format!("tone/{i}"),
+                    resource_identity: format!("record/{i}"),
+                    metadata: vec![],
+                    temporal_provenance: None,
+                },
+                temporal_source: TemporalSource::Event,
+                boundary: None,
+                transition: None,
+                validity: TemporalValidity::Current,
+            })
+            .collect::<Vec<_>>()
+    };
     const PRODUCER: &str = "CONDUIT_TEST_TONE_PRODUCER_ROOT";
     const COMMITTED: i32 = 73;
     let producer = std::env::var_os(PRODUCER);
@@ -62,10 +64,11 @@ pub(super) fn verify([a, b, repeat]: [Vec<f32>; 3]) {
         Some(dir) => dir.path(),
         None => std::path::Path::new(producer.as_ref().unwrap()),
     };
+    let snapshots = root.join("snapshots");
     let storage = |r: &BoundedResourceRef, boot: &str, write| {
         let limit = conduit_std_offers::JSON_SNAPSHOT_MAXIMUM_BYTES;
         (
-            selection::selection(root, boot, write, r.clone(), limit),
+            selection::selection(&snapshots, boot, write, r.clone(), limit),
             selection::binding(boot, write, r.clone(), limit).0,
         )
     };
@@ -73,20 +76,17 @@ pub(super) fn verify([a, b, repeat]: [Vec<f32>; 3]) {
         let (w, p) = storage(s.reference(), "producer", true);
         s.publish(&w, &p).unwrap();
     };
-    let reference = {
+    if producer.is_some() {
+        std::fs::create_dir(&snapshots).unwrap();
+        std::fs::create_dir(root.join("state")).unwrap();
+        let records = records();
         let m = ExactVectorManifest::prepare(&c, &records).unwrap();
-        if producer.is_some() {
-            for item in &records {
-                publish(&ExactVectorSnapshot::prepare(&c, std::slice::from_ref(item)).unwrap());
-            }
-            publish(m.root());
-            // Leave without running destructors on the publication stack.
-            std::process::exit(COMMITTED);
+        for item in &records {
+            publish(&ExactVectorSnapshot::prepare(&c, std::slice::from_ref(item)).unwrap());
         }
-        // The owner predicts the exact reference from independent deterministic
-        // inference. It retains no publication handles or producer grants.
-        m.root().reference().clone()
-    };
+        super::gallery_current::commit(root, m.root());
+        std::process::exit(COMMITTED);
+    }
     drop(records);
     let child = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
@@ -100,13 +100,14 @@ pub(super) fn verify([a, b, repeat]: [Vec<f32>; 3]) {
         .status()
         .unwrap();
     assert_eq!(child.code(), Some(COMMITTED));
+    let reference = super::gallery_current::recover(root);
     let (reader, p) = storage(&reference, "consumer", false);
     let m = ExactVectorManifest::read(&c, &reader, &p).unwrap();
     let pages: Vec<_> = m
         .pages()
         .iter()
         .map(|r| storage(r, "consumer", false))
-        .collect();
+        .collect::<Vec<_>>();
     let grant = VectorIndexAuthorization {
         authority_identity: "proof/query".into(),
         authority: VectorIndexAuthority {

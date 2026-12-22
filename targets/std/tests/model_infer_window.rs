@@ -5,8 +5,11 @@
     target_arch = "x86_64",
     target_env = "gnu"
 ))]
-#[path = "native_model_infer/allocation.rs"]
-mod allocation;
+#[path = "common/gallery_current.rs"]
+mod gallery_current;
+#[path = "common/model_sink.rs"]
+mod model_sink;
+use gallery_current::allocation;
 #[path = "common_model_infer/mod.rs"]
 mod common;
 #[path = "native_model_infer/fixture.rs"]
@@ -58,9 +61,10 @@ fn window_through_ordinary_play() {
             .bind_recognition_clip(&turn.clip)
             .unwrap()
             .interval();
-        let (window, calls, bytes) =
-            allocation::measure(|| converter.project(interval, &turn.clip, 441, &mut samples));
-        assert_eq!((calls, bytes), (0, 0));
+        let (window, observation) = allocation::probe::observe(|| {
+            converter.project(interval, &turn.clip, 441, &mut samples)
+        });
+        assert_eq!(observation.allocation_attempts, 0);
         let window = window.unwrap();
         assert_eq!((window.offset(), window.frames()), (441, 16000));
         assert_eq!(window.source(), turn.qualified_turn().interval());
@@ -87,8 +91,8 @@ fn window_through_ordinary_play() {
             track: ConnectionTrack::Payload,
             bytes: input.encode().unwrap(),
         }];
-        let mut sink = allocation::Sink::new();
-        let mut probe = allocation::Probe::default();
+        let mut sink = model_sink::Sink::new();
+        let mut probe = allocation::Timer::new(&host);
         let mut events = Vec::new();
         let result = host.run_external_plot_to(
             plan.fragments[0].clone(),
@@ -97,7 +101,6 @@ fn window_through_ordinary_play() {
             &mut events,
             &mut probe,
         );
-        allocation::stop();
         let report = result.unwrap();
         assert!(matches!(
             report.observations.last().map(|v| &v.kind),
@@ -105,10 +108,8 @@ fn window_through_ordinary_play() {
                 disposition: TerminalDisposition::Completed
             })
         ));
-        assert_eq!(
-            (probe.phases, probe.calls, probe.bytes, sink.calls),
-            (2, 0, 0, 1)
-        );
+        probe.assert_no_play_allocation();
+        assert_eq!(sink.calls, 1);
         let output = NamedTensorBundle::decode(&sink.bytes[..sink.length]).unwrap();
         assert_eq!(output.get().len(), 1);
         let item = &output.get()[0];

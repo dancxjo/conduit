@@ -162,6 +162,12 @@ impl ExactVectorSnapshot {
         &self.reference
     }
 
+    /// Exact prepared JsonText input for a selected snapshot publication Gear.
+    /// Preparing bytes alone neither publishes a generation nor grants access.
+    pub fn json_text(&self) -> &[u8] {
+        &self.bytes[..self.reference.extent.bytes as usize]
+    }
+
     pub fn publish(
         &self,
         selected: &SelectedJsonSnapshotResidence,
