@@ -422,7 +422,7 @@ fn private_label_requires_fresh_face_and_never_mutates_shared_history() {
     state.receive_committed_human("a", b"Question").unwrap();
     let source = state.face().unwrap();
     let next = source.revision + 1;
-    let prepare = |label| project(&source, &source.identity, "a", label, next);
+    let prepare = |label: Option<&str>| project(&source, &source.identity, "a", label, next);
     assert_eq!(prepare(None).unwrap(), None);
     assert_eq!(
         project(&source, &source.identity, "absent", Some("Alex"), next).unwrap(),
