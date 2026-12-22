@@ -1,116 +1,13 @@
-//! Run the externally supplied query through the installed search Gear and
-//! collect its actual output. No fixture request source or sink is installed.
 use super::*;
-use crate::{ExternalForeDelivery, ExternalForeInput, ExternalForeOutputAdapter};
-use conduit_core::{ConnectionTrack, PortDirection};
-use conduit_planner::{ConnectionQueueLimits, ForeBoundaryKey};
-
-const SOURCE: &str = r#"plot query-gallery (
-    >> query: retrieval/similarity-query@1
-    hits: retrieval/similarity-hits@1 >>
-) {
-    search: retrieval/vector-search(4096, 16384, 65536, 24)
-    query >> search.query
-    search.hits >> hits
-}
-"#;
-
-#[derive(Default)]
-struct Output(Option<Vec<u8>>);
-impl ExternalForeOutputAdapter for Output {
-    fn deliver(&mut self, value: ExternalForeDelivery) -> Result<(), String> {
-        if value.track == ConnectionTrack::Payload {
-            assert!(self.0.is_none());
-            self.0 = Some(value.bytes.to_vec());
-        }
-        Ok(())
-    }
-}
-
+use crate as host;
+#[path = "../../tests/common/gallery_search.rs"]
+mod installed_search;
 pub(super) fn search(
     adapter: ExactVectorSearchAdapter,
     query: Vec<u8>,
 ) -> VectorSearchValue<String> {
-    let mut startup = StartupCatalog::new();
-    let mut profiles = ProfileCatalog::new();
-    conduit_ai::install_vector_search_catalog(&mut startup, &mut profiles).unwrap();
-    let checked = check_syntax_document(&parse_syntax_document(SOURCE), &startup).unwrap();
-    let authored =
-        conduit_plot::expand_canonical_plot_for_authoring(&checked, "query-gallery", &profiles)
-            .unwrap();
-    let mut installed = StdHost::new_with_vector_search(
-        StdHostConfig {
-            host_id: "host/gallery".into(),
-            boot_id: "boot/gallery".into(),
-            offer_generation: OfferGeneration(1),
-        },
-        StdHostComposition::minimal(),
-        Box::new(adapter),
-    )
-    .unwrap();
-    let hosts = [installed.advertisement().clone()];
-    let placements =
-        conduit_planner::default_expanded_placements(&authored.expanded, &hosts).unwrap();
-    let boundaries = [
-        (PortDirection::Input, "query", 4096),
-        (PortDirection::Output, "hits", 16384),
-    ]
-    .into_iter()
-    .map(|(direction, name, byte_capacity)| {
-        (
-            ForeBoundaryKey {
-                direction,
-                front_port_id: name.into(),
-                track: ConnectionTrack::Payload,
-            },
-            ConnectionQueueLimits {
-                item_capacity: 1,
-                byte_capacity,
-            },
-        )
-    })
-    .collect();
-    let plan = conduit_planner::plan_expanded_authoring_with_options(
-        &authored,
-        &hosts,
-        &placements,
-        &[BaseImplementationId::from("conduit.base/local@1")],
-        conduit_planner::PlanningOptions {
-            connection_bases: &BTreeMap::new(),
-            line_candidates: &BTreeMap::new(),
-            connection_item_capacity: 1,
-            connection_byte_capacity: 16384,
-            authority_grants: &[],
-            protected_resource_grants: &[],
-            line_offers: &[],
-        },
-        &boundaries,
-    )
-    .unwrap();
-    assert!(conduit_core::verify_plan(&plan));
-    let mut output = Output::default();
-    let report = installed
-        .run_external_plot_to(
-            plan.fragments[0].clone(),
-            &[ExternalForeInput {
-                front_port_id: "query".into(),
-                track: ConnectionTrack::Payload,
-                bytes: query,
-            }],
-            &mut output,
-            &mut Vec::new(),
-            &mut RecordingTimer { waits: Vec::new() },
-        )
-        .unwrap();
-    assert!(matches!(
-        report.observations.last().map(|item| &item.kind),
-        Some(conduit_core::ObservationKind::PlanTerminal {
-            disposition: TerminalDisposition::Completed
-        })
-    ));
-    serde_json::from_slice(&output.0.unwrap()).unwrap()
+    installed_search::search(adapter, query)
 }
-
 #[path = "../../../../plots/live-conversation/proof/familiarity.rs"]
 mod proof;
 

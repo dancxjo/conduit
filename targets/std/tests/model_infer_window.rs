@@ -25,6 +25,8 @@ use conduit_std_host::{hosted_native_model::prepare_native_model, ExternalForeIn
 #[path = "common/window_resource.rs"]
 mod window_resource;
 use window_resource::imported;
+#[path = "common/window_gallery.rs"]
+mod window_gallery;
 
 #[test]
 #[ignore = "requires explicit pinned graph and installed ORT"]
@@ -46,6 +48,7 @@ fn window_through_ordinary_play() {
     );
     let converter = PreparedRecognitionWindow::prepare().unwrap();
     let mut prior = None;
+    let mut vectors = Vec::new();
     let mut samples = vec![0; 64000];
     for (index, seed) in [1, 2, 1].into_iter().enumerate() {
         let raw = tone(seed);
@@ -121,12 +124,21 @@ fn window_through_ordinary_play() {
             .0
             .iter()
             .all(|v| f32::from_le_bytes(*v).is_finite()));
+        vectors.push(
+            raw.as_slice()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| f32::from_le_bytes(*b))
+                .collect(),
+        );
         if let Some(ref first) = prior {
             assert_eq!(first == &output, seed == 1);
         } else {
             prior = Some(output);
         }
     }
+    window_gallery::verify(vectors.try_into().unwrap());
 }
 
 fn tone(seed: i32) -> Vec<i16> {
