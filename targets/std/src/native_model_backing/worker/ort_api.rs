@@ -5,6 +5,7 @@ use super::super::{NativeBackingRefusal, NativeCpuProfile};
 use crate::native_model_backing::{Layout, MAX_PAYLOAD, MAX_PORTS};
 use ort_sys::*;
 use sha2::{Digest, Sha256};
+use signature::Signature;
 use std::{
     ffi::{CStr, CString},
     io::Read,
@@ -168,16 +169,6 @@ impl NativeSession {
                     } else {
                         width
                     };
-                    let dimensions = [extent as i64];
-                    let rank = if is_output {
-                        layout.output_rank()
-                    } else {
-                        layout.rank()
-                    };
-                    let shape = dimensions
-                        .get(..rank)
-                        .ok_or(NativeBackingRefusal::UnsupportedProfile)?;
-                    let element = signature::element(layout, is_output, port);
                     let range = if is_output {
                         layout.output_range(port, extent)
                     } else {
@@ -189,19 +180,16 @@ impl NativeSession {
                         elements[port].byte_width() as usize,
                     )?;
                     let region = io.add(offset).cast();
-                    check(
+                    *slot = signature::Binding {
+                        symbols: &[(c"sequence", width as i64)],
+                    }
+                    .create(
                         api,
-                        (api.CreateTensorWithDataAsOrtValue)(
-                            memory,
-                            region,
-                            range.len(),
-                            shape.as_ptr(),
-                            shape.len(),
-                            element,
-                            slot,
-                        ),
+                        memory,
+                        layout.port(is_output, port),
+                        region,
+                        range.len(),
                     )?;
-                    storage::verify(api, *slot, region, range.len(), element, shape)?;
                 }
                 bindings.push(Bindings { input, output });
             }

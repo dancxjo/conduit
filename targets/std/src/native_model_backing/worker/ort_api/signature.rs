@@ -1,15 +1,17 @@
 //! Reconcile the loaded API23 session with the fixed I/O bindings before warmup.
 //! The digest-pinned graph and imported constraints remain mandatory. API23
 //! alone cannot distinguish an absent shape from an explicitly scalar shape.
+mod binding;
 use super::{check, NativeBackingRefusal};
 use crate::native_model_backing::Layout;
+pub(super) use binding::Binding;
 use ort_sys::*;
 use std::{ffi::CStr, ptr};
 
 const ELEMENT: ONNXTensorElementDataType =
     ONNXTensorElementDataType::ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT;
 
-pub(super) fn element(layout: Layout, output: bool, index: usize) -> ONNXTensorElementDataType {
+fn element(layout: Layout, output: bool, index: usize) -> ONNXTensorElementDataType {
     match (if output {
         layout.output_elements()
     } else {
@@ -26,7 +28,7 @@ pub(super) fn element(layout: Layout, output: bool, index: usize) -> ONNXTensorE
 
 // A signature describes the loaded graph only. It grants neither a
 // concrete tensor extent nor admission to the executable profile set.
-trait Signature: Copy {
+pub(super) trait Signature: Copy {
     fn inputs(self) -> &'static [&'static CStr];
     fn outputs(self) -> &'static [&'static CStr];
     fn port(self, output: bool, index: usize) -> (ONNXTensorElementDataType, &'static [Axis]);
@@ -201,7 +203,7 @@ unsafe fn verify_tensor(
 }
 
 #[derive(Clone, Copy)]
-enum Axis {
+pub(super) enum Axis {
     Fixed(i64),
     Named(&'static CStr),
 }

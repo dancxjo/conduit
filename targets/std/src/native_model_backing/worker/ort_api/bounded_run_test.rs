@@ -96,35 +96,27 @@ unsafe fn run(
     } = input;
 
     let mut inputs = [ptr::null_mut(); 3];
-    let int = ONNXTensorElementDataType::ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64;
-    let shape = [1, lengths[0]];
+    let binding = Binding {
+        symbols: &[(c"batch_size", 1), (c"phonemes", lengths[0])],
+    };
+    let n = usize::try_from(lengths[0]).unwrap();
     let parts = [
-        (
-            tokens.as_mut_ptr().cast(),
-            lengths[0] as usize * 8,
-            int,
-            &shape[..],
-        ),
-        (lengths.as_mut_ptr().cast(), 8, int, &[1][..]),
-        (scales.as_mut_ptr().cast(), 12, ELEMENT, &[3][..]),
+        (tokens.as_mut_ptr().cast(), size_of_val(&tokens[..n])),
+        (lengths.as_mut_ptr().cast(), size_of_val(&lengths[..])),
+        (scales.as_mut_ptr().cast(), size_of_val(&scales[..])),
     ];
     let mut output = ptr::null_mut();
     unsafe {
-        for (slot, (data, bytes, kind, dims)) in inputs.iter_mut().zip(parts) {
-            check(
-                api,
-                (api.CreateTensorWithDataAsOrtValue)(
+        for (port, (slot, (data, bytes))) in inputs.iter_mut().zip(parts).enumerate() {
+            *slot = binding
+                .create(
+                    api,
                     memory,
+                    Checkpoint::Exact.port(false, port),
                     data,
                     bytes,
-                    dims.as_ptr(),
-                    dims.len(),
-                    kind,
-                    slot,
-                ),
-            )
-            .unwrap();
-            storage::verify(api, *slot, data, bytes, kind, dims).unwrap();
+                )
+                .unwrap();
         }
         let names = [
             c"input".as_ptr(),
