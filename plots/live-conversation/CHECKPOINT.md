@@ -234,6 +234,20 @@ ms, first commit 222–274 ms after submission and first Ryan packet 25–45
 ms after handoff. These measurements exclude endpoint silence and do not
 establish audible latency, human intelligibility or a standing owner Wake.
 
+A stricter rerun checked all words of each follow-up before Chat admission.
+The first words “And”, “What” and “And” survived. A missing word, wrong
+turn, extra speech or failed cue player now fails the context trial.
+These assertions apply only to the synthetic cues. Participant speech
+has no expected transcript.
+
+All four expected capitals reached committed output in one Play and all
+four Ryan segments drained. Recognition took 293–359 ms and submission
+to commit took 254–286 ms. The separate room transcription recovered
+Tokyo and Paris only. Forward versus reversed scores were 0.665/0.278,
+0.676/0.348, 0.756/0.675 and 0.642/0.283. The narrow third margin leaves
+the pronunciation of Rome unresolved. Both mixers returned to their
+initial settings and the USB capture handle closed.
+
 ### Acoustic return and segment spacing
 
 Both synthetic room modes use NumPy and SciPy on Forebrain. The observer
