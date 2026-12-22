@@ -460,3 +460,37 @@ fn actual_family_capture_and_private_import_preserve_parameter_native_custody() 
     assert_eq!(imported.checked_type().value_type, private.value_type);
     assert_eq!(imported.checked_type().invariants, private.invariants);
 }
+
+#[test]
+fn container_application_preserves_imported_type_meaning_across_new_package_content() {
+    let manifest_source =
+        "pack example/containers (\n version = 1.0.0\n) {\n ship Cells\n ship Buffer\n}\n";
+    let manifest = parse_syntax_document(manifest_source);
+    let sources = [
+        "type Cells<T, N: U16> = collection T = N\ntype Buffer<T, N: U16> = sequence Cells<T, N> <= N\n",
+        "type Cells<T, N: U16> = collection<T, N>\ntype Buffer<T, N: U16> = sequence<Cells<T, N>, N>\n",
+    ];
+    let consumer =
+        "with example/containers/Buffer as Readings\ntype Value = Readings<U8 in 1..=8, 3>\n";
+    let [old, new] = sources.map(|source| {
+        let members = [PackageMemberSource {
+            path: "main",
+            source,
+        }];
+        let bundle =
+            CheckedPackageBundle::from_sources(manifest_source, &manifest.packages[0], &members)
+                .unwrap();
+        let exports = PackageExportCatalog::from_bundle(
+            &bundle,
+            manifest_source,
+            &manifest.packages[0],
+            &members,
+        )
+        .unwrap();
+        let mut catalog = StartupCatalog::new();
+        exports.install_shipped_types(&mut catalog).unwrap();
+        (bundle.package.content_digest, value(consumer, &catalog))
+    });
+    assert_ne!(old.0, new.0);
+    assert_eq!(old.1, new.1);
+}
