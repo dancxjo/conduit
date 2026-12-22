@@ -1,7 +1,12 @@
 //! Replay captured worker observations at their own producer instants.
 use super::*;
 
-pub(super) fn compare(plan: &Plan, hosts: &[HostAdvertisement; 3], records: &[Snapshot; 2]) {
+pub(super) fn compare(
+    plan: &Plan,
+    hosts: &[HostAdvertisement; 3],
+    records: &[Snapshot; 2],
+    mut workers: Option<&mut [StdHost; 2]>,
+) {
     let members = &plan.fragments[0].shared_pools[0].realization_envelope;
     let mut startup = conduit_plot::StartupCatalog::new();
     let mut profile = conduit_plot::ProfileCatalog::new();
@@ -106,6 +111,7 @@ pub(super) fn compare(plan: &Plan, hosts: &[HostAdvertisement; 3], records: &[Sn
     let mut pool =
         HostedSharedPool::<2, 256, 32>::new(plan, 0, pool_id.clone(), NodeId(10), 1).unwrap();
     let mut occupied = Vec::new();
+    let mut assignments = Vec::new();
     // Controlled service curves cross at 10 bytes. These are policy probes,
     // never estimates of either physical provider's measured performance.
     for (turn, size, expected) in [
@@ -217,12 +223,19 @@ pub(super) fn compare(plan: &Plan, hosts: &[HostAdvertisement; 3], records: &[Sn
                 result.account.choice,
                 Some(PoolCostChoiceBasis::MinimumPredictedCompletion)
             );
-            LocalModelPoolDemand::from_dispatch(plan, &result, &accounts, [turn; 32], demand)
-                .unwrap();
+            let binding =
+                LocalModelPoolDemand::from_dispatch(plan, &result, &accounts, [turn; 32], demand)
+                    .unwrap();
             let SharedPoolAdmissionOutcome::Selected { member, .. } = result.admission else {
                 panic!("expected selection")
             };
             assert_eq!(member.placement.realization, indices[i]);
+            if turn <= 2 {
+                assignments.push(sessions::Assignment {
+                    selection: result.account.evidence,
+                    demand: binding,
+                });
+            }
             occupied.push(member);
         } else {
             assert!(matches!(
@@ -234,6 +247,7 @@ pub(super) fn compare(plan: &Plan, hosts: &[HostAdvertisement; 3], records: &[Sn
                 PoolSelectionDisposition::CapacityRefused
             );
             assert_eq!(pool.population(), 2);
+            sessions::handshake(plan, hosts, &assignments, workers.take());
         }
         if turn >= 3 {
             for member in occupied.drain(..) {

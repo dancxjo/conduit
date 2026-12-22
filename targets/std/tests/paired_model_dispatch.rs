@@ -70,7 +70,7 @@ fn capture_worker() {
     let adapter = discovery
         .initialize(4096, vec![LocalModelKindProfile::Generate])
         .unwrap();
-    let host = StdHost::new_with_local_model(
+    let mut host = StdHost::new_with_local_model(
         StdHostConfig {
             host_id: format!("proof/worker-{id}").into(),
             boot_id: format!("proof/worker-{id}/{}", std::process::id()).into(),
@@ -86,6 +86,7 @@ fn capture_worker() {
     emit(&capture(&host, &member, &mut ThreadTimer, || {
         std::thread::sleep(std::time::Duration::from_millis(1))
     }));
+    sessions::worker(&mut host, &member);
 }
 
 fn capture(
@@ -149,36 +150,41 @@ fn coordinate_workers() {
     assert!(!digest.is_empty());
     assert_eq!(digest, second);
     assert_ne!(a.host_id, b.host_id);
-    coordinate(a, b, |members| {
-        for member in members {
-            emit(member);
-        }
-        [receive(), receive()]
-    });
+    coordinate(a, b, None);
 }
+#[path = "paired_model_dispatch/sessions.rs"]
+mod sessions;
 
-fn coordinate(
-    a: HostAdvertisement,
-    b: HostAdvertisement,
-    capture: impl FnOnce([&PoolRealizationEnvelope; 2]) -> [Snapshot; 2],
-) {
+fn coordinate(a: HostAdvertisement, b: HostAdvertisement, workers: Option<&mut [StdHost; 2]>) {
     let plot = fixture::expanded();
     let hosts = [fixture::consumer_host(&plot.gears[0].checked_front()), a, b];
-    let plan = fixture::plan_pool(
-        &plot,
-        &hosts,
-        SharedPoolSelectionPolicy::MinimumPredictedCompletionThenCapacity,
-    );
+    let plan = sessions::plan(&plot, &hosts);
     assert!(verify_plan(&plan));
     let members = &plan.fragments[0].shared_pools[0].realization_envelope;
     assert_eq!(members.len(), 2);
-    let records = capture([1, 2].map(|i| {
+    let ordered = [1, 2].map(|i| {
         members
             .iter()
             .find(|r| r.host_id == hosts[i].host_id)
             .unwrap()
-    }));
-    selection::compare(&plan, &hosts, &records);
+    });
+    let records = if let Some(pair) = workers.as_ref() {
+        [0, 1].map(|i| {
+            let record = capture(
+                &pair[i],
+                ordered[i],
+                &mut Clock(i as u64 * 10_000_000),
+                || {},
+            );
+            serde_json::from_slice(&serde_json::to_vec(&record).unwrap()).unwrap()
+        })
+    } else {
+        for member in ordered {
+            emit(member);
+        }
+        [receive(), receive()]
+    };
+    selection::compare(&plan, &hosts, &records, workers);
 }
 
 #[path = "paired_model_dispatch/selection.rs"]
@@ -224,7 +230,7 @@ fn independent_worker_clocks_and_occupation_reach_one_dispatcher() {
     let model =
         providers::local_model_provider("paired", 1, (1, 1, 1), LocalModelKindProfile::Generate)
             .provider;
-    let workers = ["a", "b"].map(|id| {
+    let mut workers = ["a", "b"].map(|id| {
         StdHost::new_with_local_model(
             StdHostConfig {
                 host_id: format!("proof/{id}").into(),
@@ -237,15 +243,5 @@ fn independent_worker_clocks_and_occupation_reach_one_dispatcher() {
         .unwrap()
     });
     let [a, b] = workers.each_ref().map(|w| w.advertisement().clone());
-    coordinate(a, b, |members| {
-        [0, 1].map(|i| {
-            let record = capture(
-                &workers[i],
-                members[i],
-                &mut Clock(i as u64 * 10_000_000),
-                || {},
-            );
-            serde_json::from_slice(&serde_json::to_vec(&record).unwrap()).unwrap()
-        })
-    });
+    coordinate(a, b, Some(&mut workers));
 }
