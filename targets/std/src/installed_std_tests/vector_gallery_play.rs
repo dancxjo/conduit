@@ -63,7 +63,6 @@ pub(super) fn verify_margin(
             ("binding_slot", slot),
             ("binding_revision", 9),
             ("current_binding_revision", 9),
-            ("support_met", read(&state, "support_met")),
             ("score", read(&state, "score")),
             ("separation", read(&state, "separation")),
             ("minimum_separation", minimum),

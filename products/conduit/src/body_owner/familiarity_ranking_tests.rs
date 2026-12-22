@@ -16,7 +16,6 @@ fn margin_uses_the_first_distinct_profile_in_a_complete_exact_ranking() {
             ("gallery_generation", 9),
             ("winner_slot", read(state, "winner")),
             ("binding_slot", slot),
-            ("support_met", read(state, "support_met")),
             ("score", read(state, "score")),
             ("separation", read(state, "separation")),
             ("comparison_complete", read(state, "comparison_complete")),
@@ -38,7 +37,7 @@ fn margin_uses_the_first_distinct_profile_in_a_complete_exact_ranking() {
     assert!(visible(&reduce(3, &isolated), 0));
     let insufficient = two(3, &isolated);
     assert_eq!(read(&insufficient, "comparison_complete"), 1);
-    assert_eq!(read(&insufficient, "support_met"), 0);
+    assert_eq!(read(&insufficient, "separation"), 0);
     assert!(!visible(&insufficient, 0));
     let narrow = [hits[0], (2, 9, 0, 90), hits[2]];
     assert!(!visible(&two(3, &narrow), 0));

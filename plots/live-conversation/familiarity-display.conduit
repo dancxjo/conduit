@@ -25,7 +25,6 @@ type FamiliarityDisplayEvidence = {
     quality_passed: Boolean
     compatible_calibration: Boolean
     comparison_complete: Boolean
-    support_met: Boolean
     result_generation: Count
     gallery_generation: Count
     score: Count
@@ -42,7 +41,7 @@ plot familiarity-display (
     .winner_slot == .binding_slot &&
     .binding_revision == .current_binding_revision &&
     .same_utterance && .single_external_speaker && .quality_passed &&
-    .compatible_calibration && .comparison_complete && .support_met &&
+    .compatible_calibration && .comparison_complete &&
     .result_generation == .gallery_generation &&
     .score >= .minimum_score &&
     .separation > 0 && .separation >= .minimum_separation

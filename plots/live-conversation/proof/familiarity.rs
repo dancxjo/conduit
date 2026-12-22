@@ -58,7 +58,7 @@ pub fn ranker(
             "generation" => count(ty, gallery),
             "required_support" => count(ty, required_support),
             "expected" => count(ty, expected),
-            "valid" | "support_met" | "competitor_seen" | "comparison_complete" => {
+            "valid" | "competitor_seen" | "comparison_complete" => {
                 StructuredInfoValue::leaf(ty.clone(), vec![u8::from(name == "valid")]).unwrap()
             }
             _ => count(ty, 0),
@@ -104,7 +104,6 @@ pub fn display(program: PortableExpressionProgram) -> impl FnMut(&[(&str, u64)])
                     | "quality_passed"
                     | "compatible_calibration"
                     | "comparison_complete"
-                    | "support_met"
                     | "result_consent_revision"
                     | "current_consent_revision"
                     | "winner_slot"
