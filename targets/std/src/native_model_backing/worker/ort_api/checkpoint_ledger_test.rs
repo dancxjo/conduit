@@ -63,7 +63,7 @@ pub(super) fn verify(
     pipe: &mut std::os::unix::net::UnixStream,
     pid: u32,
     grant: NativeBackingGrant,
-) {
+) -> impl Fn() {
     let protocol::Prepared::Ready(ledger) = protocol::receive(pipe).unwrap() else {
         panic!("worker refused")
     };
@@ -93,4 +93,10 @@ pub(super) fn verify(
         Err(NativeBackingRefusal::InvalidLedger)
     );
     pipe.write_all(b"G").unwrap();
+    move || {
+        Snapshot::capture(pid)
+            .unwrap()
+            .verify_ledger(PROFILE, &ledger)
+            .unwrap()
+    }
 }

@@ -295,8 +295,8 @@ fn installed_variable_results_under_worker_freeze() {
         .spawn()
         .unwrap();
     protocol::send_bootstrap(&mut parent, &bootstrap, admitted.resource().bytes()).unwrap();
-    ledger_test::verify(&mut parent, process.id(), bootstrap.grant);
-    result_custody_test::receive(parent, admitted.resource().signature());
+    let verify_mappings = ledger_test::verify(&mut parent, process.id(), bootstrap.grant);
+    result_custody_test::receive(parent, admitted.resource().signature(), verify_mappings);
     let status = process.wait().unwrap();
     assert_eq!(status.code(), Some(42), "{status}");
 }

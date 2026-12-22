@@ -64,7 +64,11 @@ pub(super) fn signature() -> ModelSignature {
     )
     .unwrap()
 }
-pub(super) fn receive(mut pipe: UnixStream, signature: &ModelSignature) {
+pub(super) fn receive(
+    mut pipe: UnixStream,
+    signature: &ModelSignature,
+    verify_mappings: impl Fn(),
+) {
     use TensorAxisRole::{Batch, Channel, Feature, Time};
     let io = PreparedModelTensorIo::prepare(signature).unwrap();
     let axes = [Batch, Feature, Channel, Time].map(|role| TensorAxis {
@@ -101,6 +105,7 @@ pub(super) fn receive(mut pipe: UnixStream, signature: &ModelSignature) {
         )
         .unwrap()
         {}
+        verify_mappings();
         let payload = &frame[reply::BOUNDED_HEADER..received];
         let candidate = store.stage(payload).unwrap();
         let view = writer.write_extent(&candidate).unwrap();
