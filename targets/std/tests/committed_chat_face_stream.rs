@@ -336,11 +336,10 @@ impl ExternalForeOutputAdapter for GatedReply<'_> {
         let face: Face = serde_json::from_slice(&delivery.bytes).map_err(|why| why.to_string())?;
         assert_eq!(face.basis.body_id.as_ref(), Some(&self.context.body_id));
         assert_eq!(face.basis.wake_id.as_ref(), Some(&self.context.wake_id));
-        assert!(face.properties.iter().any(|property| {
-            property.subject == "chat/message/0"
-                && property.name == "chat/committed-human-turn"
-                && property.value == FacePropertyValue::Identity(HUMAN_TURN.into())
-        }));
+        let human = conduit_chat::committed_human_subject(&face, HUMAN_TURN)
+            .unwrap()
+            .unwrap();
+        assert_eq!(human.identity, "chat/message/0");
         let reply = committed_chat_replies(&face).map_err(|why| format!("reply: {why:?}"))?;
         if face.properties.iter().any(|property| {
             property.subject == "chat/history"

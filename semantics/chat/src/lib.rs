@@ -88,6 +88,8 @@ pub use live_conversation_flow::*;
 
 mod shared_pool;
 pub use shared_pool::*;
+mod committed_human;
+pub use committed_human::*;
 mod committed_reply;
 mod committed_reply_catalog;
 pub use committed_reply_catalog::*;
