@@ -68,7 +68,7 @@ pub fn compare_global_placement<'a, 'selection>(
         .as_ref()
         .ok()
         .map(|baseline| score_baseline(plot, inputs, baseline, objective, transfer, baseline_work));
-    let global = plan_global(plot, inputs, budget, objective, transfer, global_work);
+    let global = plan_global(plot, inputs, budget, objective, transfer, None, global_work);
     GlobalPlacementComparison {
         plot,
         inputs,

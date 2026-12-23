@@ -79,6 +79,16 @@ pub fn select_realization_with_costs<'a>(
     inputs: CostSelectionInputs<'a, '_>,
     work: &mut ExactNumericWork,
 ) -> Result<CostRealizationSelection<'a>, CostSelectionError> {
+    select_candidates(demand, inputs, work, None)
+}
+
+// Only the global search can defer deadline admission until Plan sealing.
+pub(super) fn select_candidates<'a>(
+    demand: CostDemand<'a>,
+    inputs: CostSelectionInputs<'a, '_>,
+    work: &mut ExactNumericWork,
+    deadline: Option<&super::global_planning::DeadlineGate>,
+) -> Result<CostRealizationSelection<'a>, CostSelectionError> {
     let initial_work = work.spent();
     let initial_budget = work.remaining();
     if inputs.contexts.is_empty()
@@ -200,7 +210,7 @@ pub fn select_realization_with_costs<'a>(
             Refusal::InputLimit,
         ));
     }
-    if inputs.intent == PerformanceIntent::BoundedResponse {
+    if inputs.intent == PerformanceIntent::BoundedResponse && deadline.is_none() {
         return Err(policy_refusal(
             realization,
             inputs.intent,

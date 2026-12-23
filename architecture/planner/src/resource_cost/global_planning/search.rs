@@ -7,6 +7,7 @@ pub(super) struct Search<'a, 'b, 'c> {
     pub(super) inputs: CostPlanningInputs<'a, 'c>,
     pub(super) grids: &'b [Vec<Candidate<'a>>],
     pub(super) requirements: &'b BTreeMap<conduit_core::GearId, crate::HardRealizationRequirements>,
+    pub(super) deadline: Option<&'b mut DeadlineGate>,
     pub(super) maximum_states: u32,
     pub(super) states: u32,
     pub(super) complete: u32,
@@ -88,6 +89,14 @@ impl Search<'_, '_, '_> {
             self.refused += 1;
             return;
         };
+        if self
+            .deadline
+            .as_deref_mut()
+            .is_some_and(|gate| !gate.accepts(&plan))
+        {
+            self.refused += 1;
+            return;
+        }
         let mut score = GlobalPlacementScore {
             unknown_operations: 0,
             unknown_transfers: 0,
