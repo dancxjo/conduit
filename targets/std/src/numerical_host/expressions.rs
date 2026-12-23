@@ -186,6 +186,9 @@ pub(crate) fn automatic_offer(
     baseline: CapabilityOffer,
 ) -> Result<CapabilityOffer, String> {
     let filter = baseline.kind_contract_revision.as_str() == conduit_plot::PURE_FILTER_REVISION;
+    if !filter && native::numerical_source_projection(program) {
+        return native::numerical_source_offer(program, baseline);
+    }
     let temporal = baseline
         .inputs
         .first()

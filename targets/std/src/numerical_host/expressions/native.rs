@@ -54,10 +54,52 @@ fn append(
     Ok(())
 }
 
+/// The numerical catalogue owns this exact checked source projection. Its
+/// input still needs the complete Native guard; its output is the existing
+/// primitive MathematicalValue carrier, checked by the ordinary evaluator.
+pub(super) fn numerical_source_projection(program: &Program) -> bool {
+    use conduit_plot::{PortableExpressionOperation as Op, PortableExpressionProjection as Member};
+    let Op::Projection {
+        value,
+        member: Member::Field(member),
+    } = &program.root.operation
+    else {
+        return false;
+    };
+    if member != "source"
+        || !matches!(value.operation, Op::Input)
+        || value.value_type != program.input_type
+        || program.root.value_type != program.output_type
+        || !matches!(program.output_type.shape(), conduit_core::StructuredInfoTypeShape::Leaf(kind)
+            if kind.as_str() == conduit_core::MATHEMATICAL_VALUE_ID)
+    {
+        return false;
+    }
+    program.input_type == conduit_semantic_catalog::numerical_result_type()
+}
+
+pub(super) fn numerical_source_offer(
+    program: &Program,
+    baseline: CapabilityOffer,
+) -> Result<CapabilityOffer, String> {
+    let doc = check_syntax_document(
+        &parse_syntax_document(conduit_semantic_catalog::NUMERICAL_TYPES_SOURCE),
+        &StartupCatalog::new(),
+    )
+    .map_err(|e| format!("numerical catalogue declarations: {e:?}"))?;
+    let root = doc
+        .native_law_witness("NumericalResult")
+        .ok_or("numerical result witness unavailable")?;
+    offer(program, baseline, &[root])
+}
+
 fn closure(program: &Program, witnesses: &[&Witness]) -> Result<String, String> {
     let mut source = String::new();
     let mut seen = std::collections::BTreeMap::new();
     for expected in [&program.input_type, &program.output_type] {
+        if expected == &program.output_type && numerical_source_projection(program) {
+            continue;
+        }
         let root = witnesses
             .iter()
             .find(|w| &w.checked_type().value_type == expected)
@@ -177,7 +219,7 @@ pub(crate) fn selected(
 }
 pub(crate) struct Guards<'a> {
     pub input: Admission<'a>,
-    pub output: Admission<'a>,
+    pub output: Option<Admission<'a>>,
 }
 impl<'a> Guards<'a> {
     pub fn new(doc: &'a Document, p: &Program) -> Result<Self, String> {
@@ -201,7 +243,11 @@ impl<'a> Guards<'a> {
         };
         Ok(Self {
             input: prepare(&p.input_type)?,
-            output: prepare(&p.output_type)?,
+            output: if numerical_source_projection(p) {
+                None
+            } else {
+                Some(prepare(&p.output_type)?)
+            },
         })
     }
 }
@@ -216,4 +262,83 @@ pub(crate) fn admit(a: &mut Admission<'_>, bytes: &[u8]) -> Result<(), ()> {
     }
     a.cancel();
     Err(())
+}
+
+#[cfg(test)]
+mod numerical_source_tests {
+    use super::*;
+    use conduit_plot::{
+        PortableExpressionNode as Node, PortableExpressionOperation as Op,
+        PortableExpressionProjection as Member,
+    };
+
+    #[test]
+    fn catalogue_projection_replays_witness_and_refuses_missing_or_changed_source() {
+        let input = conduit_semantic_catalog::numerical_result_type();
+        let output = Type::leaf(kind_id(conduit_core::MATHEMATICAL_VALUE_ID)).unwrap();
+        let program = Program {
+            input_type: input.clone(),
+            input_maximum_bytes: None,
+            output_type: output.clone(),
+            root: Node {
+                value_type: output,
+                operation: Op::Projection {
+                    value: Box::new(Node {
+                        value_type: input,
+                        operation: Op::Input,
+                    }),
+                    member: Member::Field("source".into()),
+                },
+            },
+        };
+        let baseline = conduit_std_offers::pure_expression_std_offer(
+            &program,
+            conduit_core::PortTemporal::Value,
+        )
+        .unwrap();
+        let selected = super::super::automatic_offer(&program, baseline.clone()).unwrap();
+        assert_eq!(
+            selected.implementation.execution_profile_id.as_str(),
+            PROFILE
+        );
+        let doc = decode(&program, &selected.realization_properties).unwrap();
+        assert_eq!(super::selected(&program, baseline, &doc).unwrap(), selected);
+        assert!(decode(&program, &[]).is_err());
+        let mut guards = Guards::new(&doc, &program).unwrap();
+        assert!(guards.output.is_none());
+        let value = conduit_core::MathematicalValue::rational(conduit_core::ExactRational::ONE);
+        let prepared = conduit_core::PreparedNumericalRealization::prepare(
+            &value,
+            conduit_core::NumericalAlgorithm::ExactRational,
+            conduit_core::ExactRational::ONE,
+            &mut conduit_core::ExactNumericWork::new(100_000_000),
+        )
+        .unwrap();
+        let encoded = conduit_semantic_catalog::numerical_result_value(&prepared)
+            .unwrap()
+            .canonical_bytes()
+            .unwrap();
+        assert!(admit(&mut guards.input, &encoded[..encoded.len() - 1]).is_err());
+        admit(&mut guards.input, &encoded).unwrap();
+        let mut evaluator =
+            conduit_plot::PreparedPortableExpressionEvaluator::new_checked_arithmetic(&program)
+                .unwrap();
+        let result = evaluator.evaluate(&encoded).unwrap();
+        conduit_core::validate_primitive_info(conduit_core::MATHEMATICAL_VALUE_ID, result).unwrap();
+        assert_eq!(
+            conduit_core::MathematicalValue::decode(
+                result,
+                &mut conduit_core::ExactNumericWork::new(100_000_000)
+            )
+            .unwrap(),
+            value
+        );
+        let mut other = program;
+        let Op::Projection { member, .. } = &mut other.root.operation else {
+            panic!("projection")
+        };
+        *member = Member::Field("lower".into());
+        assert!(!numerical_source_projection(&other));
+        assert!(decode(&other, &selected.realization_properties).is_err());
+    }
 }

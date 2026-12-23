@@ -140,8 +140,13 @@ impl<'a> PureExpressionHost<'a> {
             native::admit(&mut g.input, input).map_err(|_| Refusal::InvalidInput)?;
         }
         let result = self.evaluator.evaluate(input)?;
-        if let Some(g) = &mut self.guards {
-            native::admit(&mut g.output, result).map_err(|_| Refusal::InvalidProgram)?;
+        if let Some(guards) = &mut self.guards {
+            if let Some(output) = &mut guards.output {
+                native::admit(output, result).map_err(|_| Refusal::InvalidProgram)?;
+            } else {
+                conduit_core::validate_primitive_info(conduit_core::MATHEMATICAL_VALUE_ID, result)
+                    .map_err(|_| Refusal::InvalidProgram)?;
+            }
         }
         Ok(result)
     }
