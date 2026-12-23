@@ -78,3 +78,46 @@ impl PlotEditor {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fresh_name_and_exact_endpoint_are_required_before_publishing() {
+        let mut editor = PlotEditor::from_source(
+            "sound.conduit".into(),
+            "plot sound {\n    pitch: scalar/literal(1)\n    oscillator: audio/continuous-tone\n}\n".into(),
+        ).unwrap();
+        let before = editor.view();
+        let graph = editor.patchbay_graph_for_authoring("sound").unwrap();
+        let inputs = editor.available_frequency_inputs(&graph);
+        assert_eq!(inputs.len(), 1);
+        let sink = inputs[0].clone();
+        let value = QuantityConfigurationValue::parse("330Hz").unwrap();
+        let basis = &graph.expanded_plot_id;
+        assert!(matches!(
+            editor.keep_frequency(1, basis, &sink, &value),
+            Err(PlotEditorError::StaleRevision { .. })
+        ));
+        assert!(matches!(
+            editor.keep_frequency(0, basis, "port/sound/oscillator/input/cadence", &value),
+            Err(PlotEditorError::IncompatiblePorts(_))
+        ));
+        assert_eq!(editor.view(), before);
+        editor.keep_frequency(0, basis, &sink, &value).unwrap();
+        let after = editor.view();
+        assert_eq!(after.revision, before.revision + 1);
+        assert!(after
+            .source
+            .contains("pitch-2: keep Frequency(330Hz) for this play"));
+        assert!(after
+            .source
+            .contains("pitch-2.current >> oscillator.frequency"));
+        assert_eq!(
+            editor.keep_frequency(1, basis, &sink, &value),
+            Err(PlotEditorError::StaleGraphBasis)
+        );
+        assert_eq!(editor.view(), after);
+    }
+}
