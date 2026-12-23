@@ -126,20 +126,8 @@ pub fn seal_partitioned_execution(
             isolation_required: false,
         });
     }
-    // Preserve cross-region startup order: no worker may race a dependency that
-    // the original exact Plan required to happen first.
-    for dependency in &fragment.startup_dependencies {
-        let region_for = |id| {
-            fragment
-                .execution_regions
-                .iter()
-                .position(|r| r.admitted_placements.contains(id))
-        };
-        if region_for(&dependency.prerequisite_placement_id)
-            != region_for(&dependency.dependent_placement_id)
-        {
-            return Err(UnsupportedPlan);
-        }
+    if !region_startup_supported(fragment) {
+        return Err(UnsupportedPlan);
     }
     let selected = seal_plan_with_activation_entries(
         PlotIdentity {

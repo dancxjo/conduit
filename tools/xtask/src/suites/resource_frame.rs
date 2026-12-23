@@ -61,6 +61,8 @@ pub const STEPS: &[Step] = &[
             "resource_allocation",
             "--test",
             "execution_region_admission",
+            "--test",
+            "region_persistent_host_lifetime",
         ],
         None,
         None,

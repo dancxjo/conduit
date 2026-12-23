@@ -107,3 +107,51 @@ fn selection_refuses_missing_duplicate_stale_and_cross_region_startup() {
         RegionPlanningError::UnsupportedPlan
     );
 }
+
+#[test]
+fn only_receiver_first_value_startup_can_cross_partitioned_workers() {
+    use conduit_plan_lowering::execution_regions::{
+        ExecutionRegionLimits, PreparedExecutionRegions, RegionPreparationError,
+    };
+    let (mut original, mut selections) = input();
+    let mut fragment = original.fragments.remove(0);
+    let cord = &fragment.connections[0];
+    fragment.startup_dependencies.push(StartupDependency {
+        prerequisite_placement_id: cord.sink_placement_id.clone(),
+        dependent_placement_id: cord.source_placement_id.clone(),
+    });
+    fragment.startup_order = vec![
+        cord.sink_placement_id.clone(),
+        cord.source_placement_id.clone(),
+    ];
+    let original = fixture::common::seal(fragment);
+    selections.reverse();
+    let selected = seal_partitioned_execution(original.clone(), selections).unwrap();
+    let fragment = &selected.fragments[0];
+    assert_eq!(
+        fragment.startup_dependencies,
+        original.fragments[0].startup_dependencies
+    );
+    assert_eq!(fragment.startup_order, original.fragments[0].startup_order);
+    let limits = ExecutionRegionLimits {
+        maximum_regions: 2,
+        maximum_lanes: 2,
+        maximum_nodes: 2,
+        maximum_cords: 1,
+    };
+    let prepared =
+        PreparedExecutionRegions::prepare(&selected, &fragment.fragment_id, limits).unwrap();
+    assert_eq!(prepared.transfers().len(), 1);
+    assert_eq!(prepared.transfers()[0].sink_region(), 0);
+    assert_eq!(prepared.transfers()[0].source_region(), 1);
+
+    // Even a fresh seal cannot substitute a sender-first activation order.
+    let mut reversed = fragment.clone();
+    reversed.execution_regions.reverse();
+    let wrong = fixture::common::seal(reversed);
+    assert!(verify_plan(&wrong));
+    assert!(matches!(
+        PreparedExecutionRegions::prepare(&wrong, &wrong.fragments[0].fragment_id, limits),
+        Err(RegionPreparationError::UnsupportedCrossRegionDependency)
+    ));
+}

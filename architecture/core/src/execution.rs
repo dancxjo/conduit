@@ -233,3 +233,38 @@ pub(crate) fn verify_execution_regions(fragment: &PlanFragment) -> bool {
                     && connection.admitted_lines.is_empty()))
     })
 }
+
+/// Check the sealed worker activation order. Partitioned workers must install
+/// and acknowledge startup in region order before any Step is dispatched.
+/// Only the ordinary receiver-before-sender dependency of a local Value Cord
+/// may cross workers. This never authorizes a resource or effect transfer.
+pub fn region_startup_supported(fragment: &PlanFragment) -> bool {
+    let owner = |id: &PlacementId| {
+        fragment
+            .execution_regions
+            .iter()
+            .position(|r| r.admitted_placements.contains(id))
+    };
+    fragment.startup_dependencies.iter().all(|dependency| {
+        let sink = &dependency.prerequisite_placement_id;
+        let source = &dependency.dependent_placement_id;
+        let (Some(first), Some(second)) = (owner(sink), owner(source)) else {
+            return false;
+        };
+        first == second
+            || (first < second
+                && fragment.execution_regions[first]
+                    .scheduling
+                    .is_partitioned()
+                && fragment.execution_regions[second]
+                    .scheduling
+                    .is_partitioned()
+                && fragment.connections.iter().any(|cord| {
+                    &cord.sink_placement_id == sink
+                        && &cord.source_placement_id == source
+                        && cord.resource.is_none()
+                        && cord.track == crate::ConnectionTrack::Payload
+                        && cord.temporal == crate::PortTemporal::Value
+                }))
+    })
+}
