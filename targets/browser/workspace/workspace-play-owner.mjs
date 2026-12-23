@@ -271,7 +271,11 @@ export async function presentCanvas(context) {
     for (const value of s.properties) element('div', inspector, value);
     if (draft) {
       element('div', inspector, 'Checked draft · not installed');
-      if (s.role === 'Cord') button(inspector, 'Remove Cord', () => editor.remove(fact(s,'semantic-id')));
+      if (s.role === 'Cord') button(inspector, 'Remove Cord', () => editor.apply({kind:'Disconnect',cord:fact(s,'semantic-id')}));
+      if (s.role === 'Gear') {
+        button(inspector, 'Duplicate Gear', () => editor.apply({kind:'Duplicate',gear:fact(s,'semantic-id')}));
+        button(inspector, 'Remove Gear', () => editor.apply({kind:'Remove',gear:fact(s,'semantic-id')}));
+      }
     } else {
       element('div', inspector, 'Body Plan · ' + context.observation.body_plan_id);
       element('div', inspector, 'Play · ' + context.observation.active_play_id);
@@ -301,7 +305,7 @@ export async function presentCanvas(context) {
     const top = Math.min(...items.map(n => n.offsetTop));
     const width = Math.max(...items.map(n => n.offsetLeft + n.offsetWidth)) - left;
     const height = Math.max(...items.map(n => n.offsetTop + n.offsetHeight)) - top;
-    layout.scale = clamp(Math.min(1.25, (area.clientWidth-40)/width, (area.clientHeight-40)/height));
+    layout.scale = clamp(Math.min(1.25, (area.clientWidth-24)/(width+64), (area.clientHeight-24)/(height+64)));
     layout.x = (area.clientWidth-width*layout.scale)/2-left*layout.scale;
     layout.y = (area.clientHeight-height*layout.scale)/2-top*layout.scale;
     transform(); save();
@@ -322,18 +326,30 @@ export async function presentCanvas(context) {
   button(tools, 'Facts', () => inspect(subjects.get(layout.selected) ?? owner));
   function connect() {
     const origin = scene.getBoundingClientRect();
+    const rowBottom = new Map();
+    for (const node of nodes.values()) {
+      const row = node.offsetTop;
+      rowBottom.set(row, Math.max(rowBottom.get(row) ?? -Infinity, row + node.offsetHeight));
+    }
     for (const {start, end, path} of cords) {
       const a = start.getBoundingClientRect(), b = end.getBoundingClientRect();
       const x = (a.right-origin.left)/layout.scale, y = (a.top+a.height/2-origin.top)/layout.scale;
       const u = (b.left-origin.left)/layout.scale, v = (b.top+b.height/2-origin.top)/layout.scale;
-      const bend = Math.max(56, Math.abs(u-x)/2);
-      const below = Math.max(...[start,end].map(port => {
-        const card = port.closest('article');
-        return card.offsetTop + card.offsetHeight;
-      })) + 18;
-      path.setAttribute('d', u > x
-        ? `M${x} ${y} C${x+bend} ${y} ${u-bend} ${v} ${u} ${v}`
-        : `M${x} ${y} C${x+30} ${y} ${x+30} ${below} ${x} ${below} H${u} C${u-30} ${below} ${u-30} ${v} ${u} ${v}`);
+      const from = start.closest('article'), to = end.closest('article');
+      if (u > x && u-x <= 110) {
+        const bend = (u-x)*.7;
+        path.setAttribute('d', `M${x} ${y} C${x+bend} ${y} ${u-bend} ${v} ${u} ${v}`);
+        continue;
+      }
+      // Follow the gap between rows, keeping outward turns clear of card edges.
+      const row = Math.max(from.offsetTop, to.offsetTop);
+      const lane = from.offsetTop === to.offsetTop ? rowBottom.get(row) + 18 : row - 18;
+      const aTurn = Math.sign(lane-y)*12, bTurn = Math.sign(lane-v)*12;
+      const side = Math.sign(u-x-48)*12;
+      path.setAttribute('d', [
+        `M${x} ${y} q24 0 24 ${aTurn} V${lane-aTurn} q0 ${aTurn} ${side} ${aTurn}`,
+        `H${u-24-side} q${side} 0 ${side} ${-bTurn} V${v+bTurn} q0 ${-bTurn} 24 ${-bTurn}`,
+      ].join(' '));
     }
   }
   function move(node, x, y) {
@@ -365,7 +381,11 @@ export async function presentCanvas(context) {
       port.title = p.name;
       port.dataset.subject = p.identity;
       port.className = 'pb-port ' + fact(p,'direction');
-      if (editor && draft) editor.bind(port, fact(p,'semantic-id'));
+      if (editor && draft) {
+        port.dataset.valueKind = fact(p,'value-kind');
+        port.dataset.temporal = fact(p,'temporal');
+        editor.bind(port, fact(p,'semantic-id'));
+      }
       ports.set(p.identity, port);
     }
     if (s !== owner && (home || children(s.identity,'Gear').length || fact(s,'checked-back-id'))) {
@@ -385,6 +405,7 @@ export async function presentCanvas(context) {
     }
     bottom = Math.max(bottom, row + node.offsetHeight + 38);
   }
+  const kinds = [...new Set(edges.map(({cord}) => fact(cord,'value-kind')))].sort();
   for (const {cord,source,sink} of edges) {
     const start = ports.get(source?.identity);
     const end = ports.get(sink?.identity);
@@ -393,6 +414,12 @@ export async function presentCanvas(context) {
     if (!start || !end) continue;
     const path = document.createElementNS(svg,'path');
     path.dataset.subject = cord.identity;
+    const valueKind = fact(cord,'value-kind');
+    if (valueKind) {
+      const index = kinds.indexOf(valueKind);
+      path.dataset.tone = String(index % 4);
+      start.dataset.tone = end.dataset.tone = path.dataset.tone;
+    }
     path.setAttribute('tabindex','0');
     path.setAttribute('role','button');
     path.setAttribute('aria-label','Cord ' + start.textContent + ' to ' + end.textContent);
@@ -460,9 +487,12 @@ function draftControls({context, session, board, toolbar, area, redraw, inspecto
   const key = 'patchbay-draft/' + view.body_id;
   const draft = session.draft;
   const current = () => !signal.aborted && board.isConnected && session.draft === draft && area.isConnected;
-  const refuse = error => { status.textContent = (error.code ?? 'Draft refused') + ' · ' + error.message; };
-  const check = (source, edit) => {
-    const next = author({body_id:view.body_id, source, edit});
+  const refuse = error => {
+    status.textContent = error.code === 'IncompatiblePorts'
+      ? 'Incompatible Ports · ' + error.message : (error.code ?? 'Draft refused') + ' · ' + error.message;
+  };
+  const check = (source, revision, edit) => {
+    const next = author({body_id:view.body_id, source, revision, edit});
     if (next.schema !== 'conduit.workspace/checked-draft@1') throw new Error('Unknown draft projection');
     return next;
   };
@@ -472,7 +502,7 @@ function draftControls({context, session, board, toolbar, area, redraw, inspecto
       try {
         const saved = await storage.readJson(key);
         if (!current()) return;
-        const checked = check(saved?.source ?? 'plot making {\n}\n');
+        const checked = check(saved?.source ?? 'plot making {\n}\n', saved?.revision ?? 0);
         if (saved && saved.checked_plot_id !== checked.checked_plot_id) throw new Error('Saved Source identity mismatch');
         session.draft = checked;
         session.undo = []; session.redo = [];
@@ -487,8 +517,10 @@ function draftControls({context, session, board, toolbar, area, redraw, inspecto
   function apply(operation, history) {
     if (!current()) return;
     try {
-      const next = history ? check(session[history].at(-1)) : check(draft.source, {
-        checked_plot_id:draft.checked_plot_id, expanded_plot_id:draft.expanded_plot_id, operation,
+      const next = check(draft.source, draft.revision, {
+        source_document_id:draft.source_document_id,
+        checked_plot_id:draft.checked_plot_id, expanded_plot_id:draft.expanded_plot_id,
+        operation:history ? {kind:'Replace',source:session[history].at(-1)} : operation,
       });
       if (history) session[history].pop();
       else session.redo = [];
@@ -530,14 +562,14 @@ function draftControls({context, session, board, toolbar, area, redraw, inspecto
   button(toolbar,'Undo', () => apply(null,'undo')).disabled = !session.undo.length;
   button(toolbar,'Redo', () => apply(null,'redo')).disabled = !session.redo.length;
   button(toolbar,'Source', () => {
-    panel('Checked Source');
+    panel('Checked Source · revision ' + draft.revision);
     element('code',inspector,draft.checked_plot_id);
     element('pre',inspector,draft.source);
   });
   const save = button(toolbar,'Save draft', async () => {
     save.disabled = true;
     try {
-      await storage.writeJson(key,{source:draft.source,checked_plot_id:draft.checked_plot_id});
+      await storage.writeJson(key,{source:draft.source,revision:draft.revision,checked_plot_id:draft.checked_plot_id});
       session.saved = draft.source;
       if (current()) status.textContent = 'Draft saved in this Workspace.';
     } catch (error) { save.disabled = false; refuse(error); }
@@ -545,9 +577,16 @@ function draftControls({context, session, board, toolbar, area, redraw, inspecto
   save.disabled = session.saved === draft.source;
   let pending;
   function cancel() {
+    for (const target of area.querySelectorAll('[data-match]')) delete target.dataset.match;
     pending?.classList.remove('pb-origin');
     pending = null;
     board.removeAttribute('data-wiring');
+  }
+  function preview(port) {
+    for (const target of area.querySelectorAll('.receiving')) {
+      target.dataset.match = target.dataset.valueKind === port.dataset.valueKind
+        && target.dataset.temporal === port.dataset.temporal ? 'candidate' : 'different';
+    }
   }
   function choose(port) {
     if (!pending) {
@@ -555,6 +594,7 @@ function draftControls({context, session, board, toolbar, area, redraw, inspecto
         status.textContent = 'Start a Cord at an output Port.'; return;
       }
       pending = port;
+      preview(port);
       port.classList.add('pb-origin');
       board.dataset.wiring = '';
       status.textContent = 'Choose an input Port. Escape cancels.';
@@ -574,10 +614,13 @@ function draftControls({context, session, board, toolbar, area, redraw, inspecto
   };
   function bind(port,identity) {
     port.dataset.port = identity;
-    port.onclick = () => choose(port);
+    let dragged = false;
+    port.onclick = event => { if (!dragged || !event.detail) choose(port); };
     if (!port.classList.contains('outgoing')) return;
     port.onpointerdown = event => {
       if (!event.isPrimary || event.button) return;
+      dragged = false;
+      preview(port);
       port.setPointerCapture(event.pointerId);
       const ghost = document.createElementNS(svg,'svg');
       ghost.classList.add('pb-preview');
@@ -587,6 +630,7 @@ function draftControls({context, session, board, toolbar, area, redraw, inspecto
       const clear = () => {
         hover?.classList.remove('pb-target');
         ghost.remove();
+        if (!pending) for (const target of area.querySelectorAll('[data-match]')) delete target.dataset.match;
         port.onpointermove = port.onpointerup = port.onlostpointercapture = null;
       };
       port.onlostpointercapture = clear;
@@ -602,14 +646,15 @@ function draftControls({context, session, board, toolbar, area, redraw, inspecto
       port.onpointerup = e => {
         const target = document.elementFromPoint(e.clientX,e.clientY)?.closest('[data-port]');
         clear();
+        if (!target && Math.hypot(e.clientX-event.clientX, e.clientY-event.clientY) > 5) {
+          dragged = true; cancel(); status.textContent = 'Cord cancelled.';
+        }
         if (target && target !== port && area.contains(target)) {
+          dragged = true;
           cancel(); choose(port); choose(target);
-          // Pointer capture directs the synthesized click back to the origin.
-          port.onclick = click => { if (click.detail === 0) choose(port); };
-          port.addEventListener('pointerdown', () => { port.onclick = () => choose(port); }, {once:true,capture:true});
         }
       };
     };
   }
-  return {bind, remove:cord => apply({kind:'Disconnect',cord})};
+  return {bind, apply};
 }

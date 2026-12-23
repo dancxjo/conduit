@@ -1,7 +1,7 @@
 //! Pure, bounded Workspace authoring. No installation, Host offer or mutation of the active Play.
 use super::{encode, BodyLifecycleSession, Refusal};
 use conduit_core::KindConfigurationRule;
-use conduit_plot::{ProfileCatalog, StartupCatalog};
+use conduit_plot::{BackStatement, CordStage, ProfileCatalog, StartupCatalog};
 use conduit_semantic_catalog::GearPalette;
 use patchbay_application::authoring::{self, PatchbayGraph, PatchbayPortCompatibility};
 use serde::Deserialize;
@@ -14,6 +14,7 @@ const ENTRY: &str = "making";
 #[serde(deny_unknown_fields)]
 pub(super) struct Draft {
     body_id: String,
+    revision: u32,
     source: String,
     edit: Option<Edit>,
 }
@@ -21,6 +22,7 @@ pub(super) struct Draft {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Edit {
+    source_document_id: String,
     checked_plot_id: String,
     expanded_plot_id: String,
     operation: Operation,
@@ -30,6 +32,9 @@ struct Edit {
 #[serde(tag = "kind", deny_unknown_fields)]
 enum Operation {
     Place { kind_id: String },
+    Remove { gear: String },
+    Duplicate { gear: String },
+    Replace { source: String },
     Connect { source: String, sink: String },
     Disconnect { cord: String },
 }
@@ -54,8 +59,86 @@ fn check(
             .map_err(|error| Refusal::new(error.code, error.message))?;
     let expanded = conduit_plot::expand_canonical_plot_for_authoring(&checked, ENTRY, profile)
         .map_err(|error| Refusal::new("DraftExpansion", error.to_string()))?;
-    PatchbayGraph::from_authoring(&expanded)
-        .map_err(|error| Refusal::new("DraftGraph", error.to_string()))
+    let mut graph = PatchbayGraph::from_authoring(&expanded)
+        .map_err(|error| Refusal::new("DraftGraph", error.to_string()))?;
+    // Source order is stable across insertions even when expanded IDs sort differently.
+    graph.gears.sort_by_key(|gear| syntax.plots[0].back.iter().position(|statement|
+        matches!(statement, BackStatement::NamedGear(named) if gear.gear_id.as_str().strip_prefix("making/") == Some(&named.name.text))));
+    Ok(graph)
+}
+
+fn fresh_name(graph: &PatchbayGraph, stem: &str) -> Result<String, Refusal> {
+    (1..=graph.gears.len() + 1)
+        .map(|n| {
+            if n == 1 {
+                stem.to_string()
+            } else {
+                format!("{stem}-{n}")
+            }
+        })
+        .find(|name| {
+            !graph
+                .gears
+                .iter()
+                .any(|g| g.gear_id.as_str() == format!("{ENTRY}/{name}"))
+        })
+        .ok_or_else(|| "No free Gear name".into())
+}
+
+fn change_gear(
+    source: &mut String,
+    graph: &PatchbayGraph,
+    identity: &str,
+    duplicate: bool,
+    startup: &StartupCatalog,
+) -> Result<(), Refusal> {
+    let name = graph
+        .gears
+        .iter()
+        .find(|g| g.identity == identity)
+        .and_then(|g| g.gear_id.as_str().strip_prefix("making/"))
+        .ok_or("Unknown Gear")?;
+    let syntax = conduit_plot::parse_syntax_document_with_glyph_notations(source, startup);
+    let statements = &syntax.plots[0].back;
+    let named = statements
+        .iter()
+        .find_map(|statement| match statement {
+            BackStatement::NamedGear(named) if named.name.text == name => Some(named),
+            _ => None,
+        })
+        .ok_or("Not a direct Gear")?;
+    if duplicate {
+        let fresh = fresh_name(graph, name)?;
+        let invocation = &source[named.invocation.span.start..named.invocation.span.end];
+        let line = format!("    {fresh}: {invocation}\n");
+        source.insert_str(source.len() - 2, &line);
+    } else {
+        let mut spans = vec![named.span];
+        for statement in statements {
+            if let BackStatement::Cord(cord) = statement {
+                if cord.stages.iter().any(|stage| {
+                    matches!(stage,CordStage::Reference(reference)
+                    if reference.text.split('.').next() == Some(name))
+                }) {
+                    spans.push(cord.span);
+                }
+            }
+        }
+        spans.sort_by_key(|span| span.start);
+        for span in spans.into_iter().rev() {
+            let start = source[..span.start].rfind('\n').map_or(0, |i| i + 1);
+            let end = source[span.end..]
+                .find('\n')
+                .map_or(source.len(), |i| span.end + i + 1);
+            if !source[start..span.start].trim().is_empty()
+                || !source[span.end..end].trim().is_empty()
+            {
+                return Err("Only direct, single-statement lines can be removed".into());
+            }
+            source.replace_range(start..end, "");
+        }
+    }
+    Ok(())
 }
 
 fn connection(graph: &PatchbayGraph, source: &str, sink: &str) -> Result<String, Refusal> {
@@ -94,6 +177,7 @@ pub(super) fn project(body: &BodyLifecycleSession, draft: Draft) -> Result<Vec<u
     conduit_semantic_catalog::install_text_pipeline_catalogs(&mut startup, &mut profile)?;
     conduit_semantic_catalog::install_value_primitive_catalogs(&mut startup, &mut profile)?;
     conduit_semantic_catalog::install_math_catalogs(&mut startup, &mut profile)?;
+    conduit_time::install_time_every_catalog(&mut startup, &mut profile)?;
     conduit_semantic_catalog::install_sound_catalogs(&mut startup, &mut profile)?;
     let palette =
         GearPalette::standard().map_err(|e| Refusal::new("DraftPalette", format!("{e:?}")))?;
@@ -108,37 +192,31 @@ pub(super) fn project(body: &BodyLifecycleSession, draft: Draft) -> Result<Vec<u
                     .any(|field| matches!(field.rule, KindConfigurationRule::DataLabel { .. }))
         })
         .collect::<Vec<_>>();
+    let mut revision = draft.revision;
     let mut source = draft.source;
     let mut graph = check(&source, &startup, &profile)?;
     if let Some(edit) = draft.edit {
-        if graph.checked_plot_id.as_str() != edit.checked_plot_id
+        if graph.source_document_id.as_str() != edit.source_document_id
+            || graph.checked_plot_id.as_str() != edit.checked_plot_id
             || graph.expanded_plot_id.as_str() != edit.expanded_plot_id
         {
             return Err(Refusal::new("StaleDraft", "The offered graph has changed"));
         }
+        revision = revision.checked_add(1).ok_or("Draft revision exhausted")?;
         let close = source.len() - 2;
         match edit.operation {
+            Operation::Remove { gear } => change_gear(&mut source, &graph, &gear, false, &startup)?,
+            Operation::Duplicate { gear } => {
+                change_gear(&mut source, &graph, &gear, true, &startup)?
+            }
+            Operation::Replace { source: prior } => source = prior,
             Operation::Place { kind_id } => {
                 let entry = entries
                     .iter()
                     .find(|e| e.kind_id.as_str() == kind_id)
                     .ok_or_else(|| Refusal::new("UnknownKind", "Kind unavailable for placement"))?;
                 let stem = authoring::canonical_gear_stem(&kind_id).ok_or("Invalid Gear name")?;
-                let name = (1..=graph.gears.len() + 1)
-                    .map(|n| {
-                        if n == 1 {
-                            stem.clone()
-                        } else {
-                            format!("{stem}-{n}")
-                        }
-                    })
-                    .find(|name| {
-                        !graph
-                            .gears
-                            .iter()
-                            .any(|g| g.gear_id.as_str() == format!("{ENTRY}/{name}"))
-                    })
-                    .ok_or("No free Gear name")?;
+                let name = fresh_name(&graph, &stem)?;
                 source.insert_str(close, &authoring::gear_statement(entry, &name, None));
             }
             Operation::Connect { source: from, sink } => {
@@ -187,7 +265,7 @@ pub(super) fn project(body: &BodyLifecycleSession, draft: Draft) -> Result<Vec<u
         .map(|e| json!({"id":e.kind_id,"name":e.plain_name,"summary":e.summary}))
         .collect::<Vec<_>>();
     encode(
-        &json!({"schema":"conduit.workspace/checked-draft@1","source":source,
+        &json!({"schema":"conduit.workspace/checked-draft@1","source":source,"revision":revision,
         "source_document_id":graph.source_document_id,"checked_plot_id":graph.checked_plot_id,
         "expanded_plot_id":graph.expanded_plot_id,"palette":palette,
         "subjects":subjects,"relationships":relationships,"properties":properties}),

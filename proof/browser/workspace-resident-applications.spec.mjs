@@ -201,6 +201,8 @@ test('author a checked Plot from the resident Patchbay canvas', async ({ page },
   await control('wake body').click();
   await expect(page.locator('[data-play-state]')).toHaveText('Playing');
   const born = await current(page);
+  const browserErrors = [];
+  page.on('pageerror', error => browserErrors.push(error.message));
   await page.getByRole('navigation',{name:'Your plots'}).getByRole('button',{name:'Patchbay',exact:true}).click();
   const board = visiblePlotOutput(page).getByRole('region',{name:'Patchbay workbench'});
   const press = name => board.getByRole('button',{name,exact:true}).click({timeout:5000});
@@ -212,7 +214,7 @@ test('author a checked Plot from the resident Patchbay canvas', async ({ page },
     await board.locator(`[data-kind="${id}"]`).click({timeout:3000});
     await expect(board.locator('article').filter({hasText:id})).toHaveCount(1);
   };
-  for (const id of ['audio/continuous-tone','audio/dsp/low-pass','audio/apply-gain','audio/continuous-play','scalar/literal']) await add(id);
+  for (const id of ['audio/continuous-tone','audio/dsp/low-pass','audio/apply-gain','audio/continuous-play','scalar/literal','time/every']) await add(id);
   const port = id => board.locator(`[data-port="port/making/${id}"]`);
   const cords = board.locator('path[data-subject]');
   const message = visiblePlotOutput(page).locator('[data-patchbay-status]');
@@ -226,6 +228,7 @@ test('author a checked Plot from the resident Patchbay canvas', async ({ page },
     ['low-pass/output/audio','apply-gain/input/source-audio'],
     ['apply-gain/output/audio','continuous-play/input/audio'],
     ['literal/output/value','apply-gain/input/amplitude'],
+    ['every/output/tick','continuous-tone/input/cadence'],
   ];
   for (const [i,[start,end]] of connections.entries()) {
     if (i === 0) await port(start).dragTo(port(end),{timeout:4000});
@@ -235,13 +238,24 @@ test('author a checked Plot from the resident Patchbay canvas', async ({ page },
     }
     await expect(cords).toHaveCount(i+1);
   }
-  await cords.first().press('Enter');
-  await press('Remove Cord');
+  await press('low-pass');
+  await press('Duplicate Gear');
+  await expect(board.locator('article')).toHaveCount(7);
+  await press('low-pass-2');
+  await press('Remove Gear');
+  await expect(board.locator('article')).toHaveCount(6);
+  await press('low-pass');
+  await press('Remove Gear');
   await expect(cords).toHaveCount(3);
   await press('Undo');
+  await expect(cords).toHaveCount(5);
+  await cords.first().press('Enter');
+  await press('Remove Cord');
   await expect(cords).toHaveCount(4);
+  await press('Undo');
+  await expect(cords).toHaveCount(5);
   await press('Redo');
-  await expect(cords).toHaveCount(3);
+  await expect(cords).toHaveCount(4);
   await press('Undo');
   await press('Source');
   const source = await board.locator('pre').innerText();
@@ -250,11 +264,22 @@ test('author a checked Plot from the resident Patchbay canvas', async ({ page },
   expect(source).toContain('apply-gain.audio >> continuous-play.audio');
   expect(source).toContain('literal.value >> apply-gain.amplitude');
   expect(source).not.toContain('literal.value >> low-pass');
+  expect(source).toContain('every.tick >> continuous-tone.cadence');
+  await testInfo.attach('making.conduit', {body:source,contentType:'text/plain'});
   await press('Close');
   await press('Save draft');
   await expect(message).toHaveText('Draft saved in this Workspace.');
   expect((await current(page)).active_play_id).toBe(born.active_play_id);
   await page.screenshot({path:testInfo.outputPath('draft.png')});
+  await press('Add Gear');
+  await board.getByRole('searchbox').fill('audio');
+  await page.screenshot({path:testInfo.outputPath('palette.png')});
+  await board.getByRole('searchbox').press('Escape');
+  await page.setViewportSize({width:390,height:844});
+  await press('Fit all');
+  await page.screenshot({path:testInfo.outputPath('draft-narrow.png')});
+  await page.setViewportSize({width:1280,height:1000});
+  await press('Fit all');
   await control('lull body').click();
   await expect(control('wake body')).toBeEnabled();
   await page.reload();
@@ -262,7 +287,15 @@ test('author a checked Plot from the resident Patchbay canvas', async ({ page },
   await expect(page.locator('[data-play-state]')).toHaveText('Playing');
   await page.getByRole('navigation',{name:'Your plots'}).getByRole('button',{name:'Patchbay',exact:true}).click();
   await press('Make a Plot');
-  await expect(cords).toHaveCount(4);
+  await expect(cords).toHaveCount(5);
   await press('Source');
   expect(await board.locator('pre').innerText()).toEqual(source);
+  await press('Close');
+  await add('math/scale');
+  await port('literal/output/value').press('Enter');
+  await port('scale/input/in').press('Enter');
+  await expect(cords).toHaveCount(6);
+  await press('Source');
+  await expect(board.locator('pre')).toContainText('literal.value >> scale.in');
+  expect(browserErrors).toEqual([]);
 });

@@ -324,3 +324,14 @@ output:has(conduit-owner-face:not([hidden])) .pb-board {flex:none;order:-1}
 .pb-board .pb-port.receiving::before {content:'▷ '}
 output:has(.pb-board) [data-patchbay-status] {flex:none;margin:0;height:2.4rem;padding:4px 10px;overflow:auto;font:14px/1.4 var(--conduit-font-body);white-space:normal}
 .workspace-shell output:has(.pb-board) [data-patchbay-status]:empty {display:block}
+.pb-board .pb-port[data-match="candidate"] {outline:2px dashed var(--amber);outline-offset:2px}
+.pb-board .pb-port[data-match="different"] {border-style:dashed}
+.pb-board .pb-port[data-match="different"]::before {content:'≠ '}
+.pb-board .pb-port.pb-target {outline:3px solid var(--ink)}
+.pb-scene [data-tone="1"] {--cord:color-mix(in srgb,var(--ink) 35%,#16a18b)}
+.pb-scene [data-tone="2"] {--cord:color-mix(in srgb,var(--ink) 35%,#c26b21)}
+.pb-scene [data-tone="3"] {--cord:color-mix(in srgb,var(--ink) 35%,#9d69d8)}
+.pb-scene path[data-tone] {stroke:var(--cord,var(--amber))}
+.pb-scene .outgoing[data-tone] {border-right-color:var(--cord,var(--amber))}
+.pb-scene .receiving[data-tone] {border-left-color:var(--cord,var(--amber))}
+.pb-scene path[data-tone]:is(:focus,:hover,.pb-selected) {stroke:var(--ink)}
