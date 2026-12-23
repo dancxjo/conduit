@@ -1,11 +1,16 @@
 use super::*;
-use conduit_audio::PcmFrameHeader;
+use conduit_audio::{AudioRenderDemand, PcmChannelLayout, PcmFrameHeader};
 use conduit_composite::{
     KernelCompositeSignStorage, KernelCompositeStatus, KernelCompositeTerminal,
 };
-use conduit_kernel::scheduler::RemoteIngressOutcome;
+use conduit_kernel::{
+    scheduler::{RemoteIngressOutcome, StepBack, StepInputBytes, StepIo, StepOutcome},
+    PortId, ValueRef,
+};
 use conduit_plot::*;
-use conduit_semantic_catalog::{DspBlockControl, PreparedDspFrameProgram};
+use conduit_semantic_catalog::{
+    DspBlockControl, DspPcmBlockRefusal, PreparedDspFrameProgram, PreparedDspPcmBlock,
+};
 use std::time::{Duration, Instant};
 
 fn prepare() -> (
@@ -309,4 +314,106 @@ fn packaged_instrument_renders_pcm_in_one_sealed_play() {
         Err(PortableExpressionEvaluationRefusal::InvalidInput)
     );
     assert_eq!(partitioned, rendered);
+    let stereo_blocks = blocks.map(|mono| {
+        let (mut header, samples) = PcmFrameHeader::decode_frame(&mono).unwrap();
+        header.layout = PcmChannelLayout::StereoLeftRight;
+        header.payload_bytes *= 2;
+        let mut stereo = header.encode().to_vec();
+        for sample in samples.as_chunks::<2>().0 {
+            stereo.extend_from_slice(sample);
+            stereo.extend_from_slice(sample);
+        }
+        stereo
+    });
+    let mut transaction = PreparedDspPcmBlock::prepare(
+        renderer,
+        &initial,
+        1,
+        0,
+        34,
+        PcmChannelLayout::StereoLeftRight,
+    )
+    .unwrap();
+    let (_, allocation) = kernel::allocation_probe::observe(|| {
+        for invalid in [
+            AudioRenderDemand::new(2, 0, 16, 0).unwrap(),
+            AudioRenderDemand::new(1, 0, 16, 1).unwrap(),
+            AudioRenderDemand::new(1, 0, 257, 0).unwrap(),
+        ] {
+            assert_eq!(
+                transaction.stage(invalid, &updates[..1]),
+                Err(DspPcmBlockRefusal::WrongInterval)
+            );
+        }
+        assert!(!transaction.commit());
+
+        let first = AudioRenderDemand::new(1, 0, 16, 0).unwrap();
+        assert_eq!(
+            transaction.stage(first, &updates[..1]).unwrap(),
+            stereo_blocks[0]
+        );
+        assert_eq!(
+            transaction.stage(first, &[]),
+            Err(DspPcmBlockRefusal::Pending)
+        );
+        assert_eq!(transaction.pending_pcm(), Some(stereo_blocks[0].as_slice()));
+        transaction.discard();
+        assert!(transaction.pending_pcm().is_none());
+        assert_eq!(
+            transaction.stage(first, &updates[..1]).unwrap(),
+            stereo_blocks[0]
+        );
+        assert!(transaction.commit());
+        assert_eq!(
+            transaction.stage(first, &[]),
+            Err(DspPcmBlockRefusal::WrongInterval)
+        );
+
+        let second = AudioRenderDemand::new(1, 16, 16, 1).unwrap();
+        assert_eq!(
+            transaction.stage(second, &[second_update]).unwrap(),
+            stereo_blocks[1]
+        );
+        assert!(transaction.commit());
+        let excessive = AudioRenderDemand::new(1, 32, 3, 2).unwrap();
+        assert_eq!(
+            transaction.stage(excessive, &[]),
+            Err(DspPcmBlockRefusal::BudgetExhausted)
+        );
+
+        let tail = AudioRenderDemand::new(1, 32, 2, 2).unwrap().encode();
+        let mut back =
+            conduit_std_host::flow_activation::PreparedDspDemandBack::new(transaction, 2).unwrap();
+        let frame = |capacity| {
+            let reference = ValueRef {
+                slot: 0,
+                generation: 1,
+                byte_len: tail.len() as u32,
+            };
+            (
+                StepIo::test_frame([Some(reference)], [false], [capacity], None, 8),
+                StepInputBytes::test_frame([Some(tail.as_slice())], None),
+            )
+        };
+        for capacity in [None, Some(1)] {
+            let (mut io, inputs) = frame(capacity);
+            assert_eq!(back.step(&mut io, &inputs), StepOutcome::Await);
+            assert!(!io.test_consumed(PortId(0)));
+            assert!(<_ as StepBack<1>>::prepared_output(&back, PortId(0)).is_none());
+        }
+        for _ in 0..2 {
+            let (mut io, inputs) = frame(Some(stereo_blocks[2].len() as u32));
+            assert_eq!(back.step(&mut io, &inputs), StepOutcome::Progress);
+            assert!(io.test_consumed(PortId(0)));
+            assert_eq!(
+                <_ as StepBack<1>>::prepared_output(&back, PortId(0)),
+                Some(stereo_blocks[2].as_slice())
+            );
+        }
+        <_ as StepBack<1>>::cancel(&mut back);
+        assert!(<_ as StepBack<1>>::prepared_output(&back, PortId(0)).is_none());
+        let (mut io, inputs) = frame(Some(stereo_blocks[2].len() as u32));
+        assert_eq!(back.step(&mut io, &inputs), StepOutcome::Complete);
+    });
+    assert_eq!((allocation.allocations, allocation.reallocations), (0, 0));
 }
