@@ -481,3 +481,6 @@ impl ProjectionPolicy<ExactNearDomain> for ExactNearDomain {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod qualified_source_tests;
