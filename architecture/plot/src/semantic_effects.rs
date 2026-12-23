@@ -45,6 +45,7 @@ pub struct CompositionEffectFacts {
     pub time_dependence: Vec<SemanticDependence>,
     pub random_dependence: Vec<SemanticDependence>,
     pub resource_dependence: Vec<SemanticDependence>,
+    pub carries_resource_authority: bool,
     pub suspension: Vec<SuspensionBehavior>,
     pub variability: Vec<VariabilityBehavior>,
     pub replay: Vec<ReplayBehavior>,
@@ -229,6 +230,7 @@ impl InferredPlotEffects<'_> {
             distinct(&mut result.time_dependence, facts.time_dependence);
             distinct(&mut result.random_dependence, facts.random_dependence);
             distinct(&mut result.resource_dependence, facts.resource_dependence);
+            result.carries_resource_authority |= facts.carries_resource_authority;
             distinct(&mut result.suspension, facts.suspension);
             distinct(&mut result.variability, facts.variability);
             distinct(&mut result.replay, facts.replay.clone());
