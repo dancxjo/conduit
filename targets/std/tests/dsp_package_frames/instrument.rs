@@ -220,7 +220,9 @@ fn installed_window_matches_every_stereo_frame() {
         start.elapsed()
     });
     assert_eq!((allocation.allocations, allocation.reallocations), (0, 0));
-    for (frame, (actual, (expected, _))) in pcm.chunks_exact(4).zip(reference).enumerate() {
+    for (frame, (&actual, (expected, _))) in
+        pcm.as_chunks::<4>().0.iter().zip(reference).enumerate()
+    {
         let [lo, hi] = expected.to_le_bytes();
         assert_eq!(actual, [lo, hi, lo, hi], "frame {frame}");
     }
@@ -287,7 +289,7 @@ fn continuous_periodic_windows_match_every_frame() {
             }
             let (_, payload) = PcmFrameHeader::decode_frame(bytes).unwrap();
             assert_eq!(payload.len(), 4 * usize::from(frames));
-            for (offset, actual) in payload.chunks_exact(4).enumerate() {
+            for (offset, &actual) in payload.as_chunks::<4>().0.iter().enumerate() {
                 let frame = request.start_frame as usize + offset;
                 let [lo, hi] = reference[frame % N].0.to_le_bytes();
                 assert_eq!(actual, [lo, hi, lo, hi], "frame {frame}");
