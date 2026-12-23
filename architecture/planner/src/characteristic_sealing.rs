@@ -1,5 +1,7 @@
 use crate::PlannerError;
-use conduit_core::{seal_plan_with_completion, Plan, PlotIdentity, RealizationAdvertisement};
+use conduit_core::{
+    seal_plan_with_activation_entries, Plan, PlotIdentity, RealizationAdvertisement,
+};
 
 pub(crate) fn seal_characteristics(
     mut plan: Plan,
@@ -18,13 +20,15 @@ pub(crate) fn seal_characteristics(
             }
         }
     }
-    Ok(seal_plan_with_completion(
+    Ok(seal_plan_with_activation_entries(
         PlotIdentity {
             source_document_id: plan.source_document_id,
             checked_plot_id: plan.checked_plot_id,
             expanded_plot_id: plan.expanded_plot_id,
         },
         plan.completion_policy,
+        plan.realization_backs,
+        plan.activations,
         plan.fragments,
     ))
 }

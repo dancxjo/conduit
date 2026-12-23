@@ -3,8 +3,16 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { TARGETS } from '../../tools/ci/pipeline/targets.mjs';
 import { renderTickerIntroduction } from '../../tools/ci/pipeline/targets/site.mjs';
 import { verifySiteLinks } from '../../tools/ci/verify-site-links.mjs';
+
+test('hosted download links match the published executable targets', () => {
+  const page = readFileSync(new URL('../../site/index.html', import.meta.url), 'utf8');
+  const downloads = [...page.matchAll(/releases\/latest\/download\/(hosted-[\w-]+)\.tar\.gz/g)];
+  const hosted = TARGETS.filter(target => target.family === 'hosted').map(target => target.id);
+  assert.deepEqual(downloads.map(match => match[1]).sort(), hosted.sort());
+});
 
 function withSite(run) {
   const root = mkdtempSync(path.join(tmpdir(), 'conduit-site-links-'));

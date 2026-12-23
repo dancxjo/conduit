@@ -15,6 +15,14 @@ suite definition with the current checkout before executing any step. A stale
 dispatcher from a shared build cache refuses instead of running an older proof
 subset; rebuild from the current checkout using a separate cache.
 
+## Release targets
+
+Hosted releases cover Linux and Windows. macOS is suspended because hosted
+ARM64 jobs repeatedly expired before a runner accepted them. The installer
+source remains available. The pipeline omits macOS from scheduling, artifact
+verification and publication together. Restore its target and download link
+together when native capacity is available.
+
 ## Candidate
 
 The pipeline scans the diff, checks patch hygiene, Rust formatting, locked

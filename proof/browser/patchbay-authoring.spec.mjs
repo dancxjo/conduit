@@ -530,3 +530,72 @@ test("actual browser entrance authors, saves, plans, and plays one canonical Plo
     await rm(server.directory, { recursive: true, force: true });
   }
 });
+
+test("Patchbay authors and reopens a DSP playback graph", async ({ page }, info) => {
+  test.setTimeout(90_000);
+  const server = await startAuthoringEntrance();
+  const open = () => page.getByRole("button", { name: "Open Plot Empty Plot", exact: true }).click();
+  const gears = page.locator(".flow-frontplate.role-gear");
+  const cords = page.locator(".react-flow__edge.flow-cord");
+  try {
+    await page.goto(server.url);
+    await open();
+    await expect(gears).toHaveCount(0);
+    const search = page.getByRole("searchbox", { name: "Find Plots, Gears, and Parts" });
+    for (const name of ["Request bounded audio intervals", "Render periodic instrument", "Play audio"]) {
+      await search.fill(name);
+      await clickEdit(page, page.getByRole("button", { name: `Place ${name} Gear`, exact: true }));
+    }
+    await expect(gears).toHaveCount(3);
+    await search.fill("pcm");
+    await expect(page.getByRole("button", { name: "Place Render periodic instrument Gear", exact: true })).toBeVisible();
+    await page.screenshot({ path: info.outputPath("dsp-patchbay-palette.png") });
+
+    const { face } = await current(page);
+    const property = (subject, name) => {
+      const value = face.properties.find(item => item.subject === subject && item.name === name)?.value;
+      return value?.Identity ?? value?.Text;
+    };
+    const port = (kind, direction) => {
+      const gear = face.subjects.find(subject => subject.role === "Gear" && property(subject.identity, "kind-id") === kind);
+      expect(gear, kind).toBeDefined();
+      const binding = face.relationships.find(relation =>
+        relation.kind === "Contains" && relation.source === gear.identity
+        && property(relation.target, "direction") === direction);
+      expect(binding, `${kind} ${direction}`).toBeDefined();
+      return binding.target;
+    };
+    for (const [source, sink] of [
+      ["audio/render-demand", "audio/dsp/render-periodic"],
+      ["audio/dsp/render-periodic", "audio/play"],
+    ]) {
+      await selectRole(page, "Port", `subject:${port(source, "outgoing")}`);
+      await page.getByRole("button", { name: "Start Cord here", exact: true }).click();
+      await selectRole(page, "Port", `subject:${port(sink, "receiving")}`);
+      await clickEdit(page, page.getByRole("button", { name: "Connect selected output here", exact: true }));
+    }
+    await expect(cords).toHaveCount(2);
+    await page.getByRole("button", { name: "Fit", exact: true }).click();
+    await page.screenshot({ path: info.outputPath("dsp-patchbay-wired.png") });
+    const saved = await clickInteraction(page, page.getByRole("button", { name: "Save Plot", exact: true }));
+    expect(saved.authoring.saved_revision).toBe(saved.authoring.source_revision);
+
+    const stopped = new Promise(resolve => server.child.once("exit", resolve));
+    server.child.kill("SIGTERM");
+    await stopped;
+    const reopened = await spawnEntrance(server.source);
+    server.child = reopened.child;
+    await page.goto(reopened.url);
+    await open();
+    await expect(gears).toHaveCount(3);
+    await expect(cords).toHaveCount(2);
+    const restored = await current(page);
+    expect(restored.authoring.source_document_id).toBe(saved.authoring.source_document_id);
+    expect(restored.authoring.expanded_plot_id).toBe(saved.authoring.expanded_plot_id);
+    await page.getByRole("button", { name: "Fit", exact: true }).click();
+    await page.screenshot({ path: info.outputPath("dsp-patchbay-reopened.png") });
+  } finally {
+    server.child.kill("SIGTERM");
+    await rm(server.directory, { recursive: true, force: true });
+  }
+});

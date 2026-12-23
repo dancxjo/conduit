@@ -13,7 +13,6 @@ export const TARGETS = Object.freeze([
   lane('browser', 'browser', 'ubuntu-24.04', 'browser'),
   lane('hosted-linux', 'hosted', 'ubuntu-24.04', 'executable'),
   lane('hosted-windows', 'hosted', 'windows-2025', 'executable'),
-  lane('hosted-macos', 'hosted', 'macos-26', 'executable'),
   ...['x86_64', 'aarch64', 'ia32', 'riscv64', 'loongarch64'].map(arch =>
     lane(`conduitos-${arch}`, 'conduitos', arch === 'loongarch64' ? 'ubuntu-26.04' : 'ubuntu-24.04', 'emulator')),
   ...['c3', 's3', 'wroom'].map(chip => lane(`esp32-${chip}`, 'esp32', 'ubuntu-24.04', 'build')),
