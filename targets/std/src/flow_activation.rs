@@ -33,6 +33,7 @@ pub use near_each::{
 };
 pub(crate) use near_each::{owns_offer as owns_near_each_offer, validate_near_each};
 pub use near_quantity::NearQuantityFactory;
+pub(crate) use near_quantity::ObservedFactory;
 mod native_u64_expression;
 pub use conduit_std_offers::pure_expression_local_offer;
 pub use local_expression::{LocalExpressionFactory, PreparedLocalExpressionBack};

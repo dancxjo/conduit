@@ -45,16 +45,17 @@ fn digest(play: &BodyPlayIdentity, pairs: &[Pair]) -> [u8; 32] {
     semantic_digest(SCHEMA, &fields)
 }
 
-pub(super) struct Artifacts {
+pub(super) struct Artifacts<'a> {
     pub inputs: Vec<u8>,
-    pub frames: Vec<Vec<u8>>,
+    pub frames: Vec<&'a [u8]>,
 }
 
-pub(super) fn encode(
+pub(super) fn encode<'a>(
     body: &BodyPlan,
     report: &BodyRunReport,
     pairs: Vec<(Vec<u8>, Vec<u8>)>,
-) -> Result<Artifacts, String> {
+    live: &'a conduit_std_host::numerical_fore::ProjectionFrames,
+) -> Result<Artifacts<'a>, String> {
     let children = report
         .each_child_signs
         .as_ref()
@@ -101,7 +102,13 @@ pub(super) fn encode(
         let frame = replay
             .reconstruct(&pair.input, &pair.output, &mut staging, &mut work)
             .map_err(|e| e.name())?;
-        frames.push(frame.to_vec());
+        let committed = live
+            .committed(pair.invocation)
+            .ok_or("missing committed projection")?;
+        if committed != frame {
+            return Err("committed projection differs from replay".into());
+        }
+        frames.push(committed);
     }
     Ok(Artifacts {
         inputs: bytes,

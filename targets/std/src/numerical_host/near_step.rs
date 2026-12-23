@@ -1,5 +1,9 @@
 //! One finite input-consuming numerical projection through the existing kernel.
 mod evidence;
+mod lifecycle;
+mod live;
+pub(crate) use live::ObservedNear;
+pub use live::ProjectionFrames;
 mod replay_work;
 use super::near_encoding::PreparedNearEncoding;
 use conduit_core::{projection::*, *};
@@ -157,14 +161,14 @@ impl NearQuantityBack {
     // This computes from the actual input, not a startup-frozen receipt.
     #[inline(never)]
     fn evaluate(&mut self, bytes: &[u8]) -> Result<(), NearRefusal> {
-        self.evaluate_with_evidence(bytes, None)
+        self.evaluate_with_evidence(bytes, None).map(|_| ())
     }
     #[inline(never)]
     fn evaluate_with_evidence(
         &mut self,
         bytes: &[u8],
-        mut capture: Option<&mut evidence::Capture<'_>>,
-    ) -> Result<(), NearRefusal> {
+        staging: Option<&mut [u8]>,
+    ) -> Result<usize, NearRefusal> {
         let mut work = ExactNumericWork::new(NEAR_NUMERICAL_WORK);
         let view = QuantityValueProfile::Exact
             .decode(QUANTITY_INFO_ID, bytes, &mut work)
@@ -204,6 +208,19 @@ impl NearQuantityBack {
                 .map_err(projection)?,
             ),
         };
+        self.state
+            .encoding
+            .encode(
+                source,
+                bytes,
+                self.state.requested_limit,
+                limit,
+                self.state.algorithm,
+                projected.as_ref(),
+            )
+            .map_err(|_| NearRefusal::Encoding)?;
+        let mut capture =
+            staging.map(|buf| evidence::Capture::new(bytes, self.state.encoding.encoded(), buf));
         if let Some(c) = &mut capture {
             c.configure(self.state.requested_limit, limit, self.state.algorithm)?;
         }
@@ -227,7 +244,7 @@ impl NearQuantityBack {
                 &target,
                 &facts,
                 &ids,
-                capture,
+                capture.as_mut(),
             )?;
         } else {
             let facts = ExactNearDomain.facts();
@@ -238,92 +255,12 @@ impl NearQuantityBack {
                 &source,
                 &facts,
                 &ids,
-                capture,
+                capture.as_mut(),
             )?;
         }
-        self.state
-            .encoding
-            .encode(
-                source,
-                bytes,
-                self.state.requested_limit,
-                limit,
-                self.state.algorithm,
-                projected.as_ref(),
-            )
-            .map_err(|_| NearRefusal::Encoding)?;
-        Ok(())
+        Ok(capture.map_or(0, |c| c.length))
     }
 }
-impl<const PORTS: usize> StepBack<PORTS> for NearQuantityBack {
-    fn step(&mut self, io: &mut StepIo<PORTS>, bytes: &StepInputBytes<'_, PORTS>) -> StepOutcome {
-        if self.complete {
-            return StepOutcome::Complete;
-        }
-        if self.staged {
-            return fail(NearRefusal::Lifecycle);
-        }
-        let Some(value) = io.input(PortId(0)) else {
-            if !io.input_closed(PortId(0)) {
-                return StepOutcome::Await;
-            }
-            if let Err(why) = io.consume_closed(PortId(0)) {
-                return io_failure(why);
-            }
-            self.complete = true;
-            return StepOutcome::Complete;
-        };
-        if !io.output_ready(PortId(0)) {
-            return StepOutcome::Await;
-        }
-        if value.byte_len as usize > QUANTITY_VALUE_MAX_ENCODED_BYTES {
-            return fail(NearRefusal::Input);
-        }
-        let Some(input) = bytes.input(PortId(0)) else {
-            return fail(NearRefusal::Input);
-        };
-        if let Err(why) = io.consume_fuel(1) {
-            return io_failure(why);
-        }
-        if let Err(why) = self.evaluate(input) {
-            return fail(why);
-        }
-        if let Err(why) = io.consume(PortId(0)) {
-            return io_failure(why);
-        }
-        if let Err(why) = io.send_prepared(PortId(0), self.state.encoding.encoded().len() as u32) {
-            return io_failure(why);
-        }
-        self.staged = true;
-        StepOutcome::Progress
-    }
-    fn prepared_output(&self, port: PortId) -> Option<&[u8]> {
-        (self.staged && port == PortId(0)).then_some(self.state.encoding.encoded())
-    }
-    fn step_committed(&mut self) {
-        if self.staged {
-            self.complete = true;
-            self.staged = false;
-        }
-    }
-    fn cancel(&mut self) {
-        self.complete = true;
-        self.staged = false;
-        self.cancelled = true;
-    }
-}
-impl<const PORTS: usize> conduit_kernel::scheduler::prepared_session::ReusableStepBack<PORTS>
-    for NearQuantityBack
-{
-    type Next = ();
-    fn preflight_next(&self, _: &(), _: &dyn conduit_kernel::ValueStorage) -> bool {
-        self.complete && !self.staged && !self.cancelled
-    }
-    fn begin_next(&mut self, _: ()) {
-        self.complete = false;
-    }
-}
-
 // Pure mathematical reports identify their actual content. Plan/Play execution
 // custody is supplied separately by the kernel's mandatory emitted-value Signs.
 struct ProjectionIds {

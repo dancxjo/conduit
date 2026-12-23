@@ -44,6 +44,7 @@ pub struct RejectedRunControlRequest {
 pub struct RunControl {
     state: Arc<(Mutex<RunControlState>, Condvar)>,
     pub(crate) routed_budget: Option<(conduit_core::PlanId, usize)>,
+    pub(crate) projections: Option<crate::numerical_fore::ProjectionFrames>,
     pub(crate) debug_body: Option<conduit_body::BodyId>,
 }
 
@@ -56,6 +57,14 @@ struct RunControlState {
 }
 
 impl RunControl {
+    pub(crate) fn with_projection_frames(
+        mut self,
+        frames: Option<crate::numerical_fore::ProjectionFrames>,
+    ) -> Self {
+        self.projections = frames;
+        self
+    }
+
     /// Retain canonical routed content for this installed Plan only. The
     /// additional budget covers all payload slots and their metadata. The
     /// caller must be authorized to observe every routed value of this Plan.

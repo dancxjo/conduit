@@ -1,6 +1,9 @@
 //! A real numerical producer queue scoped to one sealed ordinary Each Plan.
 use super::*;
 impl BodyLiveForeQueue {
+    pub(crate) fn projection_frames(&self) -> Option<&crate::numerical_fore::ProjectionFrames> {
+        self.control.projections.as_ref()
+    }
     pub fn for_near_each_plan(
         plan: &Plan,
         control: RunControl,

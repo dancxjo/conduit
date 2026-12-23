@@ -37,19 +37,10 @@ impl NumericalProjectionReplay {
             return Err(NearRefusal::Extent);
         }
         work.charge(NumericalReplayWork::REPORT)?;
-        let mut capture = Capture {
-            input,
-            output,
-            staging,
-            length: 0,
-            configuration: [0; POLICY],
-            used: 0,
-        };
-        self.0.evaluate_with_evidence(input, Some(&mut capture))?;
-        if self.0.state.encoding.encoded() != output || capture.length == 0 {
+        let n = self.0.evaluate_with_evidence(input, Some(staging))?;
+        if self.0.state.encoding.encoded() != output || n == 0 {
             return Err(NearRefusal::Encoding);
         }
-        let n = capture.length;
         Ok(&staging[..n])
     }
 }
@@ -58,11 +49,21 @@ pub(super) struct Capture<'a> {
     input: &'a [u8],
     output: &'a [u8],
     staging: &'a mut [u8],
-    length: usize,
+    pub(super) length: usize,
     configuration: [u8; POLICY],
     used: usize,
 }
-impl Capture<'_> {
+impl<'a> Capture<'a> {
+    pub(super) fn new(input: &'a [u8], output: &'a [u8], staging: &'a mut [u8]) -> Self {
+        Self {
+            input,
+            output,
+            staging,
+            length: 0,
+            configuration: [0; POLICY],
+            used: 0,
+        }
+    }
     pub(super) fn configure(
         &mut self,
         requested: Quantity,
