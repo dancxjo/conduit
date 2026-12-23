@@ -34,6 +34,7 @@ pub const STEPS: &[Step] = &[
             "--",
             "numerical_host::expressions",
             "pure_expression_back::checked_integer_tests",
+            "near_fore_tests",
             "--test-threads=1",
         ],
     ),

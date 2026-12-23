@@ -7,6 +7,9 @@ use conduit_plot::{
 };
 
 pub(super) fn check(program: &PortableExpressionProgram) -> Result<bool, String> {
+    if qualified_identity(program) {
+        return Ok(false);
+    }
     validate(program, None)
 }
 pub(super) fn with_roots(
@@ -104,4 +107,40 @@ fn node(
             .iter()
             .try_for_each(|(_, value)| node(value, checked, owners)),
     }
+}
+
+/// An exact evidence pass-through has its own prepared verifier on both
+/// boundaries. Neither a naked NearQuantity record nor a computation qualifies.
+fn qualified_identity(program: &PortableExpressionProgram) -> bool {
+    let Op::ValueContract {
+        input: Some(input),
+        output: Some(output),
+        value,
+    } = &program.root.operation
+    else {
+        return false;
+    };
+    if !matches!(value.operation, Op::Input)
+        || program.input_type != program.output_type
+        || program.root.value_type != program.input_type
+        || value.value_type != program.input_type
+    {
+        return false;
+    }
+    let [conduit_core::ValueConstraint::NearQuantity { schema: from, .. }] =
+        input.constraints.as_slice()
+    else {
+        return false;
+    };
+    let [conduit_core::ValueConstraint::NearQuantity { schema: to, .. }] =
+        output.constraints.as_slice()
+    else {
+        return false;
+    };
+    from == to
+        && program.input_type == conduit_semantic_catalog::near_quantity_type()
+        && program
+            .input_type
+            .canonical_bytes()
+            .is_ok_and(|bytes| &bytes == from)
 }
