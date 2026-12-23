@@ -31,24 +31,29 @@ impl SelectedEffects<'_> {
     }
 
     pub fn require_pure_expression(&self) -> Result<(), Refusal> {
-        for row in &self.0 {
-            row.knowledge
-                .complete()
-                .and_then(|facts| facts.require_pure_expression())
-                .map_err(|refusal| match row.origin {
-                    SelectedOrigin::Gear(gear, span) => Refusal::SemanticFact {
-                        gear: gear.gear_id.as_str().into(),
-                        span,
-                        refusal,
-                    },
-                    SelectedOrigin::Pool(pool, member) => Refusal::PoolFact {
-                        pool: pool.pool_id.as_str().into(),
-                        capability: member.capability_id.as_str().into(),
-                        refusal,
-                    },
-                })?;
-        }
-        Ok(())
+        self.0
+            .iter()
+            .try_for_each(SelectedWork::require_pure_expression)
+    }
+}
+impl SelectedWork<'_> {
+    /// Inspect a contributor even if another has already refused composition.
+    pub fn require_pure_expression(&self) -> Result<(), Refusal> {
+        self.knowledge
+            .complete()
+            .and_then(|facts| facts.require_pure_expression())
+            .map_err(|refusal| match self.origin {
+                SelectedOrigin::Gear(gear, span) => Refusal::SemanticFact {
+                    gear: gear.gear_id.as_str().into(),
+                    span,
+                    refusal,
+                },
+                SelectedOrigin::Pool(pool, member) => Refusal::PoolFact {
+                    pool: pool.pool_id.as_str().into(),
+                    capability: member.capability_id.as_str().into(),
+                    refusal,
+                },
+            })
     }
 }
 
@@ -113,6 +118,9 @@ impl<'a> Walk<'a, '_> {
                 || placed.kind_contract_revision != gear.kind_contract_revision
                 || placed.semantic_contract != gear.semantic_contract
                 || placed.configuration != gear.configuration
+                || placed.inputs != gear.inputs
+                || placed.outputs != gear.outputs
+                || placed.pool_references != gear.pool_references
             {
                 return Err(invalid());
             }

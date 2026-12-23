@@ -243,6 +243,11 @@ fn canonical_pool_is_explicitly_structural_and_seals_exact_members_and_authority
         row.knowledge.complete().unwrap().require_pure_expression(),
         Err(conduit_core::PureExpressionRefusal::ExternalEffect)
     );
+    assert!(
+        matches!(row.require_pure_expression(), Err(EffectInferenceRefusal::PoolFact {
+        pool: id, capability, refusal: conduit_core::PureExpressionRefusal::ExternalEffect
+    }) if id == pool.pool_id.as_str() && capability == "browser/renamed-peer")
+    );
     let mut forged = host.clone();
     forged.capabilities[1].semantic_contract.laws = conduit_plot::pure_expression_semantic_laws();
     assert!(
