@@ -171,14 +171,16 @@ pub(super) fn run(
     mut members: Vec<AdmittedLocalModelPoolMember>,
     workers: Option<&mut [StdHost; 2]>,
     hosts: &[HostAdvertisement; 3],
+    by_host: [&[u8]; 2],
     mut release: impl FnMut(usize),
-) {
+) -> [u64; 2] {
+    let mut durations = [0; 2];
     let requests = [0, 1].map(|i| {
         send(
             port(&mut consumers[i], Input),
             Message::Offered {
                 sequence: 0,
-                payload: REQUESTS[i],
+                payload: by_host[i],
             },
         )
     });
@@ -187,8 +189,9 @@ pub(super) fn run(
         let mut order = CompletionOrder::default();
         for worker in [2, 1] {
             let i = order.accept(hosts, &hosts[worker].host_id).unwrap();
-            let (_, result) = execute(&mut pair[i], &mut members[i], &requests[i]);
-            let ack = deliver(&mut consumers[i], &result, REQUESTS[i]);
+            let (elapsed, result) = execute(&mut pair[i], &mut members[i], &requests[i]);
+            durations[i] = elapsed;
+            let ack = deliver(&mut consumers[i], &result, by_host[i]);
             let terminal = finish(members[i].sessions_mut(), &ack);
             let end = close(&mut consumers[i], &terminal);
             retire(members[i].sessions_mut(), &end);
@@ -200,13 +203,13 @@ pub(super) fn run(
             assert!(order.accept(hosts, &hosts[worker].host_id).is_none());
         }
         assert!(order.accept(hosts, &hosts[0].host_id).is_none());
-        return;
+        return durations;
     }
     let start = std::time::Instant::now();
     for request in &requests {
         emit(request);
     }
-    let mut durations = [0u64; 2];
+
     let mut results = CompletionOrder::default();
     let mut terminals = CompletionOrder::default();
     let mut enclosing = 0;
@@ -219,7 +222,7 @@ pub(super) fn run(
                     .accept(hosts, &id)
                     .expect("unexpected or repeated result");
                 durations[i] = elapsed;
-                let ack = deliver(&mut consumers[i], &result, REQUESTS[i]);
+                let ack = deliver(&mut consumers[i], &result, by_host[i]);
                 enclosing = start.elapsed().as_micros();
                 println!("worker={} delivered_us={enclosing}", id.as_str());
                 emit(&ack);
@@ -257,6 +260,7 @@ pub(super) fn run(
         "adapter_us={durations:?} enclosing_us={enclosing} overlap_lower_bound_us={}",
         sum.saturating_sub(enclosing)
     );
+    durations
 }
 
 #[derive(Serialize, Deserialize)]
