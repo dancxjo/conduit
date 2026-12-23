@@ -324,3 +324,102 @@ fn refused_reading_restore_preserves_the_pending_tap() {
         FaceSceneInput::Submitted { .. }
     ));
 }
+
+#[test]
+fn every_available_action_returns_once_by_keyboard_and_pointer_on_its_own_show() {
+    let face = crowded_face();
+    let show = tests::fixture::show(&face);
+    // Start with owner truth, independently of which rows the Mask emitted.
+    for (index, action) in face.actions.iter().enumerate() {
+        let control = FaceControl {
+            action: index,
+            argument: None,
+        };
+        for details in [false, true] {
+            let mut scene = NativeFaceScene::prepare(face.clone(), 320, 240).unwrap();
+            if details {
+                scene.key(key(59, false), &show, 1).unwrap();
+            }
+            if !action.availability.is_available() {
+                assert!(matches!(
+                    scene.interaction(&face.identity, face.revision, control, &show, vec![], 2),
+                    Err(FaceSceneError::UnavailableAction)
+                ));
+                continue;
+            }
+            let mut pointer = NativeFaceScene::prepare(face.clone(), 320, 240).unwrap();
+            if details {
+                pointer.key(key(59, false), &show, 1).unwrap();
+            }
+            for _ in 0..=face.actions.len() {
+                scene.key(key(43, false), &show, 1).unwrap();
+                if scene.focused() == Some(control) {
+                    break;
+                }
+            }
+            assert_eq!(scene.focused(), Some(control), "{}", action.identity);
+            let bounds = scene
+                .frame()
+                .unwrap()
+                .hits
+                .iter()
+                .find(|h| h.control == control)
+                .unwrap()
+                .bounds;
+            while pointer.page() < scene.page() {
+                let page = pointer.page();
+                pointer.key(key(78, false), &show, 1).unwrap();
+                assert!(pointer.page() > page);
+            }
+            let clicked = pointer
+                .pointer(bounds.x + 1, bounds.y + 1, &show, 2)
+                .unwrap();
+            if !action.arguments.is_empty() {
+                // The edit button and its argument are separate stops.
+                scene.key(key(43, false), &show, 2).unwrap();
+                assert_eq!(
+                    scene.focused(),
+                    Some(FaceControl {
+                        action: index,
+                        argument: Some(0)
+                    })
+                );
+                assert!(matches!(clicked, FaceSceneInput::Changed));
+                pointer.key(key(43, false), &show, 2).unwrap();
+                for current in [&mut scene, &mut pointer] {
+                    current.key(key(4, false), &show, 3).unwrap();
+                }
+            }
+            let by_pointer = if action.arguments.is_empty() {
+                clicked
+            } else {
+                pointer.key(key(40, false), &show, 4).unwrap()
+            };
+            let sequence = if action.arguments.is_empty() { 2 } else { 4 };
+            let by_key = scene.key(key(40, false), &show, sequence).unwrap();
+            for (current, result) in [(&scene, by_key), (&pointer, by_pointer)] {
+                let FaceSceneInput::Submitted { interaction, .. } = result else {
+                    panic!("no submission for {}", action.identity)
+                };
+                interaction.validate_against(&face, &show).unwrap();
+                assert_eq!(interaction.action_id, action.identity);
+                assert_eq!(interaction.target, action.target);
+                if !action.arguments.is_empty() {
+                    assert_eq!(interaction.arguments[0].value, b"a");
+                }
+                assert!(matches!(
+                    current.interaction(
+                        &face.identity,
+                        face.revision,
+                        control,
+                        &show,
+                        interaction.arguments.clone(),
+                        sequence + 1
+                    ),
+                    Err(FaceSceneError::StaleFace)
+                ));
+                assert_eq!(current.face(), &face);
+            }
+        }
+    }
+}
