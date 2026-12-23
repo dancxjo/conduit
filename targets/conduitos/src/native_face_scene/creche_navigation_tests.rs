@@ -25,21 +25,23 @@ fn draft() -> BirthDraft {
     BirthDraft::new("550e8400-e29b-41d4-a716-446655440000".into(), choices).unwrap()
 }
 
-fn face(draft: &BirthDraft) -> Face {
+fn basis() -> BirthFaceBasis {
     let plan = tests::fixture::producer_plan();
-    draft
-        .face(&BirthFaceBasis {
-            host_id: "host/creche-navigation".into(),
-            boot_id: "boot/creche-navigation".into(),
-            encounter_id: "arrival/creche-navigation".into(),
-            producer_plot: conduit_core::PlotIdentity {
-                source_document_id: plan.source_document_id,
-                checked_plot_id: plan.checked_plot_id,
-                expanded_plot_id: plan.expanded_plot_id,
-            },
-            producer_plan_id: plan.plan_id,
-        })
-        .unwrap()
+    BirthFaceBasis {
+        host_id: "host/creche-navigation".into(),
+        boot_id: "boot/creche-navigation".into(),
+        encounter_id: "arrival/creche-navigation".into(),
+        producer_plot: conduit_core::PlotIdentity {
+            source_document_id: plan.source_document_id,
+            checked_plot_id: plan.checked_plot_id,
+            expanded_plot_id: plan.expanded_plot_id,
+        },
+        producer_plan_id: plan.plan_id,
+    }
+}
+
+fn face(draft: &BirthDraft) -> Face {
+    draft.face(&basis()).unwrap()
 }
 
 #[test]
@@ -104,7 +106,8 @@ fn source_disclosure_presents_one_title_and_preserves_every_exact_clause() {
 
 #[test]
 fn real_naming_catalogue_uses_checked_membership_and_keeps_choice_uncommitted() {
-    let original = face(&draft());
+    let mut owner = draft();
+    let original = face(&owner);
     let index = original
         .actions
         .iter()
@@ -135,13 +138,40 @@ fn real_naming_catalogue_uses_checked_membership_and_keeps_choice_uncommitted() 
         FaceSceneInput::Changed
     ));
     assert_eq!(scene.face(), &original);
+    assert!(matches!(
+        scene.key(key(43, false), &show, 2).unwrap(),
+        FaceSceneInput::Changed
+    ));
+    assert_eq!(face(&owner), original);
+    assert!(!scene.has_pending_input());
+    scene
+        .focus_named(&FaceFocusRequest {
+            action_id: "creche.naming".into(),
+            argument_name: Some("value".into()),
+        })
+        .unwrap();
+    scene.key(key(80, false), &show, 3).unwrap();
     let FaceSceneInput::Submitted { interaction, .. } =
-        scene.key(key(40, false), &show, 2).unwrap()
+        scene.key(key(40, false), &show, 4).unwrap()
     else {
         panic!("checked naming choice must submit on Enter")
     };
     assert_eq!(interaction.arguments[0].value, b"roman");
     assert_eq!(scene.face(), &original);
+    assert_eq!(owner.requested_system(), "surprise");
+    owner
+        .apply_face_interaction(&basis(), &show, &interaction)
+        .unwrap();
+    assert_eq!(owner.requested_system(), "roman");
+    let updated = face(&owner);
+    assert_ne!(updated.identity, original.identity);
+    assert!(updated.revision > original.revision);
+    assert!(
+        owner
+            .apply_face_interaction(&basis(), &show, &interaction)
+            .is_err()
+    );
+    assert_eq!(face(&owner), updated);
 }
 
 fn key(usage: u8, shift: bool) -> KeyEvent {
