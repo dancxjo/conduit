@@ -318,8 +318,10 @@ mod numerical_source_tests {
             .unwrap()
             .canonical_bytes()
             .unwrap();
-        assert!(admit(&mut guards.input, &encoded[..encoded.len() - 1]).is_err());
         admit(&mut guards.input, &encoded).unwrap();
+        assert!(admit(&mut guards.input, &encoded[..encoded.len() - 1]).is_err());
+        // Prepared Native admission keeps failed custody terminal, not silently reusable.
+        assert!(admit(&mut guards.input, &encoded).is_err());
         let mut evaluator =
             conduit_plot::PreparedPortableExpressionEvaluator::new_checked_arithmetic(&program)
                 .unwrap();
