@@ -34,8 +34,7 @@ struct AcceptedValue {
 struct Capture {
     output: mpsc::SyncSender<AcceptedValue>,
     expected: Arc<Mutex<Option<[u8; 32]>>>,
-    verifier: PreparedNearQuantityVerifier,
-    limit: RationalQuantity,
+    verifier: NumericalVerifier,
 }
 impl BodyForeOutputAdapter for Capture {
     fn deliver(&mut self, output: &ExternalForeDelivery) -> Result<(), String> {
@@ -45,16 +44,7 @@ impl BodyForeOutputAdapter for Capture {
             .map_err(|_| "numerical Fore obligation poisoned")?
             .take()
             .ok_or("numerical output has no issued input")?;
-        let value = self
-            .verifier
-            .verify(
-                &output.bytes,
-                QUANTITY_INFO_ID,
-                self.limit,
-                Some(source),
-                &mut ExactNumericWork::new(200_000_000),
-            )
-            .map_err(error)?;
+        let value = self.verifier.verify_digest(source, &output.bytes)?;
         // Verification precedes the Fore's acceptance. The bounded producer
         // obligation is consumed before waking the caller for its next input.
         self.output
@@ -68,13 +58,17 @@ impl BodyForeOutputAdapter for Capture {
 fn error(why: impl core::fmt::Debug) -> String {
     format!("{why:?}")
 }
-impl NumericalFore {
-    /// Consume the real installed Host and its already checked/planned Source.
-    pub fn from_plan(mut host: StdHost, plan: Plan) -> Result<Self, String> {
+/// Reuse the installed Fore's exact admission and numerical checks offline.
+pub struct NumericalVerifier {
+    verifier: PreparedNearQuantityVerifier,
+    limit: RationalQuantity,
+}
+impl NumericalVerifier {
+    pub fn prepare(plan: &Plan) -> Result<Self, String> {
         let Some(PlannedActivationEntry::Unary(each)) = plan.activations.first() else {
             return Err("numerical Fore has no Each activation".into());
         };
-        crate::flow_activation::validate_near_each(&plan, each)?;
+        crate::flow_activation::validate_near_each(plan, each)?;
         let child = &each.selected_plan.fragments[0].placements[0];
         let [ConfigurationEntry {
             value: ConfigurationValue::Quantity(limit),
@@ -89,6 +83,44 @@ impl NumericalFore {
         let verifier =
             PreparedNearQuantityVerifier::new(&conduit_semantic_catalog::near_quantity_type())
                 .map_err(error)?;
+        Ok(Self { verifier, limit })
+    }
+
+    pub fn verify_pair(&self, input: &[u8], output: &[u8]) -> Result<VerifiedNearQuantity, String> {
+        let quantity = Quantity::decode(input).map_err(error)?;
+        if quantity.encode() != input {
+            return Err("noncanonical numerical input".into());
+        }
+        let verified = self.verify_digest(semantic_digest(QUANTITY_INFO_ID, input), output)?;
+        if RationalQuantity::from_quantity(quantity, &mut ExactNumericWork::new(200_000_000))
+            .map_err(error)?
+            != verified.source()
+        {
+            return Err("numerical output source differs from input".into());
+        }
+        Ok(verified)
+    }
+
+    fn verify_digest(
+        &self,
+        source: [u8; 32],
+        output: &[u8],
+    ) -> Result<VerifiedNearQuantity, String> {
+        self.verifier
+            .verify(
+                output,
+                QUANTITY_INFO_ID,
+                self.limit,
+                Some(source),
+                &mut ExactNumericWork::new(200_000_000),
+            )
+            .map_err(error)
+    }
+}
+impl NumericalFore {
+    /// Consume the real installed Host and its already checked/planned Source.
+    pub fn from_plan(mut host: StdHost, plan: Plan) -> Result<Self, String> {
+        let verifier = NumericalVerifier::prepare(&plan)?;
         let body = Body::born(
             plan.source_document_id.clone(),
             plan.checked_plot_id.clone(),
@@ -125,7 +157,6 @@ impl NumericalFore {
             output: output_tx,
             expected: Arc::clone(&expected),
             verifier,
-            limit,
         };
         let worker = std::thread::Builder::new()
             .name("numerical-body-play".into())

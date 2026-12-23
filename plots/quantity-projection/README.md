@@ -15,7 +15,7 @@ representation and its numeric value when binary32 is selected. Empty input
 closes normally. A malformed Quantity, an incompatible physical dimension, or a
 65th Value refuses instead of silently starting another Play. Add
 `--report report.json` to retain the native Source/Plan/Body/Play and child Sign
-report, or `--artifact-directory new-directory` for separate native artifacts.
+report, or `--artifacts new-directory` for separate native artifacts.
 
 One installed Std Host and one sealed Body execute the complete input stream.
 The pure child numerical kernel is reused only after the preceding output is
@@ -24,3 +24,11 @@ Sign evidence; all finite invocation reservations exist before Play.
 
 This is a Quantity numerical product path. It does not load private neural
 weights or claim FARGAN adoption.
+
+With `--artifacts new-directory`, inspect the accepted prefix in a fresh process
+using `conduit inspect new-directory/inputs.json`. The inventory contains the
+canonical input and output bytes for each accepted pair. Inspection rechecks
+the sealed Body Plan, parent and child Play identities, order, physical limit
+and numerical receipts. A later rejected line can leave an accepted prefix.
+Use the terminal report to determine how the Play ended. Keep the directory
+private if the Source or input values are sensitive.

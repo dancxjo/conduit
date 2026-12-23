@@ -6,7 +6,7 @@ use std::{fmt::Write as _, path::Path};
 mod arithmetic;
 mod projection;
 
-const MAX_ARTIFACT_BYTES: usize = 8 * 1024 * 1024;
+pub(crate) const MAX_ARTIFACT_BYTES: usize = 8 * 1024 * 1024;
 const BODY_BIOGRAPHY_SCHEMA: &str = "conduit.body/biography-evidence@2";
 
 pub(crate) fn inspect(path: &Path) -> Result<String, String> {
@@ -84,6 +84,7 @@ fn inspect_json(path: &Path, bytes: &[u8]) -> Result<String, String> {
         .and_then(serde_json::Value::as_str)
         .ok_or("inspection artifact does not identify its schema")?;
     match schema {
+        crate::numerical_run::inputs::SCHEMA => crate::numerical_run::inputs::inspect(bytes),
         conduit_observatory::SNAPSHOT_SCHEMA => inspect_report(bytes),
         conduit_observatory::PLAN_ARTIFACT_SCHEMA => inspect_plan(bytes),
         conduit_observatory::PLAY_ARTIFACT_SCHEMA => inspect_play(bytes),
