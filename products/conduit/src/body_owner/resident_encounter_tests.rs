@@ -92,6 +92,40 @@ fn spoken_follow_up_is_source_timed_and_play_scoped() {
 }
 
 #[test]
+fn half_duplex_reply_preserves_one_source_timed_listening_window() {
+    use host::body_execution::spoken_follow_up::FollowUpRefusal::*;
+    use std::time::Duration;
+    let play: conduit_core::ActivePlayId = "play/active".into();
+    let other = "play/other".into();
+    let mut state = PreparedSpokenFollowUp::prepare(&program(FOLLOW, "spoken-follow-up"))
+        .unwrap()
+        .bind(play.clone());
+    let start = Instant::now();
+    let drain = start + Duration::from_secs(45);
+    let end = drain + Duration::from_secs(30);
+    assert_eq!(state.wait_for_reply(&play), Err(UnexpectedReply));
+    state.admitted(&play, start).unwrap();
+    assert_eq!(state.wait_for_reply(&other), Err(WrongPlay));
+    state.wait_for_reply(&play).unwrap();
+    assert_eq!(state.current(&play, drain), Err(ReplyPending));
+    assert_eq!(state.admitted(&play, drain), Err(ReplyPending));
+    assert_eq!(state.resume_listening(&other, drain), Err(WrongPlay));
+    assert_eq!(
+        state.resume_listening(&play, start - Duration::from_nanos(1)),
+        Err(ClockRegression)
+    );
+    state.resume_listening(&play, drain).unwrap();
+    assert_eq!(state.resume_listening(&play, end), Err(UnexpectedReply));
+    assert_eq!(state.wait_for_reply(&play), Err(UnexpectedReply));
+    assert!(state.current(&play, end - Duration::from_nanos(1)).unwrap());
+    assert!(!state.current(&play, end).unwrap());
+    assert_eq!(state.resume_listening(&play, end), Err(UnexpectedReply));
+    state.admitted(&play, end).unwrap();
+    assert!(state.current(&play, end).unwrap());
+    assert_eq!(state.wait_for_reply(&play), Err(UnexpectedReply));
+}
+
+#[test]
 fn prepared_address_cannot_cross_a_signed_rename_or_bind_without_a_play() {
     use conduit_body::{BodyRenameRequest, BODY_RENAME_REQUEST_SCHEMA};
     use host::body_execution::spoken_encounter::EncounterRefusal;

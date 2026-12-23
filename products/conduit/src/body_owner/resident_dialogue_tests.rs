@@ -16,6 +16,7 @@ enum Route {
 #[derive(Default)]
 pub(super) struct Dialogue {
     observation: u64,
+    previous_admission: Option<Instant>,
     routes: [Option<Route>; 6],
     audit_file: Option<std::fs::File>,
     reply: Option<reply::Readout>,
@@ -54,7 +55,13 @@ impl Dialogue {
         }
     }
 
-    fn record_route(&mut self, turn: u64, route: Route) {
+    fn record_route(&mut self, turn: u64, route: Route, observed: Instant) {
+        if let Some(previous) = self.previous_admission.replace(observed) {
+            eprintln!(
+                "Elapsed between admitted observations {turn}: {:?}",
+                observed.duration_since(previous)
+            );
+        }
         if let Some(slot) = self.routes.get_mut(turn as usize - 1) {
             *slot = Some(route);
         }
@@ -72,6 +79,17 @@ impl Dialogue {
             if !lab.drained() {
                 return false;
             }
+            let resumed = Instant::now();
+            if self.audit_file.is_some() {
+                // A late completion cannot release the current reply.
+                assert_eq!(
+                    encounter.resume_listening(&owner.session, self.observation - 1, resumed),
+                    Err(host::body_execution::spoken_encounter::EncounterRefusal::StaleObservation)
+                );
+            }
+            encounter
+                .resume_listening(&owner.session, self.observation, resumed)
+                .unwrap();
             self.draining = false;
             if lab.final_reply() {
                 self.audit(false);
@@ -98,6 +116,7 @@ impl Dialogue {
         let show = mask.show().unwrap();
         let mut reader = SpokenFaceSession::new(face.clone(), show.clone()).unwrap();
         let turn = input.qualified_turn();
+        let observed = Instant::now();
         let route = encounter
             .route(
                 &owner.session,
@@ -107,7 +126,7 @@ impl Dialogue {
                     show,
                     turn: &turn,
                     sequence: self.observation,
-                    now: Instant::now(),
+                    now: observed,
                 },
             )
             .unwrap();
@@ -136,12 +155,15 @@ impl Dialogue {
                 eprintln!("Observation {} remained perception only", self.observation);
             }
             OwnerSpokenRoute::Reading(_) => {
-                self.record_route(lab.turn, Route::Reading);
+                self.record_route(lab.turn, Route::Reading, observed);
                 let reading = reader.take_text_readout().unwrap().unwrap();
                 assert_eq!(reading.show_id, show.show_id.as_str());
                 assert_eq!(reading.face_revision, face.revision);
                 assert!(!reading.clauses.is_empty());
                 assert!(reading.clauses.len() <= conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS);
+                encounter
+                    .wait_for_reply(&owner.session, self.observation)
+                    .unwrap();
                 lab.opening_result(true);
                 for (index, clause) in reading.clauses.iter().enumerate() {
                     lab.send(lab.turn, index.try_into().unwrap(), clause);
@@ -151,10 +173,13 @@ impl Dialogue {
                 eprintln!("Resident reading {}", lab.turn);
             }
             OwnerSpokenRoute::Chat(pending) => {
-                self.record_route(lab.turn, Route::Chat);
+                self.record_route(lab.turn, Route::Chat, observed);
                 let identity = pending.action().message().turn_identity.clone();
                 let receipt = owner.apply_runtime_chat_action(show, pending).unwrap();
                 assert_eq!(receipt["turn_identity"], identity);
+                encounter
+                    .wait_for_reply(&owner.session, self.observation)
+                    .unwrap();
                 lab.opening_result(true);
                 self.reply = Some(reply::Readout::new(identity));
                 eprintln!("Resident Chat {}", lab.turn);
