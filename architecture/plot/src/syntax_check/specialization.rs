@@ -15,13 +15,18 @@ mod substitution;
 
 const MAXIMUM_GENERIC_SPECIALIZATIONS: usize = 4_096;
 
+pub(super) struct SpecializedPlots {
+    pub(super) plots: Vec<PlotSyntax>,
+    pub(super) instances: BTreeMap<String, Vec<String>>,
+}
+
 /// Turns authored generic Plot templates into exact ordinary Plots before the
 /// existing checker constructs Fores. Type and Kind/Plot parameters are
 /// compile-time names; they never become startup values or runtime ports.
 pub(super) fn specialize_named_type_parameters(
     plots: Vec<PlotSyntax>,
     catalog: &StartupCatalog,
-) -> Result<Vec<PlotSyntax>, SyntaxCheckDiagnostic> {
+) -> Result<SpecializedPlots, SyntaxCheckDiagnostic> {
     let available_plots = plots
         .iter()
         .map(|plot| (plot.name.text.clone(), plot.clone()))
@@ -31,8 +36,9 @@ pub(super) fn specialize_named_type_parameters(
         .filter(|plot| has_compile_time_parameters(plot))
         .map(|plot| (plot.name.text.clone(), plot.clone()))
         .collect::<BTreeMap<_, _>>();
+    let mut instances = BTreeMap::<String, Vec<String>>::new();
     if templates.is_empty() {
-        return Ok(plots);
+        return Ok(SpecializedPlots { plots, instances });
     }
 
     let mut concrete = plots
@@ -61,6 +67,10 @@ pub(super) fn specialize_named_type_parameters(
                 let template = templates
                     .get(&request.template)
                     .expect("specialization requests name a generic template");
+                instances
+                    .entry(request.template)
+                    .or_default()
+                    .push(request.identity.clone());
                 concrete.push(instantiate::exact(
                     template,
                     &request.identity,
@@ -70,7 +80,10 @@ pub(super) fn specialize_named_type_parameters(
             }
         }
     }
-    Ok(concrete)
+    Ok(SpecializedPlots {
+        plots: concrete,
+        instances,
+    })
 }
 
 #[derive(Debug)]

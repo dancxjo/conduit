@@ -953,7 +953,14 @@ fn parse_activation_maximum(text: &str) -> Result<crate::ActivationCapacity, &'s
     {
         return Ok(ActivationCapacity::Parameter(text.into()));
     }
-    Err("maximum-items must be a positive u16 decimal or exact U16 startup parameter")
+    if let Some(name) = text
+        .strip_prefix("extent(")
+        .and_then(|rest| rest.strip_suffix(')'))
+        .filter(|name| is_name(name))
+    {
+        return Ok(ActivationCapacity::CollectionExtent(name.into()));
+    }
+    Err("maximum-items requires a positive U16, a U16 startup parameter, or extent(Type)")
 }
 
 fn has_top_level_cord(text: &str, scope: Option<&crate::GlyphNotationScope>) -> bool {

@@ -26,6 +26,46 @@ impl Parser<'_> {
             return Err(self.error("expected 'in' after runtime binding clauses"));
         }
         self.offset += "in".len();
+        self.finish_bindings(start, depth, clauses)
+    }
+
+    pub(super) fn starts_definition(&self) -> bool {
+        let text = &self.text[self.offset..];
+        let name_end = text
+            .find(|character: char| !character.is_alphanumeric() && !matches!(character, '_' | '-'))
+            .unwrap_or(text.len());
+        is_name(&text[..name_end])
+            && text[name_end..]
+                .trim_start()
+                .strip_prefix('=')
+                .is_some_and(|tail| !tail.starts_with('='))
+    }
+
+    pub(super) fn definition_group(
+        &mut self,
+        start: usize,
+        depth: usize,
+    ) -> Result<ExpressionSyntax, (String, Span)> {
+        let mut clauses = Vec::new();
+        while self.starts_definition() {
+            self.enter(depth + clauses.len() + 1)?;
+            let clause_start = self.offset;
+            let name = self.name("expected an invocation-local binding name")?;
+            self.take('=')?;
+            let initializer = self.expression(0, depth + clauses.len() + 1)?;
+            self.take(';')?;
+            clauses.push((clause_start, name, initializer));
+            self.whitespace();
+        }
+        self.finish_bindings(start, depth, clauses)
+    }
+
+    fn finish_bindings(
+        &mut self,
+        start: usize,
+        depth: usize,
+        mut clauses: Vec<(usize, SpannedText, ExpressionSyntax)>,
+    ) -> Result<ExpressionSyntax, (String, Span)> {
         let mut body = self.expression(0, depth + clauses.len())?;
         self.take(')')?;
         let end = self.offset;

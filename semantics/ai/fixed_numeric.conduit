@@ -1,7 +1,7 @@
 # Generic finite f32 numeric value and immutable tensor-view profiles.
 # Resource authority and ModelArtifact compatibility are separately admitted.
 type NumericFiniteF32 = F32 finite
-type NumericVector<N: U16> = collection NumericFiniteF32 = N
+type NumericVector<N: U16> = collection<NumericFiniteF32, N>
 type NumericF32Vector2 = NumericVector<2>
 type NumericF32Vector3 = NumericVector<3>
 type NumericF32Vector12 = NumericVector<12>
@@ -11,7 +11,7 @@ type NumericF32Vector64 = NumericVector<64>
 type NumericF32Vector128 = NumericVector<128>
 type NumericF32Vector192 = NumericVector<192>
 type NumericF32Vector320 = NumericVector<320>
-type NumericTensorDigest = collection U8 = 32
+type NumericTensorDigest = collection<U8, 32>
 type NumericTensorElement =
     f32
 
@@ -41,7 +41,7 @@ type NumericF32BiasRef128 = NumericBiasRef<128>
 type NumericF32BiasRef320 = NumericBiasRef<320>
 type NumericF32BiasRef2 = NumericBiasRef<2>
 
-type NumericHistory<H: U16, D: U16> = collection NumericVector<D> = H
+type NumericHistory<H: U16, D: U16> = collection<NumericVector<D>, H>
 type NumericHistory2x64 = NumericHistory<2, 64>
 
 type NumericWindow<H: U16, D: U16> = {
