@@ -67,8 +67,12 @@ pub(super) fn validate(
         use crate::{BinaryOperator as B, UnaryOperator as U};
         match &node.operation {
             PortableExpressionOperation::Input => &node.value_type == input,
-            PortableExpressionOperation::Literal(_)
-            | PortableExpressionOperation::CanonicalLiteral(_)
+            // Text literals have no capsule to validate in push_node. Recheck
+            // the spelling against the physical leaf before admitting its tag.
+            PortableExpressionOperation::Literal(text) => {
+                crate::expression_evaluate::literal_primitive_bytes(&node.value_type, text).is_ok()
+            }
+            PortableExpressionOperation::CanonicalLiteral(_)
             | PortableExpressionOperation::Constant(_) => true,
             PortableExpressionOperation::Unary {
                 operator: U::Negate,
@@ -101,7 +105,11 @@ pub(super) fn validate(
             _ => false,
         }
     }
-    if !body(value, physical_input) {
+    if !matches!(
+        value.operation,
+        PortableExpressionOperation::Unary { .. } | PortableExpressionOperation::Binary { .. }
+    ) || !body(value, physical_input)
+    {
         return Err(invalid);
     }
     Ok(())

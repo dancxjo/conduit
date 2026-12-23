@@ -4,12 +4,14 @@ use conduit_plot::*;
 use conduit_semantic_catalog::*;
 
 fn compile(output: &str, body: &str) -> Result<ExpandedCanonicalPlot, String> {
+    compile_typed("Frequency near 0.001Hz", output, body)
+}
+
+fn compile_typed(input: &str, output: &str, body: &str) -> Result<ExpandedCanonicalPlot, String> {
     let mut startup = StartupCatalog::new();
     let mut profile = ProfileCatalog::new();
     install_numerical_catalogs(&mut startup, &mut profile).unwrap();
-    let source = format!(
-        "plot fold (\n >> value: Frequency near 0.001Hz\n result: {output} >>\n) = ({body})\n"
-    );
+    let source = format!("plot fold (\n >> value: {input}\n result: {output} >>\n) = ({body})\n");
     let syntax = parse_syntax_document(&source);
     assert!(syntax.diagnostics.is_empty(), "{:?}", syntax.diagnostics);
     let checked = check_syntax_document(&syntax, &startup).map_err(|e| format!("{e:?}"))?;
@@ -123,5 +125,70 @@ fn arithmetic_cannot_escape_qualification_or_change_physical_family() {
         ("Frequency near 0.2Hz", ". + 1m"),
     ] {
         assert!(compile(output, body).is_err(), "{output}: {body}");
+    }
+}
+
+#[test]
+fn qualified_decoder_rechecks_literal_family_and_role() {
+    let expanded = compile("Frequency near 0.2Hz", ". + 1Hz").unwrap();
+    let ConfigurationValue::Text(encoded) = &expanded.gears[0].configuration[0].value else {
+        panic!("retained program")
+    };
+    let mut program = PortableExpressionProgram::from_canonical_hex(encoded).unwrap();
+    let PortableExpressionOperation::QualifiedQuantity { value, .. } = &mut program.root.operation
+    else {
+        panic!("qualified body")
+    };
+    let PortableExpressionOperation::Binary { right, .. } = &mut value.operation else {
+        panic!("addition")
+    };
+    right.operation = PortableExpressionOperation::Literal("1Hz".into());
+    let valid = program.canonical_bytes().unwrap();
+    let offset = valid.windows(3).rposition(|bytes| bytes == b"1Hz").unwrap();
+    for forged in [b"1mm", b"10K", b"1kg", b"???"] {
+        let mut bytes = valid.clone();
+        bytes[offset..offset + 3].copy_from_slice(forged);
+        assert!(
+            PortableExpressionProgram::from_canonical_bytes(&bytes).is_err(),
+            "{forged:?}"
+        );
+    }
+}
+
+#[test]
+fn same_temperature_dimension_does_not_erase_point_and_delta_roles() {
+    let point = "Temperature near TemperatureDelta(1, K)";
+    let delta = "TemperatureDelta near TemperatureDelta(1, K)";
+    for (source, other) in [(point, delta), (delta, point)] {
+        let expanded = compile_typed(source, source, ".").unwrap();
+        let ConfigurationValue::Text(encoded) = &expanded.gears[0].configuration[0].value else {
+            panic!("retained identity")
+        };
+        let program = PortableExpressionProgram::from_canonical_hex(encoded).unwrap();
+        let PortableExpressionOperation::ValueContract {
+            input: Some(input),
+            output: Some(output),
+            ..
+        } = program.root.operation
+        else {
+            panic!("qualified identity")
+        };
+        assert_eq!(input, output);
+        let [ValueConstraint::NearQuantity {
+            source_kind, limit, ..
+        }] = input.constraints.as_slice()
+        else {
+            panic!("retained near qualification")
+        };
+        assert_eq!(limit.role(), QuantityRole::Delta);
+        let expected = if source == point {
+            TEMPERATURE_INFO_ID
+        } else {
+            BUILTIN_TEMPERATURE_DELTA_INFO_ID
+        };
+        assert_eq!(source_kind.as_str(), expected);
+        assert!(compile_typed(source, other, ".").is_err());
+        assert!(compile_typed(source, other, ". + 1K").is_err());
+        assert!(compile_typed(source, "Temperature near 1K", ".").is_err());
     }
 }
