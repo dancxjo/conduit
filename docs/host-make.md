@@ -412,7 +412,8 @@ measurement convention. Add this Base to the Host configuration:
 base = {kind: "locale/regional-preferences", implementation: "hosted/linux-regional-preferences@1", initialization: {temperature: "system"}}
 ```
 
-Select `"fahrenheit"` or `"celsius"` to override the locale. With the Host
+Select `"fahrenheit"`, `"celsius"` or `"kelvin"` to override the locale.
+The terminal shows one decimal place for °F and °C and two for K. With the Host
 stopped, install the checked configuration using
 `conduit host service configure local.host.conduit --state-dir STATE`.
 Use this configuration-only workflow on a Host without a selected IMAGE.

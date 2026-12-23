@@ -28,6 +28,33 @@ pub fn spoken_typed_value(contract: &CheckedValueContract, bytes: &[u8]) -> Stri
 pub enum TemperatureDisplayUnit {
     Celsius,
     Fahrenheit,
+    Kelvin,
+}
+
+impl TemperatureDisplayUnit {
+    pub fn unit(self) -> Unit {
+        match self {
+            Self::Celsius => Unit::Celsius,
+            Self::Fahrenheit => Unit::Fahrenheit,
+            Self::Kelvin => Unit::Kelvin,
+        }
+    }
+
+    pub fn from_unit(unit: Unit) -> Option<Self> {
+        match unit {
+            Unit::Celsius => Some(Self::Celsius),
+            Unit::Fahrenheit => Some(Self::Fahrenheit),
+            Unit::Kelvin => Some(Self::Kelvin),
+            _ => None,
+        }
+    }
+
+    pub fn decimal_places(self) -> u8 {
+        match self {
+            Self::Kelvin => 2,
+            Self::Celsius | Self::Fahrenheit => 1,
+        }
+    }
 }
 
 pub fn display_typed_value_for_temperature(
@@ -68,19 +95,12 @@ fn wording(
     ) {
         let quantity = Quantity::decode(bytes).expect("validated canonical quantity");
         if let Some(preferred) = preferred {
-            let (unit, symbol) = match preferred {
-                TemperatureDisplayUnit::Celsius => (Unit::Celsius, "°C"),
-                TemperatureDisplayUnit::Fahrenheit => (Unit::Fahrenheit, "°F"),
-            };
-            if matches!(
-                quantity.unit(),
-                Unit::Celsius | Unit::Fahrenheit | Unit::Kelvin
+            if let Ok(reading) = crate::TemperatureReading::from_quantity(
+                quantity,
+                preferred,
+                preferred.decimal_places(),
             ) {
-                if let Ok(tenths) = crate::rounded_quantity_coordinate(quantity, unit, 1) {
-                    let sign = if tenths < 0 { "-" } else { "" };
-                    let magnitude = tenths.unsigned_abs();
-                    return format!("{sign}{}.{:01} {symbol}", magnitude / 10, magnitude % 10);
-                }
+                return format!("{reading}");
             }
         }
         let number = decimal(quantity);
