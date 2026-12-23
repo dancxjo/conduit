@@ -339,21 +339,23 @@ async function selectRole(page, role, name = null) {
 }
 
 async function clickEdit(page, locator) {
-  const next = await clickInteraction(page, locator);
+  const next = await clickInteraction(page, locator, "edit");
   expect(next.interaction.last_disposition).toBe("Succeeded");
   return next;
 }
 
-async function clickInteraction(page, locator) {
+async function clickInteraction(page, locator, expectedKind) {
   const before = await current(page);
-  const response = page.waitForResponse(candidate =>
-    candidate.url().endsWith("/api/interaction") && candidate.request().method() === "POST");
-  const failed = page.waitForEvent("requestfailed", {
-    predicate: request => request.url().endsWith("/api/interaction") && request.method() === "POST",
-  }).then(request => { throw new Error(`Interaction delivery failed: ${request.failure()?.errorText}`); });
-  const deliveredResponse = Promise.race([response, failed]);
-  await locator.click();
-  const delivered = await deliveredResponse;
+  // Observe only a request started by this gesture. A late failure from
+  // opening the Plot must never stand in for the following edit.
+  const [request] = await Promise.all([
+    page.waitForRequest(candidate =>
+      candidate.url().endsWith("/api/interaction") && candidate.method() === "POST"
+      && (!expectedKind || candidate.postDataJSON().kind === expectedKind)),
+    locator.click(),
+  ]);
+  const delivered = await request.response();
+  if (!delivered) throw new Error(`Interaction delivery failed: ${request.failure()?.errorText}`);
   expect(delivered.ok()).toBe(true);
   await expect.poll(async () => (await current(page)).interaction.last_disposition).toBe("Succeeded");
   const acknowledged = await current(page);
