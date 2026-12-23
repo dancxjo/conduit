@@ -52,6 +52,10 @@ export function checkedOwnerFaceArguments(view, actionId, target, supplied) {
     declarations.set(declaration.name, declaration);
   }
   const names = new Set();
+  // Array.map skips holes, which would let an absent argument count as supplied.
+  for (let index = 0; index < supplied.length; index++) {
+    if (!Object.hasOwn(supplied, index)) refuse('MissingArgument', 'Face action input is missing.');
+  }
   return supplied.map(argument => {
     if (typeof argument?.name !== 'string' || names.has(argument.name)) {
       refuse(typeof argument?.name !== 'string' ? 'UnknownArgument' : 'DuplicateArgument',
@@ -62,17 +66,27 @@ export function checkedOwnerFaceArguments(view, actionId, target, supplied) {
     if (typeof argument.value === 'string' && !argument.value.isWellFormed()) {
       refuse('MalformedEncoding', 'Face action input must be valid Unicode text.');
     }
+    const byteLength = typeof argument.value === 'string' ? encoder.encode(argument.value).length : 0;
     if (!declaration || typeof argument.value !== 'string'
       || !Number.isSafeInteger(declaration.maximum_bytes)
       || declaration.maximum_bytes < 0 || declaration.maximum_bytes > 4096
-      || encoder.encode(argument.value).length > declaration.maximum_bytes) {
+      || byteLength > declaration.maximum_bytes) {
       refuse(!declaration ? 'UnknownArgument' : typeof argument.value !== 'string' ? 'WrongValueKind' : 'OversizeValue',
         'Face action input differs from its declared bound.');
     }
+    const minimum = declaration.minimum_bytes ?? 0;
+    if (!Number.isSafeInteger(minimum) || minimum < 0 || minimum > declaration.maximum_bytes) {
+      refuse('InvalidFace', 'Face action input has inconsistent byte bounds.');
+    }
     const choices = declaration.choices;
     if (!Array.isArray(choices) || choices.length > 64
-      || choices.some(choice => typeof choice !== 'string' || choice === '' || !choice.isWellFormed()
-        || encoder.encode(choice).length > declaration.maximum_bytes)
+      || byteLength < minimum
+      || new Set(choices).size !== choices.length
+      || Array.from(choices).some(choice => {
+        if (typeof choice !== 'string' || choice === '' || !choice.isWellFormed()) return true;
+        const length = encoder.encode(choice).length;
+        return length < minimum || length > declaration.maximum_bytes;
+      })
       || (choices.length ? !choices.includes(argument.value)
         : declaration.value_kind !== 'value/text')) {
       refuse('ViolatedConstraint', 'This Face action input has no supported browser text form.');

@@ -329,12 +329,14 @@ test('a replaced exclusive-choice listener cannot dispatch or reset current sele
   await expect(current).toBeDisabled();
 });
 
-for (const scenario of ['unsupported', 'utf8', 'choice', 'minimum', 'required']) {
+for (const scenario of ['unsupported', 'duplicate', 'short-option', 'utf8', 'choice', 'minimum', 'required']) {
   test(`current forms refuse invalid ${scenario} arguments before invoking`, async ({ page }) => {
     await page.goto('/proof/browser/signal-dom-host.test.html');
     const argument = { name: 'value', value_name: 'Value', value_kind: 'value/text',
       maximum_bytes: 4, choices: [] };
     if (scenario === 'unsupported') argument.value_kind = 'value/unknown';
+    if (scenario === 'duplicate') argument.choices = ['one', 'one'];
+    if (scenario === 'short-option') Object.assign(argument, { choices: ['one', 'é'], minimum_bytes: 3 });
     if (scenario === 'choice') argument.choices = ['one', 'two'];
     if (scenario === 'minimum') argument.minimum_bytes = 3;
     if (scenario === 'required') argument.minimum_bytes = 1;
@@ -360,7 +362,7 @@ for (const scenario of ['unsupported', 'utf8', 'choice', 'minimum', 'required'])
     expect(await page.evaluate(() => globalThis.calls)).toEqual([]);
     const element = page.locator('conduit-owner-face');
     const button = element.getByRole('button', { name: 'Complete task', exact: true });
-    if (scenario === 'unsupported') {
+    if (['unsupported', 'duplicate', 'short-option'].includes(scenario)) {
       await expect(button).toBeDisabled();
       await expect(element.getByText('This input has no supported browser form.', { exact: true })).toBeVisible();
       return;
