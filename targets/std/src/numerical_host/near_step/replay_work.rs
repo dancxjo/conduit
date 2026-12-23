@@ -9,8 +9,10 @@ pub struct NumericalReplayWork {
     remaining: u64,
 }
 impl NumericalReplayWork {
-    // One Near certificate check and one independent Quantity conversion.
-    pub const PAIR: u64 = 2 * NEAR_NUMERICAL_WORK;
+    // Reserve primitive validation separately from explicit arithmetic.
+    // The shared bound covers the full frame and all record-field revisits.
+    // The two arithmetic meters cover certificate replay and conversion.
+    pub const PAIR: u64 = 2 * NEAR_NUMERICAL_WORK + conduit_core::MATHEMATICAL_NEAR_VALIDATION_WORK;
     // Same envelope as the sealed Std Back, including composer validation.
     pub const REPORT: u64 = NEAR_TOTAL_NUMERICAL_WORK;
 

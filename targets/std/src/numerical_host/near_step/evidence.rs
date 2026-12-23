@@ -248,7 +248,7 @@ mod tests {
 #[cfg(test)]
 #[test]
 fn exact_answer_cannot_substitute_a_different_producer_policy() {
-    use crate::numerical_fore::NumericalVerifier;
+    use crate::numerical_fore::{NumericalPairRefusal, NumericalVerifier};
     use NearQuantityAlgorithm::{Binary32, ExactRational};
     let input = Quantity::parse_plot_literal("1.5m").unwrap().encode();
     let requested = Quantity::parse_plot_literal("0.01m").unwrap();
@@ -264,22 +264,32 @@ fn exact_answer_cannot_substitute_a_different_producer_policy() {
         ] {
             let mut producer = NearQuantityBack::new(limit, algorithm).unwrap();
             producer.evaluate(&input).unwrap();
+            let guard = crate::allocation_probe::begin();
+            let mut short = NumericalReplayWork::new(NumericalReplayWork::PAIR - 1);
+            assert_eq!(
+                verifier.verify_pair(
+                    &input,
+                    producer.state.encoding.encoded(),
+                    Some(zero),
+                    &mut short
+                ),
+                Err(NumericalPairRefusal::Work)
+            );
+            assert_eq!(short.remaining(), NumericalReplayWork::PAIR - 1);
             let result = verifier.verify_pair(
                 &input,
                 producer.state.encoding.encoded(),
                 Some(zero),
                 &mut work,
             );
+            assert_eq!(guard.finish(), 0);
             if limit == requested && algorithm == selected {
                 assert_eq!(
                     result.unwrap().maximum_error(),
                     conduit_core::ExactRational::ZERO
                 );
             } else {
-                assert_eq!(
-                    result.unwrap_err(),
-                    "numerical receipt differs from sealed producer policy"
-                );
+                assert_eq!(result.unwrap_err(), NumericalPairRefusal::ProducerPolicy);
             }
         }
         assert_eq!(work.remaining(), 0);

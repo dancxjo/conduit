@@ -225,7 +225,9 @@ fn validate(
         let limit = selected_limit
             .filter(|(n, _)| *n == pair.invocation)
             .map(|(_, limit)| limit);
-        let verified = verifier.verify_pair(&pair.input, &pair.output, limit, &mut work)?;
+        let verified = verifier
+            .verify_pair(&pair.input, &pair.output, limit, &mut work)
+            .map_err(|why| why.to_string())?;
         writeln!(
             result,
             "invocation {index} child {} input {} bytes output {} bytes {:?}",

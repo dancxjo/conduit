@@ -51,7 +51,8 @@ impl BodyForeOutputAdapter for Capture {
             .ok_or("numerical output has no issued input")?;
         let value = self
             .verifier
-            .verify_digest(source, &output.bytes, self.verifier.limit)?;
+            .verify_digest(source, &output.bytes, self.verifier.limit)
+            .map_err(|why| why.to_string())?;
         // Verification precedes the Fore's acceptance. The bounded producer
         // obligation is consumed before waking the caller for its next input.
         self.output
@@ -65,6 +66,34 @@ impl BodyForeOutputAdapter for Capture {
 fn error(why: impl core::fmt::Debug) -> String {
     format!("{why:?}")
 }
+/// Typed replay refusals stay allocation-free until a presentation boundary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NumericalPairRefusal {
+    Work,
+    Input(QuantityRefusal),
+    Noncanonical,
+    Conversion(RationalQuantityRefusal),
+    Evidence(NearQuantityEvidenceRefusal),
+    SourceMismatch,
+    ProducerPolicy,
+}
+
+impl std::fmt::Display for NumericalPairRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Work => f.write_str(NearRefusal::Work.name()),
+            Self::Input(why) => write!(f, "{why:?}"),
+            Self::Noncanonical => f.write_str("noncanonical numerical input"),
+            Self::Conversion(why) => write!(f, "{why:?}"),
+            Self::Evidence(why) => write!(f, "{why:?}"),
+            Self::SourceMismatch => f.write_str("numerical output source differs from input"),
+            Self::ProducerPolicy => {
+                f.write_str("numerical receipt differs from sealed producer policy")
+            }
+        }
+    }
+}
+
 /// Reuse the installed Fore's exact admission and numerical checks offline.
 pub struct NumericalVerifier {
     verifier: PreparedNearQuantityVerifier,
@@ -115,26 +144,26 @@ impl NumericalVerifier {
         output: &[u8],
         consumer_limit: Option<Quantity>,
         work: &mut NumericalReplayWork,
-    ) -> Result<VerifiedNearQuantity, String> {
+    ) -> Result<VerifiedNearQuantity, NumericalPairRefusal> {
         work.charge(NumericalReplayWork::PAIR)
-            .map_err(|e| e.name())?;
-        let quantity = Quantity::decode(input).map_err(error)?;
+            .map_err(|_| NumericalPairRefusal::Work)?;
+        let quantity = Quantity::decode(input).map_err(NumericalPairRefusal::Input)?;
         if quantity.encode() != input {
-            return Err("noncanonical numerical input".into());
+            return Err(NumericalPairRefusal::Noncanonical);
         }
         let mut conversion = ExactNumericWork::new(NEAR_NUMERICAL_WORK);
         let limit = match consumer_limit {
-            Some(limit) => {
-                RationalQuantity::from_quantity(limit, &mut conversion).map_err(error)?
-            }
+            Some(limit) => RationalQuantity::from_quantity(limit, &mut conversion)
+                .map_err(NumericalPairRefusal::Conversion)?,
             None => self.limit,
         };
         let verified =
             self.verify_digest(semantic_digest(QUANTITY_INFO_ID, input), output, limit)?;
-        if RationalQuantity::from_quantity(quantity, &mut conversion).map_err(error)?
+        if RationalQuantity::from_quantity(quantity, &mut conversion)
+            .map_err(NumericalPairRefusal::Conversion)?
             != verified.source()
         {
-            return Err("numerical output source differs from input".into());
+            return Err(NumericalPairRefusal::SourceMismatch);
         }
         Ok(verified)
     }
@@ -144,7 +173,7 @@ impl NumericalVerifier {
         source: [u8; 32],
         output: &[u8],
         limit: RationalQuantity,
-    ) -> Result<VerifiedNearQuantity, String> {
+    ) -> Result<VerifiedNearQuantity, NumericalPairRefusal> {
         let verified = self
             .verifier
             .verify(
@@ -154,7 +183,7 @@ impl NumericalVerifier {
                 Some(source),
                 &mut ExactNumericWork::new(NEAR_NUMERICAL_WORK),
             )
-            .map_err(error)?;
+            .map_err(NumericalPairRefusal::Evidence)?;
         // A reader may tighten its own tolerance, but cannot replace the
         // original request or the selected Back even on a zero-loss result.
         if verified.requested_limit().encode() != self.requested.encode()
@@ -172,7 +201,7 @@ impl NumericalVerifier {
                 )
             )
         {
-            return Err("numerical receipt differs from sealed producer policy".into());
+            return Err(NumericalPairRefusal::ProducerPolicy);
         }
         Ok(verified)
     }
