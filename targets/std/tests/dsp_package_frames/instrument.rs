@@ -134,6 +134,26 @@ fn periodic_instrument_uses_checked_pitch_and_nonzero_resonator_feedback() {
                 block_frames.min(160), block_frames as f64 / elapsed.as_secs_f64(),
             );
         }
+        // The short note ends inside the second partition. Compare the
+        // complete carried state as well as both sides of the audible join.
+        let mut cycle =
+            conduit_semantic_catalog::PreparedDspFrameProgram::prepare_periodic_cycle(&package)
+                .unwrap();
+        assert_ne!(cycle.expanded_plot_id(), prepared.expanded_plot_id());
+        let mut whole = [0_i16; 240];
+        let end = cycle
+            .render_block(&start_state, &mut whole)
+            .unwrap()
+            .to_vec();
+        for (index, sample) in whole.iter().enumerate() {
+            assert_eq!(*sample, reference[index % 160].0);
+        }
+        let mut split = [0_i16; 240];
+        let (prefix, suffix) = split.split_at_mut(157);
+        let carried = cycle.render_block(&start_state, prefix).unwrap().to_vec();
+        assert_eq!(cycle.render_block(&carried, suffix).unwrap(), end);
+        assert_eq!(split, whole);
+
         let native_start = std::time::Instant::now();
         for _ in 0..1024 {
             reference_block(

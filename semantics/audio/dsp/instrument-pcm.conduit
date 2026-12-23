@@ -107,21 +107,23 @@ plot periodic-instrument-playback-seed (
 
 # Repeat only a completed, valid periodic note. Keep the live tuning and
 # feedback controls while restarting the oscillator, filter and envelope.
+# The excitation counter admits one full LCG period. The envelope owns note length.
 plot instrument-retrigger (
     >> value: SharedExcitationStage
     result: SharedExcitationStage >>
 ) = (
     . is context && .context.valid && .context.cursor.periodic &&
-    .context.cursor.remaining == 0 && .context.cursor.frame == .context.cursor.total ?
+    .context.cursor.total > 0 && .context.cursor.total <= 65536 &&
+    .context.cursor.frame == .context.cursor.total ?
     SharedExcitationStage.context({
         cursor: {
-            word: .context.cursor.word, remaining: .context.cursor.total,
+            word: .context.cursor.word, remaining: 65536,
             frame: 0, total: .context.cursor.total,
             attack: .context.cursor.attack, release: .context.cursor.release,
             sample: 0, periodic: true, period_q8: .context.cursor.period_q8,
             phase_q8: 0, b: .context.cursor.b, c: .context.cursor.c, y1: 0, y2: 0
         },
-        next_word: .context.cursor.word, next_remaining: .context.cursor.total,
+        next_word: .context.cursor.word, next_remaining: 65536,
         noise: 0, filtered: 0, level: 0, valid: false
     }) : .
 )

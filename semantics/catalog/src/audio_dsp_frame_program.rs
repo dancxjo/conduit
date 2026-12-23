@@ -35,6 +35,11 @@ impl PreparedDspFrameProgram {
         Self::prepare_entry(package, "dsp/experimental-q14-frame")
     }
 
+    /// Select the checked retriggering composition for bounded block rendering.
+    pub fn prepare_periodic_cycle(package: &DspSourcePackage) -> Result<Self, String> {
+        Self::prepare_entry(package, "periodic-instrument-cycle")
+    }
+
     fn prepare_entry(package: &DspSourcePackage, entry: &str) -> Result<Self, String> {
         let graph = expand_canonical_plot_for_authoring(&package.checked, entry, &package.profiles)
             .map_err(|error| format!("expand DSP frame: {error:?}"))?;

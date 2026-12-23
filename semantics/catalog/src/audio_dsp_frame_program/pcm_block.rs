@@ -54,7 +54,7 @@ impl PreparedDspPcmBlock {
             .ok_or("DSP window budget overflow")?;
         Self::prepare_playback(
             package,
-            PreparedDspFrameProgram::prepare_entry(package, "periodic-instrument-cycle")?,
+            PreparedDspFrameProgram::prepare_periodic_cycle(package)?,
             frames,
         )
     }
