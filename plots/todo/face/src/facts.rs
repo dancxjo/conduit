@@ -47,7 +47,7 @@ fn count(value: &FaceProperty) -> Result<u64, TodoFactRefusal> {
         _ => Err(TodoFactRefusal::Type),
     }
 }
-fn disclosed(face: &Face, subject: &str) -> Result<(), TodoFactRefusal> {
+pub(crate) fn disclosed(face: &Face, subject: &str) -> Result<(), TodoFactRefusal> {
     let mut levels = face.disclosures.iter().filter(|d| d.subject == subject);
     let level = levels.next().ok_or(TodoFactRefusal::Disclosure)?;
     if levels.next().is_some()
