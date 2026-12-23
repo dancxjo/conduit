@@ -8,6 +8,9 @@ use std::{
     process::{Command, Stdio},
 };
 
+#[path = "cross_mask_actions.rs"]
+mod actions;
+
 fn specimen() -> Face {
     serde_json::from_str(include_str!(
         "../../../../proof/conformance/face-waist/domain-derived/patchbay-face.json"
@@ -93,6 +96,7 @@ fn native_browser_and_linear_reconstruct_one_exact_graph_with_explicit_gaps() {
             && relation.target == sink_subject)
     });
     for (name, face) in [
+        ("graph-actions", actions::with_controls(original.clone())),
         ("canonical", original),
         ("long-label", reseal(long)),
         ("missing-endpoint", reseal(missing)),
@@ -172,6 +176,7 @@ fn native_browser_and_linear_reconstruct_one_exact_graph_with_explicit_gaps() {
             &bundle.cursor,
         )
         .unwrap();
+        actions::check(name, &native, &actual, &linear.lines);
         for subject in &selected_subjects {
             assert!(
                 linear.lines.contains(&format!(
@@ -228,7 +233,16 @@ fn native_browser_and_linear_reconstruct_one_exact_graph_with_explicit_gaps() {
                     .find(|subject| port["id"] == subject.identity)
                     .unwrap();
                 assert_eq!(subject.role, FaceRole::Port);
-                assert_eq!(port["label"], json!(subject.name));
+                let port_id = face
+                    .properties
+                    .iter()
+                    .find(|property| {
+                        property.subject == subject.identity && property.name == "port-id"
+                    })
+                    .map(|property| text(&property.value))
+                    .unwrap_or(&subject.name);
+                assert_eq!(port["label"], port_id);
+                assert_eq!(port["accessibilityName"], subject.name);
                 let direction = face
                     .properties
                     .iter()
