@@ -80,3 +80,39 @@ fn reserved_hex_output_is_recomputed_exactly_without_growing_its_owner() {
         .unwrap()
     );
 }
+
+#[test]
+fn unqualified_bindings_keep_the_pre_qualification_wire_tags() {
+    // Independent framing from dev before the qualified arithmetic operation.
+    // A binding of the input followed by a read of local zero uses 14, 0, 15.
+    let ty = StructuredInfoType::leaf(kind_id("value/u8")).unwrap();
+    let bytes = ty.canonical_bytes().unwrap();
+    let mut framed = (bytes.len() as u64).to_le_bytes().to_vec();
+    framed.extend_from_slice(&bytes);
+    for bound in [None, Some(1u32)] {
+        let mut original = match bound {
+            None => b"conduit.pure-expression.program.v2".to_vec(),
+            Some(maximum) => {
+                let mut header = b"conduit.pure-expression.program.v3".to_vec();
+                header.extend_from_slice(&maximum.to_le_bytes());
+                header
+            }
+        };
+        original.extend_from_slice(&framed); // input
+        original.extend_from_slice(&framed); // output
+        for tag in [14, 0, 15] {
+            original.extend_from_slice(&framed);
+            original.push(tag);
+        }
+        original.extend_from_slice(&0u16.to_le_bytes());
+        let decoded = Program::from_canonical_bytes(&original).unwrap();
+        assert_eq!(decoded.input_maximum_bytes, bound);
+        let PortableExpressionOperation::Binding { initializer, body } = &decoded.root.operation
+        else {
+            panic!("binding tag was reassigned")
+        };
+        assert_eq!(initializer.operation, PortableExpressionOperation::Input);
+        assert_eq!(body.operation, PortableExpressionOperation::Local(0));
+        assert_eq!(decoded.canonical_bytes().unwrap(), original);
+    }
+}

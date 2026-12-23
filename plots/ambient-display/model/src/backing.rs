@@ -75,7 +75,7 @@ fn node(value: &Node) -> Option<usize> {
         // The closed ambient law programs do not retain constructor results.
         // Their private storage has no capacity visitor; never use encoded size
         // as a substitute for that missing accounting contract.
-        Op::Constant(_) => return None,
+        Op::Constant(_) | Op::QualifiedQuantity { .. } => return None,
         Op::ValueContract {
             input,
             output,
