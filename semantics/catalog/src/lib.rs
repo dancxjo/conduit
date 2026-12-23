@@ -352,12 +352,15 @@ pub use audio_dsp_catalog::*;
 mod audio_dsp_frame_program;
 #[cfg(feature = "plot-catalog")]
 pub use audio_dsp_frame_program::{
-    DspBlockControl, PreparedDspFrameProgram, MAXIMUM_DSP_BLOCK_FRAMES,
+    DspBlockControl, DspPcmBlockRefusal, PreparedDspFrameProgram, PreparedDspPcmBlock,
+    MAXIMUM_DSP_BLOCK_FRAMES,
 };
 #[cfg(feature = "plot-catalog")]
 mod audio_dsp_package;
 #[cfg(feature = "plot-catalog")]
 pub use audio_dsp_package::*;
+mod dsp_demand_contract;
+pub use dsp_demand_contract::*;
 mod audio_render_demand;
 pub use audio_render_demand::*;
 mod alife;

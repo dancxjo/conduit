@@ -20,6 +20,11 @@ pub fn install_sound_catalogs(
             super::install_audio_pitch_analysis_catalog(startup, profile)?;
         } else if contract.kind_id.as_str() == super::AUDIO_SPECTRAL_ANALYSIS_KIND {
             super::install_audio_spectral_analysis_catalog(startup, profile)?;
+        } else if contract.kind_id.as_str() == super::DSP_DEMAND_KIND {
+            let kind = super::dsp_demand_semantic_contract();
+            let fore = kind.checked_front();
+            install_semantic_contract(startup, profile, kind)?;
+            startup.insert_fore(super::DSP_DEMAND_KIND, fore)?;
         } else if contract.kind_id.as_str() == super::AUDIO_TONE_KIND {
             install_semantic_contract(startup, profile, super::audio_tone_semantic_contract())?;
         } else if contract.kind_id.as_str() == super::AUDIO_CONTINUOUS_TONE_KIND {

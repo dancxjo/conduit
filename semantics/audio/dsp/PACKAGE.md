@@ -191,3 +191,26 @@ strictly increasing and inside the block. The caller can discard a staged
 block and retain its committed state if evaluation refuses.
 `cargo xtask check dsp-instrument-timing` compares release-mode sealed Play
 with the prepared block candidate at 128, 240 and 256 frames.
+
+The demand transaction accepts contiguous `AudioRenderDemand` intervals
+on one clock, with a finite admitted frame budget. It stages PCM16 at 48 kHz
+and retains the committed cursor until the consumer accepts the block.
+Mono is preserved for a mono output and explicitly duplicated when preparing
+stereo left/right. Discard permits retry of the same interval. Cancellation
+clears the pending block and refuses later demands.
+
+The installed Std profile offers `audio/dsp/render-periodic` as a finite
+440 Hz instrument Gear. Its checked seed owns the 61,440-frame note, with
+an 8 ms attack and a 16 ms release. The selected Back accepts 240-frame
+demands and emits exact 48 kHz stereo PCM. The render Time Back and the
+selected playback authority remain ordinary, independent gears.
+
+```conduit
+plot instrument {
+    clock: audio/render-demand
+    voice: audio/dsp/render-periodic
+    speakers: audio/play
+    clock.demand >> voice.render
+    voice.audio >> speakers.audio
+}
+```

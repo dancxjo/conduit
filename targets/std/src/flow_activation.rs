@@ -21,6 +21,9 @@ pub use value_scan::{
 mod value_pair;
 pub use value_pair::PreparedValuePairFactory;
 
+mod dsp_demand;
+pub use dsp_demand::PreparedDspDemandBack;
+
 mod local_expression;
 mod near_each;
 mod near_quantity;

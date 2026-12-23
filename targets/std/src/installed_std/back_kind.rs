@@ -229,6 +229,7 @@ pub(super) enum InstalledBack {
     SpokenNoInteraction(crate::spoken_mask_runtime::ClosingNoInteractionBack),
     FaceTee(FaceTeeBack),
     AudioRenderDemand(AudioRenderDemandBack),
+    DspDemand(Box<crate::flow_activation::PreparedDspDemandBack>),
     AudioPlay(AudioPlayBack),
     AudioTone(AudioToneBack),
     MeasurementPlot(Box<super::measurement_plot_back::MeasurementPlotBack>),

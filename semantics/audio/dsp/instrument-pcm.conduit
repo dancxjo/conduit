@@ -87,3 +87,20 @@ plot periodic-instrument-pcm (
     project.sample >> blocks.samples
     blocks.pcm >> pcm
 }
+
+# A finite note for the ordinary 240-frame, 256-demand playback profile.
+# At 48 kHz, its envelope has an 8 ms attack and a 16 ms release.
+plot periodic-instrument-playback-seed (
+    >> trigger: Empty
+    state: SharedExcitationStage >>
+) = (
+    SharedExcitationStage.context({
+        cursor: {
+            word: 31, remaining: 61440, frame: 0, total: 61440, attack: 384, release: 768,
+            sample: 0, periodic: true, period_q8: 27927, phase_q8: 0,
+            b: 4096, c: -2048, y1: 0, y2: 0
+        },
+        next_word: 31, next_remaining: 61440, noise: 0,
+        filtered: 0, level: 0, valid: false
+    })
+)

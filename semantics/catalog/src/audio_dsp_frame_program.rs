@@ -10,8 +10,10 @@ use conduit_plot::{
 };
 
 mod controls;
+mod pcm_block;
 pub use controls::DspBlockControl;
 use controls::PreparedDspControl;
+pub use pcm_block::{DspPcmBlockRefusal, PreparedDspPcmBlock};
 
 const MAXIMUM_FRAME_EXPRESSIONS: usize = 32;
 pub const MAXIMUM_DSP_BLOCK_FRAMES: usize = crate::PCM16_BLOCK_MAXIMUM_FRAMES as usize;
@@ -24,6 +26,7 @@ pub struct PreparedDspFrameProgram {
     stages: Vec<PreparedPortableExpressionEvaluator>,
     sample_projection: PreparedPortableExpressionEvaluator,
     control: PreparedDspControl,
+    state_type: Vec<u8>,
     block_state: Vec<u8>,
 }
 
@@ -61,6 +64,7 @@ impl PreparedDspFrameProgram {
         let mut visited = BTreeSet::new();
         let mut next_gear = &input.gear_id;
         let mut next_port = &input.gear_port_id;
+        let mut first_input_type = None;
         let mut prior_output_type = None;
         for index in 0..count {
             let gear = expanded
@@ -82,6 +86,9 @@ impl PreparedDspFrameProgram {
                 return Err("DSP frame stage must be a pure Value expression".into());
             }
             let program = checked_program(gear)?;
+            if index == 0 {
+                first_input_type = Some(program.input_type.clone());
+            }
             if prior_output_type
                 .as_ref()
                 .is_some_and(|prior| prior != &program.input_type)
@@ -116,13 +123,18 @@ impl PreparedDspFrameProgram {
             }
         }
         let program = single_program(package, "instrument-sample")?;
-        if prior_output_type.as_ref() != Some(&program.input_type)
+        if first_input_type.as_ref() != Some(&program.input_type)
+            || prior_output_type.as_ref() != Some(&program.input_type)
             || program.output_type
                 != StructuredInfoType::leaf(kind_id("value/i32"))
                     .map_err(|_| "missing DSP sample Type")?
         {
             return Err("DSP sample projection differs from the frame output Type".into());
         }
+        let state_type = program
+            .input_type
+            .canonical_bytes()
+            .map_err(|error| format!("prepare DSP frame state Type: {error:?}"))?;
         let control = PreparedDspControl::prepare(package, &program.input_type)?;
         let sample_projection = PreparedPortableExpressionEvaluator::new(&program)
             .map_err(|error| format!("prepare DSP sample projection: {error:?}"))?;
@@ -135,6 +147,7 @@ impl PreparedDspFrameProgram {
             stages,
             sample_projection,
             control,
+            state_type,
             block_state: Vec::with_capacity(state_capacity),
         })
     }
