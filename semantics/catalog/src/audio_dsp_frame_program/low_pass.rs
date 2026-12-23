@@ -46,10 +46,39 @@ pub struct PreparedPcmLowPass {
 
 impl PreparedPcmLowPass {
     pub fn prepare(package: &DspSourcePackage, retention_q14: u64) -> Result<Self, String> {
+        let program = single_program(package, "dsp/one-pole-value")?;
+        Self::from_program(program, retention_q14)
+    }
+
+    /// Check only the self-contained one-pole member during Host preparation.
+    /// The complete DSP package also includes unrelated instruments and import proofs.
+    pub fn prepare_member(retention_q14: u64) -> Result<Self, String> {
+        use conduit_plot::{
+            check_syntax_document, parse_syntax_document, ProfileCatalog, StartupCatalog,
+        };
+        let source = crate::audio_dsp_package::one_pole_source()?;
+        let checked =
+            check_syntax_document(&parse_syntax_document(&source), &StartupCatalog::new())
+                .map_err(|e| format!("check one-pole: {e:?}"))?;
+        let graph = super::expand_canonical_plot_for_authoring(
+            &checked,
+            "dsp/one-pole-value",
+            &ProfileCatalog::new(),
+        )
+        .map_err(|e| format!("expand one-pole: {e:?}"))?;
+        let [gear] = graph.expanded.gears.as_slice() else {
+            return Err("expected one checked filter expression".into());
+        };
+        Self::from_program(super::checked_program(gear)?, retention_q14)
+    }
+
+    fn from_program(
+        program: super::PortableExpressionProgram,
+        retention_q14: u64,
+    ) -> Result<Self, String> {
         if retention_q14 > crate::PCM_LOW_PASS_MAX_RETENTION {
             return Err("invalid one-pole retention".into());
         }
-        let program = single_program(package, "dsp/one-pole-value")?;
         let StructuredInfoTypeShape::Record { fields, .. } = program.input_type.shape() else {
             return Err("expected OnePoleFrame".into());
         };
