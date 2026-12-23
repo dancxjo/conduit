@@ -201,16 +201,7 @@ fn checked_keep_controls_the_editor_lifetime() {
 
 #[test]
 fn independent_notebook_combines_two_keep_lifetimes() {
-    let source = r#"plot notebook {
-    archive: keep TextDocument({ revision: 0, text: "" }) <= 512B for life
-    scratch: keep TextDocument({ revision: 0, text: "" }) <= 512B for this play
-    journal: face/edit-document("Journal")
-    draft: face/edit-document("Draft")
-    archive.current >> journal.document
-    journal.next >> archive.next
-    scratch.current >> draft.document
-    draft.next >> scratch.next
-}"#;
+    let source = include_str!("../../../../../proof/browser/notebook.conduit");
     let (_session, _) =
         TourSession::prepare("browser/notebook", "boot/notebook", source, 1).unwrap();
 }

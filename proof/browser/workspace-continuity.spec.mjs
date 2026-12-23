@@ -1,3 +1,4 @@
+import { readReviewedPlotInventory } from "../../targets/browser/workspace/reviewed-plot-selection.mjs";
 import { enterMemoryText, memoryEditor } from "./workspace-editor.mjs";
 import { BROWSER_COLD_PREPARATION_MS, waitForWorkspacePreparation } from "./browser-preparation.mjs";
 import { expect, test } from "@playwright/test";
@@ -93,6 +94,10 @@ async function stagePreviousLantern() {
     }
     await writeFile(path, JSON.stringify(inventory));
   }
+  await installFixture(prior);
+}
+
+async function installFixture(prior) {
   await promisify(execFile)(process.execPath, ["targets/browser/tools/build-browser-application-package.mjs",
     "targets/browser/workspace/workspace.application.template.json", prior, "workspace.application.json"]);
   await rm(join(root, "workspace"));
@@ -156,4 +161,47 @@ test("typed edits survive a new Wake and a committed clear survives reload", asy
   await waitForWorkspacePreparation(page);
   await expect(editor).toHaveValue("");
   await expect(editor).toHaveAttribute("data-revision", String(BigInt(revision) + 1n));
+});
+
+test("Notebook keeps a journal and a transient draft in the same Body", async ({ page }) => {
+  test.setTimeout(20_000 + 2 * BROWSER_COLD_PREPARATION_MS);
+  const product = join(root, "notebook");
+  await cp(resolve("target/workspace-product"), product, { recursive: true });
+  const initial = join(product, "plots/initial-body.conduit");
+  const catalog = join(product, "plots/workspace-catalog.json");
+  const bundle = JSON.parse(await readFile(initial, "utf8"));
+  const library = JSON.parse(await readFile(catalog, "utf8"));
+  const notebook = { slug: "notebook", title: "Notebook", entry: "notebook", face_profile: 0,
+    source: await readFile("proof/browser/notebook.conduit", "utf8") };
+  bundle.plots = [notebook, bundle.plots.find(plot => plot.entry === "tour")];
+  const source = JSON.stringify(bundle);
+  const { instance } = await WebAssembly.instantiate(await readFile(join(product, "runtime.wasm")), {});
+  const checked = readReviewedPlotInventory(instance.exports, source).plots.find(plot => plot.name === "notebook");
+  library.plots = [{ ...notebook, unavailable_hint: "Notebook requires a text editor and Body State.",
+    source_document_id: checked.source_document_id,
+    checked_plot_id: checked.checked_plot_id, required_kinds: checked.required_kinds },
+    library.plots.find(plot => plot.entry === "tour")];
+  await writeFile(initial, source);
+  await writeFile(catalog, JSON.stringify(library));
+  await installFixture(product);
+  await page.goto(new URL("workspace/", entrance.url).href);
+  await page.getByRole("checkbox", { name: "Notebook", exact: true }).check();
+  await page.getByRole("checkbox", { name: "Tutorial", exact: true }).uncheck();
+  await page.getByRole("button", { name: "Birth Body", exact: true }).click();
+  await page.getByRole("button", { name: "wake body", exact: true }).click();
+  await waitForWorkspacePreparation(page);
+  const journal = page.getByRole("textbox", { name: "Journal", exact: true });
+  const draft = page.getByRole("textbox", { name: "Draft", exact: true });
+  for (const [editor, text] of [[journal, "Keep this"], [draft, "Discard this"]]) {
+    await editor.fill(text);
+    await expect(editor).toHaveAttribute("data-revision", "1");
+    await expect(editor).toHaveValue(text);
+  }
+  await page.evaluate(() => globalThis.__conduitWorkspace.settled());
+  await page.reload();
+  await waitForWorkspacePreparation(page);
+  await expect(journal).toHaveValue("Keep this");
+  await expect(journal).toHaveAttribute("data-revision", "1");
+  await expect(draft).toHaveValue("");
+  await expect(draft).toHaveAttribute("data-revision", "0");
 });

@@ -886,33 +886,45 @@ test("KEEP cancellation before dispatch prevents a write and cancellation during
   expect(result).toEqual({ early: "AbortError", dispatched: 2, committed: [1], recovered: [1] });
 });
 
-test("KEEP recovers after the page disappears between publication and acknowledgement", async ({ page }) => {
-  async function run(write) {
-    return page.evaluate(async publish => {
-      const { openBrowserApplicationStorage } = await import("/targets/browser/host/assets/browser-application-storage.mjs");
-      const { prepareStateSlot } = await import("/targets/browser/host/assets/browser-resource-storage.mjs");
-      const storage = await openBrowserApplicationStorage("proof/interrupted", 1, `sha256:${"d".repeat(64)}`,
-        { implementationRegistry: ["browser/indexeddb@1"] });
-      const placement = { placement_id: "writer", gear_id: "flag", kind_id: "state/value",
-        implementation_id: "browser/indexeddb-body-state@1", host_calls: [{ contract_id: "conduit.host/browser-body-state@1" }] };
-      let calls = 0;
-      const perform = prepareStateSlot({ ...storage, async compareExchangeBytes(...args) {
-        await storage.compareExchangeBytes(...args);
-        if (++calls === 2) {
-          location.reload();
-          await new Promise(() => {});
-        }
-      } }, placement, "flags");
-      const request = sequence => perform({
-        schema: "conduit.browser/body-state-effect@1", checked_plot_id: "flags", gear_id: "flag",
-        placement_id: "writer", maximum_output_bytes: 1, request_sequence: sequence, candidate_hex: sequence ? "01" : "00",
-      }, "body", new AbortController().signal);
-      const recovered = await request(0);
-      if (publish) await request(1);
-      storage.close();
-      return [...recovered];
-    }, write);
-  }
-  await Promise.all([page.waitForEvent("load"), expect(run(true)).rejects.toThrow(/context was destroyed/i)]);
-  expect(await run(false)).toEqual([1]);
-});
+for (const phase of ["before commit", "after commit"]) {
+  test(`KEEP recovers after the page disappears ${phase} without acknowledgement`, async ({ page }) => {
+    async function run(write) {
+      return page.evaluate(async ({ publish, phase }) => {
+        const { openBrowserApplicationStorage } = await import("/targets/browser/host/assets/browser-application-storage.mjs");
+        const { prepareStateSlot } = await import("/targets/browser/host/assets/browser-resource-storage.mjs");
+        const storage = await openBrowserApplicationStorage("proof/interrupted", 1, `sha256:${"d".repeat(64)}`,
+          { implementationRegistry: ["browser/indexeddb@1"] });
+        const placement = { placement_id: "writer", gear_id: "flag", kind_id: "state/value",
+          implementation_id: "browser/indexeddb-body-state@1", host_calls: [{ contract_id: "conduit.host/browser-body-state@1" }] };
+        let calls = 0;
+        const perform = prepareStateSlot({ ...storage, async compareExchangeBytes(...args) {
+          if (++calls === 2 && phase === "before commit") {
+            const put = IDBObjectStore.prototype.put;
+            IDBObjectStore.prototype.put = function (...values) {
+              const queued = put.apply(this, values);
+              this.transaction.abort();
+              location.reload();
+              return queued;
+            };
+            await storage.compareExchangeBytes(...args).catch(() => new Promise(() => {}));
+          }
+          await storage.compareExchangeBytes(...args);
+          if (calls === 2) {
+            location.reload();
+            await new Promise(() => {});
+          }
+        } }, placement, "flags");
+        const request = sequence => perform({
+          schema: "conduit.browser/body-state-effect@1", checked_plot_id: "flags", gear_id: "flag",
+          placement_id: "writer", maximum_output_bytes: 1, request_sequence: sequence, candidate_hex: sequence ? "01" : "00",
+        }, "body", new AbortController().signal);
+        const recovered = await request(0);
+        if (publish) await request(1);
+        storage.close();
+        return [...recovered];
+      }, { publish: write, phase });
+    }
+    await Promise.all([page.waitForEvent("load"), expect(run(true)).rejects.toThrow(/context was destroyed/i)]);
+    expect(await run(false)).toEqual([phase === "before commit" ? 0 : 1]);
+  });
+}
