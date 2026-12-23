@@ -70,7 +70,7 @@ fn admission_full(
         subject_kind: "files/selected-root".into(),
     };
     let grant = AuthorityGrant {
-        grant_id: "grant/read".into(),
+        grant_id: format!("grant/{operation}").into(),
         contract_id: requirement.contract_id.clone(),
         host_call_contract_id: operation.into(),
         subject_kind: requirement.subject_kind.clone(),
@@ -469,3 +469,20 @@ fn provider_loss_is_terminal_and_precedes_effects() {
 }
 #[path = "scoped_namespace/allocation.rs"]
 mod allocation;
+
+#[path = "scoped_namespace/selected.rs"]
+mod selected;
+
+fn bind(
+    owner: &mut SelectedNamespace,
+    fragment: &PlanFragment,
+    scope: BaseCapabilityScope,
+) -> Result<NamespaceCapability, NamespaceRefusal> {
+    let active = bind_active_play(&fragment.plan_id, &fragment.host_id, &fragment.boot_id, 1);
+    owner.bind(
+        &active,
+        fragment,
+        &fragment.placements[0].placement_id,
+        scope,
+    )
+}

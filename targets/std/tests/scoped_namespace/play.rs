@@ -51,14 +51,30 @@ type Runtime =
 fn execute(operation: &str, refuse: bool) {
     let temp = tempfile::tempdir().unwrap();
     fs::write(temp.path().join("hello"), b"hello").unwrap();
-    let mut provider = provider(temp.path(), 1);
-    let (mut list, c) = issue(&mut provider, LIST_CALL);
-    let entry = provider.list(&mut list, &c).unwrap()[0].entry_id.clone();
     let (fragment, request, mut admission_owner) = admission_full(operation);
     let mut claim = claim(&request);
-    let mut possession = provider
-        .issue(request, &fragment, &fragment.placements[0].placement_id)
-        .unwrap();
+    let listing = (operation == OPEN_CALL).then(|| admission_full(LIST_CALL));
+    let list_grant = listing.as_ref().map_or_else(
+        || request.authority.clone(),
+        |(_, r, _)| r.authority.clone(),
+    );
+    let mut provider = SelectedNamespace::new(
+        provider(temp.path(), 1),
+        Some(list_grant),
+        (operation == OPEN_CALL).then_some(request.authority),
+    )
+    .unwrap();
+    let entry = listing.map(|(plan, req, mut owner)| {
+        let c = super::claim(&req);
+        let mut list = bind(&mut provider, &plan, req.scope).unwrap();
+        let id = provider.list(&mut list, &c).unwrap()[0].entry_id.clone();
+        provider.revoke_play(&c.active_play_id);
+        owner
+            .release(&plan.plan_id, &plan.placements[0].placement_id)
+            .unwrap();
+        id
+    });
+    let mut possession = bind(&mut provider, &fragment, request.scope).unwrap();
     if refuse {
         claim.base_provider_generation = 2;
     }
@@ -123,7 +139,12 @@ fn execute(operation: &str, refuse: bool) {
                     .list(&mut possession, &claim)
                     .map(|entries| entries.len())
             } else {
-                provider.open_read(&mut possession, &claim, &entry, &mut output)
+                provider.open_read(
+                    &mut possession,
+                    &claim,
+                    entry.as_ref().unwrap(),
+                    &mut output,
+                )
             };
             reached += 1;
             success = result.is_ok();
