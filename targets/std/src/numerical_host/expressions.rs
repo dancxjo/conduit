@@ -72,12 +72,21 @@ impl StdHost {
                 .first()
                 .ok_or("expression input missing")?
                 .temporal;
-            let baseline = if filter {
-                conduit_std_offers::pure_filter_std_offer(&program, temporal)
+            let qualified = !filter
+                && matches!(
+                    program.root.operation,
+                    conduit_plot::PortableExpressionOperation::QualifiedQuantity { .. }
+                );
+            let baseline = if qualified {
+                super::qualified::offer(&program, temporal)?
             } else {
-                conduit_std_offers::pure_expression_std_offer(&program, temporal)
-            }
-            .map_err(|why| format!("expression source contract: {why:?}"))?;
+                if filter {
+                    conduit_std_offers::pure_filter_std_offer(&program, temporal)
+                } else {
+                    conduit_std_offers::pure_expression_std_offer(&program, temporal)
+                }
+                .map_err(|why| format!("expression source contract: {why:?}"))?
+            };
             if !gear.accepts_realization(&baseline) {
                 return Err("expression program differs from its checked Kind/Fore".into());
             }
@@ -101,9 +110,18 @@ impl StdHost {
             if additional == MAXIMUM_OFFERS {
                 return Err("std expression source preparation exceeds 32 offers".into());
             }
-            let offer = match witnesses {
-                Some(roots) => native::offer(&program, baseline, roots)?,
-                None => automatic_offer(&program, baseline)?,
+            let offer = if qualified {
+                if witnesses.is_some() {
+                    return Err(
+                        "qualified expression does not admit Native witness selection".into(),
+                    );
+                }
+                baseline
+            } else {
+                match witnesses {
+                    Some(roots) => native::offer(&program, baseline, roots)?,
+                    None => automatic_offer(&program, baseline)?,
+                }
             };
             advertisement.capabilities.push(offer);
             additional += 1;
@@ -142,43 +160,50 @@ fn expression_filter(gear: &conduit_plot::CheckedGear) -> Option<bool> {
 
 fn owns(offer: &CapabilityOffer) -> bool {
     use conduit_std_offers::*;
-    offer.capability_id.as_str().starts_with(OWNED)
-        && matches!(
-            (
-                offer.implementation.implementation_id.as_str(),
-                offer.implementation.execution_profile_id.as_str(),
-                offer.implementation.artifact_id.as_str()
-            ),
-            (
-                PURE_EXPRESSION_STD_IMPLEMENTATION,
-                PURE_EXPRESSION_STD_PROFILE,
-                PURE_EXPRESSION_STD_ARTIFACT
-            ) | (
-                PURE_EXPRESSION_STD_IMPLEMENTATION,
-                native::PROFILE,
-                native::ARTIFACT
-            ) | (
-                PURE_EXPRESSION_STD_IMPLEMENTATION,
-                CHECKED_PROFILE,
-                CHECKED_ARTIFACT
-            ) | (
-                PURE_FILTER_STD_IMPLEMENTATION,
-                CHECKED_PROFILE,
-                CHECKED_ARTIFACT
-            ) | (
-                PURE_EXPRESSION_STD_IMPLEMENTATION,
-                PURE_EXACT_QUANTITY_STD_PROFILE,
-                PURE_EXACT_QUANTITY_STD_ARTIFACT
-            ) | (
-                PURE_FILTER_STD_IMPLEMENTATION,
-                PURE_FILTER_STD_PROFILE,
-                PURE_FILTER_STD_ARTIFACT
-            ) | (
-                PURE_SCALAR_TAPE_STD_IMPLEMENTATION,
-                PURE_SCALAR_TAPE_STD_PROFILE,
-                PURE_SCALAR_TAPE_STD_ARTIFACT
-            )
+    if !offer.capability_id.as_str().starts_with(OWNED) {
+        return false;
+    }
+    if offer.implementation.execution_profile_id.as_str() == super::qualified::PROFILE {
+        return offer.implementation.implementation_id.as_str()
+            == PURE_EXPRESSION_STD_IMPLEMENTATION
+            && offer.implementation.artifact_id == super::qualified::artifact();
+    }
+    matches!(
+        (
+            offer.implementation.implementation_id.as_str(),
+            offer.implementation.execution_profile_id.as_str(),
+            offer.implementation.artifact_id.as_str()
+        ),
+        (
+            PURE_EXPRESSION_STD_IMPLEMENTATION,
+            PURE_EXPRESSION_STD_PROFILE,
+            PURE_EXPRESSION_STD_ARTIFACT
+        ) | (
+            PURE_EXPRESSION_STD_IMPLEMENTATION,
+            native::PROFILE,
+            native::ARTIFACT
+        ) | (
+            PURE_EXPRESSION_STD_IMPLEMENTATION,
+            CHECKED_PROFILE,
+            CHECKED_ARTIFACT
+        ) | (
+            PURE_FILTER_STD_IMPLEMENTATION,
+            CHECKED_PROFILE,
+            CHECKED_ARTIFACT
+        ) | (
+            PURE_EXPRESSION_STD_IMPLEMENTATION,
+            PURE_EXACT_QUANTITY_STD_PROFILE,
+            PURE_EXACT_QUANTITY_STD_ARTIFACT
+        ) | (
+            PURE_FILTER_STD_IMPLEMENTATION,
+            PURE_FILTER_STD_PROFILE,
+            PURE_FILTER_STD_ARTIFACT
+        ) | (
+            PURE_SCALAR_TAPE_STD_IMPLEMENTATION,
+            PURE_SCALAR_TAPE_STD_PROFILE,
+            PURE_SCALAR_TAPE_STD_ARTIFACT
         )
+    )
 }
 
 pub(crate) fn automatic_offer(

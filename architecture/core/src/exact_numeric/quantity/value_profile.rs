@@ -6,12 +6,15 @@ use crate::ExactNumericWork;
 pub enum QuantityValueProfile {
     Decimal,
     Exact,
+    /// Explicit optional symbolic-coordinate grant; not a default Host profile.
+    Mathematical,
 }
 impl QuantityValueProfile {
     pub const fn maximum_encoded_bytes(self) -> usize {
         match self {
             Self::Decimal => crate::QUANTITY_ENCODED_LEN,
             Self::Exact => super::QUANTITY_VALUE_MAX_ENCODED_BYTES,
+            Self::Mathematical => super::MATHEMATICAL_QUANTITY_MAX_ENCODED_BYTES,
         }
     }
     /// Conservative producer-to-consumer eligibility, before inspecting values.
@@ -19,11 +22,17 @@ impl QuantityValueProfile {
     pub const fn accepts(self, producer: Self) -> bool {
         matches!(
             (self, producer),
-            (Self::Exact, _) | (Self::Decimal, Self::Decimal)
+            (
+                Self::Mathematical,
+                Self::Decimal | Self::Exact | Self::Mathematical
+            ) | (Self::Exact, Self::Decimal | Self::Exact)
+                | (Self::Decimal, Self::Decimal)
         )
     }
     pub const fn admits_version(self, version: u8) -> bool {
-        version == 1 || (matches!(self, Self::Exact) && version == 2)
+        version == 1
+            || (matches!(self, Self::Exact | Self::Mathematical) && version == 2)
+            || (matches!(self, Self::Mathematical) && version == 3)
     }
     pub fn decode<'a>(
         self,
@@ -49,8 +58,12 @@ impl QuantityValueProfile {
         if encoded.len() > self.maximum_encoded_bytes() {
             return Err(QuantityValueContractRefusal::ExtentExceeded);
         }
-        let value = QuantityValueView::decode(encoded, work)
-            .map_err(QuantityValueContractRefusal::Encoding)?;
+        let value = if encoded.first() == Some(&3) {
+            QuantityValueView::decode_mathematical(encoded, work)
+        } else {
+            QuantityValueView::decode(encoded, work)
+        }
+        .map_err(QuantityValueContractRefusal::Encoding)?;
         value.validate_kind(identity)?;
         Ok(value)
     }
@@ -73,33 +86,39 @@ pub enum QuantityValueContractRefusal {
 impl QuantityValueView<'_> {
     /// A wire representation does not weaken the declared physical Type.
     pub fn validate_kind(self, identity: &str) -> Result<(), QuantityValueContractRefusal> {
-        use QuantityValueContractRefusal as R;
-        if let Some((family, role)) = crate::parse_quantity_role_info_id(identity) {
-            if self.family().identity() != family {
-                return Err(R::WrongFamily);
-            }
-            if self.role() != role {
-                return Err(R::WrongRole);
-            }
-            return Ok(());
-        }
-        if identity == crate::QUANTITY_INFO_ID {
-            return Ok(());
-        }
-        let expected = crate::quantity_info_dimension(identity).ok_or(R::NotQuantityKind)?;
-        let actual = self.dimension();
-        if actual != expected {
-            let mut descriptors = [0; 2 * crate::DIMENSION_DEFINITION_ENCODED_LEN];
-            descriptors[..crate::DIMENSION_DEFINITION_ENCODED_LEN]
-                .copy_from_slice(&expected.encode());
-            descriptors[crate::DIMENSION_DEFINITION_ENCODED_LEN..]
-                .copy_from_slice(&actual.encode());
-            return Err(R::WrongDimension {
-                comparison: crate::semantic_digest("physical/dimension-mismatch@1", &descriptors),
-            });
-        }
-        // Preserve the legacy named-dimension contract. Family/role leaves use
-        // the exact intrinsic identity branch above rather than this fallback.
-        Ok(())
+        validate_quantity_kind(self.unit(), self.role(), identity)
     }
+}
+
+pub(super) fn validate_quantity_kind(
+    unit: crate::Unit,
+    actual_role: crate::QuantityRole,
+    identity: &str,
+) -> Result<(), QuantityValueContractRefusal> {
+    use QuantityValueContractRefusal as R;
+    if let Some((family, role)) = crate::parse_quantity_role_info_id(identity) {
+        if unit.family().identity() != family {
+            return Err(R::WrongFamily);
+        }
+        if actual_role != role {
+            return Err(R::WrongRole);
+        }
+        return Ok(());
+    }
+    if identity == crate::QUANTITY_INFO_ID {
+        return Ok(());
+    }
+    let expected = crate::quantity_info_dimension(identity).ok_or(R::NotQuantityKind)?;
+    let actual = unit.dimension();
+    if actual != expected {
+        let mut descriptors = [0; 2 * crate::DIMENSION_DEFINITION_ENCODED_LEN];
+        descriptors[..crate::DIMENSION_DEFINITION_ENCODED_LEN].copy_from_slice(&expected.encode());
+        descriptors[crate::DIMENSION_DEFINITION_ENCODED_LEN..].copy_from_slice(&actual.encode());
+        return Err(R::WrongDimension {
+            comparison: crate::semantic_digest("physical/dimension-mismatch@1", &descriptors),
+        });
+    }
+    // Preserve the legacy named-dimension contract. Family/role leaves use
+    // the exact intrinsic identity branch above rather than this fallback.
+    Ok(())
 }

@@ -3,6 +3,7 @@
 use super::back::{BackBudget, BackFactory, InstalledBack};
 use crate::numerical_host::expressions::native;
 use crate::numerical_host::expressions::{automatic_offer, CHECKED_PROFILE, OWNED};
+use crate::numerical_host::qualified;
 use conduit_core::{ConfigurationValue, PlannedGear, MAXIMUM_STRUCTURED_CANONICAL_BYTES};
 use conduit_plot::CheckedSyntaxDocument as Document;
 
@@ -26,10 +27,25 @@ pub(super) use conduit_semantic_catalog::PureExpressionBack;
 
 pub(super) struct PureExpressionHost<'a> {
     guards: Option<native::Guards<'a>>,
-    evaluator: conduit_plot::PreparedPortableExpressionEvaluator,
+    evaluator: Evaluator,
     filter_output: Option<PreparedFilterOutput>,
 }
 
+enum Evaluator {
+    Ordinary(Box<conduit_plot::PreparedPortableExpressionEvaluator>),
+    Qualified(Box<qualified::Prepared>),
+}
+impl Evaluator {
+    fn evaluate(
+        &mut self,
+        input: &[u8],
+    ) -> Result<&[u8], conduit_plot::PortableExpressionEvaluationRefusal> {
+        match self {
+            Self::Ordinary(e) => e.evaluate(input),
+            Self::Qualified(e) => e.execute(input),
+        }
+    }
+}
 enum PreparedFilterOutput {
     Flow(Vec<u8>),
     Value(conduit_core::PreparedOptionalInfoEncoder),
@@ -81,6 +97,13 @@ impl<'a> PureExpressionHost<'a> {
     fn with_document(placement: &PlannedGear, doc: Option<&'a Document>) -> Result<Self, String> {
         let program = program_from_placement(placement)?;
         validate_placement(placement, &program, doc)?;
+        if placement.execution_profile_id.as_str() == qualified::PROFILE {
+            return Ok(Self {
+                guards: None,
+                evaluator: Evaluator::Qualified(Box::new(qualified::Prepared::new(&program)?)),
+                filter_output: None,
+            });
+        }
         let filter_output = if placement.kind_contract_revision.as_str()
             == conduit_plot::PURE_FILTER_REVISION
         {
@@ -108,25 +131,29 @@ impl<'a> PureExpressionHost<'a> {
             } else {
                 None
             },
-            evaluator: if matches!(
-                placement.execution_profile_id.as_str(),
-                CHECKED_PROFILE | native::PROFILE
-            ) {
-                conduit_plot::PreparedPortableExpressionEvaluator::new_checked_arithmetic(&program)
-            } else if placement.implementation_id.as_str()
-                == conduit_std_offers::PURE_SCALAR_TAPE_STD_IMPLEMENTATION
-            {
-                conduit_plot::PreparedPortableExpressionEvaluator::new_scalar_tape(&program)
-            } else if placement.execution_profile_id.as_str()
-                == conduit_std_offers::PURE_EXACT_QUANTITY_STD_PROFILE
-            {
-                conduit_plot::PreparedPortableExpressionEvaluator::new_with_exact_quantities(
-                    &program,
-                )
-            } else {
-                conduit_plot::PreparedPortableExpressionEvaluator::new(&program)
-            }
-            .map_err(|error| format!("prepare pure expression evaluator: {error:?}"))?,
+            evaluator: Evaluator::Ordinary(Box::new(
+                if matches!(
+                    placement.execution_profile_id.as_str(),
+                    CHECKED_PROFILE | native::PROFILE
+                ) {
+                    conduit_plot::PreparedPortableExpressionEvaluator::new_checked_arithmetic(
+                        &program,
+                    )
+                } else if placement.implementation_id.as_str()
+                    == conduit_std_offers::PURE_SCALAR_TAPE_STD_IMPLEMENTATION
+                {
+                    conduit_plot::PreparedPortableExpressionEvaluator::new_scalar_tape(&program)
+                } else if placement.execution_profile_id.as_str()
+                    == conduit_std_offers::PURE_EXACT_QUANTITY_STD_PROFILE
+                {
+                    conduit_plot::PreparedPortableExpressionEvaluator::new_with_exact_quantities(
+                        &program,
+                    )
+                } else {
+                    conduit_plot::PreparedPortableExpressionEvaluator::new(&program)
+                }
+                .map_err(|error| format!("prepare pure expression evaluator: {error:?}"))?,
+            )),
             filter_output,
         })
     }
@@ -204,7 +231,18 @@ fn validate_placement(
         .map(|port| port.temporal)
         .ok_or("pure expression input is absent")?;
     let automatic = placement.capability_id.as_str().starts_with(OWNED);
-    let offer = if automatic {
+    let offer = if matches!(
+        program.root.operation,
+        conduit_plot::PortableExpressionOperation::QualifiedQuantity { .. }
+    ) {
+        let expected = qualified::offer(program, temporal)?;
+        if placement.capability_id != expected.capability_id
+            || placement.realization_properties != expected.realization_properties
+        {
+            return Err("qualified arithmetic binding differs from checked offer".into());
+        }
+        expected
+    } else if automatic {
         let filter =
             placement.kind_contract_revision.as_str() == conduit_plot::PURE_FILTER_REVISION;
         let baseline = if filter {
@@ -314,7 +352,7 @@ fn prepare(
         ))
     } else {
         Ok(InstalledBack::PureExpression(PureExpressionBack::new(
-            MAXIMUM_STRUCTURED_CANONICAL_BYTES as u32,
+            placement.host_calls[0].maximum_input_bytes,
         )))
     }
 }
@@ -337,6 +375,12 @@ pub(super) fn refusal_detail(refusal: &conduit_plot::PortableExpressionEvaluatio
         conduit_plot::PortableExpressionEvaluationRefusal::UnsupportedSemanticCall(_) => 5,
         conduit_plot::PortableExpressionEvaluationRefusal::UnsupportedType(_) => 6,
         conduit_plot::PortableExpressionEvaluationRefusal::UnprovedMathematicalComparison => 7,
+        conduit_plot::PortableExpressionEvaluationRefusal::MathematicalArithmetic(reason) => {
+            conduit_plot::mathematical_arithmetic_failure_detail(reason)
+        }
+        conduit_plot::PortableExpressionEvaluationRefusal::SquareRoot(reason) => {
+            conduit_plot::square_root_failure_detail(reason)
+        }
         conduit_plot::PortableExpressionEvaluationRefusal::InverseAngle(reason) => {
             conduit_plot::inverse_angle_failure_detail(reason)
         }

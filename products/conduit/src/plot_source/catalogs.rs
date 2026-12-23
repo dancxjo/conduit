@@ -36,6 +36,9 @@ fn prepare_catalogs(include_dsp: bool) -> Result<(StartupCatalog, ProfileCatalog
     .map_err(|error| format!("installed physical catalogue refused: {error:?}"))?;
     let mut profiles = conduit_signal::primary_signal_profile_catalog();
     conduit_semantic_catalog::install_numerical_catalogs(&mut startup, &mut profiles)?;
+    startup.install_qualified_arithmetic_output(
+        conduit_semantic_catalog::qualified_near_quantity_type(),
+    )?;
     conduit_semantic_catalog::install_body_startup_catalogs(&mut startup, &mut profiles)?;
     conduit_semantic_catalog::install_quantity_info_catalog(&mut startup, &mut profiles)?;
     if include_dsp {

@@ -1,5 +1,15 @@
 //! Ordinary numerical Fore ownership over one sealed Body Play.
 //! The queue is a producer boundary; scheduling and numeric work stay in the kernel.
+pub use crate::numerical_host::near_encoding::qualified::{
+    PreparedQualifiedRecord, QualifiedRecordRefusal,
+};
+pub use crate::numerical_host::near_step::enclosed::{
+    EnclosedConsumer, EnclosedProducer, EnclosedRefusal,
+};
+use crate::numerical_host::near_step::NEAR_NUMERICAL_WORK;
+pub use crate::numerical_host::near_step::{
+    NearRefusal, NumericalProjectionReplay, NumericalReplayWork, ProjectionFrames,
+};
 use crate::{
     body_execution::{BodyForeOutputAdapter, BodyRunReport, BodyRunRequest},
     BodyLiveForeAdmission, BodyLiveForeQueue, ExternalForeDelivery, RunControl,
@@ -7,6 +17,7 @@ use crate::{
 };
 use conduit_body::{Body, BodyPlan, BodyPlayIdentity, BodyPlotPlan, ResidentPlot};
 use conduit_core::*;
+use conduit_semantic_catalog::NearQuantityAlgorithm;
 use std::{
     sync::{mpsc, Arc, Mutex},
     thread::JoinHandle,
@@ -22,20 +33,47 @@ pub struct NumericalFore {
     play: BodyPlayIdentity,
     body_plan: Arc<BodyPlan>,
 }
-pub struct NumericalValue {
-    pub value: VerifiedNearQuantity,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+// The direct receipt must remain inline. Heap indirection would allocate
+// during each verified pair, including allocation-observed offline replay.
+#[allow(clippy::large_enum_variant)]
+pub enum NumericalAnswer {
+    Direct(VerifiedNearQuantity),
+    Enclosed {
+        target: IeeeF32,
+        maximum_error: ExactRational,
+    },
+}
+impl NumericalAnswer {
+    pub fn maximum_error(&self) -> ExactRational {
+        match self {
+            Self::Direct(value) => value.maximum_error(),
+            Self::Enclosed { maximum_error, .. } => *maximum_error,
+        }
+    }
+    pub fn representation(&self) -> VerifiedNearRepresentation {
+        match self {
+            Self::Direct(value) => value.representation(),
+            Self::Enclosed { target, .. } => VerifiedNearRepresentation::Binary32 {
+                target: *target,
+                rounding: Binary32Rounding::NearestTiesEven,
+            },
+        }
+    }
+}
+pub struct NumericalValue<T = VerifiedNearQuantity> {
+    pub value: T,
     pub canonical: Vec<u8>,
     pub play: BodyPlayIdentity,
 }
 struct AcceptedValue {
-    value: VerifiedNearQuantity,
+    value: NumericalAnswer,
     canonical: Vec<u8>,
 }
 struct Capture {
     output: mpsc::SyncSender<AcceptedValue>,
     expected: Arc<Mutex<Option<[u8; 32]>>>,
-    verifier: PreparedNearQuantityVerifier,
-    limit: RationalQuantity,
+    verifier: NumericalVerifier,
 }
 impl BodyForeOutputAdapter for Capture {
     fn deliver(&mut self, output: &ExternalForeDelivery) -> Result<(), String> {
@@ -47,14 +85,8 @@ impl BodyForeOutputAdapter for Capture {
             .ok_or("numerical output has no issued input")?;
         let value = self
             .verifier
-            .verify(
-                &output.bytes,
-                QUANTITY_INFO_ID,
-                self.limit,
-                Some(source),
-                &mut ExactNumericWork::new(200_000_000),
-            )
-            .map_err(error)?;
+            .verify_digest(source, &output.bytes, self.verifier.limit)
+            .map_err(|why| why.to_string())?;
         // Verification precedes the Fore's acceptance. The bounded producer
         // obligation is consumed before waking the caller for its next input.
         self.output
@@ -68,13 +100,48 @@ impl BodyForeOutputAdapter for Capture {
 fn error(why: impl core::fmt::Debug) -> String {
     format!("{why:?}")
 }
-impl NumericalFore {
-    /// Consume the real installed Host and its already checked/planned Source.
-    pub fn from_plan(mut host: StdHost, plan: Plan) -> Result<Self, String> {
-        let Some(PlannedActivationEntry::Unary(each)) = plan.activations.first() else {
+/// Typed replay refusals stay allocation-free until a presentation boundary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NumericalPairRefusal {
+    Work,
+    Input(QuantityRefusal),
+    Noncanonical,
+    Conversion(RationalQuantityRefusal),
+    Evidence(NearQuantityEvidenceRefusal),
+    SourceMismatch,
+    ProducerPolicy,
+}
+
+impl std::fmt::Display for NumericalPairRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Work => f.write_str(NearRefusal::Work.name()),
+            Self::Input(why) => write!(f, "{why:?}"),
+            Self::Noncanonical => f.write_str("noncanonical numerical input"),
+            Self::Conversion(why) => write!(f, "{why:?}"),
+            Self::Evidence(why) => write!(f, "{why:?}"),
+            Self::SourceMismatch => f.write_str("numerical output source differs from input"),
+            Self::ProducerPolicy => {
+                f.write_str("numerical receipt differs from sealed producer policy")
+            }
+        }
+    }
+}
+
+/// Reuse the installed Fore's exact admission and numerical checks offline.
+pub struct NumericalVerifier {
+    verifier: PreparedNearQuantityVerifier,
+    enclosed: Option<Box<PreparedMathematicalNearQuantityVerifier>>,
+    requested: Quantity,
+    algorithm: NearQuantityAlgorithm,
+    limit: RationalQuantity,
+}
+impl NumericalVerifier {
+    pub fn prepare(plan: &Plan) -> Result<Self, String> {
+        let [PlannedActivationEntry::Unary(each)] = plan.activations.as_slice() else {
             return Err("numerical Fore has no Each activation".into());
         };
-        crate::flow_activation::validate_near_each(&plan, each)?;
+        crate::flow_activation::validate_near_each(plan, each)?;
         let child = &each.selected_plan.fragments[0].placements[0];
         let [ConfigurationEntry {
             value: ConfigurationValue::Quantity(limit),
@@ -83,12 +150,180 @@ impl NumericalFore {
         else {
             return Err("numerical Fore has no sealed physical limit".into());
         };
-        let limit =
-            RationalQuantity::from_quantity(limit.value(), &mut ExactNumericWork::new(200_000_000))
-                .map_err(error)?;
+        Self::from_policy(limit.value(), crate::installed_std::near_algorithm(child)?)
+    }
+
+    pub(crate) fn from_policy(
+        requested: Quantity,
+        algorithm: NearQuantityAlgorithm,
+    ) -> Result<Self, String> {
+        let limit = RationalQuantity::from_quantity(
+            requested,
+            &mut ExactNumericWork::new(NEAR_NUMERICAL_WORK),
+        )
+        .map_err(error)?;
         let verifier =
             PreparedNearQuantityVerifier::new(&conduit_semantic_catalog::near_quantity_type())
                 .map_err(error)?;
+        let enclosed = if algorithm == NearQuantityAlgorithm::EnclosedBinary32 {
+            Some(Box::new(
+                PreparedMathematicalNearQuantityVerifier::new(
+                    &conduit_semantic_catalog::enclosed_near_quantity_type(),
+                    crate::numerical_host::near_step::enclosed::requirements(),
+                    Binary32Rounding::NearestTiesEven,
+                    limit,
+                    EnclosedConsumer::WORK,
+                )
+                .map_err(error)?,
+            ))
+        } else {
+            None
+        };
+        Ok(Self {
+            enclosed,
+            verifier,
+            limit,
+            requested,
+            algorithm,
+        })
+    }
+
+    pub fn verify_pair(
+        &mut self,
+        input: &[u8],
+        output: &[u8],
+        consumer_limit: Option<Quantity>,
+        work: &mut NumericalReplayWork,
+    ) -> Result<NumericalAnswer, NumericalPairRefusal> {
+        work.charge(NumericalReplayWork::PAIR)
+            .map_err(|_| NumericalPairRefusal::Work)?;
+        if self.enclosed.is_some() {
+            if input.len() > MATHEMATICAL_QUANTITY_MAX_ENCODED_BYTES || input.first() != Some(&3) {
+                return Err(NumericalPairRefusal::Noncanonical);
+            }
+            let mut conversion = ExactNumericWork::new(NEAR_NUMERICAL_WORK);
+            let limit = match consumer_limit {
+                Some(limit) => RationalQuantity::from_quantity(limit, &mut conversion)
+                    .map_err(NumericalPairRefusal::Conversion)?,
+                None => self.limit,
+            };
+            return self.verify_digest(semantic_digest(QUANTITY_INFO_ID, input), output, limit);
+        }
+        let quantity = Quantity::decode(input).map_err(NumericalPairRefusal::Input)?;
+        if quantity.encode() != input {
+            return Err(NumericalPairRefusal::Noncanonical);
+        }
+        let mut conversion = ExactNumericWork::new(NEAR_NUMERICAL_WORK);
+        let limit = match consumer_limit {
+            Some(limit) => RationalQuantity::from_quantity(limit, &mut conversion)
+                .map_err(NumericalPairRefusal::Conversion)?,
+            None => self.limit,
+        };
+        let verified =
+            self.verify_digest(semantic_digest(QUANTITY_INFO_ID, input), output, limit)?;
+        let NumericalAnswer::Direct(direct) = verified else {
+            return Err(NumericalPairRefusal::ProducerPolicy);
+        };
+        if RationalQuantity::from_quantity(quantity, &mut conversion)
+            .map_err(NumericalPairRefusal::Conversion)?
+            != direct.source()
+        {
+            return Err(NumericalPairRefusal::SourceMismatch);
+        }
+        Ok(verified)
+    }
+
+    fn verify_digest(
+        &mut self,
+        source: [u8; 32],
+        output: &[u8],
+        limit: RationalQuantity,
+    ) -> Result<NumericalAnswer, NumericalPairRefusal> {
+        if let Some(reader) = &mut self.enclosed {
+            let mut work = ExactNumericWork::new(EnclosedConsumer::WORK);
+            let checked = reader
+                .verify(output, QUANTITY_INFO_ID, Some(source), &mut work)
+                .map_err(NumericalPairRefusal::Evidence)?;
+            if checked.requested_limit().encode() != self.requested.encode()
+                || checked.claim() != checked.projection_receipt().error()
+            {
+                return Err(NumericalPairRefusal::ProducerPolicy);
+            }
+            if limit.role() != self.limit.role() || limit.coordinate().is_negative() {
+                return Err(NumericalPairRefusal::Evidence(
+                    NearQuantityEvidenceRefusal::Physical,
+                ));
+            }
+            let limit = limit
+                .convert_to_unit(self.limit.unit(), &mut work)
+                .map_err(NumericalPairRefusal::Conversion)?;
+            if checked
+                .maximum_error()
+                .checked_compare(limit.coordinate(), &mut work)
+                .map_err(|_| NumericalPairRefusal::Work)?
+                .is_gt()
+            {
+                return Err(NumericalPairRefusal::Evidence(
+                    NearQuantityEvidenceRefusal::InsufficientTolerance,
+                ));
+            }
+            return Ok(NumericalAnswer::Enclosed {
+                target: checked.target(),
+                maximum_error: checked.maximum_error(),
+            });
+        }
+        let verified = self
+            .verifier
+            .verify(
+                output,
+                QUANTITY_INFO_ID,
+                limit,
+                Some(source),
+                &mut ExactNumericWork::new(NEAR_NUMERICAL_WORK),
+            )
+            .map_err(NumericalPairRefusal::Evidence)?;
+        // A reader may tighten its own tolerance, but cannot replace the
+        // original request or the selected Back even on a zero-loss result.
+        if verified.requested_limit().encode() != self.requested.encode()
+            || !matches!(
+                (self.algorithm, verified.representation()),
+                (
+                    NearQuantityAlgorithm::ExactRational,
+                    VerifiedNearRepresentation::ExactRational
+                ) | (
+                    NearQuantityAlgorithm::Binary32,
+                    VerifiedNearRepresentation::Binary32 {
+                        rounding: Binary32Rounding::NearestTiesEven,
+                        ..
+                    }
+                )
+            )
+        {
+            return Err(NumericalPairRefusal::ProducerPolicy);
+        }
+        Ok(NumericalAnswer::Direct(verified))
+    }
+}
+impl NumericalFore {
+    /// Consume the real installed Host and its already checked/planned Source.
+    pub fn from_plan(host: StdHost, plan: Plan) -> Result<Self, String> {
+        Self::start(host, plan, None)
+    }
+    /// Reserve one bounded CPE slot per admitted invocation before Play.
+    pub fn with_projection_frames(
+        host: StdHost,
+        plan: Plan,
+    ) -> Result<(Self, ProjectionFrames), String> {
+        let frames = ProjectionFrames::prepare(&plan)?;
+        let execution = Self::start(host, plan, Some(frames.clone()))?;
+        Ok((execution, frames))
+    }
+    fn start(
+        mut host: StdHost,
+        plan: Plan,
+        projections: Option<ProjectionFrames>,
+    ) -> Result<Self, String> {
+        let verifier = NumericalVerifier::prepare(&plan)?;
         let body = Body::born(
             plan.source_document_id.clone(),
             plan.checked_plot_id.clone(),
@@ -111,7 +346,7 @@ impl NumericalFore {
             }],
         )
         .map_err(error)?;
-        let control = RunControl::default();
+        let control = RunControl::default().with_projection_frames(projections);
         let queue =
             BodyLiveForeQueue::for_near_each_plan(&body_plan.plots[0].plan, control.clone(), 1)?;
         let body_plan = Arc::new(body_plan);
@@ -125,7 +360,6 @@ impl NumericalFore {
             output: output_tx,
             expected: Arc::clone(&expected),
             verifier,
-            limit,
         };
         let worker = std::thread::Builder::new()
             .name("numerical-body-play".into())
@@ -177,6 +411,23 @@ impl NumericalFore {
         self.execute_encoded(&value.encode())
     }
     pub fn execute_encoded(&mut self, bytes: &[u8]) -> Result<NumericalValue, String> {
+        if self.queue.quantity_profile() == QuantityValueProfile::Mathematical {
+            return Err("symbolic Near requires execute_frame".into());
+        }
+        let result = self.execute_frame(bytes)?;
+        let NumericalAnswer::Direct(value) = result.value else {
+            return Err("direct numerical output differs from selected profile".into());
+        };
+        Ok(NumericalValue {
+            value,
+            canonical: result.canonical,
+            play: result.play,
+        })
+    }
+    pub fn execute_frame(
+        &mut self,
+        bytes: &[u8],
+    ) -> Result<NumericalValue<NumericalAnswer>, String> {
         let source = semantic_digest(QUANTITY_INFO_ID, bytes);
         {
             let mut expected = self

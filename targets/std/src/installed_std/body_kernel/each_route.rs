@@ -16,6 +16,7 @@ pub(super) fn prepare(
     partitions: &[BodyPlotPlan],
     parent: &ActivePlayId,
     preloaded: usize,
+    live: &[&crate::BodyLiveForeQueue],
 ) -> Result<Vec<PreparedBodyEach>, String> {
     let mut prepared = Vec::new();
     for (index, partition) in partitions.iter().enumerate() {
@@ -43,10 +44,22 @@ pub(super) fn prepare(
             boot_id: fragment.boot_id.clone(),
             offer_generation: fragment.offer_generation,
         };
-        let mut host = crate::flow_activation::StdActivationHost::new(
-            identity,
-            crate::flow_activation::standard_child_registry()?,
-        );
+        let observed = match live {
+            [queue] => queue.projection_frames(),
+            _ => None,
+        };
+        let registry = match observed {
+            Some(frames) => {
+                if partitions.len() != 1 || !frames.matches(&partition.plan.plan_id) {
+                    return Err("foreign numerical capture Plan".into());
+                }
+                let mut registry = conduit_composite::KernelOperationRegistry::new();
+                registry.install(crate::flow_activation::ObservedFactory(frames.clone()))?;
+                registry
+            }
+            None => crate::flow_activation::standard_child_registry()?,
+        };
+        let mut host = crate::flow_activation::StdActivationHost::new(identity, registry);
         let mut receipts = prepare_plan_on_hosts(&partition.plan, &mut [&mut host])
             .map_err(|e| format!("prepare Each Plan: {e:?}"))?;
         let mut back = crate::flow_activation::install_pure_near_each(

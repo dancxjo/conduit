@@ -104,6 +104,7 @@ fn requirement(port: &LoweredForePort) -> c::AssignedForeRequirement {
         match port.quantity_profile {
             c::QuantityValueProfile::Decimal => 0,
             c::QuantityValueProfile::Exact => 1,
+            c::QuantityValueProfile::Mathematical => 2,
         },
     ]);
     abi.extend_from_slice(&port.item_capacity.to_le_bytes());
