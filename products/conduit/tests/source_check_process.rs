@@ -195,3 +195,7 @@ mod parent;
 
 #[path = "source_check_process/resident_revision.rs"]
 mod resident_revision;
+
+#[cfg(target_arch = "x86_64")]
+#[path = "source_check_process/owner_image.rs"]
+mod owner_image;

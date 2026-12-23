@@ -284,3 +284,28 @@ fn outer_expression_cannot_reuse_independent_input_beside_call_result() {
     assert!(refusal.message.contains("current/sample"));
     assert!(refusal.message.contains("two independent runtime values"));
 }
+
+#[test]
+fn authority_port_cannot_be_hidden_by_pure_value_laws() {
+    use conduit_core::{
+        ResourceClassId, ResourcePortContract, ResourcePortLifecycle, ResourcePortOwnership,
+    };
+    let mut kind = pure_kind();
+    kind.semantic_laws
+        .push(KindSemanticLaw::ResourcePorts(vec![ResourcePortContract {
+            port_id: port_id("value"),
+            class_id: ResourceClassId::from("device/frame"),
+            ownership: ResourcePortOwnership::Move,
+            lifecycle: ResourcePortLifecycle::Play,
+            mobility: Default::default(),
+        }]));
+    let (startup, profile) = catalogs(kind);
+    let source = "plot calculate {\n source: test/scalar-source\n sink: test/scalar-sink\n source >> (math/negate(.)) >> sink\n}\n";
+    let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
+    let result = expand_canonical_plot(&checked, "calculate", &profile);
+    assert!(
+        result.is_err(),
+        "accepted authority transfer as value computation"
+    );
+    assert!(result.unwrap_err().message.contains("ResourceAuthority"));
+}

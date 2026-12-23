@@ -352,7 +352,15 @@ pub(crate) fn parse_unit_declaration(
     let values = fields(&expression)?;
     only(
         values,
-        &["reference", "scale", "offset", "delta", "prefixes", "power"],
+        &[
+            "reference",
+            "scale",
+            "offset",
+            "delta",
+            "prefixes",
+            "power",
+            "coherent",
+        ],
     )?;
     let difference = field(values, "delta")
         .map(|delta| {
@@ -376,6 +384,7 @@ pub(crate) fn parse_unit_declaration(
         difference,
         prefixes: prefixes(field(values, "prefixes"))?,
         prefix_power,
+        coherent: field(values, "coherent").cloned(),
         span: at,
     })
 }

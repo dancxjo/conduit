@@ -46,3 +46,26 @@ impl StructuredInfoType {
         StructuredInfoProfile::new(self.clone())
     }
 }
+
+impl super::borrowed::ValidatedCanonicalStructuredValue<'_> {
+    /// Compare the complete structured Port profile without allocating a Kind ID.
+    /// This does not grant authority or prove application-specific Native laws.
+    pub fn matches_profile(self, profile: &KindId) -> bool {
+        let digest = self.type_semantic_digest();
+        let profile = profile.as_str();
+        let Some(encoded) = profile
+            .as_bytes()
+            .strip_prefix(b"structured-info/profile-")
+            .and_then(|value| value.strip_suffix(b"@1"))
+        else {
+            return false;
+        };
+        if encoded.len() != digest.len() * 2 {
+            return false;
+        }
+        digest.iter().enumerate().all(|(index, byte)| {
+            encoded[index * 2] == HEX[usize::from(byte >> 4)]
+                && encoded[index * 2 + 1] == HEX[usize::from(byte & 0x0f)]
+        })
+    }
+}

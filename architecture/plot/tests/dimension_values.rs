@@ -353,3 +353,40 @@ fn dimension_reference_depth_and_synthesized_unit_collisions_are_admitted_explic
     .unwrap_err();
     assert!(refusal.message.contains("conflicts"), "{refusal:?}");
 }
+
+#[test]
+fn coherent_coordinates_bind_source_and_exact_catalogue_members() {
+    use conduit_core::{
+        DefinitionScalar, BUILTIN_GRAM, BUILTIN_JOULE, BUILTIN_METER, BUILTIN_PHYSICAL_SOURCE,
+        BUILTIN_SECOND,
+    };
+    let doc = parse_syntax_document(BUILTIN_PHYSICAL_SOURCE);
+    let catalog = checked_physical_catalog_for_document(&doc, &StartupCatalog::new()).unwrap();
+    let mut units = [
+        BUILTIN_GRAM,
+        BUILTIN_METER,
+        BUILTIN_METER,
+        BUILTIN_SECOND,
+        BUILTIN_SECOND,
+    ];
+    let prepared = catalog
+        .prepare_coherent_conversion("J", &units, BUILTIN_JOULE)
+        .unwrap();
+    assert_eq!(
+        prepared.source().source_document_id,
+        doc.source_document_id()
+    );
+    assert_eq!(prepared.inputs(), units);
+    assert_eq!(prepared.output(), BUILTIN_JOULE);
+    assert_eq!(prepared.witness().factors().len(), 5);
+    for n in [1, 3, 27] {
+        assert!(prepared
+            .convert(DefinitionScalar::new(n, 1, 0).unwrap())
+            .unwrap()
+            .equivalent(DefinitionScalar::new(n, 1, -3).unwrap()));
+    }
+    units[0] = BUILTIN_GRAM.with_named_origin("foreign").unwrap();
+    assert!(catalog
+        .prepare_coherent_conversion("J", &units, BUILTIN_JOULE)
+        .is_none());
+}

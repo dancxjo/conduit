@@ -71,7 +71,15 @@ impl<'a> BodyForeRoute<'a> {
         sequential: bool,
         has_output: bool,
     ) -> Result<Self, String> {
-        Self::prepare_with_live(partitions, supplied, sequential, has_output, &[], None)
+        Self::prepare_with_live(
+            partitions,
+            supplied,
+            sequential,
+            has_output,
+            &[],
+            None,
+            false,
+        )
     }
 
     pub(super) fn prepare_with_current(
@@ -80,6 +88,7 @@ impl<'a> BodyForeRoute<'a> {
         sequential: bool,
         has_output: bool,
         current_capacity: Option<u16>,
+        funded: bool,
     ) -> Result<Self, String> {
         Self::prepare_with_live(
             partitions,
@@ -88,6 +97,7 @@ impl<'a> BodyForeRoute<'a> {
             has_output,
             &[],
             current_capacity,
+            funded,
         )
     }
 
@@ -97,7 +107,15 @@ impl<'a> BodyForeRoute<'a> {
         has_output: bool,
         current_capacity: Option<u16>,
     ) -> Result<Self, String> {
-        Self::prepare_with_live(partitions, &[], false, has_output, queues, current_capacity)
+        Self::prepare_with_live(
+            partitions,
+            &[],
+            false,
+            has_output,
+            queues,
+            current_capacity,
+            false,
+        )
     }
 
     fn prepare_with_live(
@@ -107,6 +125,7 @@ impl<'a> BodyForeRoute<'a> {
         has_output: bool,
         live: &[&BodyLiveForeQueue],
         current_capacity: Option<u16>,
+        funded: bool,
     ) -> Result<Self, String> {
         let planned_inputs = partitions
             .iter()
@@ -115,7 +134,7 @@ impl<'a> BodyForeRoute<'a> {
             .collect::<Vec<_>>();
         let inputs = if !live.is_empty() {
             PreparedForeInputs::prepare_live(&planned_inputs, live)?
-        } else if current_capacity.is_some() {
+        } else if current_capacity.is_some() || (funded && !supplied.is_empty()) {
             PreparedForeInputs::prepare_funded_single(&planned_inputs, supplied)?
         } else {
             PreparedForeInputs::prepare(&planned_inputs, supplied, sequential)?

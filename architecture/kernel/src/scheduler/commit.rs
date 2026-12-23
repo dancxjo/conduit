@@ -336,12 +336,16 @@ where
                 if let CordEndpoint::Local { node, .. } = target.sink {
                     self.set_ready(usize::from(node.0), true);
                 }
-                self.signs.record(
-                    NodeId(as_u16(node)?),
-                    Some(PortId(as_u16(port)?)),
-                    None,
-                    KernelEventKind::ValueRouted,
-                )?;
+                // Sign-only profiles publish before optional debugger reads, as before.
+                let capture = self.signs.routed_value_limit().is_some();
+                if !capture {
+                    self.signs.record(
+                        NodeId(as_u16(node)?),
+                        Some(PortId(as_u16(port)?)),
+                        None,
+                        KernelEventKind::ValueRouted,
+                    )?;
+                }
                 #[cfg(feature = "alloc")]
                 let observed = native_region::observed_bytes(
                     &self.values,
@@ -353,6 +357,15 @@ where
                 )?;
                 #[cfg(not(feature = "alloc"))]
                 let observed = Some(self.values.get(value)?);
+                if capture {
+                    self.signs.record_routed(
+                        NodeId(as_u16(node)?),
+                        PortId(as_u16(port)?),
+                        target.cord,
+                        AssignedConnectionTrack::Payload,
+                        observed,
+                    )?;
+                }
                 self.signs.observe_debug(DebugRuntimeEvent {
                     node: NodeId(as_u16(node)?),
                     port: Some(PortId(as_u16(port)?)),

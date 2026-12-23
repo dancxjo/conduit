@@ -20,7 +20,9 @@ pub(crate) struct CheckedQuantityRole {
 }
 
 mod catalogue;
+mod coherent;
 pub(crate) use catalogue::CheckedPhysicalCatalogue;
+pub use coherent::{CoherentUnitWitness, PreparedCoherentConversion};
 
 type Result<T> = core::result::Result<T, PhysicalDeclarationDiagnostic>;
 
@@ -260,6 +262,7 @@ pub(crate) fn check_physical_declarations(
             }
         }
     }
+    coherent::admit(&mut result, units)?;
     Ok(result)
 }
 

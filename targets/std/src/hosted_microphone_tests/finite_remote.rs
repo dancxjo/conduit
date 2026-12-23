@@ -16,10 +16,6 @@ pub(crate) fn planned_window() -> Vec<u8> {
         "#!/bin/sh\ndd if=\"$0.pcm\" bs=1280 count=1 status=none\nwhile [ ! -f \"$0.go\" ]; do sleep .01; done\ndd if=\"$0.pcm\" bs=1280 skip=1 status=none\n",
         "planned-finite-pcm",
     );
-    let tone: Vec<_> = (0..12_816)
-        .flat_map(|i| ((8000.0 * (i as f64 * 0.13).sin()) as i16).to_le_bytes())
-        .collect();
-    fs::write(root.join("arecord.pcm"), &tone).unwrap();
     let selected = discovery.observations[0].clone();
     let adapter = discovery
         .initialize(
@@ -45,6 +41,18 @@ pub(crate) fn planned_window() -> Vec<u8> {
     host.attach_remote_finite_microphone(adapter).unwrap();
     assert!(host.microphone_authority_grant("grant/clip").is_err());
 
+    run_window(host, root, None)
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[path = "selected_image.rs"]
+mod selected_image;
+
+fn run_window(mut host: StdHost, root: PathBuf, endpoint: Option<&str>) -> Vec<u8> {
+    let tone: Vec<_> = (0..12_816)
+        .flat_map(|i| ((8000.0 * (i as f64 * 0.13).sin()) as i16).to_le_bytes())
+        .collect();
+    fs::write(root.join("arecord.pcm"), &tone).unwrap();
     let mut startup = conduit_plot::StartupCatalog::new();
     let mut profiles = conduit_plot::ProfileCatalog::new();
     conduit_semantic_catalog::install_text_pipeline_catalogs(&mut startup, &mut profiles).unwrap();
@@ -91,27 +99,126 @@ pub(crate) fn planned_window() -> Vec<u8> {
             )
         })
         .collect();
-    let plan = conduit_planner::plan_expanded_canonical_with_connection_limits(
-        &expanded,
-        &advertisements,
-        &placements,
-        &[BaseImplementationId::from("conduit.base/local@1")],
-        conduit_planner::PlanningOptions {
-            connection_bases: &BTreeMap::new(),
-            line_candidates: &BTreeMap::new(),
-            connection_item_capacity: 1,
-            connection_byte_capacity: maximum,
-            authority_grants: &[grant],
-            protected_resource_grants: &[],
-            line_offers: &[],
-        },
-        &connection_limits,
-    )
-    .unwrap();
+    let plan_with = |authority_grants: &[conduit_core::AuthorityGrant]| {
+        conduit_planner::plan_expanded_canonical_with_connection_limits(
+            &expanded,
+            &advertisements,
+            &placements,
+            &[BaseImplementationId::from("conduit.base/local@1")],
+            conduit_planner::PlanningOptions {
+                connection_bases: &BTreeMap::new(),
+                line_candidates: &BTreeMap::new(),
+                connection_item_capacity: 1,
+                connection_byte_capacity: maximum,
+                authority_grants,
+                protected_resource_grants: &[],
+                line_offers: &[],
+            },
+            &connection_limits,
+        )
+    };
+    if endpoint.is_some() {
+        assert!(plan_with(&[]).is_err());
+        let mut stale = grant.clone();
+        stale.boot_id = "boot/previous".into();
+        assert!(plan_with(&[stale]).is_err());
+        assert!(!root.join("arecord.capture").exists());
+    }
+    let plan = plan_with(std::slice::from_ref(&grant)).unwrap();
     let [fragment] = plan.fragments.as_slice() else {
         panic!("expected one admitted local fragment");
     };
-    let mut remote = host.prepare_remote_fragment(fragment).unwrap();
+    if let Some(endpoint) = endpoint {
+        let mic = fragment
+            .placements
+            .iter()
+            .find(|p| {
+                p.implementation_id.as_str()
+                    == conduit_std_offers::FINITE_MICROPHONE_PCM_IMPLEMENTATION
+            })
+            .unwrap();
+        assert_eq!(mic.host_id, grant.host_id);
+        assert_eq!(mic.boot_id, grant.boot_id);
+        assert_eq!(mic.offer_generation, advertisements[0].offer_generation);
+        assert_eq!(mic.capability_id, grant.capability_id);
+        assert!(mic.base.is_some());
+        assert!(mic.resources.iter().any(|r| r.pool_id.as_str() == endpoint));
+        assert!(mic.authority.iter().any(|a| a.grant_id == grant.grant_id));
+    }
+    let projected = if endpoint.is_some() {
+        let observed = host.kernel_resources.image_memory_observer();
+        let baseline = observed.load(Ordering::Acquire);
+        let mut members = start_member(&mut host, plan);
+        assert_eq!(members.len(), 1);
+        assert!(!root.join("arecord.capture").exists());
+        let projected = stream(&mut host, &mut members[0], &root, &tone);
+        host.release_committed_member_fragments(&mut members)
+            .unwrap();
+        assert!(members.is_empty());
+        // The ticket still owns its collection backing after its fragments retire.
+        drop(members);
+        assert_eq!(observed.load(Ordering::Acquire), baseline);
+        assert_eq!(
+            fs::read(root.join("arecord.capture")).unwrap(),
+            b"capture\n"
+        );
+        projected
+    } else {
+        let mut remote = host.prepare_remote_fragment(fragment).unwrap();
+        let projected = stream(&mut host, &mut remote, &root, &tone);
+        host.release_remote_fragment(remote).unwrap();
+        projected
+    };
+    fs::remove_dir_all(root).unwrap();
+    projected
+}
+
+fn start_member(host: &mut StdHost, plan: conduit_core::Plan) -> crate::CommittedMemberFragments {
+    use conduit_body::{
+        Body, BodyBiographyEvidence, BodyMembership, BodyPlan, BodyPlotPlan, ResidentPlot,
+    };
+    let plot = ResidentPlot::new(
+        plan.source_document_id.clone(),
+        plan.checked_plot_id.clone(),
+    );
+    let body = Body::born(
+        plan.source_document_id.clone(),
+        plan.checked_plot_id.clone(),
+        1,
+        "born".into(),
+    )
+    .unwrap();
+    let (awake, wake) = body.wake(1, "woke".into()).unwrap();
+    let plan = BodyPlan::seal(&wake, vec![BodyPlotPlan { plot, plan }]).unwrap();
+    let mut owner = StdHost::new();
+    let play = owner.prospective_body_play(&wake, &plan).unwrap();
+    let mut ticket = host
+        .prepare_member_fragments(&wake, &plan, &play, None, &mut crate::ThreadTimer)
+        .unwrap();
+    let (ack, started) = owner
+        .acknowledge_member_fragment_preparations(
+            &wake,
+            &plan,
+            &[(host.advertisement(), ticket.receipt())],
+        )
+        .unwrap();
+    assert_eq!(ack, play);
+    let membership = BodyMembership::new(body.body_id.clone()).unwrap();
+    let mut history = BodyBiographyEvidence::born(body, membership, "microphone".into()).unwrap();
+    let sequence = history.records.last().unwrap().sequence + 1;
+    history.append_wake(awake, started, sequence).unwrap();
+    let startup =
+        crate::body_execution::CommittedBodyStartup::from_retained(&history, &plan, &play).unwrap();
+    host.commit_member_fragment_preparation(&mut ticket, &plan, &startup)
+        .unwrap()
+}
+
+fn stream(
+    host: &mut StdHost,
+    remote: &mut crate::AdmittedRemoteFragment,
+    root: &Path,
+    tone: &[u8],
+) -> Vec<u8> {
     let mut blocks = Vec::new();
     let mut pcm = Vec::new();
     let mut first_header = None;
@@ -119,7 +226,7 @@ pub(crate) fn planned_window() -> Vec<u8> {
     let mut window_closed = false;
     while started.elapsed() < Duration::from_secs(4) {
         if host
-            .poll_remote_finite_microphone(&mut remote, || false)
+            .poll_remote_finite_microphone(remote, || false)
             .unwrap()
         {
             continue;
@@ -140,7 +247,7 @@ pub(crate) fn planned_window() -> Vec<u8> {
                 if blocks.len() == 1 {
                     let (interval, _) = sample_interval(header, payload);
                     let qualified = host
-                        .qualify_remote_microphone_interval(&remote, interval)
+                        .qualify_remote_microphone_interval(remote, interval)
                         .unwrap();
                     assert_eq!(format!("{qualified:?}"), "QualifiedRecognitionInterval(..)");
                     let (future, _) = sample_interval(
@@ -157,7 +264,7 @@ pub(crate) fn planned_window() -> Vec<u8> {
                         payload,
                     );
                     assert!(host
-                        .qualify_remote_microphone_interval(&remote, future)
+                        .qualify_remote_microphone_interval(remote, future)
                         .is_none());
                     assert!(!root.join("arecord.go").exists());
                     fs::write(root.join("arecord.go"), b"").unwrap();
@@ -166,7 +273,7 @@ pub(crate) fn planned_window() -> Vec<u8> {
             assert!(
                 remote.complete_portable_host_call(request).unwrap()
                     || host
-                        .complete_remote_microphone_host_call(&mut remote, request, || false)
+                        .complete_remote_microphone_host_call(remote, request, || false)
                         .unwrap()
             );
             if closes_window {
@@ -194,7 +301,7 @@ pub(crate) fn planned_window() -> Vec<u8> {
     assert_eq!(pcm, tone);
     let (interval, mut clip) = sample_interval(first_header.unwrap(), &pcm);
     let bound = host
-        .qualify_remote_microphone_interval(&remote, interval)
+        .qualify_remote_microphone_interval(remote, interval)
         .unwrap();
     let converter = PreparedRecognitionWindow::prepare().unwrap();
     let mut tensor = vec![0xaa; 64_000];
@@ -211,10 +318,8 @@ pub(crate) fn planned_window() -> Vec<u8> {
     assert_eq!(tensor, projected);
     remote.retire_finite_microphone();
     assert!(host
-        .qualify_remote_microphone_interval(&remote, interval)
+        .qualify_remote_microphone_interval(remote, interval)
         .is_none());
-    host.release_remote_fragment(remote).unwrap();
-    fs::remove_dir_all(root).unwrap();
     projected
 }
 

@@ -279,6 +279,9 @@ fn borrowed_validation_accepts_nominal_types_and_checks_their_representation() {
     let canonical = value.canonical_bytes().unwrap();
 
     let validated = validate_canonical_structured_value(&canonical).unwrap();
+    let profile = value.value_type().profile().unwrap();
+    assert!(validated.matches_profile(profile.value_kind()));
+    assert!(!validated.matches_profile(&"structured-info/profile-invalid@1".into()));
     assert_eq!(
         validated.type_semantic_digest(),
         value.value_type().semantic_digest().unwrap()

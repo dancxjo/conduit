@@ -42,8 +42,19 @@ impl ValueStorage for LimitedReferences {
     }
 }
 
-type Fanout = FixedScheduler<Driver, LimitedReferences, FixedSignLog<32>, 4, 3, PORTS, 3, 8, 3>;
+type Fanout<E = FixedSignLog<32>> =
+    FixedScheduler<Driver, LimitedReferences, E, 4, 3, PORTS, 3, 8, 3>;
 fn scheduler(track: AssignedConnectionTrack) -> Fanout {
+    with_log(
+        track,
+        FixedSignLog::new(32 * core::mem::size_of::<crate::KernelEvent>() as u32).unwrap(),
+    )
+    .unwrap()
+}
+fn with_log<E: SignSink>(
+    track: AssignedConnectionTrack,
+    signs: E,
+) -> Result<Fanout<E>, SchedulerError> {
     let mut routes = FixedRoutes::new(PORTS as u16);
     let targets = core::array::from_fn::<_, 3, _>(|i| RouteTarget {
         cord: CordId(i as u16),
@@ -58,7 +69,7 @@ fn scheduler(track: AssignedConnectionTrack) -> Fanout {
         )
         .unwrap();
     routes.seal().unwrap();
-    Fanout::new(
+    Fanout::<E>::new(
         core::array::from_fn(|i| {
             node([
                 if i == 0 {
@@ -89,11 +100,13 @@ fn scheduler(track: AssignedConnectionTrack) -> Fanout {
             inner: FixedValueStore::new(16).unwrap(),
             limit: 2,
         },
-        FixedSignLog::new(32 * core::mem::size_of::<crate::KernelEvent>() as u32).unwrap(),
+        signs,
     )
-    .unwrap()
 }
-fn publish(scheduler: &mut Fanout, track: AssignedConnectionTrack) -> Result<(), SchedulerError> {
+fn publish<E: SignSink>(
+    scheduler: &mut Fanout<E>,
+    track: AssignedConnectionTrack,
+) -> Result<(), SchedulerError> {
     match track {
         AssignedConnectionTrack::Quiescence => scheduler.emit_quiescence_transitions().map(|_| ()),
         AssignedConnectionTrack::NormalClose => scheduler.close_outputs(0),
@@ -147,4 +160,62 @@ fn refused_normal_close_fanout_reclaims_unpublished_references() {
 #[test]
 fn refused_abnormal_fanout_reclaims_unpublished_references() {
     refusal_and_retry(AssignedConnectionTrack::AbnormalTerminal);
+}
+
+#[test]
+fn routed_bytes_survive_fanout_release_only_with_the_admitted_extent() {
+    use crate::routed_sign::{RoutedSignLog, RoutedSlot};
+    use AssignedConnectionTrack::*;
+    for track in [Payload, NormalClose, AbnormalTerminal, Quiescence] {
+        let mut slots = [RoutedSlot::default(); 32];
+        let mut bytes = [0u8; 32 * 8];
+        let log = || {
+            FixedSignLog::<32>::new(32 * core::mem::size_of::<crate::KernelEvent>() as u32).unwrap()
+        };
+        let short = RoutedSignLog::new(log(), &mut slots, &mut bytes[..32 * 7], 7).unwrap();
+        assert!(matches!(
+            with_log(track, short),
+            Err(SchedulerError::InvalidPlan)
+        ));
+        let funded = RoutedSignLog::new(log(), &mut slots, &mut bytes, 8).unwrap();
+        let mut kernel = with_log(track, funded).unwrap();
+        kernel.values.limit = 3;
+        let expected: &[u8] = if track == Payload {
+            let value = kernel.values.store(b"example").unwrap();
+            kernel.drivers[0] = Driver::Source {
+                values: [Some(value), None, None, None],
+                next: 0,
+            };
+            kernel.step().unwrap();
+            b"example"
+        } else {
+            kernel.arm_quiescence_outputs(0).unwrap();
+            publish(&mut kernel, track).unwrap();
+            if track == AbnormalTerminal {
+                b"lost"
+            } else {
+                b""
+            }
+        };
+        for i in 0..3 {
+            let value = kernel.pop(i).unwrap();
+            kernel.values.release(value).unwrap();
+        }
+        assert_eq!(kernel.values.used_items(), 0);
+        let mut values = kernel.signs().values();
+        for i in 0..3 {
+            let value = values.next().unwrap();
+            assert_eq!(value.cord, CordId(i));
+            assert_eq!(value.track, track);
+            assert_eq!(value.event.node, NodeId(0));
+            assert_eq!(value.event.port, Some(PortId(0)));
+            assert_eq!(value.bytes, expected);
+            assert!(kernel
+                .signs()
+                .log()
+                .events()
+                .any(|event| event == value.event));
+        }
+        assert!(values.next().is_none());
+    }
 }

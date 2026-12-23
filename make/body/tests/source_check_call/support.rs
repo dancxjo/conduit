@@ -30,3 +30,31 @@ pub fn owner(source: &str, generation: u64) -> (SourceCheckProjection, SourceChe
 #[path = "support/runtime.rs"]
 mod runtime;
 pub use runtime::{definition, plan};
+
+pub fn bounds() -> SourceCheckPreparationBounds {
+    SourceCheckPreparationBounds {
+        request_bytes: 16 * 1024,
+        report_bytes: 64 * 1024,
+        retained_bytes: 128 * 1024,
+    }
+}
+pub struct Capture {
+    pub bytes: Vec<u8>,
+    pub calls: usize,
+}
+impl ExternalForeOutputAdapter for Capture {
+    fn deliver(&mut self, _: ExternalForeDelivery) -> Result<(), String> {
+        panic!("requires kernel commit")
+    }
+    fn deliver_committed(
+        &mut self,
+        witness: CommittedForeValue<'_>,
+        delivery: ExternalForeDelivery,
+    ) -> Result<(), String> {
+        assert_eq!(delivery.front_port_id.as_str(), "reply");
+        assert_eq!(witness.sequence(), 0);
+        self.bytes.extend_from_slice(witness.bytes());
+        self.calls += 1;
+        Ok(())
+    }
+}

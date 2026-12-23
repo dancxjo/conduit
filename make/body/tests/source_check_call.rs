@@ -11,33 +11,7 @@ mod support;
 const VALID: &str = include_str!("../../../plots/hello/main.conduit");
 const INVALID: &str = "# α 🦀\nplot hello {\n first: unavailable/kind\n}\n";
 const CHECK: &str = include_str!("source_check_call/check.conduit");
-fn bounds() -> SourceCheckPreparationBounds {
-    SourceCheckPreparationBounds {
-        request_bytes: 16 * 1024,
-        report_bytes: 64 * 1024,
-        retained_bytes: 128 * 1024,
-    }
-}
-struct Capture {
-    bytes: Vec<u8>,
-    calls: usize,
-}
-impl ExternalForeOutputAdapter for Capture {
-    fn deliver(&mut self, _: ExternalForeDelivery) -> Result<(), String> {
-        panic!("requires kernel commit")
-    }
-    fn deliver_committed(
-        &mut self,
-        witness: CommittedForeValue<'_>,
-        delivery: ExternalForeDelivery,
-    ) -> Result<(), String> {
-        assert_eq!(delivery.front_port_id.as_str(), "reply");
-        assert_eq!(witness.sequence(), 0);
-        self.bytes.extend_from_slice(witness.bytes());
-        self.calls += 1;
-        Ok(())
-    }
-}
+use support::{bounds, Capture};
 #[test]
 fn ordinary_plot_returns_actual_valid_and_invalid_source_reports_with_host_call_signs() {
     let (mut good, good_request) = support::owner(VALID, 7);

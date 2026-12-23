@@ -123,3 +123,69 @@ fn duplicate_on_any_axis_preserves_the_other_seven_facts() {
         assert!(conduit_core::pure_expression_facts(&definition).is_err());
     }
 }
+
+#[test]
+fn possession_is_independent_of_data_dependence_and_back_requirements() {
+    use conduit_core::{
+        port_id, PortDescriptor, PortDirection, PortTemporal, ResourcePortContract,
+        ResourcePortLifecycle, ResourcePortOwnership,
+    };
+    for ownership in [ResourcePortOwnership::Move, ResourcePortOwnership::Shared] {
+        for dependence in [SemanticDependence::None, SemanticDependence::ExplicitInput] {
+            let mut definition = kind(pure_laws());
+            definition.inputs.push(PortDescriptor {
+                port_id: port_id("handle"),
+                value_kind: kind_id("value/frame"),
+                direction: PortDirection::Input,
+                temporal: PortTemporal::Value,
+                abnormal_kind: None,
+            });
+            definition.semantic_laws[4] = KindSemanticLaw::ResourceDependence(dependence);
+            let port = KindSemanticLaw::ResourcePorts(vec![ResourcePortContract {
+                port_id: port_id("handle"),
+                class_id: ResourceClassId::from("device/frame"),
+                ownership,
+                lifecycle: ResourcePortLifecycle::Play,
+                mobility: Default::default(),
+            }]);
+            definition.semantic_laws.insert(0, port);
+            definition.validate().unwrap();
+            let knowledge = semantic_work_knowledge(&definition);
+            assert!(knowledge.carries_resource_authority);
+            assert_eq!(knowledge.resource_dependence, Ok(dependence));
+            assert_eq!(knowledge, definition.semantic_contract().work_knowledge());
+            assert_eq!(
+                conduit_core::pure_expression_facts(&definition),
+                Err(PureExpressionRefusal::ResourceAuthority)
+            );
+            let eligibility =
+                conduit_core::derive_transformation_eligibility(&definition, &back()).unwrap();
+            for operation in [
+                WorkTransformation::Recompute,
+                WorkTransformation::Fusion,
+                WorkTransformation::Memoize,
+                WorkTransformation::Move,
+                WorkTransformation::Replay,
+                WorkTransformation::Retry,
+            ] {
+                assert_eq!(
+                    eligibility.require(operation),
+                    Err(TransformationRefusal::ResourceAuthority)
+                );
+            }
+            definition.semantic_laws[1] =
+                KindSemanticLaw::ExternalEffects(ExternalEffectBehavior::Observable);
+            let effectful =
+                conduit_core::derive_transformation_eligibility(&definition, &back()).unwrap();
+            assert_eq!(
+                effectful.require(WorkTransformation::Retry),
+                Err(TransformationRefusal::ResourceAuthority)
+            );
+            definition.semantic_laws.truncate(1);
+            let partial = semantic_work_knowledge(&definition);
+            assert!(partial.carries_resource_authority);
+            assert!(partial.resource_dependence.is_err());
+            assert!(partial.complete().is_err());
+        }
+    }
+}

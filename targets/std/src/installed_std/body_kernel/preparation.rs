@@ -99,6 +99,7 @@ impl<'a> BodyKernel<'a> {
                 sequential_fore,
                 has_fore_output,
                 residence.map(|context| context.selection.current_output_capacity),
+                funding.is_some(),
             )?
         };
         let native_source = native_source::prepare(native, &fragments, &lowered.partitions)?;

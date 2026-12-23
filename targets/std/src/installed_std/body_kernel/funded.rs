@@ -143,6 +143,10 @@ impl TickPreparationLayout {
         if !interaction.is_empty() {
             fore::validate_interaction(request, interaction)?;
         }
+        let finite_check = residence.is_none() && !inputs.is_empty();
+        if finite_check {
+            fore::validate_source_check(request, inputs, interaction)?;
+        }
         let first = &request.plan.plots[0].plan;
         let mut plans = [first; conduit_body::MAX_BODY_PLOTS];
         let mut reservations = [(first, false); conduit_body::MAX_BODY_PLOTS];
@@ -268,7 +272,7 @@ impl TickPreparationLayout {
                         .ok_or("Tick Fore Sign overflow")?;
                     continue;
                 }
-                if residence.is_some()
+                if (residence.is_some() || finite_check)
                     && port.direction == PortDirection::Input
                     && port.selected_line.is_none()
                 {
@@ -372,6 +376,9 @@ impl TickPreparationLayout {
         add(&mut peak, diagnostic::CAPACITY)?;
         metadata(&mut peak, &lowered, n)?;
         fore::backing(&mut peak, request, interaction, residence)?;
+        if finite_check {
+            fore::add_single_input_backing(&mut peak)?;
+        }
         if let Some(selected) = residence {
             residence::prepare_bound(&mut peak, request, selected, inputs)?;
         }
