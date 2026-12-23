@@ -11,6 +11,7 @@ use crate::{
 };
 use conduit_body::{Body, BodyPlan, BodyPlayIdentity, BodyPlotPlan, ResidentPlot};
 use conduit_core::*;
+use conduit_semantic_catalog::NearQuantityAlgorithm;
 use std::{
     sync::{mpsc, Arc, Mutex},
     thread::JoinHandle,
@@ -67,11 +68,13 @@ fn error(why: impl core::fmt::Debug) -> String {
 /// Reuse the installed Fore's exact admission and numerical checks offline.
 pub struct NumericalVerifier {
     verifier: PreparedNearQuantityVerifier,
+    requested: Quantity,
+    algorithm: NearQuantityAlgorithm,
     limit: RationalQuantity,
 }
 impl NumericalVerifier {
     pub fn prepare(plan: &Plan) -> Result<Self, String> {
-        let Some(PlannedActivationEntry::Unary(each)) = plan.activations.first() else {
+        let [PlannedActivationEntry::Unary(each)] = plan.activations.as_slice() else {
             return Err("numerical Fore has no Each activation".into());
         };
         crate::flow_activation::validate_near_each(plan, each)?;
@@ -83,15 +86,27 @@ impl NumericalVerifier {
         else {
             return Err("numerical Fore has no sealed physical limit".into());
         };
+        Self::from_policy(limit.value(), crate::installed_std::near_algorithm(child)?)
+    }
+
+    pub(crate) fn from_policy(
+        requested: Quantity,
+        algorithm: NearQuantityAlgorithm,
+    ) -> Result<Self, String> {
         let limit = RationalQuantity::from_quantity(
-            limit.value(),
+            requested,
             &mut ExactNumericWork::new(NEAR_NUMERICAL_WORK),
         )
         .map_err(error)?;
         let verifier =
             PreparedNearQuantityVerifier::new(&conduit_semantic_catalog::near_quantity_type())
                 .map_err(error)?;
-        Ok(Self { verifier, limit })
+        Ok(Self {
+            verifier,
+            limit,
+            requested,
+            algorithm,
+        })
     }
 
     pub fn verify_pair(
@@ -130,7 +145,8 @@ impl NumericalVerifier {
         output: &[u8],
         limit: RationalQuantity,
     ) -> Result<VerifiedNearQuantity, String> {
-        self.verifier
+        let verified = self
+            .verifier
             .verify(
                 output,
                 QUANTITY_INFO_ID,
@@ -138,7 +154,27 @@ impl NumericalVerifier {
                 Some(source),
                 &mut ExactNumericWork::new(NEAR_NUMERICAL_WORK),
             )
-            .map_err(error)
+            .map_err(error)?;
+        // A reader may tighten its own tolerance, but cannot replace the
+        // original request or the selected Back even on a zero-loss result.
+        if verified.requested_limit().encode() != self.requested.encode()
+            || !matches!(
+                (self.algorithm, verified.representation()),
+                (
+                    NearQuantityAlgorithm::ExactRational,
+                    VerifiedNearRepresentation::ExactRational
+                ) | (
+                    NearQuantityAlgorithm::Binary32,
+                    VerifiedNearRepresentation::Binary32 {
+                        rounding: Binary32Rounding::NearestTiesEven,
+                        ..
+                    }
+                )
+            )
+        {
+            return Err("numerical receipt differs from sealed producer policy".into());
+        }
+        Ok(verified)
     }
 }
 impl NumericalFore {

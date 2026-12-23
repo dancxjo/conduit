@@ -7,12 +7,16 @@ use std::{
 };
 
 fn run(input: &str, name: &str, success: bool) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("numerical-inputs-{}-{name}", std::process::id()));
     let plot =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plots/quantity-projection/main.conduit");
+    run_plot(input, name, success, &plot)
+}
+
+fn run_plot(input: &str, name: &str, success: bool, plot: &Path) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("numerical-inputs-{}-{name}", std::process::id()));
     let mut child = Command::new(env!("CARGO_BIN_EXE_conduit"))
         .arg("run")
-        .arg(&plot)
+        .arg(plot)
         .arg("--artifacts")
         .arg(&dir)
         .stdin(Stdio::piped())
@@ -204,5 +208,40 @@ fn exhausted_play_retains_all_sixty_four_pairs_without_starting_a_successor() {
     assert!(text.contains("invocation 63 child"));
     assert!(dir.join("projection-63.cpe").is_file());
     assert!(!dir.join("projection-64.cpe").exists());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn inspector_rejects_an_exact_result_from_another_producer_allowance() {
+    let dir = run("1.5m\n", "policy", true);
+    let other = dir.join("other.conduit");
+    let source = fs::read_to_string(dir.join("source.conduit")).unwrap();
+    assert!(source.contains("limit = 0.01m"));
+    fs::write(&other, source.replace("limit = 0.01m", "limit = 0.02m")).unwrap();
+    let foreign = run_plot("1.5m\n", "other-policy", true, &other);
+    let read = |dir: &Path| -> serde_json::Value {
+        serde_json::from_slice(&fs::read(dir.join("inputs.json")).unwrap()).unwrap()
+    };
+    let mut inventory = read(&dir);
+    let alternate = read(&foreign);
+    let output = &alternate["pairs"][0]["output"];
+    assert_ne!(inventory["pairs"][0]["output"], *output);
+    inventory["pairs"][0]["output"] = output.clone();
+    let path = dir.join("substituted.json");
+    fs::write(&path, serde_json::to_vec(&inventory).unwrap()).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_conduit"))
+        .arg("inspect")
+        .arg(path)
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(result.stdout.is_empty());
+    // Require the policy check itself to refuse before the inventory digest.
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        error.contains("differs from sealed producer policy"),
+        "{error}"
+    );
+    fs::remove_dir_all(foreign).unwrap();
     fs::remove_dir_all(dir).unwrap();
 }

@@ -166,16 +166,19 @@ pub(crate) fn owns_offer(offer: &CapabilityOffer) -> bool {
             EXACT | FLOAT
         )
 }
+pub(crate) fn algorithm(gear: &PlannedGear) -> Result<NearQuantityAlgorithm, String> {
+    match gear.execution_profile_id.as_str() {
+        EXACT => Ok(NearQuantityAlgorithm::ExactRational),
+        FLOAT => Ok(NearQuantityAlgorithm::Binary32),
+        _ => Err("numeric/near-unavailable-profile@1".into()),
+    }
+}
 pub(crate) fn admitted(gear: &PlannedGear) -> Result<NearQuantityBack, String> {
     if gear.kind_id.as_str() != NUMERICAL_NEAR_KIND {
         return Err("numeric/near-wrong-kind@1".into());
     }
     let limit = requested(&gear.configuration)?;
-    let algorithm = match gear.execution_profile_id.as_str() {
-        EXACT => NearQuantityAlgorithm::ExactRational,
-        FLOAT => NearQuantityAlgorithm::Binary32,
-        _ => return Err("numeric/near-unavailable-profile@1".into()),
-    };
+    let algorithm = algorithm(gear)?;
     if algorithm == NearQuantityAlgorithm::Binary32 && limit.coefficient() == 0 {
         return Err("numeric/near-zero-limit-requires-exact-profile@1".into());
     }

@@ -42,6 +42,7 @@ pub enum VerifiedNearRepresentation {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VerifiedNearQuantity {
     source: RationalQuantity,
+    requested_limit: crate::Quantity,
     representation: VerifiedNearRepresentation,
     maximum_error: ExactRational,
     source_wire_digest: [u8; 32],
@@ -49,6 +50,10 @@ pub struct VerifiedNearQuantity {
 impl VerifiedNearQuantity {
     pub const fn source(&self) -> RationalQuantity {
         self.source
+    }
+    /// Original physical request before conversion to the source Unit.
+    pub const fn requested_limit(&self) -> crate::Quantity {
+        self.requested_limit
     }
     pub const fn representation(&self) -> VerifiedNearRepresentation {
         self.representation
@@ -161,9 +166,10 @@ impl PreparedNearQuantityVerifier {
         if coordinate != source.coordinate() || unit != source.unit() || role != expected_role {
             return Err(Refusal::SourceMismatch);
         }
-        let requested = crate::Quantity::decode(leaf(field(value, "requested-limit")?)?)
+        let requested_limit = crate::Quantity::decode(leaf(field(value, "requested-limit")?)?)
             .map_err(|_| Refusal::InvalidLimit)?;
-        let requested = RationalQuantity::from_quantity(requested, work).map_err(rational_error)?;
+        let requested =
+            RationalQuantity::from_quantity(requested_limit, work).map_err(rational_error)?;
         let limit = effective_limit(requested, source, work)?;
         if number(field(value, "limit")?, work)? != limit.coordinate() {
             return Err(Refusal::InvalidLimit);
@@ -250,6 +256,7 @@ impl PreparedNearQuantityVerifier {
         }
         Ok(VerifiedNearQuantity {
             source,
+            requested_limit,
             representation,
             maximum_error,
             source_wire_digest: digest,

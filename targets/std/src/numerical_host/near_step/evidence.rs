@@ -244,3 +244,41 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[test]
+fn exact_answer_cannot_substitute_a_different_producer_policy() {
+    use crate::numerical_fore::NumericalVerifier;
+    use NearQuantityAlgorithm::{Binary32, ExactRational};
+    let input = Quantity::parse_plot_literal("1.5m").unwrap().encode();
+    let requested = Quantity::parse_plot_literal("0.01m").unwrap();
+    let other = Quantity::parse_plot_literal("0.02m").unwrap();
+    let zero = Quantity::parse_plot_literal("0m").unwrap();
+    for (selected, substitute) in [(Binary32, ExactRational), (ExactRational, Binary32)] {
+        let verifier = NumericalVerifier::from_policy(requested, selected).unwrap();
+        let mut work = NumericalReplayWork::new(NumericalReplayWork::required(3, 0));
+        for (limit, algorithm) in [
+            (other, selected),
+            (requested, substitute),
+            (requested, selected),
+        ] {
+            let mut producer = NearQuantityBack::new(limit, algorithm).unwrap();
+            producer.evaluate(&input).unwrap();
+            let result = verifier.verify_pair(
+                &input,
+                producer.state.encoding.encoded(),
+                Some(zero),
+                &mut work,
+            );
+            if limit == requested && algorithm == selected {
+                assert_eq!(result.unwrap().maximum_error(), ExactRational::ZERO);
+            } else {
+                assert_eq!(
+                    result.unwrap_err(),
+                    "numerical receipt differs from sealed producer policy"
+                );
+            }
+        }
+        assert_eq!(work.remaining(), 0);
+    }
+}
