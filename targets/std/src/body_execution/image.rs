@@ -66,7 +66,15 @@ impl StdHost {
             None,
         )
     }
-    pub fn run_selected_image_body_plan_with_committed_startup_to<'a, W: Write, T: TimerAdapter, F>(
+    /// Accept one local request for a selected, prepared Source checker.
+    /// Input bytes remain caller-owned. The IMAGE funds the feeder, kernel
+    /// values and acknowledged reply before publishing Start.
+    pub fn run_selected_image_body_plan_with_committed_startup_to<
+        'a,
+        W: Write,
+        T: TimerAdapter,
+        F,
+    >(
         &mut self,
         request: BodyRunRequest<'_>,
         inputs: &'a [ExternalForeInput],

@@ -204,6 +204,16 @@ pub(super) fn validate_source_check(
     {
         return Err(refuse());
     }
+    let port = fragment
+        .fore_ports
+        .iter()
+        .find(|p| p.direction == PortDirection::Input)
+        .ok_or_else(refuse)?;
+    if !conduit_core::validate_canonical_structured_value(&input.bytes)
+        .is_ok_and(|value| value.matches_profile(&port.value_kind))
+    {
+        return Err("Source check request differs from its contract".into());
+    }
     Ok(())
 }
 

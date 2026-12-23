@@ -125,7 +125,6 @@ fn owner_image_checks_immutable_source_without_adopting_it() {
             "sign/birth".into(),
         )
         .unwrap();
-        let before = body.clone();
         let path =
             std::env::temp_dir().join(format!("source-owner-{}-{index}", std::process::id()));
         fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
@@ -227,7 +226,6 @@ fn owner_image_checks_immutable_source_without_adopting_it() {
         .unwrap();
         assert!(host.native_source_planning_grants().any(|g| g == &grant));
         execute(&mut host, &body, &plot, &grant, &command.request, &expected);
-        assert_eq!(before, body);
         assert_eq!(fs::read(&policy).unwrap(), bytes);
         assert_eq!(fs::read(&file).unwrap(), candidate.as_bytes());
     }
@@ -284,6 +282,11 @@ fn execute(
     let mut stale = grant.clone();
     stale.boot_id = "boot/retired".into();
     assert!(plan_with(&[stale]).is_err());
+    // A descriptive grant can satisfy the planner but cannot manufacture
+    // the installed owner's private authorization.
+    let mut copied = grant.clone();
+    copied.grant_id = "fixture/copied".into();
+    let unauthorized = plan_with(&[copied]).unwrap();
     let plan = plan_with(std::slice::from_ref(grant)).unwrap();
     assert_eq!(plan.fragments.len(), 1);
     let fragment = &plan.fragments[0];
@@ -322,38 +325,64 @@ fn execute(
         bytes: schema.encode_request(request, REQUEST as usize).unwrap(),
     };
     let mut capture = Capture(None);
-    // Neither excess input nor a wrong Fore can publish Start. The same
-    // provider must remain usable for the subsequent authorized request.
-    for bad in [
-        ExternalForeInput {
-            front_port_id: "request".into(),
-            track: ConnectionTrack::Payload,
-            bytes: vec![0; REQUEST as usize + 1],
-        },
-        ExternalForeInput {
-            front_port_id: "unselected".into(),
-            track: ConnectionTrack::Payload,
-            bytes: input.bytes.clone(),
-        },
-    ] {
+    let unauthorized = BodyPlan::seal(
+        &wake,
+        vec![BodyPlotPlan {
+            plot: plan.plots[0].plot.clone(),
+            plan: unauthorized,
+        }],
+    )
+    .unwrap();
+    let mut refuse = |target: &BodyPlan, values: &[ExternalForeInput], reason: &str| {
         let refusal = host
             .run_selected_image_body_plan_with_committed_startup_to(
                 BodyRunRequest {
                     wake: &wake,
-                    plan: &plan,
+                    plan: target,
                     control: &RunControl::default(),
                     keyboard: None,
                 },
-                &[bad],
+                values,
                 &mut std::io::sink(),
                 &mut ThreadTimer,
                 Some(&mut capture),
-                |_, _| panic!("out-of-scope request reached Start"),
+                |_, _| panic!("out-of-scope request reached Start: {reason}"),
             )
             .err()
             .expect("unselected input accepted");
-        assert!(refusal.contains("funded Source check"), "{refusal}");
+        assert!(refusal.contains(reason), "{refusal}");
         assert!(capture.0.is_none());
+    };
+    refuse(
+        &unauthorized,
+        std::slice::from_ref(&input),
+        "independently installed grant",
+    );
+    for (name, bytes, reason) in [
+        (
+            "request",
+            vec![0; REQUEST as usize + 1],
+            "funded Source check",
+        ),
+        ("unselected", input.bytes.clone(), "funded Source check"),
+        ("request", vec![0xff], "differs from its contract"),
+        (
+            "request",
+            schema
+                .encode_reply(SourceCheckReply::NotPrepared, REQUEST as usize)
+                .unwrap(),
+            "differs from its contract",
+        ),
+    ] {
+        refuse(
+            &plan,
+            &[ExternalForeInput {
+                front_port_id: name.into(),
+                track: ConnectionTrack::Payload,
+                bytes,
+            }],
+            reason,
+        );
     }
     let mut started = None;
     let result = host
@@ -387,12 +416,25 @@ fn execute(
     assert_eq!(Some(&report.play), started.as_ref());
     assert_eq!(report.play.plan_id, plan.plan_id);
     assert_eq!(report.play.body_id, body.body_id);
+    assert_eq!(report.wake_at_start.workset, body.workset);
+    assert_eq!(
+        report.wake_at_start.workload_revision,
+        body.workload_revision
+    );
+    assert_eq!(report.wake_at_start.plans.len(), 1);
+    assert_ne!(
+        plan.plots[0].plot.source_document_id.as_str(),
+        request.snapshot.source_document_id
+    );
     assert_eq!(report.partitions.len(), 1);
     let map = &report.partitions[0];
     assert_eq!(map.fragment_id, plan.plots[0].plan.fragments[0].fragment_id);
     assert_eq!(map.plan_id, plan.plots[0].plan.plan_id);
     assert_eq!(map.host_calls.len(), 1);
     assert_eq!(map.host_calls[0].2, grant.host_call_contract_id);
+    assert_eq!(report.requests.len(), 1);
+    assert_eq!(report.requests[0].node, map.host_calls[0].0);
+    assert_eq!(report.requests[0].call, map.host_calls[0].1);
     use conduit_kernel::KernelEventKind::{HostCallCompleted, HostCallRequested};
     for kind in [HostCallRequested, HostCallCompleted] {
         assert_eq!(
