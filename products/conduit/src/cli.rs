@@ -49,6 +49,10 @@ pub(crate) enum Command {
         /// Retain separately validated Plan, Play, and Sign artifacts in a new directory.
         #[arg(long)]
         artifacts: Option<PathBuf>,
+        /// Retain private Source and routed bytes for a finite local Std Play.
+        /// Supply the additional pre-Play storage ceiling in bytes.
+        #[arg(long, requires = "artifacts")]
+        routed_bytes: Option<usize>,
         /// Exact canonical Body construction source used for Host and Line truth.
         #[arg(long)]
         body: Option<PathBuf>,

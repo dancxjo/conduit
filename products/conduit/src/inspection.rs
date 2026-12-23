@@ -117,6 +117,7 @@ fn inspect_json(path: &Path, bytes: &[u8]) -> Result<String, String> {
         .and_then(serde_json::Value::as_str)
         .ok_or("inspection artifact does not identify its schema")?;
     match schema {
+        crate::route_artifact::SCHEMA => crate::route_artifact::inspect(bytes),
         crate::numerical_run::inputs::SCHEMA => crate::numerical_run::inputs::inspect(bytes),
         conduit_observatory::SNAPSHOT_SCHEMA => inspect_report(bytes),
         conduit_observatory::PLAN_ARTIFACT_SCHEMA => inspect_plan(bytes),

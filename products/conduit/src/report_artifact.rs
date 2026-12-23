@@ -273,6 +273,7 @@ pub fn write_execution_artifacts(
     snapshot: &ObservatorySnapshot,
     active_plays: &[conduit_core::ActivePlayIdentity],
     sign_identities: &[conduit_core::SignIdentity],
+    routed: Option<crate::route_artifact::Selected<'_>>,
 ) -> Result<(), String> {
     validate_snapshot(snapshot)?;
     if directory.exists() {
@@ -372,8 +373,19 @@ pub fn write_execution_artifacts(
     }
 
     let temporary = temporary_path(directory);
-    fs::create_dir(&temporary).map_err(|error| error.to_string())?;
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    if routed.is_some() {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder
+        .create(&temporary)
+        .map_err(|error| error.to_string())?;
     let result = (|| {
+        if let Some(selected) = routed {
+            selected.write(&temporary, &plays)?;
+        }
         for artifact in &plans {
             write_json_artifact(
                 &temporary.join(format!("plan-{}.json", artifact.plan.plan_id.as_str())),
