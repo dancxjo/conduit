@@ -271,7 +271,10 @@ fn exact_answer_cannot_substitute_a_different_producer_policy() {
                 &mut work,
             );
             if limit == requested && algorithm == selected {
-                assert_eq!(result.unwrap().maximum_error(), ExactRational::ZERO);
+                assert_eq!(
+                    result.unwrap().maximum_error(),
+                    conduit_core::ExactRational::ZERO
+                );
             } else {
                 assert_eq!(
                     result.unwrap_err(),
