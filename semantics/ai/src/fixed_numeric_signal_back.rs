@@ -3,6 +3,10 @@ pub use crate::fixed_numeric_value_capacity::ELEMENTWISE_IMPLEMENTATION;
 use crate::{
     fixed_numeric_catalog::{fixed_numeric_contract, fixed_numeric_type},
     fixed_numeric_codec::{FixedCodecRefusal, FixedF32VectorCodec},
+    fixed_numeric_compact::{
+        instruction::{bind, sigmoid, Instruction},
+        CompactVectorBuffer,
+    },
     fixed_numeric_preparation::{verify_fixed_placement, FixedPlannedRefusal, AFFINE_PROFILE},
 };
 use alloc::{format, string::String, vec};
@@ -181,7 +185,11 @@ impl<const WIDTH: usize> FixedElementwiseBack<WIDTH> {
         &mut self,
         io: &mut StepIo<PORTS>,
         inputs: &StepInputBytes<'_, PORTS>,
-        mut compact: Option<&mut crate::fixed_numeric_compact::CompactVectorBuffer<WIDTH>>,
+        prepared: Option<(
+            &mut CompactVectorBuffer<WIDTH>,
+            Instruction,
+            conduit_kernel::scheduler::CompactF32Layout,
+        )>,
     ) -> StepOutcome {
         if self.cancelled {
             return StepOutcome::Fail(Failure {
@@ -215,6 +223,25 @@ impl<const WIDTH: usize> FixedElementwiseBack<WIDTH> {
         if (0..arity).any(|p| io.input(PortId(p as u16)).is_none()) || !io.output_ready(PortId(0)) {
             return StepOutcome::Await;
         }
+        // Internal slots only. Mixed or escaping edges retain their existing codecs.
+        let mut compact = if let Some((buffer, program, layout)) = prepared {
+            if io.compact_f32_output(PortId(0)) == Some(layout) {
+                let right = if arity == 2 {
+                    inputs.compact_f32(PortId(1))
+                } else {
+                    Some(&[][..])
+                };
+                if let (Some(left), Some(right)) = (inputs.compact_f32(PortId(0)), right) {
+                    if let Err(detail) = buffer.execute(program, left, right) {
+                        return fail(detail);
+                    }
+                    return self.publish(io, arity, Some(buffer));
+                }
+            }
+            Some(buffer)
+        } else {
+            None
+        };
         let mut left = [0.; WIDTH];
         let mut right = [0.; WIDTH];
         let mut scalars = [0.; 2];
@@ -276,14 +303,7 @@ impl<const WIDTH: usize> FixedElementwiseBack<WIDTH> {
             *out = match self.operation {
                 FixedElementwiseOperation::Add => left[i] + right[i],
                 FixedElementwiseOperation::Multiply => left[i] * right[i],
-                FixedElementwiseOperation::Sigmoid => {
-                    if left[i] >= 0. {
-                        1. / (1. + libm::expf(-left[i]))
-                    } else {
-                        let exponential = libm::expf(left[i]);
-                        exponential / (1. + exponential)
-                    }
-                }
+                FixedElementwiseOperation::Sigmoid => sigmoid(left[i]),
                 FixedElementwiseOperation::Complement => 1. - left[i],
                 FixedElementwiseOperation::Exp => libm::expf(left[i]),
                 FixedElementwiseOperation::Scale => left[i] * scalars[0],
@@ -301,29 +321,33 @@ impl<const WIDTH: usize> FixedElementwiseBack<WIDTH> {
         {
             return fail(1505);
         }
+        self.publish(io, arity, compact.as_deref())
+    }
+    fn publish<const PORTS: usize>(
+        &mut self,
+        io: &mut StepIo<PORTS>,
+        arity: usize,
+        compact: Option<&CompactVectorBuffer<WIDTH>>,
+    ) -> StepOutcome {
         for p in 0..arity {
             if io.consume(PortId(p as u16)).is_err() {
                 return fail(1506);
             }
         }
-        if crate::fixed_numeric_compact::send(io, self.output.maximum_bytes(), compact.as_deref())
-            .is_err()
-        {
+        if crate::fixed_numeric_compact::send(io, self.output.maximum_bytes(), compact).is_err() {
             return fail(1507);
         }
         self.staged = true;
         StepOutcome::Progress
     }
-    pub(crate) fn compact_shape(&self) -> Option<(usize, usize)> {
-        (!self.flow
-            && matches!(
-                self.operation,
-                FixedElementwiseOperation::Add
-                    | FixedElementwiseOperation::Multiply
-                    | FixedElementwiseOperation::Sigmoid
-                    | FixedElementwiseOperation::Complement
-            ))
-        .then_some((self.operation.arity(), self.output.maximum_bytes()))
+    pub(crate) fn compact_instruction(&self) -> Option<((usize, usize), Instruction)> {
+        if self.flow {
+            return None;
+        }
+        Some((
+            (self.operation.arity(), self.output.maximum_bytes()),
+            bind(self.operation)?,
+        ))
     }
 }
 impl<const WIDTH: usize, const PORTS: usize> StepBack<PORTS> for FixedElementwiseBack<WIDTH> {

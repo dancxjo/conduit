@@ -1847,19 +1847,8 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
             recipe,
             ..
         } if protocol == PROTOCOL => {
-            let recipe = match recipe {
-                conduit_std_host::browser_admission::BrowserComponentRecipe::Flat => {
-                    conduit_face::TodoComponentRecipe::Flat
-                }
-                conduit_std_host::browser_admission::BrowserComponentRecipe::Grouped => {
-                    conduit_face::TodoComponentRecipe::Grouped
-                }
-                conduit_std_host::browser_admission::BrowserComponentRecipe::RequiredItem => {
-                    conduit_face::TodoComponentRecipe::RequiredItem
-                }
-                conduit_std_host::browser_admission::BrowserComponentRecipe::PatchbayNodes => {
-                    return refused("native-component-recipe-unsupported");
-                }
+            let Some(recipe) = recipe.todo() else {
+                return refused("native-component-recipe-unsupported");
             };
             runtime
                 .owned_body_native_component_mask(&request, &show, &member, look, recipe)

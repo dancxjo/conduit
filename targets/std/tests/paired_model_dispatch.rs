@@ -13,7 +13,9 @@
 //! Released requires no reply. Never wait on the other worker to forward one.
 //! All three live roles require CONDUIT_PROOF_OLLAMA_DIGEST with the same
 //! preselected lowercase SHA-256 hex identity, independent of discovery.
-//! Costs are controlled. The operator relay is outside production transport.
+//! Repeat envelope through release three times. Two controlled calibration
+//! rounds time each fixed request on both Hosts. The mixed round uses those
+//! exact-request adapter durations. The relay is outside production transport.
 use conduit_core::*;
 use conduit_kernel::{shared_pool::MemberKey, NodeId};
 use conduit_plan_lowering::shared_pool_runtime::*;
@@ -106,26 +108,33 @@ fn capture_worker() {
     .unwrap();
     let ad = host.advertisement();
     emit(&(digest, ad));
-    let member: PoolRealizationEnvelope = receive();
-    emit(&capture(&host, &member, &mut ThreadTimer, || {
-        std::thread::sleep(std::time::Duration::from_millis(1))
-    }));
-    sessions::worker(&mut host, &member);
+    for round in 0..3 {
+        let member: PoolRealizationEnvelope = receive();
+        emit(&capture(&host, &member, round, &mut ThreadTimer, || {
+            std::thread::sleep(std::time::Duration::from_millis(1))
+        }));
+        sessions::worker(&mut host, &member);
+    }
 }
 
 fn capture(
     host: &StdHost,
     member: &PoolRealizationEnvelope,
+    round: usize,
     timer: &mut impl TimerAdapter,
     pace: impl FnOnce(),
 ) -> Snapshot {
     let ad = host.advertisement();
     assert_eq!(ad.host_id, member.host_id);
     let resources = (0..member.resources.len())
-        .map(|i| sign(ad, &format!("resource/{i}")))
+        .map(|i| sign(ad, &format!("{round}/resource/{i}")))
         .collect::<Vec<_>>();
     let hard = host
-        .observe_local_model_pool_realization(member, sign(ad, "health"), &resources)
+        .observe_local_model_pool_realization(
+            member,
+            sign(ad, &format!("{round}/health")),
+            &resources,
+        )
         .unwrap();
     let mut sampler = ModelCostSampler::admit(
         ad,
@@ -142,10 +151,15 @@ fn capture(
     let revision = CostCalibrationRevision::new(&artifact, 1).unwrap();
 
     let mut sample = |stage| {
-        host.observe_local_model_execution(&mut sampler, &sign(ad, stage), revision, timer)
-            .unwrap()
-            .report()
-            .unwrap()
+        host.observe_local_model_execution(
+            &mut sampler,
+            &sign(ad, &format!("{round}/{stage}")),
+            revision,
+            timer,
+        )
+        .unwrap()
+        .report()
+        .unwrap()
     };
     let prior = sample("prior");
     pace();
@@ -186,7 +200,7 @@ fn coordinate(
     a: HostAdvertisement,
     b: HostAdvertisement,
     digest: &str,
-    workers: Option<&mut [StdHost; 2]>,
+    mut workers: Option<&mut [StdHost; 2]>,
 ) {
     let plot = fixture::expanded();
     let hosts = [fixture::consumer_host(&plot.gears[0].checked_front()), a, b];
@@ -210,23 +224,43 @@ fn coordinate(
             conduit_ai::LOCAL_MODEL_IMPLEMENTATION
         );
     }
-    let records = if let Some(pair) = workers.as_ref() {
-        [0, 1].map(|i| {
-            let record = capture(
-                &pair[i],
-                ordered[i],
-                &mut Clock(i as u64 * 10_000_000),
-                || {},
-            );
-            serde_json::from_slice(&serde_json::to_vec(&record).unwrap()).unwrap()
-        })
-    } else {
-        for member in ordered {
-            emit(member);
+    let pool_id = &plan.fragments[0].shared_pools[0].pool_id;
+    let mut pool =
+        HostedSharedPool::<2, 256, 32>::new(&plan, 0, pool_id.clone(), NodeId(10), 1).unwrap();
+    let mut samples = selection::Samples::default();
+    for round in 0..3 {
+        let records = if let Some(pair) = workers.as_ref() {
+            [0, 1].map(|i| {
+                let record = capture(
+                    &pair[i],
+                    ordered[i],
+                    round,
+                    &mut Clock(i as u64 * 10_000_000 + round as u64 * 100_000),
+                    || {},
+                );
+                serde_json::from_slice(&serde_json::to_vec(&record).unwrap()).unwrap()
+            })
+        } else {
+            for member in ordered {
+                emit(member);
+            }
+            [receive(), receive()]
+        };
+        // Make the deterministic lane exercise reverse routing regardless of
+        // test-process timer resolution. Only live roles use measured samples.
+        if round == 2 && workers.is_some() {
+            samples.use_fixture_times();
         }
-        [receive(), receive()]
-    };
-    selection::compare(&plan, &hosts, &records, workers);
+        selection::compare(
+            &plan,
+            &hosts,
+            &records,
+            workers.as_deref_mut(),
+            &mut pool,
+            round,
+            &mut samples,
+        );
+    }
 }
 
 #[path = "paired_model_dispatch/selection.rs"]

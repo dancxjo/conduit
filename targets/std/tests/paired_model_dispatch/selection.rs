@@ -1,11 +1,28 @@
 //! Replay captured worker observations at their own producer instants.
 use super::*;
 
+// Scoped to one immutable Plan and the two fixed requests. Never persist
+// measurements across a new Host, Boot, artifact or change of residency.
+#[derive(Default)]
+pub(super) struct Samples {
+    adapter_us: [[u64; 2]; 2],
+    conditions: Option<[CostExecutionCondition; 2]>,
+}
+
+impl Samples {
+    pub(super) fn use_fixture_times(&mut self) {
+        self.adapter_us = [[900_000, 300_000], [180_000, 50_000]];
+    }
+}
+
 pub(super) fn compare(
     plan: &Plan,
     hosts: &[HostAdvertisement; 3],
     records: &[Snapshot; 2],
     mut workers: Option<&mut [StdHost; 2]>,
+    pool: &mut HostedSharedPool<2, 256, 32>,
+    round: usize,
+    calibration: &mut Samples,
 ) {
     let members = &plan.fragments[0].shared_pools[0].realization_envelope;
     let mut startup = conduit_plot::StartupCatalog::new();
@@ -21,19 +38,28 @@ pub(super) fn compare(
             .map_err(|_| CostEvidenceRefusal::InvalidWorkInput)
     })
     .unwrap()];
-    let metric_id = ArtifactId::from("proof/input-bytes@1");
-    let metric =
-        CostWorkMetric::admit(&metric_id, 1, 4096, |d| Ok(d.input_bytes() as u64)).unwrap();
+    let measured = round == 2;
+    let physical_workers = workers.is_none();
+    let metric_id = ArtifactId::from(if measured {
+        "proof/exact-request@1"
+    } else {
+        "proof/input-bytes@1"
+    });
+    let metric = if measured {
+        CostWorkMetric::admit(&metric_id, 1, 1, |_| Ok(1)).unwrap()
+    } else {
+        CostWorkMetric::admit(&metric_id, 1, 4096, |d| Ok(d.input_bytes() as u64)).unwrap()
+    };
     let calibration_id = ArtifactId::from(METRIC);
     let revision = CostCalibrationRevision::new(&calibration_id, 1).unwrap();
     let revisions = [PoolCostCalibrationRevision::new(calibration_id.clone(), 1).unwrap()];
     let prior_signs = hosts[1..]
         .iter()
-        .map(|h| sign(h, "prior"))
+        .map(|h| sign(h, &format!("{round}/prior")))
         .collect::<Vec<_>>();
     let current_signs = hosts[1..]
         .iter()
-        .map(|h| sign(h, "current"))
+        .map(|h| sign(h, &format!("{round}/current")))
         .collect::<Vec<_>>();
     let mut prior = Vec::new();
     let mut current = Vec::new();
@@ -92,6 +118,13 @@ pub(super) fn compare(
         .iter()
         .map(|s| s.execution_observation().unwrap())
         .collect::<Vec<_>>();
+    let conditions = [0, 1].map(|i| live[i].condition());
+    assert_eq!(
+        *calibration.conditions.get_or_insert(conditions),
+        conditions,
+        "calibration residency changed"
+    );
+    let samples = &calibration.adapter_us;
     let executions = live
         .iter()
         .map(|e| e.pool_evaluation(&revisions[0]).unwrap())
@@ -108,26 +141,29 @@ pub(super) fn compare(
         .collect::<Vec<_>>();
     let hard = records.each_ref().map(|r| r.hard.clone());
     let pool_id = &plan.fragments[0].shared_pools[0].pool_id;
-    let mut pool =
-        HostedSharedPool::<2, 256, 32>::new(plan, 0, pool_id.clone(), NodeId(10), 1).unwrap();
     let mut occupied = Vec::new();
     let mut assignments = Vec::new();
-    // Controlled service curves cross at 256 bytes. These are policy probes,
-    // never estimates of either physical provider's measured performance.
-    for (turn, size, expected) in [
-        (1u8, exchange::REQUESTS[0].len(), Some(0)),
-        (2, exchange::REQUESTS[1].len(), Some(1)),
-        (3, 1, None),
-        (4, 512, Some(1)),
-    ] {
+    let mut observed = [0; 2];
+    let mut order = [0, 1];
+    // The two calibration rounds run one identical request on both Hosts.
+    // Mixed dispatch is free to choose either Host first.
+    for turn in 1u8..=4 {
+        let request = if measured {
+            usize::from(turn != 1)
+        } else {
+            round
+        };
+        let payload: &[u8] = if !measured && turn == 4 {
+            &[b'x'; 512]
+        } else {
+            exchange::REQUESTS[request]
+        };
+        let size = payload.len();
         let value = ValuePayload {
             value_kind: kind.clone(),
-            encoded: if turn <= 2 {
-                exchange::REQUESTS[usize::from(turn - 1)].to_vec()
-            } else {
-                vec![b'x'; size]
-            },
+            encoded: payload.to_vec(),
         };
+        let token = turn + 4 * round as u8;
         let inputs = [CostInput {
             port: &gear.inputs[0].port_id,
             value: &value,
@@ -136,7 +172,7 @@ pub(super) fn compare(
             .unwrap()
             .with_work_metric(&metric)
             .unwrap();
-        let operation = PoolOperationId::from(format!("pair/operation/{turn}").as_str());
+        let operation = PoolOperationId::from(format!("pair/operation/{token}").as_str());
         let models = historical
             .iter()
             .enumerate()
@@ -145,9 +181,13 @@ pub(super) fn compare(
                     e.source(),
                     demand.class(),
                     &metric,
-                    point(if i == 0 { 2 } else { 1 }),
+                    if measured {
+                        micros(samples[request][i])
+                    } else {
+                        point(if i == 0 { 2 } else { 1 })
+                    },
                     CostNonServiceStages {
-                        setup: Some(point(if i == 0 { 0 } else { 256 })),
+                        setup: Some(point(if measured || i == 0 { 0 } else { 256 })),
                         queue: Some(point(0)),
                         transfer: Some(point(0)),
                     },
@@ -179,7 +219,7 @@ pub(super) fn compare(
                         fragment_index: 0,
                         pool: pool_id,
                         operation: &operation,
-                        demand_identity: [turn; 32],
+                        demand_identity: [token; 32],
                         realization: indices[i],
                         request: demand,
                         forecast,
@@ -203,10 +243,10 @@ pub(super) fn compare(
         let result = pool
             .admit_new_operation_with_costs(
                 operation,
-                MemberKey([turn; 32]),
+                MemberKey([token; 32]),
                 &hard,
-                format!("pair/select/{turn}").into(),
-                [turn; 32],
+                format!("pair/select/{token}").into(),
+                [token; 32],
                 &costs,
                 &evaluations,
             )
@@ -217,24 +257,38 @@ pub(super) fn compare(
             assert_eq!(source.availability, PoolCostSourceAvailability::Known);
         }
         println!(
-            "turn={turn} bytes={size} occupied={} decision={:?} selected={:?}",
+            "round={round} turn={turn} bytes={size} occupied={} decision={:?} selected={:?}",
             result.population_before_selection.occupied_members,
             result.account.choice,
             result.account.evidence.selected_realization
         );
-        if let Some(i) = expected {
+        if turn != 3 {
             assert_eq!(
                 result.account.choice,
                 Some(PoolCostChoiceBasis::MinimumPredictedCompletion)
             );
             let binding =
-                LocalModelPoolDemand::from_dispatch(plan, &result, &accounts, [turn; 32], demand)
+                LocalModelPoolDemand::from_dispatch(plan, &result, &accounts, [token; 32], demand)
                     .unwrap();
             let SharedPoolAdmissionOutcome::Selected { member, .. } = result.admission else {
                 panic!("expected selection")
             };
-            assert_eq!(member.placement.realization, indices[i]);
+            let i = indices
+                .iter()
+                .position(|index| *index == member.placement.realization)
+                .unwrap();
+            if turn == 2 {
+                assert_ne!(order[0], i);
+            } else if measured {
+                assert_eq!(
+                    samples[request][i],
+                    samples[request][0].min(samples[request][1])
+                );
+            } else {
+                assert_eq!(i, usize::from(turn == 4));
+            }
             if turn <= 2 {
+                order[usize::from(turn - 1)] = i;
                 assignments.push(sessions::Assignment {
                     selection: result.account.evidence,
                     demand: binding,
@@ -252,11 +306,18 @@ pub(super) fn compare(
             );
             assert_eq!(pool.population(), 2);
             let mut remaining = occupied.len();
-            sessions::handshake(
+            // Line records use Host order. Admissions and releases use turn order.
+            if order[0] == 1 {
+                assignments.swap(0, 1);
+            }
+            let by_host = order
+                .map(|turn_index| exchange::REQUESTS[if measured { turn_index } else { round }]);
+            observed = sessions::handshake(
                 plan,
                 hosts,
                 &assignments,
                 workers.take(),
+                by_host,
                 |progress| match progress {
                     sessions::Progress::Ready => {
                         for member in &occupied {
@@ -264,7 +325,7 @@ pub(super) fn compare(
                         }
                     }
                     sessions::Progress::Released(i) => {
-                        pool.release(occupied[i]).unwrap();
+                        pool.release(occupied[order[i]]).unwrap();
                         remaining -= 1;
                         assert_eq!(pool.population() as usize, remaining);
                     }
@@ -280,15 +341,29 @@ pub(super) fn compare(
             assert_eq!(pool.population(), 0);
         }
     }
+    if measured && physical_workers {
+        for (request, host) in order.into_iter().enumerate() {
+            println!("request={request} host={} predicted_adapter_us={} observed_adapter_us={} absolute_error_us={}",hosts[host+1].host_id.as_str(),samples[request][host],observed[host],observed[host].abs_diff(samples[request][host]));
+        }
+    } else if !measured {
+        calibration.adapter_us[round] = observed;
+    }
 }
 
+fn micros(us: u64) -> CostDurationRange {
+    assert!(us > 0);
+    duration(i128::from(us), "us")
+}
 fn numeric() -> ExactNumericWork {
     ExactNumericWork::new(100_000_000)
 }
 fn point(ms: i128) -> CostDurationRange {
+    duration(ms, "ms")
+}
+fn duration(amount: i128, unit: &str) -> CostDurationRange {
     let q = RationalQuantity::new(
-        ExactRational::from_i128(ms),
-        Unit::resolve("ms").unwrap(),
+        ExactRational::from_i128(amount),
+        Unit::resolve(unit).unwrap(),
         QuantityRole::Linear,
     )
     .unwrap();

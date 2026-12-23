@@ -80,24 +80,85 @@ fn select(f: &PreparedPrinters, queue: i128, down: Option<usize>) -> String {
 fn hard_attributes_precede_shared_cost_selection_and_exact_print_protocol() {
     let mono = PreparedPrinters::prepare(request(PrintColor::Monochrome, PrintMedia::A4, 1));
     assert!(select(&mono, 0, None).contains("mono-fast"));
-    let color = PreparedPrinters::prepare(request(PrintColor::Color, PrintMedia::Letter, 1));
+    let color = PreparedPrinters::prepare(request(PrintColor::Color, PrintMedia::A4, 1));
     assert_eq!(color.hosts.len(), 1);
     assert_eq!(color.refused[0].1, PrintAdmissionRefusal::UnsupportedColor);
     assert!(select(&color, 0, None).contains("color-slow"));
     let copies = PreparedPrinters::prepare(request(PrintColor::Monochrome, PrintMedia::A4, 3));
     assert_eq!(copies.hosts.len(), 1);
     assert!(select(&copies, 0, None).contains("color-slow"));
-    for color in [false, true] {
-        assert_eq!(
-            admit_print_request(
-                &request(PrintColor::Monochrome, PrintMedia::A3, 1),
-                &support(color),
-                &binding()
+}
+#[test]
+fn duplex_and_media_exclude_ineligible_providers_before_queue_ranking() {
+    let duplex = PreparedPrinters::prepare(sided_request(
+        PrintColor::Monochrome,
+        PrintMedia::A4,
+        1,
+        PrintSides::DuplexLongEdge,
+    ));
+    assert_eq!(duplex.hosts.len(), 1);
+    assert_eq!(
+        duplex.refused,
+        vec![(
+            "fixture/color-slow".into(),
+            PrintAdmissionRefusal::UnsupportedSides
+        )]
+    );
+    // A long wait on the only duplex printer cannot authorize simplex output.
+    assert_eq!(select(&duplex, 200, None), "fixture/mono-fast");
+    let letter = PreparedPrinters::prepare(request(PrintColor::Color, PrintMedia::Letter, 1));
+    assert_eq!(
+        letter.refused,
+        vec![(
+            "fixture/mono-fast".into(),
+            PrintAdmissionRefusal::UnsupportedMedia
+        )]
+    );
+    assert_eq!(select(&letter, 0, None), "fixture/color-slow");
+}
+
+#[test]
+fn unmet_attributes_retain_each_refusal_without_planning_an_empty_pool() {
+    for (job, fast, slow) in [
+        (
+            request(PrintColor::Monochrome, PrintMedia::A3, 1),
+            PrintAdmissionRefusal::UnsupportedMedia,
+            PrintAdmissionRefusal::UnsupportedMedia,
+        ),
+        (
+            sided_request(
+                PrintColor::Color,
+                PrintMedia::A4,
+                1,
+                PrintSides::DuplexLongEdge,
             ),
-            Err(PrintAdmissionRefusal::UnsupportedMedia)
+            PrintAdmissionRefusal::UnsupportedColor,
+            PrintAdmissionRefusal::UnsupportedSides,
+        ),
+    ] {
+        let Err(refused) = PreparedPrinters::try_prepare(job) else {
+            panic!("ineligible pool prepared")
+        };
+        assert_eq!(
+            refused,
+            vec![
+                ("fixture/mono-fast".into(), fast),
+                ("fixture/color-slow".into(), slow)
+            ]
         );
     }
 }
+#[test]
+fn additional_copies_change_the_finish_time_ranking_for_the_same_queue() {
+    let one = PreparedPrinters::prepare(request(PrintColor::Monochrome, PrintMedia::A4, 1));
+    let two = PreparedPrinters::prepare(request(PrintColor::Monochrome, PrintMedia::A4, 2));
+    assert_eq!(one.plan.plan_id, two.plan.plan_id);
+    assert_ne!(one.demand, two.demand);
+    // One copy: 130 ms vs 100 ms. Two copies: 140 ms vs 200 ms.
+    assert_eq!(select(&one, 120, None), "fixture/color-slow");
+    assert_eq!(select(&two, 120, None), "fixture/mono-fast");
+}
+
 #[test]
 fn fresh_queue_cost_and_provider_loss_change_selection_without_changing_plan() {
     let f = PreparedPrinters::prepare(request(PrintColor::Monochrome, PrintMedia::A4, 1));

@@ -312,7 +312,8 @@ fn collect(
             }
             collect(value, claims)?;
         }
-        Op::ValueContract { value, .. }
+        Op::QualifiedQuantity { value, .. }
+        | Op::ValueContract { value, .. }
         | Op::Unary { operand: value, .. }
         | Op::Variant { payload: value, .. } => visit(value)?,
         Op::Record(fields) => {

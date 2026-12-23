@@ -76,13 +76,20 @@ fn diagnostic(error: impl core::fmt::Debug) -> CanonicalExpansionDiagnostic {
     )
 }
 
-pub(super) fn retain_contracts(
-    checked: &mut crate::CheckedExpression,
+pub(super) struct ExpressionBoundaryContracts {
+    pub(super) input: Option<conduit_core::CheckedValueContract>,
+    pub(super) output: Option<conduit_core::CheckedValueContract>,
+}
+
+/// Resolve the carrier contracts before checking the expression body. Physical
+/// expression typing must not reconstruct or weaken the surrounding evidence
+/// contracts from the carrier Kind alone.
+pub(super) fn boundary_contracts(
     source: &StageSource,
     right: Option<&Stage>,
     plot: &CheckedCanonicalPlot,
     gears: &[CheckedGear],
-) -> Result<(), CanonicalExpansionDiagnostic> {
+) -> ExpressionBoundaryContracts {
     fn retained(
         contract: Option<&conduit_core::CheckedValueContract>,
     ) -> Option<conduit_core::CheckedValueContract> {
@@ -97,7 +104,7 @@ pub(super) fn retain_contracts(
             })
             .cloned()
     }
-    checked.input_value_contract = match source {
+    let input = match source {
         StageSource::FaceInput(name, ..) => retained(
             plot.runtime_front
                 .value_contract(&FrontValueLocation::Input(conduit_core::port_id(name))),
@@ -112,7 +119,7 @@ pub(super) fn retain_contracts(
             })
             .and_then(|c| retained(Some(&c.contract))),
     };
-    checked.output_value_contract = right
+    let output = right
         .and_then(|s| s.input.as_ref())
         .and_then(|s| s.first())
         .and_then(|sink| match sink {
@@ -130,16 +137,89 @@ pub(super) fn retain_contracts(
                 })
                 .and_then(|c| retained(Some(&c.contract))),
         });
-    if matches!(checked.syntax, crate::ExpressionSyntax::Input(_))
-        && super::super::qualified_front::incompatible_physical_sources(
-            checked.input_value_contract.as_ref(),
-            checked.output_value_contract.as_ref(),
-        )
-    {
-        return Err(CanonicalExpansionDiagnostic::new(
-            "CND-FRM-046",
-            "identity expression cannot change a qualified physical source Kind".into(),
-        ));
+    ExpressionBoundaryContracts { input, output }
+}
+
+impl ExpressionBoundaryContracts {
+    pub(super) fn retain(
+        self,
+        checked: &mut crate::CheckedExpression,
+        qualified_body: bool,
+        structures: &BTreeMap<KindId, conduit_core::StructuredInfoType>,
+    ) -> Result<(), CanonicalExpansionDiagnostic> {
+        if qualified_body {
+            checked.qualified_quantity_input = Some(checked.input_type.clone());
+            for (ty, contract) in [
+                (&mut checked.input_type, self.input.as_ref()),
+                (&mut checked.value_type, self.output.as_ref()),
+            ] {
+                let kind = &contract
+                    .expect("qualified body has both boundary contracts")
+                    .value_kind;
+                *ty = crate::CheckedExpressionType::Semantic(kind.clone());
+                if let Some(schema) = structures.get(kind) {
+                    checked
+                        .semantic_structures
+                        .insert(kind.clone(), schema.clone());
+                }
+            }
+        }
+        checked.input_value_contract = self.input;
+        checked.output_value_contract = self.output;
+        if matches!(checked.syntax, crate::ExpressionSyntax::Input(_))
+            && super::super::qualified_front::incompatible_physical_sources(
+                checked.input_value_contract.as_ref(),
+                checked.output_value_contract.as_ref(),
+            )
+        {
+            return Err(CanonicalExpansionDiagnostic::new(
+                "CND-FRM-046",
+                "identity expression cannot change a qualified physical source Kind".into(),
+            ));
+        }
+        Ok(())
     }
-    Ok(())
+}
+
+impl ExpressionBoundaryContracts {
+    pub(super) fn physical_types(
+        &self,
+        expression: &crate::ExpressionSyntax,
+    ) -> Option<(crate::CheckedExpressionType, crate::CheckedExpressionType)> {
+        use crate::{BinaryOperator as B, ExpressionSyntax as E, UnaryOperator as U};
+        fn arithmetic(e: &E) -> bool {
+            match e {
+                E::Input(_) | E::Atomic(_) => true,
+                E::Unary {
+                    operator: U::Negate,
+                    operand,
+                    ..
+                } => arithmetic(operand),
+                E::Binary {
+                    operator: B::Add | B::Subtract | B::Multiply | B::Divide,
+                    left,
+                    right,
+                    ..
+                } => arithmetic(left) && arithmetic(right),
+                _ => false,
+            }
+        }
+        fn physical(
+            c: &conduit_core::CheckedValueContract,
+        ) -> Option<crate::CheckedExpressionType> {
+            let [conduit_core::ValueConstraint::NearQuantity { source_kind, .. }] =
+                c.constraints.as_slice()
+            else {
+                return None;
+            };
+            Some(crate::CheckedExpressionType::Semantic(source_kind.clone()))
+        }
+        if !matches!(expression, E::Binary { .. } | E::Unary { .. }) || !arithmetic(expression) {
+            return None;
+        }
+        Some((
+            physical(self.input.as_ref()?)?,
+            physical(self.output.as_ref()?)?,
+        ))
+    }
 }

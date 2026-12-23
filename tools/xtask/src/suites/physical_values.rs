@@ -57,6 +57,12 @@ pub const STEPS: &[Step] = &[Step::new(
 )
 .with_environment(ENVIRONMENT),
 Step::new(
+    "physical.coordinate-ports",
+    "Check the coordinate Unit binding and atomic result and evidence delivery under pressure",
+    "cargo",
+    &["test", "--locked", "-p", "conduit-semantic-catalog", "--features", "kernel-step", "--lib", "numerical_realization::coordinates"],
+).with_environment(ENVIRONMENT),
+Step::new(
     "physical.browser-kernel",
     "Execute first-class physical values through the installed browser kernel in native conformance",
     "cargo",

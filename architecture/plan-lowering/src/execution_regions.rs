@@ -129,22 +129,21 @@ impl<'plan> PreparedExecutionRegions<'plan> {
                 .iter()
                 .position(|region| region.admitted_placements.contains(placement))
         };
-        // Byte Cords may cross only under the explicit partitioned profile.
-        // Resource moves, startup ordering and fusion still require closure.
-        let crosses = fragment.startup_dependencies.iter().any(|dependency| {
-            region_for(&dependency.prerequisite_placement_id)
-                != region_for(&dependency.dependent_placement_id)
-        }) || lowered.resource_cords.iter().any(|cord| {
-            let source = lowered.identity.placement_for_node(cord.source_node);
-            let sink = lowered.identity.placement_for_node(cord.sink_node);
-            source.and_then(&region_for) != sink.and_then(&region_for)
-        }) || fragment.execution_fusions.iter().any(|fusion| {
-            let first = fusion.preserved_placements.first().and_then(&region_for);
-            fusion
-                .preserved_placements
-                .iter()
-                .any(|p| region_for(p) != first)
-        });
+        // Recheck receiver-first worker activation even for plans supplied
+        // outside the ordinary partition planner.
+        let crosses = !conduit_core::region_startup_supported(fragment)
+            || lowered.resource_cords.iter().any(|cord| {
+                let source = lowered.identity.placement_for_node(cord.source_node);
+                let sink = lowered.identity.placement_for_node(cord.sink_node);
+                source.and_then(&region_for) != sink.and_then(&region_for)
+            })
+            || fragment.execution_fusions.iter().any(|fusion| {
+                let first = fusion.preserved_placements.first().and_then(&region_for);
+                fusion
+                    .preserved_placements
+                    .iter()
+                    .any(|p| region_for(p) != first)
+            });
         if crosses {
             return Err(RegionPreparationError::UnsupportedCrossRegionDependency);
         }

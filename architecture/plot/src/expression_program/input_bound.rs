@@ -21,7 +21,7 @@ impl PortableExpressionProgram {
         push_header(encoded, self.input_maximum_bytes);
         push_type(encoded, &self.input_type)?;
         push_type(encoded, &self.output_type)?;
-        push_node(encoded, &self.root)?;
+        push_root(encoded, &self.root)?;
         if encoded.length > MAXIMUM_PURE_EXPRESSION_PROGRAM_BYTES {
             Err(PortableExpressionProgramRefusal::TooLarge)
         } else {

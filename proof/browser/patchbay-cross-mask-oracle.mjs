@@ -16,8 +16,17 @@ assert.throws(() => projectCurrent(stale), /stale portable navigation identity/)
 const unknown = structuredClone(snapshot);
 unknown.navigation.cursor.focus = "absent/graph-subject";
 assert.throws(() => projectCurrent(unknown), /invalid portable navigation cursor/);
+const foreignAction = structuredClone(snapshot);
+const actionSlot = foreignAction.navigation.projection.memberships.find(
+  entry => Object.hasOwn(entry.item, "Action")
+);
+if (actionSlot) {
+  actionSlot.item.Action = "absent/graph-action";
+  assert.throws(() => projectCurrent(foreignAction), /invalid portable projection item/);
+}
 process.stdout.write(JSON.stringify({
   subjects: projected.subjects,
+  actions: projected.actions,
   relationships: projected.relationships,
   properties: projected.properties,
   observation: observeCurrent(snapshot),

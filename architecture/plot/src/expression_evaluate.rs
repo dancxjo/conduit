@@ -82,6 +82,9 @@ fn evaluate_node(
     locals: &mut Vec<Value>,
 ) -> Result<Value, PortableExpressionEvaluationRefusal> {
     let value = match &node.operation {
+        PortableExpressionOperation::QualifiedQuantity { .. } => {
+            return Err(PortableExpressionEvaluationRefusal::InvalidProgram);
+        }
         PortableExpressionOperation::ValueContract {
             input: required_input,
             output: required_output,

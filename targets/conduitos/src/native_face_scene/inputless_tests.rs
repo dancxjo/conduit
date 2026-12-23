@@ -8,8 +8,12 @@ fn absent_local_input_preserves_face_and_page_and_removes_navigation_hints() {
     let show = tests::fixture::show(&face);
     for width in [320, 640, 800] {
         let mut scene = NativeFaceScene::prepare(face.clone(), width, 600).unwrap();
+        assert!(scene.focus_next(true).is_some());
         scene.disable_local_input();
         let original_page = scene.page();
+        assert_eq!(scene.focus_next(true), None);
+        assert_eq!(scene.focus_next(false), None);
+        assert_eq!(scene.focused(), None);
         let frame = scene.frame().unwrap();
         assert!(frame.hits.is_empty());
         let expected = if width < 640 {

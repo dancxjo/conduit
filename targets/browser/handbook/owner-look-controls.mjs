@@ -11,6 +11,7 @@ const recipes = Object.freeze({
   'conduit.face/todo-flat@1': 'flat',
   'conduit.face/todo-grouped@1': 'grouped',
   'conduit.face/todo-required-item@1': 'required-item',
+  'conduit.face/todo-required-pair@1': 'required-pair',
 });
 let controlsSequence = 0;
 
@@ -35,7 +36,8 @@ export function createOwnerLookControls(onApply) {
   const density = select('Density', [['compact', 'Compact'], ['spacious', 'Spacious']]);
   const palette = select('Palette', [['phosphor', 'Phosphor · dark'], ['editorial', 'Editorial · light']]);
   const recipe = select('Layout', [['', 'Choose layout'], ['flat', 'Single section'],
-    ['grouped', 'Grouped sections'], ['required-item', 'Bound item'], ['patchbay-nodes', 'Patchbay nodes']]);
+    ['grouped', 'Grouped sections'], ['required-item', 'Bound item'],
+    ['required-pair', 'Two bound items'], ['patchbay-nodes', 'Patchbay nodes']]);
   const minimum = select('Minimum text size', [[100, '100%'], [150, '150%'], [200, '200%']]);
   const apply = decorate(document.createElement('button'), 'Confirm');
   apply.type = 'button'; apply.append('Apply face');

@@ -57,6 +57,7 @@ impl ComponentVisualSelection {
                     TodoComponentRecipe::Flat,
                     TodoComponentRecipe::Grouped,
                     TodoComponentRecipe::RequiredItem,
+                    TodoComponentRecipe::RequiredPair,
                 ] {
                     if selection.todo_root(recipe) == root {
                         return Some((selection, recipe));
@@ -74,6 +75,10 @@ impl ComponentVisualSelection {
             (RequiredItem, Compact, Editorial) => "todo-mask-required-item-compact-editorial",
             (RequiredItem, Spacious, Phosphor) => "todo-mask-required-item-spacious-phosphor",
             (RequiredItem, Spacious, Editorial) => "todo-mask-required-item-spacious",
+            (RequiredPair, Compact, Phosphor) => "todo-mask-required-pair-compact",
+            (RequiredPair, Compact, Editorial) => "todo-mask-required-pair-compact-editorial",
+            (RequiredPair, Spacious, Phosphor) => "todo-mask-required-pair-spacious-phosphor",
+            (RequiredPair, Spacious, Editorial) => "todo-mask-required-pair-spacious",
             (Flat, Compact, Phosphor) => "todo-mask-flat-compact",
             (Flat, Compact, Editorial) => "todo-mask-flat-compact-editorial",
             (Flat, Spacious, Phosphor) => "todo-mask-flat-spacious-phosphor",

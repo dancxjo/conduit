@@ -217,6 +217,7 @@ fn node(
             }
             Ok(())
         }
+        Op::QualifiedQuantity { .. } => Err(NativeLawCustodyRefusal::Laws),
         Op::ValueContract {
             input,
             output,

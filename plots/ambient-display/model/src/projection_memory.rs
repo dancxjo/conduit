@@ -160,7 +160,7 @@ fn expression_nodes(node: &Node) -> Option<usize> {
             expression_nodes(initializer)?.checked_add(expression_nodes(body)?)?
         }
         Op::Input | Op::Local(_) | Op::Literal(_) | Op::CanonicalLiteral(_) => 0,
-        Op::Constant(_) => return None,
+        Op::Constant(_) | Op::QualifiedQuantity { .. } => return None,
         Op::ValueContract { value, .. } | Op::Projection { value, .. } => expression_nodes(value)?,
         Op::Unary { operand, .. } => expression_nodes(operand)?,
         Op::Binary { left, right, .. } => {

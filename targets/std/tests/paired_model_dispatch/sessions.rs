@@ -187,8 +187,9 @@ pub(super) fn handshake(
     hosts: &[HostAdvertisement; 3],
     assignments: &[Assignment],
     mut workers: Option<&mut [StdHost; 2]>,
+    by_host: [&[u8]; 2],
     mut progress: impl FnMut(Progress),
-) {
+) -> [u64; 2] {
     assert_eq!(assignments.len(), 2);
     let mut consumers = assignments
         .iter()
@@ -233,8 +234,9 @@ pub(super) fn handshake(
         }
     }
     progress(Progress::Ready);
-    exchange::run(&mut consumers, members, workers, hosts, |i| {
+    let durations = exchange::run(&mut consumers, members, workers, hosts, by_host, |i| {
         progress(Progress::Released(i))
     });
     println!("workers=2 active_directional_sessions=4 reservations_released=2");
+    durations
 }

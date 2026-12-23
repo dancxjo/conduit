@@ -30,7 +30,10 @@ fn retired(retired: &RegionServiceRetirement, plan: &Plan, play: &ActivePlayIden
     assert!(retired.controller_error.is_none());
     assert_eq!(retired.active_play.as_ref(), Some(play));
     assert_eq!(retired.plan.as_ref(), Some(plan));
-    assert_eq!(retired.workers.len(), 2);
+    assert_eq!(
+        retired.workers.len(),
+        plan.fragments[0].execution_regions.len()
+    );
     for worker in &retired.workers {
         assert_eq!(worker.plan_id.as_ref(), Some(&plan.plan_id));
         assert!(worker.failure.is_none());
@@ -185,8 +188,10 @@ mod fixture {
     pub struct Counts {
         pub dropped: AtomicUsize,
         pub consumed: AtomicUsize,
+        pub timing: Option<super::overlap::Timing>,
     }
     struct Back {
+        byte: u8,
         source: bool,
         sent: bool,
         counts: Arc<Counts>,
@@ -206,10 +211,14 @@ mod fixture {
                 if self.sent {
                     return StepOutcome::Complete;
                 }
-                io.send_canonical(PortId(0), CanonicalValue::new(&[42]).unwrap())
+                let value = match &self.counts.timing {
+                    Some(timing) => timing.compute(self.byte),
+                    None => self.byte,
+                };
+                io.send_canonical(PortId(0), CanonicalValue::new(&[value]).unwrap())
                     .unwrap();
             } else if let Some(bytes) = input.input(PortId(0)) {
-                assert_eq!(bytes, &[42]);
+                assert_eq!(bytes, &[self.byte]);
                 io.consume(PortId(0)).unwrap();
                 self.counts.consumed.fetch_add(1, Ordering::SeqCst);
             } else {
@@ -218,14 +227,18 @@ mod fixture {
             StepOutcome::Progress
         }
         fn step_committed(&mut self) {
-            if self.source {
+            if self.source && !self.sent {
+                if let Some(timing) = &self.counts.timing {
+                    timing.committed(self.byte);
+                }
                 self.sent = true;
             }
         }
     }
-    struct Factory {
-        implementation: ImplementationId,
-        counts: Arc<Counts>,
+    pub(super) struct Factory {
+        pub(super) byte: u8,
+        pub(super) implementation: ImplementationId,
+        pub(super) counts: Arc<Counts>,
     }
     impl KernelOperationFactory for Factory {
         fn implementation_id(&self) -> &ImplementationId {
@@ -253,6 +266,7 @@ mod fixture {
             _: &mut HostedValueStore,
         ) -> Result<Box<dyn StepBack<PORTS> + Send>, String> {
             Ok(Box::new(Back {
+                byte: self.byte,
                 source: placement.inputs.is_empty(),
                 sent: false,
                 counts: self.counts.clone(),
@@ -316,6 +330,7 @@ mod fixture {
         let mut registry = KernelOperationRegistry::new();
         registry
             .install(Factory {
+                byte: 42,
                 implementation: fragment.placements[0].implementation_id.clone(),
                 counts: counts.clone(),
             })
@@ -323,3 +338,9 @@ mod fixture {
         registry
     }
 }
+
+#[path = "region_persistent_host_lifetime/checked.rs"]
+mod checked;
+
+#[path = "region_persistent_host_lifetime/overlap.rs"]
+mod overlap;
