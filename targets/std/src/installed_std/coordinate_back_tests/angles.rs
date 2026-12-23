@@ -130,3 +130,25 @@ fn authored_angle_scale_is_bound_even_when_the_spelling_is_reused() {
     }
     assert_ne!(units[0], units[1]);
 }
+
+#[test]
+fn coarse_consumer_refuses_zero_crossing_in_the_delivered_reciprocal() {
+    let source = Quantity::new(1, Unit::Radian).encode();
+    let (coordinate, numeric) = execute(&source, "turn", "0.001turn", true);
+    let target = field(&numeric, "source-wire");
+    replay_coordinate(&source, target, Unit::Turn, &coordinate);
+    let mut coarse = requirements();
+    coarse.maximum_width = ExactRational::from_i128(100);
+    coarse.maximum_leaf_width = coarse.maximum_width;
+    let mut consumer = PreparedMathematicalQuantityEnclosure::new(coarse, COORDINATE_WORK).unwrap();
+    let mut meter = work();
+    let guard = crate::allocation_probe::begin();
+    assert!(matches!(
+        consumer.execute(target, &mut meter),
+        Err(MathematicalQuantityEnclosureRefusal::Enclosure(
+            MathematicalEnclosureRefusal::DivisorIntervalContainsZero
+        ))
+    ));
+    assert!(meter.spent() > 0);
+    assert_eq!(guard.finish(), 0);
+}
