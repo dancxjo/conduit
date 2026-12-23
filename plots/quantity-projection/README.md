@@ -58,3 +58,8 @@ and prints it as `reserved limb work`. A smaller cap refuses before checking
 the pairs. A larger cap leaves the producer's original limits unchanged.
 This budget covers numerical limb work. File framing, Plan validation,
 preparation and staging have separate bounds.
+
+For a separate physical tolerance, add `--consumer-limit 0.001m`. This applies
+only to the selected invocation. The original report still uses the producer's
+declared allowance. An exact result can satisfy a zero tolerance, but the
+tolerance must have a compatible physical dimension and role.

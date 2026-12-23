@@ -93,7 +93,7 @@ pub(super) fn encode(
     if bytes.len() > crate::inspection::MAX_ARTIFACT_BYTES {
         return Err("accepted input inventory exceeds inspection bound".into());
     }
-    let (checked, _, mut work) = validate(&bytes, accepted, None)?;
+    let (checked, _, mut work) = validate(&bytes, accepted, None, None)?;
     let mut replay = NumericalProjectionReplay::prepare(&checked.body.plots[0].plan)?;
     let mut staging = vec![0; NumericalProjectionReplay::MAX_BYTES];
     let mut frames = Vec::with_capacity(checked.pairs.len());
@@ -120,7 +120,7 @@ fn activation(body: &BodyPlan) -> Result<&PlannedActivation, String> {
 }
 
 pub(crate) fn inspect(bytes: &[u8]) -> Result<String, String> {
-    validate(bytes, 0, None).map(|(_, text, _)| text)
+    validate(bytes, 0, None, None).map(|(_, text, _)| text)
 }
 
 pub(crate) fn replay(
@@ -128,8 +128,14 @@ pub(crate) fn replay(
     index: u16,
     frame: &[u8],
     maximum: Option<u64>,
+    consumer_limit: Option<Quantity>,
 ) -> Result<String, String> {
-    let (inventory, _, mut work) = validate(bytes, 1, maximum)?;
+    let (inventory, _, mut work) = validate(
+        bytes,
+        1,
+        maximum,
+        consumer_limit.map(|limit| (index, limit)),
+    )?;
     let pair = inventory
         .pairs
         .get(usize::from(index))
@@ -153,6 +159,7 @@ fn validate(
     bytes: &[u8],
     reports: u16,
     maximum: Option<u64>,
+    selected_limit: Option<(u16, Quantity)>,
 ) -> Result<(Inventory, String, NumericalReplayWork), String> {
     let inventory: Inventory = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
     let body = &inventory.body;
@@ -208,7 +215,10 @@ fn validate(
                 return Err("numerical value exceeds sealed Fore extent".into());
             }
         }
-        let verified = verifier.verify_pair(&pair.input, &pair.output, &mut work)?;
+        let limit = selected_limit
+            .filter(|(n, _)| *n == pair.invocation)
+            .map(|(_, limit)| limit);
+        let verified = verifier.verify_pair(&pair.input, &pair.output, limit, &mut work)?;
         writeln!(
             result,
             "invocation {index} child {} input {} bytes output {} bytes {:?}",

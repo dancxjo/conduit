@@ -48,7 +48,9 @@ impl BodyForeOutputAdapter for Capture {
             .map_err(|_| "numerical Fore obligation poisoned")?
             .take()
             .ok_or("numerical output has no issued input")?;
-        let value = self.verifier.verify_digest(source, &output.bytes)?;
+        let value = self
+            .verifier
+            .verify_digest(source, &output.bytes, self.verifier.limit)?;
         // Verification precedes the Fore's acceptance. The bounded producer
         // obligation is consumed before waking the caller for its next input.
         self.output
@@ -96,6 +98,7 @@ impl NumericalVerifier {
         &self,
         input: &[u8],
         output: &[u8],
+        consumer_limit: Option<Quantity>,
         work: &mut NumericalReplayWork,
     ) -> Result<VerifiedNearQuantity, String> {
         work.charge(NumericalReplayWork::PAIR)
@@ -104,12 +107,16 @@ impl NumericalVerifier {
         if quantity.encode() != input {
             return Err("noncanonical numerical input".into());
         }
-        let verified = self.verify_digest(semantic_digest(QUANTITY_INFO_ID, input), output)?;
-        if RationalQuantity::from_quantity(
-            quantity,
-            &mut ExactNumericWork::new(NEAR_NUMERICAL_WORK),
-        )
-        .map_err(error)?
+        let mut conversion = ExactNumericWork::new(NEAR_NUMERICAL_WORK);
+        let limit = match consumer_limit {
+            Some(limit) => {
+                RationalQuantity::from_quantity(limit, &mut conversion).map_err(error)?
+            }
+            None => self.limit,
+        };
+        let verified =
+            self.verify_digest(semantic_digest(QUANTITY_INFO_ID, input), output, limit)?;
+        if RationalQuantity::from_quantity(quantity, &mut conversion).map_err(error)?
             != verified.source()
         {
             return Err("numerical output source differs from input".into());
@@ -121,12 +128,13 @@ impl NumericalVerifier {
         &self,
         source: [u8; 32],
         output: &[u8],
+        limit: RationalQuantity,
     ) -> Result<VerifiedNearQuantity, String> {
         self.verifier
             .verify(
                 output,
                 QUANTITY_INFO_ID,
-                self.limit,
+                limit,
                 Some(source),
                 &mut ExactNumericWork::new(NEAR_NUMERICAL_WORK),
             )

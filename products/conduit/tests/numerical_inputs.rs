@@ -79,7 +79,7 @@ fn verify(dir: &Path, file: &str, index: u16, success: bool) -> String {
 }
 #[test]
 fn accepted_pairs_are_ordered_and_rechecked_against_their_child_play() {
-    let dir = run("0.3m\n1.7m\n", "two", true);
+    let dir = run("0.3m\n1.5m\n", "two", true);
     let frame = "projection-0.cpe";
     assert!(inspect(&dir.join(frame), true).contains("remain unverified"));
     let replay = verify(&dir, frame, 0, true);
@@ -107,6 +107,38 @@ fn accepted_pairs_are_ordered_and_rechecked_against_their_child_play() {
         }
     }
     assert!(replay.contains("numeric/near-fore-reconstruction@1"));
+    // The first value requires rounding. The second is exactly representable.
+    // A consumer can tighten its own tolerance without changing the producer report.
+    for (index, limit, accepted) in [
+        (0, "0.001m", true),
+        (0, "1m", true),
+        (0, "0m", false),
+        (1, "0m", true),
+        (1, "1s", false),
+        (1, "invalid", false),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_conduit"))
+            .arg("inspect")
+            .arg(dir.join(format!("projection-{index}.cpe")))
+            .arg("--inputs")
+            .arg(dir.join("inputs.json"))
+            .arg("--invocation")
+            .arg(index.to_string())
+            .args(["--consumer-limit", limit])
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.success(),
+            accepted,
+            "{index} {limit} {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        if !accepted {
+            assert!(out.stdout.is_empty());
+        } else if index == 0 {
+            assert_eq!(out.stdout, replay.as_bytes());
+        }
+    }
     verify(&dir, frame, 1, false);
     verify(&dir, frame, 2, false);
     let bytes = fs::read(dir.join(frame)).unwrap();

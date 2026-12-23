@@ -547,9 +547,12 @@ fn main() {
             inputs,
             invocation,
             replay_work,
+            consumer_limit,
         }) => match (inputs, invocation) {
             (None, None) => inspection::inspect(&thing),
-            (Some(path), Some(index)) => inspection::replay(&thing, &path, index, replay_work),
+            (Some(path), Some(index)) => inspection::replay(
+                &thing, &path, index, replay_work, consumer_limit.as_deref(),
+            ),
             _ => Err("numerical inspection requires both inputs and invocation".into()),
         }.map(|rendered| {
             print!("{rendered}");

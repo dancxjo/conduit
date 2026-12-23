@@ -25,10 +25,25 @@ pub(crate) fn replay(
     inputs: &Path,
     index: u16,
     maximum: Option<u64>,
+    consumer_limit: Option<&str>,
 ) -> Result<String, String> {
     let bytes = read_bounded(path)?;
-    let verified =
-        crate::numerical_run::inputs::replay(&read_bounded(inputs)?, index, &bytes, maximum)?;
+    let limit = consumer_limit
+        .map(|s| {
+            if s.len() > 1024 {
+                return Err("consumer limit exceeds numerical literal bound".to_string());
+            }
+            conduit_core::Quantity::parse_plot_literal(s)
+                .map_err(|e| format!("consumer limit {e:?}"))
+        })
+        .transpose()?;
+    let verified = crate::numerical_run::inputs::replay(
+        &read_bounded(inputs)?,
+        index,
+        &bytes,
+        maximum,
+        limit,
+    )?;
     let rendered = projection::render_verified(&bytes)?;
     Ok(format!("{verified}\n{rendered}"))
 }

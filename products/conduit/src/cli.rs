@@ -111,6 +111,9 @@ pub(crate) enum Command {
         /// Defaults to the exact sum of the required allowances.
         #[arg(long, requires_all = ["inputs", "invocation"])]
         replay_work: Option<u64>,
+        /// Require the selected receipt to satisfy this physical error limit too.
+        #[arg(long, requires_all = ["inputs", "invocation"])]
+        consumer_limit: Option<String>,
     },
 }
 
