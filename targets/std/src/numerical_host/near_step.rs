@@ -1,4 +1,6 @@
 //! One finite input-consuming numerical projection through the existing kernel.
+mod evidence;
+mod replay_work;
 use super::near_encoding::PreparedNearEncoding;
 use conduit_core::{projection::*, *};
 use conduit_kernel::{
@@ -6,6 +8,8 @@ use conduit_kernel::{
     Failure, FailureCode, PortId,
 };
 use conduit_semantic_catalog::{NearQuantityAlgorithm, NUMERICAL_NEAR_MAX_BYTES};
+pub use evidence::NumericalProjectionReplay;
+pub use replay_work::NumericalReplayWork;
 pub const NEAR_NUMERICAL_WORK: u64 = 200_000_000;
 // Decoder/composer/report validation have separate existing finite work meters.
 pub const NEAR_TOTAL_NUMERICAL_WORK: u64 =
@@ -153,6 +157,14 @@ impl NearQuantityBack {
     // This computes from the actual input, not a startup-frozen receipt.
     #[inline(never)]
     fn evaluate(&mut self, bytes: &[u8]) -> Result<(), NearRefusal> {
+        self.evaluate_with_evidence(bytes, None)
+    }
+    #[inline(never)]
+    fn evaluate_with_evidence(
+        &mut self,
+        bytes: &[u8],
+        mut capture: Option<&mut evidence::Capture<'_>>,
+    ) -> Result<(), NearRefusal> {
         let mut work = ExactNumericWork::new(NEAR_NUMERICAL_WORK);
         let view = QuantityValueProfile::Exact
             .decode(QUANTITY_INFO_ID, bytes, &mut work)
@@ -192,6 +204,9 @@ impl NearQuantityBack {
                 .map_err(projection)?,
             ),
         };
+        if let Some(c) = &mut capture {
+            c.configure(self.state.requested_limit, limit, self.state.algorithm)?;
+        }
         let ids = ProjectionIds::new(
             bytes,
             source,
@@ -212,6 +227,7 @@ impl NearQuantityBack {
                 &target,
                 &facts,
                 &ids,
+                capture,
             )?;
         } else {
             let facts = ExactNearDomain.facts();
@@ -222,6 +238,7 @@ impl NearQuantityBack {
                 &source,
                 &facts,
                 &ids,
+                capture,
             )?;
         }
         self.state
@@ -357,44 +374,44 @@ impl ProjectionIds {
         }
     }
 }
-fn checked_report<'a, D: ProjectionDomain, P: ProjectionPolicy<D>>(
+fn checked_report<'a, D: ProjectionDomain<Detail: evidence::Detail>, P: ProjectionPolicy<D>>(
     domain: &'a D,
     policy: &'a P,
     source: &'a D::Source,
     target: &'a D::Target,
     facts: &'a [ProjectionFact<'a, D>],
     ids: &'a ProjectionIds,
+    capture: Option<&mut evidence::Capture<'_>>,
 ) -> Result<(), NearRefusal> {
     // Zero-loss reports also require the actual consuming parameters to pass.
     if !policy.permits(source, target, facts) {
         return Err(NearRefusal::Tolerance);
     }
     let id = |s: &'a [u8]| text(core::str::from_utf8(s).unwrap());
-    let report = ProjectionReport::new(
-        domain,
-        policy,
-        ProjectionInput {
-            basis: ProjectionBasis {
-                report: id(&ids.report),
-                source: id(&ids.source),
-                target: Some(id(&ids.target)),
-                projector: domain.target_contract(),
-                requested_route: text("math/near"),
-                boundary: None,
-            },
-            source,
-            target: Some(target),
-            facts,
-            native: &[],
-            scores: &[],
-            admitted: &[],
-            attempts: &[],
-            selected_attempt: None,
-            mechanism: ProjectionMechanism::Completed,
-            diagnostics: &[],
+    let input = ProjectionInput {
+        basis: ProjectionBasis {
+            report: id(&ids.report),
+            source: id(&ids.source),
+            target: Some(id(&ids.target)),
+            projector: domain.target_contract(),
+            requested_route: text("math/near"),
+            boundary: None,
         },
-    )
-    .map_err(|_| NearRefusal::Encoding)?;
+        source,
+        target: Some(target),
+        facts,
+        native: &[],
+        scores: &[],
+        admitted: &[],
+        attempts: &[],
+        selected_attempt: None,
+        mechanism: ProjectionMechanism::Completed,
+        diagnostics: &[],
+    };
+    if let Some(capture) = capture {
+        return capture.encode(domain, policy, input);
+    }
+    let report = ProjectionReport::new(domain, policy, input).map_err(|_| NearRefusal::Encoding)?;
     report
         .require_policy(policy.identity())
         .map_err(|_| NearRefusal::Tolerance)?;

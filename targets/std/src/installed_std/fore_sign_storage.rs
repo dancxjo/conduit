@@ -18,3 +18,26 @@ pub(super) fn prepare(event_items: u16, has_fore: bool) -> Result<HostedSignLog,
     HostedSignLog::new_with_remote_storage(event_items, event_bytes, remote_items, remote_bytes)
         .map_err(|error| format!("installed Sign store: {error:?}"))
 }
+
+pub(super) fn prepare_installed(
+    event_items: u16,
+    lowered: &conduit_plan_lowering::lowering::LoweredPlanFragment,
+    control: &crate::RunControl,
+) -> Result<HostedSignLog, String> {
+    let mut log = prepare(event_items, !lowered.fore_ports.is_empty())?;
+    if let Some((plan, maximum)) = &control.routed_budget {
+        if plan != &lowered.identity.plan_id {
+            return Err("foreign routed observation Plan".into());
+        }
+        let width = lowered
+            .cords
+            .iter()
+            .filter(|cord| cord.spec.source_local().is_some())
+            .map(|cord| cord.spec.maximum_value_bytes)
+            .max()
+            .unwrap_or(0);
+        log.prepare_routed_values(width, *maximum)
+            .map_err(|e| format!("installed routed Sign storage: {e:?}"))?;
+    }
+    Ok(log)
+}

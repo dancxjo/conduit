@@ -11,6 +11,7 @@ use conduit_core::{
 };
 
 pub use crate::installed_std::local_collection_operations::install_local_collection_operations;
+pub use conduit_composite::child_play_id;
 
 mod value_scan;
 pub use value_scan::{

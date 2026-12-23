@@ -1,5 +1,6 @@
 //! Ordinary Source -> installed numerical selection -> Body, driven by stdin Fore.
 mod evidence;
+pub(crate) mod inputs;
 mod preparation;
 use crate::plot_source::CanonicalSource;
 use conduit_core::*;
@@ -28,8 +29,21 @@ pub(crate) fn run(
     )
     .map_err(|e| format!("{e:?}"))?;
     let (host, plan) = prepare(source, &checked, &authored)?;
+    if artifacts.is_some()
+        && conduit_plot::canonical_source_document_id(&source.source) != plan.source_document_id
+    {
+        return Err("numerical artifact Source differs from selected Plan".into());
+    }
     let metadata = (report_path.is_some() || artifacts.is_some())
         .then(|| (host.advertisement().clone(), plan.clone()));
+    let mut accepted = if artifacts.is_some() {
+        let [PlannedActivationEntry::Unary(each)] = plan.activations.as_slice() else {
+            return Err("expected a single numerical Each".into());
+        };
+        Some(Vec::with_capacity(usize::from(each.limits.maximum_items)))
+    } else {
+        None
+    };
     let mut execution = NumericalFore::from_plan(host, plan)?;
     let body_plan = metadata.as_ref().map(|_| execution.body_plan().clone());
     let mut input = std::io::stdin().lock();
@@ -60,7 +74,14 @@ pub(crate) fn run(
             }
             let quantity =
                 Quantity::parse_plot_literal(line).map_err(|e| format!("Quantity: {e:?}"))?;
-            let result = execution.execute(quantity)?;
+            let encoded = quantity.encode();
+            let result = execution.execute_encoded(&encoded)?;
+            if let Some(pairs) = &mut accepted {
+                if pairs.len() == pairs.capacity() {
+                    return Err("accepted input inventory full".into());
+                }
+                pairs.push((encoded.to_vec(), result.canonical));
+            }
             let record = match result.value.representation() {
                 VerifiedNearRepresentation::ExactRational => {
                     serde_json::json!({"source":line,"representation":"exact","within_declared_limit":true})
@@ -93,7 +114,18 @@ pub(crate) fn run(
             write_json(path, &native)?;
         }
         if let Some(directory) = artifacts {
+            let inputs = inputs::encode(
+                body,
+                &report,
+                accepted.take().ok_or("missing input inventory")?,
+            )?;
             std::fs::create_dir(directory).map_err(|e| e.to_string())?;
+            std::fs::write(directory.join("inputs.json"), inputs.inputs)
+                .map_err(|e| e.to_string())?;
+            for (index, frame) in inputs.frames.iter().enumerate() {
+                std::fs::write(directory.join(format!("projection-{index}.cpe")), frame)
+                    .map_err(|e| e.to_string())?;
+            }
             std::fs::write(directory.join("source.conduit"), &source.source)
                 .map_err(|e| e.to_string())?;
             for (name, value) in [
