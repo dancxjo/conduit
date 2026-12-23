@@ -43,7 +43,7 @@ pub struct RejectedRunControlRequest {
 #[derive(Debug, Clone, Default)]
 pub struct RunControl {
     state: Arc<(Mutex<RunControlState>, Condvar)>,
-    pub(crate) routed_budget: Option<(conduit_core::PlanId, usize)>,
+    pub(crate) routed_budget: Option<Arc<(conduit_core::PlanId, usize)>>,
     pub(crate) projections: Option<crate::numerical_fore::ProjectionFrames>,
     pub(crate) debug_body: Option<conduit_body::BodyId>,
 }
@@ -73,7 +73,7 @@ impl RunControl {
         plan: conduit_core::PlanId,
         maximum_bytes: usize,
     ) -> Self {
-        self.routed_budget = Some((plan, maximum_bytes));
+        self.routed_budget = Some(Arc::new((plan, maximum_bytes)));
         self
     }
 
