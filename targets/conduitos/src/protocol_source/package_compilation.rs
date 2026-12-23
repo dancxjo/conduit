@@ -44,6 +44,10 @@ pub enum ProtocolSpecializationRequest {
         left: ProtocolValueReference,
         right: ProtocolValueReference,
     },
+    ExactZip {
+        left: ProtocolValueReference,
+        right: ProtocolValueReference,
+    },
     FeedbackZip {
         left: ProtocolValueReference,
         right: ProtocolValueReference,
@@ -189,6 +193,10 @@ impl ProtocolSourcePackage {
                     ProtocolSpecialization::MergeInstance { value }
                 }
                 Request::Zip { left, right } => ProtocolSpecialization::Zip {
+                    left: value(left)?,
+                    right: value(right)?,
+                },
+                Request::ExactZip { left, right } => ProtocolSpecialization::ExactZip {
                     left: value(left)?,
                     right: value(right)?,
                 },
