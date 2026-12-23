@@ -233,3 +233,20 @@ on the same clock resets history. An unmarked gap or clock change fails.
 Run `cargo xtask check dsp-shared-compositions` for the equation and block
 checks. Authoring the Fore and evaluating blocks offline establish no
 installed playback Back or physical output.
+
+The browser offers `browser/kernel-audio-low-pass-q14@1` for this profile.
+Preparation checks the same self-contained Conduitese member and matches
+the canonical expression digest before selecting the integer calculation.
+A different program refuses preparation. Requalify any change against the
+portable evaluator before changing the reviewed identity. The optimized
+Back uses the same frame checks, cursor, staged bytes and commit boundary.
+
+The Chromium proof in `cargo xtask prove patchbay-body-workbench` uses
+the saved two-filter Source from the maker test. An ephemeral browser
+Host births an empty Body, installs that Plot and requests output authority
+for the Play. The test retains a schedule and two seconds of digital PCM
+before the browser's safety gain. The schedule measures AudioBufferSource
+start times on the browser audio clock. Renderer task time covers the page,
+including observation overhead. Neither measurement diagnoses physical
+device underruns. The harness exercises the Workspace lifecycle separately
+from the maker UI. Attended speaker acceptance remains open.

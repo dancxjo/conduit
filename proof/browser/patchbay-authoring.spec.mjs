@@ -678,3 +678,9 @@ test(`Patchbay authors and reopens a DSP playback graph${suffix}`, async ({ page
   }
 });
 }
+
+test("saved Patchbay instrument schedules a minute through the installed browser Host", async ({ page }, info) => {
+  test.setTimeout(110_000);
+  const { playSavedInstrument } = await import("./patchbay-instrument.mjs");
+  await playSavedInstrument(page, info, await readFile(new URL("./fixtures/filtered-instrument.conduit", import.meta.url), "utf8"));
+});
