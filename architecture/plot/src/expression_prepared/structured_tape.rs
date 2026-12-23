@@ -191,9 +191,9 @@ impl StructuredTape {
             self.length(encoded.len())?;
             return self.bytes(&encoded);
         }
-        if let PreparedInput::Structured(prefix, ..) = input {
+        if let PreparedInput::Structured(schema, ..) = input {
             if let Some((start, length)) =
-                fixed_projection::prepare(program.input_type, node, prefix.len())
+                fixed_projection::prepare(program.input_type, node, schema.type_bytes().len())
             {
                 self.push(Operation::InputNode { start, length })?;
                 return Ok(());

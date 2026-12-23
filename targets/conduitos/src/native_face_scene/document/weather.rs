@@ -1,8 +1,10 @@
 //! A viewer-local expression of a typed weather observation. The complete
 //! owner wording and typed facts remain available to the Details reader.
 use alloc::{format, string::String};
-use conduit_core::{Quantity, TEMPERATURE_INFO_ID, Unit};
-use conduit_face::{Face, FacePropertyValue, FaceRole, FaceSubject};
+use conduit_core::{TEMPERATURE_INFO_ID, Unit};
+use conduit_face::{
+    Face, FacePropertyValue, FaceRole, FaceSubject, TemperatureDisplayUnit, TemperatureReading,
+};
 
 fn property<'a>(
     face: &'a Face,
@@ -25,14 +27,9 @@ pub(super) fn text_fact<'a>(face: &'a Face, subject: &FaceSubject, name: &str) -
 fn selected_temperature(
     face: &Face,
     subject: &FaceSubject,
-    unit: Unit,
+    unit: TemperatureDisplayUnit,
     precision: u8,
-) -> Option<(i128, &'static str)> {
-    let symbol = match unit {
-        Unit::Celsius => "°C",
-        Unit::Fahrenheit => "°F",
-        _ => return None,
-    };
+) -> Option<TemperatureReading> {
     let FacePropertyValue::TypedValue { contract, bytes } = property(face, subject, "temperature")?
     else {
         return None;
@@ -40,10 +37,7 @@ fn selected_temperature(
     if contract.value_kind.as_str() != TEMPERATURE_INFO_ID {
         return None;
     }
-    // Document preparation has already validated the Face and its inline contracts.
-    let quantity = Quantity::decode(bytes).ok()?;
-    let value = conduit_face::rounded_quantity_coordinate(quantity, unit, precision).ok()?;
-    Some((value, symbol))
+    TemperatureReading::from_property(contract, bytes, unit, precision).ok()
 }
 
 pub(super) fn summary(face: &Face, subject: &FaceSubject, unit: Option<Unit>) -> Option<String> {
@@ -53,17 +47,12 @@ pub(super) fn summary(face: &Face, subject: &FaceSubject, unit: Option<Unit>) ->
     let state = text_fact(face, subject, "availability")?;
     let location = text_fact(face, subject, "location")?;
     let conditions = text_fact(face, subject, "conditions")?;
-    let (value, symbol) = selected_temperature(face, subject, unit?, 1)?;
-    let magnitude = value.unsigned_abs();
-    let sign = if value < 0 { "-" } else { "" };
-    let whole = magnitude / 10;
-    let tenth = magnitude % 10;
+    let unit = TemperatureDisplayUnit::from_unit(unit?)?;
+    let reading = selected_temperature(face, subject, unit, unit.decimal_places())?;
     match state {
-        "fresh" => Some(format!(
-            "{location}: {sign}{whole}.{tenth} {symbol}, {conditions}."
-        )),
+        "fresh" => Some(format!("{location}: {reading}, {conditions}.")),
         "stale" => Some(format!(
-            "Last reported for {location}: {sign}{whole}.{tenth} {symbol}, {conditions}. Weather is out of date."
+            "Last reported for {location}: {reading}, {conditions}. Weather is out of date."
         )),
         _ => None,
     }
@@ -76,8 +65,9 @@ pub(super) fn overlay(face: &Face, subject: &FaceSubject, unit: Option<Unit>) ->
             let condition = text_fact(face, subject, "conditions")
                 .filter(|text| !text.trim().is_empty() && !text.chars().any(char::is_control));
             let temperature = unit
+                .and_then(TemperatureDisplayUnit::from_unit)
                 .and_then(|unit| selected_temperature(face, subject, unit, 0))
-                .map(|(value, symbol)| format!("{value}{symbol}"));
+                .map(|reading| format!("{}{}", reading.coordinate(), reading.symbol()));
             let limit = conduit_face::MAX_GRAPHICS_TEXT_BYTES;
             match (temperature, condition) {
                 (Some(value), Some(condition))

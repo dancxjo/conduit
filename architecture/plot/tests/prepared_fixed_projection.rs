@@ -352,3 +352,126 @@ fn fixed_variant_payload_projection_checks_the_exact_tag() {
     );
     parity(&mut prepared, &program, &encode("left"));
 }
+
+#[test]
+fn prepared_schema_matches_canonical_validation_even_for_unread_fields() {
+    let octet = leaf("value/u8");
+    let boolean = leaf("value/bool");
+    let flags = Type::bounded_sequence(boolean.clone(), 1, 4).unwrap();
+    let ty = record(
+        "test/schema-input",
+        vec![("selected", octet.clone()), ("unread", flags.clone())],
+    );
+    let p = program(&ty, vec![("answer", field(input(&ty), "selected", &octet))]);
+    let mut prepared = Evaluator::new(&p).unwrap();
+    let prefix = ty.canonical_bytes().unwrap();
+    let mut encoded = values(
+        &ty,
+        vec![
+            ("selected", Value::leaf(octet, vec![42]).unwrap()),
+            (
+                "unread",
+                Value::sequence(
+                    flags,
+                    vec![
+                        Value::leaf(boolean.clone(), vec![1]).unwrap(),
+                        Value::leaf(boolean, vec![0]).unwrap(),
+                    ],
+                )
+                .unwrap(),
+            ),
+        ],
+    );
+    parity(&mut prepared, &p, &encoded);
+    for index in 0..encoded.len() {
+        for bit in 0..8 {
+            encoded[index] ^= 1 << bit;
+            let valid = validate_canonical_structured_value(&encoded)
+                .is_ok_and(|value| value.type_bytes() == prefix);
+            assert_eq!(
+                allocation::allocations(|| {
+                    assert_eq!(
+                        prepared.evaluate(&encoded).is_ok(),
+                        valid,
+                        "byte {index}, bit {bit}"
+                    );
+                }),
+                0
+            );
+            encoded[index] ^= 1 << bit;
+        }
+    }
+    parity(&mut prepared, &p, &encoded);
+}
+
+#[test]
+fn nested_inspection_and_record_selection_guard_each_enclosing_case() {
+    let cases = |name: &str, payload: &Type| {
+        Type::variant(
+            kind_id(name),
+            ["left", "next"]
+                .into_iter()
+                .map(|tag| conduit_core::StructuredVariantCase::new(tag, payload.clone()).unwrap())
+                .collect(),
+        )
+        .unwrap()
+    };
+    let boolean = leaf("value/bool");
+    let payload = record("test/flag-record", vec![("flag", boolean.clone())]);
+    let inner = cases("test/inner", &payload);
+    let outer = cases("test/outer", &inner);
+    let encode = |first: &str, second: &str| {
+        let body = Value::record(
+            payload.clone(),
+            vec![Field::new("flag", Value::leaf(boolean.clone(), vec![1]).unwrap()).unwrap()],
+        )
+        .unwrap();
+        let child = Value::variant(inner.clone(), second, body).unwrap();
+        Value::variant(outer.clone(), first, child)
+            .unwrap()
+            .canonical_bytes()
+            .unwrap()
+    };
+    let selected = field(input(&outer), "left", &inner);
+    let text = leaf(conduit_core::TEXT_INFO_ID);
+    let tag = Program {
+        input_maximum_bytes: None,
+        input_type: outer.clone(),
+        output_type: text.clone(),
+        root: Node {
+            value_type: text,
+            operation: Op::SemanticCall {
+                kind: "variant/tag".into(),
+                arguments: vec![selected.clone()],
+            },
+        },
+    };
+    let body = Program {
+        input_maximum_bytes: None,
+        input_type: outer.clone(),
+        output_type: payload.clone(),
+        root: field(selected, "left", &payload),
+    };
+    let mut inspect = Evaluator::new(&tag).unwrap();
+    let mut project = Evaluator::new(&body).unwrap();
+    let valid = encode("left", "left");
+    let wrong_inner = encode("left", "next");
+    let wrong_outer = encode("next", "left");
+    let mut malformed = valid.clone();
+    *malformed.last_mut().unwrap() = 2;
+    for _ in 0..2 {
+        parity(&mut inspect, &tag, &valid);
+        parity(&mut inspect, &tag, &wrong_inner);
+        parity(&mut project, &body, &valid);
+        assert_eq!(
+            allocation::allocations(|| {
+                assert!(project.evaluate(&wrong_inner).is_err());
+                for bad in [&wrong_outer, &malformed] {
+                    assert!(inspect.evaluate(bad).is_err());
+                    assert!(project.evaluate(bad).is_err());
+                }
+            }),
+            0
+        );
+    }
+}

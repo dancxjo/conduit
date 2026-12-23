@@ -318,3 +318,57 @@ fn regional_temperature_changes_only_display_coordinates() {
     );
     assert_eq!(render(&c, &bytes, Fahrenheit), "Invalid typed value");
 }
+
+#[test]
+fn temperature_reading_retains_point_identity_and_refuses_delta_coordinates() {
+    use conduit_core::QuantityRole;
+    use conduit_face::{QuantityFormatRefusal as R, TemperatureDisplayUnit::*, TemperatureReading};
+    let contract = contract(QUANTITY_INFO_ID, QUANTITY_ENCODED_LEN as u32);
+    let original = face(quantity(198, -1)).unwrap();
+    let before = original.clone();
+    let FacePropertyValue::TypedValue { bytes, .. } = &original.properties[0].value else {
+        panic!()
+    };
+    for (unit, expected, coordinate) in [
+        (Celsius, "19.8 °C", 198),
+        (Kelvin, "292.95 K", 29295),
+        (Fahrenheit, "67.6 °F", 676),
+    ] {
+        let reading =
+            TemperatureReading::from_property(&contract, bytes, unit, unit.decimal_places())
+                .unwrap();
+        assert_eq!(reading.to_string(), expected);
+        assert_eq!(reading.coordinate(), coordinate);
+        assert_eq!(reading.unit(), unit);
+        assert_eq!(reading.decimal_places(), unit.decimal_places());
+        assert_eq!(
+            conduit_face::display_typed_value_for_temperature(&contract, bytes, unit),
+            expected
+        );
+    }
+    assert_eq!(original, before);
+    let delta = Quantity::from_decimal_role(1, 0, Unit::Celsius, QuantityRole::Delta).unwrap();
+    for value in [delta, Quantity::new(1, Unit::Percent)] {
+        assert_eq!(
+            TemperatureReading::from_property(&contract, &value.encode(), Fahrenheit, 1),
+            Err(R::UnsupportedQuantity)
+        );
+    }
+    assert_eq!(
+        TemperatureReading::from_property(&contract, bytes, Celsius, 10),
+        Err(R::DecimalPlaces)
+    );
+    for (input, expected) in [
+        ("-0.004°C", "0.00 °C"),
+        ("-0.005°C", "-0.01 °C"),
+        ("-40°C", "-40.00 °C"),
+    ] {
+        let value = Quantity::parse_plot_literal(input).unwrap();
+        assert_eq!(
+            TemperatureReading::from_property(&contract, &value.encode(), Celsius, 2)
+                .unwrap()
+                .to_string(),
+            expected
+        );
+    }
+}

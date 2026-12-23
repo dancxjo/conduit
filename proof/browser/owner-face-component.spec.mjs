@@ -329,12 +329,14 @@ test('a replaced exclusive-choice listener cannot dispatch or reset current sele
   await expect(current).toBeDisabled();
 });
 
-for (const scenario of ['unsupported', 'utf8', 'choice', 'minimum', 'required']) {
+for (const scenario of ['unsupported', 'duplicate', 'short-option', 'utf8', 'choice', 'minimum', 'required']) {
   test(`current forms refuse invalid ${scenario} arguments before invoking`, async ({ page }) => {
     await page.goto('/proof/browser/signal-dom-host.test.html');
     const argument = { name: 'value', value_name: 'Value', value_kind: 'value/text',
       maximum_bytes: 4, choices: [] };
     if (scenario === 'unsupported') argument.value_kind = 'value/unknown';
+    if (scenario === 'duplicate') argument.choices = ['one', 'one'];
+    if (scenario === 'short-option') Object.assign(argument, { choices: ['one', 'é'], minimum_bytes: 3 });
     if (scenario === 'choice') argument.choices = ['one', 'two'];
     if (scenario === 'minimum') argument.minimum_bytes = 3;
     if (scenario === 'required') argument.minimum_bytes = 1;
@@ -360,7 +362,7 @@ for (const scenario of ['unsupported', 'utf8', 'choice', 'minimum', 'required'])
     expect(await page.evaluate(() => globalThis.calls)).toEqual([]);
     const element = page.locator('conduit-owner-face');
     const button = element.getByRole('button', { name: 'Complete task', exact: true });
-    if (scenario === 'unsupported') {
+    if (['unsupported', 'duplicate', 'short-option'].includes(scenario)) {
       await expect(button).toBeDisabled();
       await expect(element.getByText('This input has no supported browser form.', { exact: true })).toBeVisible();
       return;
@@ -1224,7 +1226,7 @@ test('owner refresh does not restore keyboard focus into a transparent encounter
   expect(await page.evaluate(() => globalThis.calls)).toEqual([]);
 });
 
-for (const unavailable of ['disabled', 'inert', 'hidden', 'transparent']) {
+for (const unavailable of ['disabled', 'inert', 'hidden', 'transparent', 'filtered-label', 'masked-input', 'hidden-content']) {
   test(`owner forms refuse unavailable argument controls (${unavailable})`, async ({ page }) => {
     await page.goto('/proof/browser/signal-dom-host.test.html');
     const inputView = { ...view, actions: [{ ...view.actions[0], arguments: [{ name: 'text', value_name: 'Text',
@@ -1239,6 +1241,9 @@ for (const unavailable of ['disabled', 'inert', 'hidden', 'transparent']) {
       if (unavailable === 'inert') input.inert = true;
       if (unavailable === 'hidden') input.hidden = true;
       if (unavailable === 'transparent') input.style.opacity = '0';
+      if (unavailable === 'filtered-label') input.labels[0].style.filter = 'opacity(0)';
+      if (unavailable === 'masked-input') input.style.maskImage = 'linear-gradient(transparent, transparent)';
+      if (unavailable === 'hidden-content') input.labels[0].style.contentVisibility = 'hidden';
       // Adversarial submission cannot admit an argument the user cannot edit.
       element.shadowRoot.querySelector('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     }, { view: inputView, unavailable });
@@ -1247,6 +1252,7 @@ for (const unavailable of ['disabled', 'inert', 'hidden', 'transparent']) {
     await element.evaluate(node => {
       const input = node.shadowRoot.querySelector('input');
       input.disabled = false; input.inert = false; input.hidden = false; input.style.opacity = '';
+      input.labels[0].style.filter = ''; input.style.maskImage = ''; input.labels[0].style.contentVisibility = '';
     });
     const input = element.getByRole('textbox', { name: 'Text', exact: true });
     await input.fill('visible argument');

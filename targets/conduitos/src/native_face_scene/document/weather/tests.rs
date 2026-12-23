@@ -102,3 +102,42 @@ fn picture_frame_preparation_reserves_localized_weather_wording() {
     assert!(localized.retained_bytes > ordinary.retained_bytes);
     assert!(localized.preparation_peak_bytes > ordinary.preparation_peak_bytes);
 }
+
+#[test]
+fn one_weather_face_supports_three_coordinates_and_a_whole_unit_overlay() {
+    let mut face = reading("fresh");
+    let property = face
+        .properties
+        .iter_mut()
+        .find(|p| p.name == "temperature")
+        .unwrap();
+    let FacePropertyValue::TypedValue { bytes, .. } = &mut property.value else {
+        panic!()
+    };
+    *bytes = Quantity::from_decimal(198, -1, Unit::Celsius)
+        .unwrap()
+        .encode()
+        .to_vec();
+    face.text.last_mut().unwrap().text = "Seattle: 19.8 °C, Cloudy.".into();
+    let basis = face.basis.clone();
+    let face = face.with_basis(basis).unwrap();
+    let original = face.clone();
+    let subject = face.subjects.last().unwrap();
+    for (unit, full, compact) in [
+        (Unit::Celsius, "Seattle: 19.8 °C, Cloudy.", "20°C · Cloudy"),
+        (
+            Unit::Fahrenheit,
+            "Seattle: 67.6 °F, Cloudy.",
+            "68°F · Cloudy",
+        ),
+        (Unit::Kelvin, "Seattle: 292.95 K, Cloudy.", "293K · Cloudy"),
+    ] {
+        assert_eq!(summary(&face, subject, Some(unit)).as_deref(), Some(full));
+        assert_eq!(
+            super::overlay(&face, subject, Some(unit)).as_deref(),
+            Some(compact)
+        );
+        assert_eq!(face, original);
+    }
+    assert!(summary(&face, subject, Some(Unit::Percent)).is_none());
+}

@@ -7,7 +7,7 @@ const view = {body_id:'fixture/body',face_id:'fixture/face',face_revision:1,show
   show_state:'prepared',interactions_admitted:false,subjects:[],relationships:[],
   actions:[{identity:'fixture/add',target:'fixture/list',name:'Add item',availability:'available',
     disclosure:'CurrentAction',arguments:[{name:'text',value_name:'Item text',value_kind:'value/text',maximum_bytes:64,choices:[]}]}]};
-for (const attack of ['none','available','misleading-input-aria','empty-input-aria','input-aria-labelledby','misleading-button','misleading-input','hidden','transparent','inert','clipped','pseudo','unnamed','overflow','aria-hidden','role','tabindex','scale','disabled','aria-disabled','aria-label','aria-labelledby','read-only','read-only-forged-enabled','prepared-forged-enabled']) {
+for (const attack of ['none','available','misleading-input-aria','empty-input-aria','input-aria-labelledby','misleading-button','misleading-input','hidden','transparent','inert','clipped','pseudo','unnamed','overflow','aria-hidden','role','tabindex','positive-tabindex','argument-role','argument-tabindex','scale','disabled','aria-disabled','aria-label','aria-labelledby','read-only','read-only-forged-enabled','prepared-forged-enabled']) {
   test(`generic renderer checks named reachable action before Show acknowledgement (${attack})`, async ({page}) => {
     await page.goto('/proof/browser/signal-dom-host.test.html');
     const result = await page.evaluate(async ({view,attack}) => {
@@ -38,6 +38,9 @@ for (const attack of ['none','available','misleading-input-aria','empty-input-ar
       if (attack==='input-aria-labelledby') argument.setAttribute('aria-labelledby','forged-name');
       if (attack==='role') button.setAttribute('role','presentation');
       if (attack==='tabindex') button.tabIndex=-1;
+      if (attack==='positive-tabindex') button.tabIndex=2;
+      if (attack==='argument-role') argument.setAttribute('role','checkbox');
+      if (attack==='argument-tabindex') argument.tabIndex=1;
       if (attack==='disabled') button.disabled=true;
       if (attack.endsWith('forged-enabled')) button.disabled=false;
       if (attack==='aria-disabled') button.setAttribute('aria-disabled','true');
@@ -47,6 +50,27 @@ for (const attack of ['none','available','misleading-input-aria','empty-input-ar
       catch(error) {return {admitted:false,code:error.code};}
     },{view,attack});
     expect(result).toEqual(['none','available','read-only'].includes(attack)?{admitted:true}:{admitted:false,code:'RendererActionInaccessible'});
+  });
+}
+
+for (const [property, value] of [['filter', 'opacity(0)'], ['maskImage', 'linear-gradient(transparent, transparent)']]) {
+  test(`owner preparation refuses concealed controls through a shadow host ancestor (${property})`, async ({ page }) => {
+    await page.goto('/proof/browser/signal-dom-host.test.html');
+    const result = await page.evaluate(async ({ view, property, value }) => {
+      await import('/targets/browser/handbook/owner-face-component.mjs');
+      const { assertOwnerFaceReachability } = await import('/targets/browser/handbook/owner-face-reachability.mjs');
+      const element = document.createElement('conduit-owner-face');
+      const wrapper = document.createElement('section');
+      document.body.replaceChildren(wrapper);
+      wrapper.append(element);
+      element.show(view, { invoke: async () => { throw new Error('preparation cannot invoke'); } });
+      assertOwnerFaceReachability(element, view);
+      wrapper.style[property] = value;
+      try { assertOwnerFaceReachability(element, view); }
+      catch (error) { return error.code; }
+      return 'admitted';
+    }, { view, property, value });
+    expect(result).toBe('RendererActionInaccessible');
   });
 }
 
@@ -213,5 +237,53 @@ for (const behavior of ['auto', 'smooth']) {
     await page.keyboard.press('Enter');
     const result = await page.evaluate(() => ({ calls: globalThis.calls.length, diagnostic: globalThis.guardDiagnostic }));
     expect(result, JSON.stringify(result)).toMatchObject({ calls: 1 });
+  });
+}
+
+for (const change of ['none', 'swapped-name', 'missing-name', 'wrong-caption', 'wrong-subject', 'hidden-subject']) {
+  test(`collection actions keep visible and accessible item names aligned (${change})`, async ({page}) => {
+    await page.goto('/proof/browser/signal-dom-host.test.html');
+    const result = await page.evaluate(async ({base, change}) => {
+      await import('/targets/browser/handbook/owner-face-component.mjs');
+      const {projectFaceCollections} = await import('/targets/browser/handbook/owner-participation.mjs');
+      const {assertOwnerFaceReachability} = await import('/targets/browser/handbook/owner-face-reachability.mjs');
+      const items = ['Milk', 'Tea'].map((name, index) => ({
+        identity: `item/${index}`, name, role: 'Item', disclosure: 'Primary',
+        text: [], properties: [], flags: [{name: 'complete', value: false}],
+      }));
+      const view = {...base, show_state: 'available', interactions_admitted: true,
+        subjects: [{identity: 'list', name: 'Shopping', role: 'Collection', disclosure: 'Primary', text: []},
+          ...items, {identity: 'status', role: 'Status', text: ['2 things left · 0 completed']}],
+        relationships: [...items.map(item => item.identity), 'status'].map(target => ({source: 'list', target, kind: 'Contains'})),
+        actions: items.map((item, index) => ({identity: `complete/${index}`, target: item.identity,
+          name: 'Complete', availability: 'available', disclosure: 'CurrentAction', arguments: []}))};
+      const element = document.createElement('conduit-owner-face');
+      document.body.replaceChildren(element);
+      globalThis.calls = [];
+      element.show(view, {projectCollections: projectFaceCollections, invoke: async request => globalThis.calls.push(request)});
+      const link = element.shadowRoot.querySelector('link');
+      if (!link.sheet) await new Promise((resolve, reject) => {
+        link.addEventListener('load', resolve, {once:true});
+        link.addEventListener('error', reject, {once:true});
+      });
+      const row = element.shadowRoot.querySelector('.owner-face-items li');
+      const button = row.querySelector('button');
+      const subject = row.querySelector('.owner-face-item-name');
+      if (change === 'swapped-name') button.setAttribute('aria-label', 'Complete Tea');
+      if (change === 'missing-name') button.removeAttribute('aria-label');
+      if (change === 'wrong-caption') button.textContent = 'Discard';
+      if (change === 'wrong-subject') subject.textContent = 'Tea';
+      if (change === 'hidden-subject') subject.hidden = true;
+      try { assertOwnerFaceReachability(element, view); return 'admitted'; }
+      catch (error) { return error.code; }
+    }, {base: view, change});
+    expect(result).toBe(change === 'none' ? 'admitted' : 'RendererActionInaccessible');
+    expect(await page.evaluate(() => globalThis.calls.length)).toBe(0);
+    if (change === 'none') {
+      await page.keyboard.press('Tab');
+      await expect(page.getByRole('button', {name:'Complete Milk', exact:true})).toBeFocused();
+      await page.keyboard.press('Enter');
+      expect(await page.evaluate(() => globalThis.calls.map(call => call.action.target))).toEqual(['item/0']);
+    }
   });
 }

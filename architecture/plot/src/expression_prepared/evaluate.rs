@@ -198,7 +198,7 @@ pub(super) fn evaluate_scoped<'a>(
 #[derive(Clone, Copy)]
 pub(super) struct InvocationInput<'a> {
     bytes: &'a [u8],
-    structured: Option<conduit_core::ValidatedCanonicalStructuredValue<'a>>,
+    validated_type: Option<&'a [u8]>,
 }
 
 impl<'a> InvocationInput<'a> {
@@ -220,7 +220,7 @@ impl PreparedPortableExpressionEvaluator {
         self.evaluate_invocation(
             InvocationInput {
                 bytes: input,
-                structured: None,
+                validated_type: None,
             },
             locals,
         )
@@ -265,16 +265,17 @@ impl PreparedPortableExpressionEvaluator {
                 )?;
                 Some(*kind)
             }
-            PreparedInput::Structured(expected, ..) => {
-                let validated = match invocation.structured {
-                    Some(validated) => validated,
-                    None => conduit_core::validate_canonical_structured_value(input)
-                        .map_err(|_| Refusal::InvalidInput)?,
-                };
-                if validated.type_bytes() != expected.as_ref() {
-                    return Err(Refusal::InvalidInput);
+            PreparedInput::Structured(schema, ..) => {
+                // Children see the same immutable bytes. Only share a successful
+                // validation with children expecting the exact same Type.
+                if let Some(prefix) = invocation.validated_type {
+                    if prefix != schema.type_bytes() {
+                        return Err(Refusal::InvalidInput);
+                    }
+                } else {
+                    schema.validate(input).map_err(|_| Refusal::InvalidInput)?;
+                    invocation.validated_type = Some(&input[..schema.type_bytes().len()]);
                 }
-                invocation.structured = Some(validated);
                 None
             }
         };

@@ -409,3 +409,34 @@ fn reading_and_background_pointer_cancel_command_drafts_without_submission() {
         assert_eq!(scene.face(), &face);
     }
 }
+
+#[test]
+fn leaving_a_highlighted_source_choice_never_submits_a_replacement() {
+    let face = finite_field();
+    let show = tests::fixture::show(&face);
+    for usage in [43, 59, 60, 75, 78, 0] {
+        let mut scene = NativeFaceScene::prepare(face.clone(), 640, 480).unwrap();
+        scene
+            .focus_named(&FaceFocusRequest {
+                action_id: "edit".into(),
+                argument_name: Some("value".into()),
+            })
+            .unwrap();
+        scene.key(press(79), &show, 1).unwrap();
+        assert!(scene.has_pending_input());
+        let result = if usage == 0 {
+            scene.pointer(639, 479, &show, 2)
+        } else {
+            scene.key(press(usage), &show, 2)
+        };
+        assert!(
+            matches!(result.unwrap(), FaceSceneInput::Changed),
+            "usage {usage}"
+        );
+        assert_eq!(scene.face(), &face);
+        assert_eq!(text_field::current(scene.face(), 0), Some("auto"));
+        if scene.focused().is_none_or(|control| control.action != 0) || usage != 43 {
+            assert!(!scene.has_pending_input(), "usage {usage}");
+        }
+    }
+}
