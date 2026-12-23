@@ -28,6 +28,8 @@ fn prepare_standard_catalogs() -> Result<(StartupCatalog, ProfileCatalog), PlotE
         .map_err(PlotEditorError::Catalog)?;
     conduit_semantic_catalog::install_text_pipeline_catalogs(&mut startup, &mut profile)
         .map_err(PlotEditorError::Catalog)?;
+    conduit_semantic_catalog::install_flow_state_catalogs(&mut startup, &mut profile)
+        .map_err(PlotEditorError::Catalog)?;
     conduit_semantic_catalog::install_text_state_catalogs(&mut startup, &mut profile)
         .map_err(PlotEditorError::Catalog)?;
     conduit_text::install_morse_catalogs(&mut startup, &mut profile)

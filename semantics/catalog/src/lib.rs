@@ -352,8 +352,8 @@ pub use audio_dsp_catalog::*;
 mod audio_dsp_frame_program;
 #[cfg(feature = "plot-catalog")]
 pub use audio_dsp_frame_program::{
-    DspBlockControl, DspPcmBlockRefusal, PreparedDspFrameProgram, PreparedDspPcmBlock,
-    MAXIMUM_DSP_BLOCK_FRAMES,
+    DspBlockControl, DspPcmBlockRefusal, LowPassRefusal, PreparedDspFrameProgram,
+    PreparedDspPcmBlock, PreparedPcmLowPass, MAXIMUM_DSP_BLOCK_FRAMES,
 };
 #[cfg(feature = "plot-catalog")]
 mod audio_dsp_package;
@@ -377,7 +377,7 @@ mod sound_catalog;
 pub use sound_catalog::{
     install_audio_capture_push_to_talk_catalog, install_audio_continuous_play_catalog,
     install_audio_continuous_tone_catalog, install_audio_gain_catalog, install_audio_play_catalog,
-    install_audio_tone_catalog, install_sound_catalogs,
+    install_audio_tone_catalog, install_pcm_low_pass_catalog, install_sound_catalogs,
 };
 #[cfg(feature = "plot-catalog")]
 mod structured_music_plot;

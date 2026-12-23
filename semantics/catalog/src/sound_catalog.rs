@@ -103,6 +103,19 @@ pub fn install_audio_gain_catalog(
     )
 }
 
+/// Install only the portable `audio/dsp/low-pass` transform contract.
+pub fn install_pcm_low_pass_catalog(
+    startup: &mut conduit_plot::StartupCatalog,
+    profile: &mut conduit_plot::ProfileCatalog,
+) -> Result<(), String> {
+    install_contract(
+        startup,
+        profile,
+        super::pcm_low_pass_contract(),
+        super::PCM_LOW_PASS_REVISION,
+    )
+}
+
 fn install_semantic_contract(
     startup: &mut conduit_plot::StartupCatalog,
     profile: &mut conduit_plot::ProfileCatalog,
