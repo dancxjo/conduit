@@ -4,6 +4,8 @@ with language/source-check/digest as SourceCheckDigest
 with language/source-check/label as SourceCheckLabel
 with language/source-check/snapshot as SourceCheckSnapshot
 with language/source-check/context as SourceCheckContext
+with language/source-check/reply as SourceCheckReply
+with language/source-check/refusal as SourceCheckRefusal
 
 type WorksetProposalIdentity = Text <= 64B not in [""]
 type WorksetProposalPlot = {
@@ -52,3 +54,28 @@ plot propose-retain-one (
 plot propose-replace (
     addition: WorksetProposalAddition >> proposal: WorksetProposalInfo
 ) = { schema_version: 1, expected_body_id: .observed.body_id, expected_workload_revision: .observed.workload_revision, proposed_workset: [{ source_document_id: .checked.snapshot.source_document_id, checked_plot_id: .checked.checked_plot_id }], candidate_source: checked(.checked) }
+
+# Only an accepted report with the requested entry can name a candidate.
+# A failed check must never turn into a proposal to remove a resident.
+type WorksetReview =
+    selected WorksetProposalCheckedSource
+    | missing_entry
+    | rejected
+    | refused SourceCheckRefusal
+    | not_prepared
+
+plot review-checked-source (
+    reply: SourceCheckReply >> review: WorksetReview
+) = (
+    . is checked ? (
+        .checked.check is accepted ? (
+            .checked.candidate.checked_plot_id is some ?
+                selected({
+                    snapshot: .checked.snapshot,
+                    context: .checked.context,
+                    entry: .checked.requested_entry,
+                    checked_plot_id: .checked.candidate.checked_plot_id.some
+                }) : WorksetReview.missing_entry
+        ) : WorksetReview.rejected
+    ) : . is refused ? refused(.refused) : WorksetReview.not_prepared
+)

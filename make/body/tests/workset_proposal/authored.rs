@@ -13,6 +13,8 @@ fn declaration() -> CheckedSyntaxDocument {
         ("SourceCheckLabel", "label"),
         ("SourceCheckSnapshot", "snapshot"),
         ("SourceCheckContext", "context"),
+        ("SourceCheckReply", "reply"),
+        ("SourceCheckRefusal", "refusal"),
     ] {
         let native = check_types
             .native_types
@@ -103,73 +105,6 @@ fn plot_value(ty: &StructuredInfoType, plot: &ResidentPlot) -> StructuredInfoVal
                 text(
                     &field_type(ty, "checked_plot_id"),
                     plot.checked_plot_id.as_str(),
-                ),
-            ),
-        ],
-    )
-}
-fn checked_source(ty: &StructuredInfoType, report: &SourceCheckInfoV1) -> StructuredInfoValue {
-    let snapshot = field_type(ty, "snapshot");
-    let context = field_type(ty, "context");
-    record(
-        ty,
-        vec![
-            (
-                "snapshot",
-                record(
-                    &snapshot,
-                    vec![
-                        (
-                            "owner",
-                            text(&field_type(&snapshot, "owner"), &report.snapshot.owner),
-                        ),
-                        (
-                            "generation",
-                            StructuredInfoValue::leaf(
-                                field_type(&snapshot, "generation"),
-                                report.snapshot.generation.to_le_bytes().to_vec(),
-                            )
-                            .unwrap(),
-                        ),
-                        (
-                            "sha256",
-                            text(&field_type(&snapshot, "sha256"), &report.snapshot.sha256),
-                        ),
-                        (
-                            "source_document_id",
-                            text(
-                                &field_type(&snapshot, "source_document_id"),
-                                &report.snapshot.source_document_id,
-                            ),
-                        ),
-                    ],
-                ),
-            ),
-            (
-                "context",
-                record(
-                    &context,
-                    [
-                        ("grammar_edition", &report.context.grammar_edition),
-                        ("catalog", &report.context.catalog),
-                        ("kinds_fores", &report.context.kinds_fores),
-                        ("types_laws", &report.context.types_laws),
-                        ("backs", &report.context.backs),
-                    ]
-                    .into_iter()
-                    .map(|(name, value)| (name, text(&field_type(&context, name), value)))
-                    .collect(),
-                ),
-            ),
-            (
-                "entry",
-                text(&field_type(ty, "entry"), &report.requested_entry),
-            ),
-            (
-                "checked_plot_id",
-                text(
-                    &field_type(ty, "checked_plot_id"),
-                    report.candidate.checked_plot_id.as_deref().unwrap(),
                 ),
             ),
         ],
@@ -290,6 +225,19 @@ fn add_input(
     a: &ResidentPlot,
     checked: &SourceCheckInfoV1,
 ) -> Vec<u8> {
+    let packet = SourceCheckNativeSchema::prepare()
+        .unwrap()
+        .encode_reply(SourceCheckReply::Checked(checked), 64 * 1024)
+        .unwrap();
+    reviewed_input(add, observed, a, review::review(&packet, "selected"))
+}
+
+fn reviewed_input(
+    add: &PortableExpressionProgram,
+    observed: &Body,
+    a: &ResidentPlot,
+    selected: StructuredInfoValue,
+) -> Vec<u8> {
     record(
         &add.input_type,
         vec![
@@ -297,10 +245,7 @@ fn add_input(
                 "observed",
                 observation(&field_type(&add.input_type, "observed"), observed, a),
             ),
-            (
-                "checked",
-                checked_source(&field_type(&add.input_type, "checked"), checked),
-            ),
+            ("checked", selected),
         ],
     )
     .canonical_bytes()
@@ -359,3 +304,6 @@ fn checked_authored_plots_emit_addition_and_later_removal_as_typed_info() {
 
 #[path = "native.rs"]
 mod native;
+
+#[path = "review.rs"]
+mod review;

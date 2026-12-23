@@ -3,7 +3,7 @@ use super::*;
 use conduit_plot::rust_binding::{
     PreparedNativeAdmission, PreparedNativeBounds, PreparedNativeProgress,
 };
-fn admission<'a>(
+pub(super) fn admission<'a>(
     document: &'a CheckedSyntaxDocument,
     name: &str,
     bytes: &[u8],
