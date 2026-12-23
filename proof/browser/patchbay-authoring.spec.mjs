@@ -339,21 +339,23 @@ async function selectRole(page, role, name = null) {
 }
 
 async function clickEdit(page, locator) {
-  const next = await clickInteraction(page, locator);
+  const next = await clickInteraction(page, locator, "edit");
   expect(next.interaction.last_disposition).toBe("Succeeded");
   return next;
 }
 
-async function clickInteraction(page, locator) {
+async function clickInteraction(page, locator, expectedKind) {
   const before = await current(page);
-  const response = page.waitForResponse(candidate =>
-    candidate.url().endsWith("/api/interaction") && candidate.request().method() === "POST");
-  const failed = page.waitForEvent("requestfailed", {
-    predicate: request => request.url().endsWith("/api/interaction") && request.method() === "POST",
-  }).then(request => { throw new Error(`Interaction delivery failed: ${request.failure()?.errorText}`); });
-  const deliveredResponse = Promise.race([response, failed]);
-  await locator.click();
-  const delivered = await deliveredResponse;
+  // Observe only a request started by this gesture. A late failure from
+  // opening the Plot must never stand in for the following edit.
+  const [request] = await Promise.all([
+    page.waitForRequest(candidate =>
+      candidate.url().endsWith("/api/interaction") && candidate.method() === "POST"
+      && (!expectedKind || candidate.postDataJSON().kind === expectedKind)),
+    locator.click(),
+  ]);
+  const delivered = await request.response();
+  if (!delivered) throw new Error(`Interaction delivery failed: ${request.failure()?.errorText}`);
   expect(delivered.ok()).toBe(true);
   await expect.poll(async () => (await current(page)).interaction.last_disposition).toBe("Succeeded");
   const acknowledged = await current(page);
@@ -531,7 +533,13 @@ test("actual browser entrance authors, saves, plans, and plays one canonical Plo
   }
 });
 
-test("Patchbay authors and reopens a DSP playback graph", async ({ page }, info) => {
+for (const { suffix, gain, pitch, filter = false } of [
+  { suffix: "", gain: false, pitch: false },
+  { suffix: " with adjustable gain", gain: true, pitch: false },
+  { suffix: " with retained pitch", gain: true, pitch: true },
+  { suffix: " with two low-pass filters", gain: true, pitch: true, filter: true },
+]) {
+test(`Patchbay authors and reopens a DSP playback graph${suffix}`, async ({ page }, info) => {
   test.setTimeout(90_000);
   const server = await startAuthoringEntrance();
   const open = () => page.getByRole("button", { name: "Open Plot Empty Plot", exact: true }).click();
@@ -542,44 +550,111 @@ test("Patchbay authors and reopens a DSP playback graph", async ({ page }, info)
     await open();
     await expect(gears).toHaveCount(0);
     const search = page.getByRole("searchbox", { name: "Find Plots, Gears, and Parts" });
-    for (const name of ["Request bounded audio intervals", "Render periodic instrument", "Play audio"]) {
+    const names = gain
+      ? ["Recurring interval ticks", "Generate continuous tone blocks", "Apply bounded PCM gain", "Scalar literal", "Play continuous audio"]
+      : ["Request bounded audio intervals", "Render periodic instrument", "Play audio"];
+    if (filter) names.push("One-pole low-pass filter", "One-pole low-pass filter");
+    for (const name of names) {
       await search.fill(name);
       await clickEdit(page, page.getByRole("button", { name: `Place ${name} Gear`, exact: true }));
     }
-    await expect(gears).toHaveCount(3);
+    await expect(gears).toHaveCount(names.length);
     await search.fill("pcm");
     await expect(page.getByRole("button", { name: "Place Render periodic instrument Gear", exact: true })).toBeVisible();
     await page.screenshot({ path: info.outputPath("dsp-patchbay-palette.png") });
 
+    if (gain) {
+      await selectRole(page, "Gear", "making/every Gear");
+      await page.getByRole("textbox", { name: "Configure freq", exact: true }).fill("40ms");
+      await clickEdit(page, page.locator("#authoring-actions").getByRole("button", { name: "Apply" }));
+      await selectRole(page, "Gear", "making/literal Gear");
+      await page.getByRole("textbox", { name: "Configure value" }).fill("500000");
+      await clickEdit(page, page.locator("#authoring-actions").getByRole("button", { name: "Apply" }));
+    }
+    if (filter) {
+      await selectRole(page, "Gear", "making/low-pass Gear");
+      const retention = page.getByRole("textbox", { name: "Configure retention-q14", exact: true });
+      await expect(retention).toHaveValue("8192");
+      await retention.fill("12345");
+      await clickEdit(page, page.locator("#authoring-actions").getByRole("button", { name: "Apply" }));
+    }
     const { face } = await current(page);
     const property = (subject, name) => {
       const value = face.properties.find(item => item.subject === subject && item.name === name)?.value;
       return value?.Identity ?? value?.Text;
     };
-    const port = (kind, direction) => {
-      const gear = face.subjects.find(subject => subject.role === "Gear" && property(subject.identity, "kind-id") === kind);
+    const port = (kind, direction, id) => {
+      const gear = face.subjects.find(subject => subject.role === "Gear" &&
+        (kind.startsWith("gear/") ? property(subject.identity, "semantic-id") : property(subject.identity, "kind-id")) === kind);
       expect(gear, kind).toBeDefined();
       const binding = face.relationships.find(relation =>
         relation.kind === "Contains" && relation.source === gear.identity
-        && property(relation.target, "direction") === direction);
+        && property(relation.target, "direction") === direction
+        && (!id || property(relation.target, "port-id") === id));
       expect(binding, `${kind} ${direction}`).toBeDefined();
       return binding.target;
     };
-    for (const [source, sink] of [
+    const wires = gain ? [
+      ["time/every", "audio/continuous-tone", "cadence"],
+      ...(filter ? [
+        ["audio/continuous-tone", "gear/making/low-pass", "source-audio"],
+        ["gear/making/low-pass", "gear/making/low-pass-2", "source-audio"],
+        ["gear/making/low-pass-2", "audio/apply-gain", "source-audio"],
+      ] : [["audio/continuous-tone", "audio/apply-gain", "source-audio"]]),
+      ["scalar/literal", "audio/apply-gain", "amplitude"],
+      ["audio/apply-gain", "audio/continuous-play"],
+    ] : [
       ["audio/render-demand", "audio/dsp/render-periodic"],
       ["audio/dsp/render-periodic", "audio/play"],
-    ]) {
+    ];
+    if (pitch) {
+      const input = port("audio/continuous-tone", "receiving", "frequency");
+      await selectRole(page, "Port", `subject:${input}`);
+      await page.getByRole("textbox", { name: "Initial frequency", exact: true }).fill("440Hz");
+      await clickEdit(page, page.getByRole("button", { name: "Keep frequency", exact: true }));
+      await expect(gears).toHaveCount(names.length + 1);
+      await expect(cords).toHaveCount(1);
+      await expect(page.getByRole("button", { name: "Keep frequency", exact: true })).toHaveCount(0);
+    }
+    for (const [source, sink, input] of wires) {
       await selectRole(page, "Port", `subject:${port(source, "outgoing")}`);
       await page.getByRole("button", { name: "Start Cord here", exact: true }).click();
-      await selectRole(page, "Port", `subject:${port(sink, "receiving")}`);
+      if (filter && source === "time/every") {
+        const wrong = port("gear/making/low-pass", "receiving", "source-audio");
+        await expect(page.getByRole("button", { name: "Cord source selected", exact: true })).toBeVisible();
+        await selectRole(page, "Port", `subject:${wrong}`);
+        const actions = page.locator("#authoring-actions");
+        await expect(actions.getByRole("button", { name: "Connect selected output here" })).toHaveCount(0);
+        await expect(actions).toContainText(/incompatible|mismatch|does not match|cannot connect/i);
+        await expect(cords).toHaveCount(1);
+      }
+      await selectRole(page, "Port", `subject:${port(sink, "receiving", input)}`);
       await clickEdit(page, page.getByRole("button", { name: "Connect selected output here", exact: true }));
     }
-    await expect(cords).toHaveCount(2);
+    await expect(cords).toHaveCount(wires.length + Number(pitch));
     await page.getByRole("button", { name: "Fit", exact: true }).click();
     await page.screenshot({ path: info.outputPath("dsp-patchbay-wired.png") });
     const saved = await clickInteraction(page, page.getByRole("button", { name: "Save Plot", exact: true }));
     expect(saved.authoring.saved_revision).toBe(saved.authoring.source_revision);
 
+    if (gain) {
+      const source = await readFile(server.source, "utf8");
+      if (pitch) {
+        expect(source).toContain("keep Frequency(440Hz) for this play");
+        expect(source).toContain("pitch.current >> continuous-tone.frequency");
+      }
+      if (filter) {
+        expect(source).toContain("low-pass: audio/dsp/low-pass(12345)");
+        expect(source).toContain("low-pass-2: audio/dsp/low-pass(8192)");
+        expect(source).toContain("continuous-tone.audio >> low-pass.source-audio");
+        expect(source).toContain("low-pass.audio >> low-pass-2.source-audio");
+        expect(source).toContain("low-pass-2.audio >> apply-gain.source-audio");
+      }
+      expect(source).toContain("time/every(40ms)");
+      expect(source).toContain("every.tick >> continuous-tone.cadence");
+      expect(source).toContain("scalar/literal(500000)");
+      expect(source).toContain("audio/apply-gain");
+    }
     const stopped = new Promise(resolve => server.child.once("exit", resolve));
     server.child.kill("SIGTERM");
     await stopped;
@@ -587,8 +662,8 @@ test("Patchbay authors and reopens a DSP playback graph", async ({ page }, info)
     server.child = reopened.child;
     await page.goto(reopened.url);
     await open();
-    await expect(gears).toHaveCount(3);
-    await expect(cords).toHaveCount(2);
+    await expect(gears).toHaveCount(names.length + Number(pitch));
+    await expect(cords).toHaveCount(wires.length + Number(pitch));
     const restored = await current(page);
     expect(restored.authoring.source_document_id).toBe(saved.authoring.source_document_id);
     expect(restored.authoring.expanded_plot_id).toBe(saved.authoring.expanded_plot_id);
@@ -599,3 +674,4 @@ test("Patchbay authors and reopens a DSP playback graph", async ({ page }, info)
     await rm(server.directory, { recursive: true, force: true });
   }
 });
+}

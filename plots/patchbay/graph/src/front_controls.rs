@@ -78,9 +78,25 @@ pub struct FaceInteraction {
 }
 
 pub fn project_controls(gear: &CheckedGear) -> Result<Vec<FaceControl>, PatchbayGraphError> {
-    let Some(contract) = conduit_semantic_catalog::supported_nucleus_contracts()
-        .into_iter()
-        .find(|contract| contract.kind_id == gear.kind_id)
+    project_with_palette(gear, &control_palette()?)
+}
+
+pub(crate) fn control_palette() -> Result<conduit_semantic_catalog::GearPalette, PatchbayGraphError>
+{
+    conduit_semantic_catalog::GearPalette::standard()
+        .map_err(|_| PatchbayGraphError::InvalidConfigurationContract)
+}
+
+pub(crate) fn project_with_palette(
+    gear: &CheckedGear,
+    palette: &conduit_semantic_catalog::GearPalette,
+) -> Result<Vec<FaceControl>, PatchbayGraphError> {
+    // Only expose controls for the exact revision offered by the maker.
+    // Expanded expression internals also carry configuration, but are not
+    // editable Gear invocations.
+    let Some(contract) = palette
+        .find(&gear.kind_id)
+        .filter(|entry| entry.kind_contract_revision == gear.kind_contract_revision)
     else {
         return Ok(Vec::new());
     };
@@ -89,7 +105,7 @@ pub fn project_controls(gear: &CheckedGear) -> Result<Vec<FaceControl>, Patchbay
     }
     contract
         .configuration
-        .into_iter()
+        .iter()
         .map(|field| {
             let value = gear
                 .configuration
@@ -181,7 +197,7 @@ pub fn project_controls(gear: &CheckedGear) -> Result<Vec<FaceControl>, Patchbay
             };
             let interaction = project_interaction(gear, &field.key, &value, &field.rule)?;
             Ok(FaceControl {
-                key: field.key,
+                key: field.key.clone(),
                 value,
                 kind,
                 interaction,

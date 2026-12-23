@@ -1,3 +1,5 @@
+#[path = "dsp_package/low_pass.rs"]
+mod low_pass;
 use conduit_core::PortTemporal;
 use conduit_plot::{
     check_syntax_document, expand_canonical_plot_for_authoring, parse_syntax_document,

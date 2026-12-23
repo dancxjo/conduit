@@ -45,15 +45,11 @@ impl PlotEditor {
                 "configuration is not representable by the common interaction contract".into(),
             )
         })?;
-        let field = conduit_semantic_catalog::supported_nucleus_contracts()
-            .into_iter()
-            .find(|contract| contract.kind_id == gear.kind_id)
-            .and_then(|contract| {
-                contract
-                    .configuration
-                    .into_iter()
-                    .find(|field| field.key == key)
-            })
+        let field = self
+            .profile_catalog
+            .canonical_kind(&gear.kind_id)
+            .filter(|contract| contract.kind_contract_revision == gear.kind_contract_revision)
+            .and_then(|contract| contract.configuration.iter().find(|field| field.key == key))
             .ok_or_else(|| PlotEditorError::UnknownConfiguration(key.into()))?;
         proposal
             .validate_against(&interaction.contract, &interaction.state)
@@ -97,17 +93,13 @@ impl PlotEditor {
             .iter()
             .find(|control| control.key == key)
             .ok_or_else(|| PlotEditorError::UnknownConfiguration(key.into()))?;
-        let field = conduit_semantic_catalog::supported_nucleus_contracts()
-            .into_iter()
-            .find(|contract| contract.kind_id == gear.kind_id)
-            .and_then(|contract| {
-                contract
-                    .configuration
-                    .into_iter()
-                    .find(|field| field.key == key)
-            })
+        let field = self
+            .profile_catalog
+            .canonical_kind(&gear.kind_id)
+            .filter(|contract| contract.kind_contract_revision == gear.kind_contract_revision)
+            .and_then(|contract| contract.configuration.iter().find(|field| field.key == key))
             .ok_or_else(|| PlotEditorError::UnknownConfiguration(key.into()))?;
-        conduit_plot::validate_configuration_value(&field, &value)
+        conduit_plot::validate_configuration_value(field, &value)
             .map_err(|error| PlotEditorError::InvalidConfiguration(error.to_string()))?;
         let interaction = control.interaction.as_ref().ok_or_else(|| {
             PlotEditorError::InvalidConfiguration(
@@ -146,11 +138,8 @@ impl PlotEditor {
             .iter()
             .find(|gear| gear.gear_id.as_str() == expanded_gear_id)
             .ok_or_else(|| PlotEditorError::UnknownGear(gear_name.into()))?;
-        let contract = conduit_semantic_catalog::supported_nucleus_contracts()
-            .into_iter()
-            .find(|contract| contract.kind_id == gear.kind_id)
-            .ok_or_else(|| PlotEditorError::UnknownConfiguration(key.into()))?;
-        let field = contract
+        let field = gear
+            .semantic_contract
             .configuration
             .iter()
             .find(|field| field.key == key)
@@ -182,7 +171,8 @@ impl PlotEditor {
                 unreachable!()
             };
             candidate.replace_range(value.span.start..value.span.end, &spelling);
-        } else if let Some(Argument::Positional(expression)) = contract
+        } else if let Some(Argument::Positional(expression)) = gear
+            .semantic_contract
             .configuration
             .iter()
             .position(|candidate| candidate.key == key)

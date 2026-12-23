@@ -1,4 +1,7 @@
 //! Host-neutral sound/music semantic waist.
+#[path = "sound_one_pole.rs"]
+mod one_pole;
+pub use one_pole::*;
 #[path = "sound_stream_bounds.rs"]
 mod stream_bounds;
 pub use stream_bounds::*;
