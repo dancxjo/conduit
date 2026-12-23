@@ -39,6 +39,17 @@ fn captured() -> (HostId, BootId, Vec<u8>, Vec<u8>) {
     (h, b, input, output)
 }
 #[test]
+fn full_owner_membership_fits_the_body_discovery_envelope() {
+    let ad = host("full-owner".into(), "full-boot".into());
+    assert_eq!(ad.capabilities.len(), 146);
+    assert!(ad.capabilities.len() <= conduit_body::MAX_CANDIDATE_CAPABILITIES);
+    assert!(
+        serde_json::to_vec(&ad).unwrap().len()
+            <= conduit_body::MAX_CANDIDATE_ADVERTISEMENT_BYTES as usize
+    );
+}
+
+#[test]
 fn compiled_boot_cache_and_real_interfaces_fit_separate_admitted_profile() {
     reset().unwrap();
     let ((h, b, input, output), peak, allocations) = allocation_probe::measure(captured);

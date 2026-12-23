@@ -158,6 +158,7 @@ fn build_common_catalogs() -> Result<InstalledCatalogs, String> {
     )?;
     conduit_semantic_catalog::install_audio_tone_catalog(&mut startup, &mut profile)?;
     conduit_semantic_catalog::install_audio_continuous_tone_catalog(&mut startup, &mut profile)?;
+    conduit_semantic_catalog::install_pcm_low_pass_catalog(&mut startup, &mut profile)?;
     conduit_semantic_catalog::install_audio_gain_catalog(&mut startup, &mut profile)?;
     startup.insert_value_kind_alias(
         "PcmFrames",

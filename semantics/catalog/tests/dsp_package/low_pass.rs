@@ -107,3 +107,39 @@ fn low_pass_enforces_pcm_profile_before_advancing_history() {
         block(7, 0, false, &[1])
     );
 }
+
+#[test]
+fn qualified_block_matches_the_portable_filter() {
+    for weight in [0, 1, 8192, 12345, 16383] {
+        let mut fast = PreparedPcmLowPass::prepare_q14_block(weight).unwrap();
+        let mut portable = PreparedPcmLowPass::prepare_member(weight).unwrap();
+        let samples: Vec<i16> = (0..2000)
+            .map(|i| ((i * 7919) % 65535 - 32767) as i16)
+            .collect();
+        for input in [
+            block(1, 0, false, &samples[..137]),
+            block(1, 137, false, &samples[137..]),
+            block(1, 9000, true, &[-32767, 32767, -1, 0, 1]),
+        ] {
+            let expected = portable.stage(&input).unwrap();
+            let (_, cost) = allocation_probe::observe(|| {
+                assert_eq!(fast.stage(&input).unwrap(), expected);
+                assert_eq!(fast.stage(&input), Err(Pending));
+                fast.discard();
+                assert_eq!(fast.stage(&input).unwrap(), expected);
+                assert!(fast.commit());
+            });
+            assert_eq!(cost.allocations, 0);
+            assert_eq!(cost.reallocations, 0);
+            assert!(portable.commit());
+        }
+        assert_eq!(
+            fast.stage(&block(1, 9005, false, &[7, i16::MIN])),
+            Err(InvalidSample)
+        );
+        let tail = block(1, 9005, false, &[1, 0]);
+        assert_eq!(fast.stage(&tail), portable.stage(&tail));
+        fast.cancel();
+        assert_eq!(fast.stage(&tail), Err(Cancelled));
+    }
+}

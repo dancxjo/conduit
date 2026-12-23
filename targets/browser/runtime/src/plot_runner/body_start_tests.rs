@@ -479,3 +479,6 @@ fn two_play_scoped_frequency_cells_install_in_one_body_and_cancel() {
     assert_eq!(session.active_play_id, started.play.active_play_id);
     assert_eq!(session.cancel().unwrap().disposition, "cancelled");
 }
+
+#[path = "audio_filter_tests.rs"]
+mod audio_filter_tests;
