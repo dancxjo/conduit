@@ -3,6 +3,7 @@
 //! Nested Plots have already expanded to exact leaf Gears. Retain their Source
 //! paths instead of minting a second graph or an author-trusted effect label.
 //! These preparation facts are not realization eligibility or confinement.
+mod selected;
 use crate::prelude::*;
 use crate::{CheckedGear, ExpandedCanonicalPlot, ExpandedGearProvenance, Span};
 use conduit_core::{
@@ -10,6 +11,7 @@ use conduit_core::{
     SemanticDependence, SemanticWorkKnowledge, SuspensionBehavior, TemporalStateBehavior,
     VariabilityBehavior,
 };
+pub use selected::*;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EffectInferenceRefusal {
@@ -22,6 +24,11 @@ pub enum EffectInferenceRefusal {
         span: Span,
     },
     UnresolvedPool(String),
+    PoolFact {
+        pool: String,
+        capability: String,
+        refusal: PureExpressionRefusal,
+    },
     SemanticFact {
         gear: String,
         span: Span,
@@ -98,16 +105,8 @@ pub struct InferredPlotEffects<'a> {
     leaves: Vec<GearEffectFacts<'a>>,
 }
 impl ExpandedCanonicalPlot {
-    /// Bound retained inference by the total graph/provenance item count.
-    /// Compiler preparation retains its separate work/storage rules; this
-    /// does not alter any existing compiler, Plan or Play admission limit.
-    pub fn infer_semantic_effects<'a>(
-        &'a self,
-        document: &'a crate::CheckedSyntaxDocument,
-        catalog: &crate::ProfileCatalog,
-        maximum_items: usize,
-    ) -> Result<InferredPlotEffects<'a>, EffectInferenceRefusal> {
-        let count = [
+    fn effect_item_count(&self) -> Option<usize> {
+        [
             self.gears.len(),
             self.connections.len(),
             self.provenance.len(),
@@ -117,7 +116,18 @@ impl ExpandedCanonicalPlot {
             self.realization_backs.len(),
         ]
         .into_iter()
-        .try_fold(0usize, |total, next| total.checked_add(next));
+        .try_fold(0usize, |total, next| total.checked_add(next))
+    }
+    /// Bound retained inference by the total graph/provenance item count.
+    /// Compiler preparation retains its separate work/storage rules; this
+    /// does not alter any existing compiler, Plan or Play admission limit.
+    pub fn infer_semantic_effects<'a>(
+        &'a self,
+        document: &'a crate::CheckedSyntaxDocument,
+        catalog: &crate::ProfileCatalog,
+        maximum_items: usize,
+    ) -> Result<InferredPlotEffects<'a>, EffectInferenceRefusal> {
+        let count = self.effect_item_count();
         if maximum_items == 0 || count.is_none_or(|count| count > maximum_items) {
             return Err(EffectInferenceRefusal::Capacity);
         }

@@ -315,6 +315,23 @@ fn authored_each_plans_one_exact_ordinary_child_plan() {
     let conduit_core::PlannedActivationEntry::Unary(activation) = activation else {
         panic!("flow/each must retain a unary activation")
     };
+    let effects = authoring
+        .expanded
+        .infer_planned_effects(&document, &profile, &plan, &hosts, 64)
+        .unwrap();
+    let child = effects
+        .work()
+        .iter()
+        .find(|row| row.plan.plan_id == activation.selected_plan_id)
+        .unwrap();
+    assert_eq!(
+        child.knowledge,
+        activation.selected_plan.fragments[0].placements[0]
+            .semantic_contract
+            .work_knowledge()
+    );
+    assert!(child.knowledge.external_effects.is_err());
+    assert!(effects.require_pure_expression().is_err());
     assert_eq!(
         activation.effect_multiplicity,
         PlannedActivationEffectMultiplicity::OncePerAcceptedInput
