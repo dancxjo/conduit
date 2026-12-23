@@ -131,3 +131,41 @@ fn preparation_stop_refuses_before_specialization_and_preserves_source_owner() {
     .unwrap();
     assert!(prepared.retained_bytes() <= bounds().retained_bytes);
 }
+
+#[path = "placement.rs"]
+mod placement;
+
+#[test]
+fn diagnostic_overflow_refuses_the_entire_prepared_batch() {
+    let (mut good, good_request) = support::owner(VALID, 7);
+    let (mut bad, mut request) = support::owner(INVALID, 8);
+    request.limits.diagnostic_bytes = 1;
+    assert_eq!(
+        bad.project(&request),
+        Err(SourceCheckRefusal::DiagnosticOverflow)
+    );
+    let refusal = PreparedSourceChecker::prepare(
+        &mut [
+            SourceCheckPreparation {
+                owner: &mut good,
+                request: &good_request,
+            },
+            SourceCheckPreparation {
+                owner: &mut bad,
+                request: &request,
+            },
+        ],
+        bounds(),
+    )
+    .err()
+    .expect("no partial provider");
+    assert_eq!(refusal, "Source-check preparation: DiagnosticOverflow");
+    assert_eq!(good.snapshot(), &good_request.snapshot);
+    assert_eq!(bad.snapshot(), &request.snapshot);
+    request.limits = SourceCheckLimits::default();
+    assert_eq!(bad.project(&request).unwrap().check, CheckOutcome::Rejected);
+    assert_eq!(
+        good.project(&good_request).unwrap().check,
+        CheckOutcome::Accepted
+    );
+}
