@@ -86,12 +86,12 @@ pub fn plan_with_hard_requirements(
     bases: &[BaseImplementationId],
     requirements: &BTreeMap<GearId, HardRealizationRequirements>,
 ) -> Result<Plan, PlannerError> {
-    validate_hard_requirements(plot, hosts, placements, requirements)?;
+    validate_hard_requirements(&plot.gears, hosts, placements, requirements)?;
     plan(plot, hosts, placements, bases)
 }
 
 pub(crate) fn validate_hard_requirements(
-    plot: &CheckedPlot,
+    gears: &[conduit_plot::CheckedGear],
     hosts: &[HostAdvertisement],
     placements: &PlacementChoices,
     requirements: &BTreeMap<GearId, HardRealizationRequirements>,
@@ -104,12 +104,12 @@ pub(crate) fn validate_hard_requirements(
         ));
     }
     for gear_id in requirements.keys() {
-        if !plot.gears.iter().any(|gear| &gear.gear_id == gear_id) {
+        if !gears.iter().any(|gear| &gear.gear_id == gear_id) {
             return Err(PlannerError::UnknownGear(gear_id.as_str().to_string()));
         }
     }
 
-    for gear in &plot.gears {
+    for gear in gears {
         let Some(requirement) = requirements.get(&gear.gear_id) else {
             continue;
         };

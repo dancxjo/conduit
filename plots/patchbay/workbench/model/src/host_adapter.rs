@@ -36,6 +36,7 @@ impl PatchbayHostAdapter for TestHostAdapter {
             PatchbayHostProfile::Signal => StdHostComposition::minimal().with_signal(),
             PatchbayHostProfile::Text => StdHostComposition::minimal().with_text(),
             PatchbayHostProfile::Authoring => StdHostComposition::minimal()
+                .with_time()
                 .with_text()
                 .with_math()
                 .with_face(),

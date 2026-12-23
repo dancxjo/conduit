@@ -19,7 +19,7 @@ pub fn plan_selected_realizations(
     observations: &[ResourceObservation],
     policies: &BTreeMap<GearId, RealizationPolicy>,
 ) -> Result<Plan, PlannerError> {
-    reject_unknown_operation_inputs(plot, requirements, policies)?;
+    reject_unknown_operation_inputs(&plot.gears, requirements, policies)?;
     validate_resource_observations(hosts, observations)?;
     let mut remaining = observations.to_vec();
     let mut placements = BTreeMap::new();
@@ -56,12 +56,12 @@ pub fn plan_selected_realizations(
 }
 
 pub(crate) fn reject_unknown_operation_inputs(
-    plot: &CheckedPlot,
+    gears: &[conduit_plot::CheckedGear],
     requirements: &BTreeMap<GearId, HardRealizationRequirements>,
     policies: &BTreeMap<GearId, RealizationPolicy>,
 ) -> Result<(), PlannerError> {
     for gear_id in requirements.keys().chain(policies.keys()) {
-        if !plot.gears.iter().any(|gear| &gear.gear_id == gear_id) {
+        if !gears.iter().any(|gear| &gear.gear_id == gear_id) {
             return Err(PlannerError::UnknownGear(gear_id.as_str().to_string()));
         }
     }

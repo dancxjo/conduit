@@ -142,6 +142,7 @@ pub use canonical::{
     plan_expanded_authoring_with_connection_limits, plan_expanded_authoring_with_options,
     plan_expanded_canonical, plan_expanded_canonical_with_activations,
     plan_expanded_canonical_with_connection_limits, plan_expanded_canonical_with_options,
+    plan_expanded_canonical_with_selected_realizations,
     plan_expanded_canonical_with_shared_pool_policies, plan_expanded_canonical_with_shared_pools,
     CanonicalRealizationMode, CanonicalRealizationSelectionError, ForeBoundaryKey,
     PlannedCanonicalRealization, SharedPoolPlanningRequirement, SharedPoolPolicyPlanningError,
