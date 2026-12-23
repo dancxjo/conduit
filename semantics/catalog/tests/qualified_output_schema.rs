@@ -271,3 +271,64 @@ fn installed_v1_stays_separate_from_reported_records() {
         ));
     }
 }
+
+#[test]
+fn checking_computation_outputs_does_not_grant_an_ordinary_consumer() {
+    let contract = |ty: &StructuredInfoType, max: usize| {
+        CheckedValueContract::new(
+            ty.profile().unwrap().value_kind().clone(),
+            max as u32,
+            vec![ValueConstraint::NearQuantity {
+                source_kind: kind_id(FREQUENCY_INFO_ID),
+                limit: Box::new(Quantity::parse_plot_literal("0.2Hz").unwrap()),
+                schema: ty.canonical_bytes().unwrap(),
+            }],
+        )
+    };
+    let v5 = qualified_near_quantity_type();
+    let checked = contract(&v5, MAXIMUM_STRUCTURED_CANONICAL_BYTES).unwrap();
+    for computed in [false, true] {
+        let bytes = exact_frame(v5.clone(), computed);
+        assert_eq!(
+            checked.validate(&bytes),
+            Err(ValueConstraintRefusal::NearQuantity(
+                NearQuantityEvidenceRefusal::UnsupportedRepresentation
+            ))
+        );
+    }
+    assert!(contract(&v5, MAXIMUM_STRUCTURED_CANONICAL_BYTES + 1).is_err());
+    assert!(contract(&historical(), NEAR_QUANTITY_EVIDENCE_MAX_BYTES).is_err());
+    assert!(contract(&near_quantity_type(), NEAR_QUANTITY_EVIDENCE_MAX_BYTES + 1).is_err());
+}
+
+#[test]
+fn computation_profile_preserves_identity_and_changes_only_arithmetic_output() {
+    let mut startup = StartupCatalog::new();
+    let mut profile = ProfileCatalog::new();
+    install_numerical_catalogs(&mut startup, &mut profile).unwrap();
+    assert!(startup
+        .install_qualified_arithmetic_output(historical())
+        .is_err());
+    startup
+        .install_qualified_arithmetic_output(qualified_near_quantity_type())
+        .unwrap();
+    for (body, computed) in [(".", false), ("(. + 1Hz)", true)] {
+        let source=format!("plot example (\n >> input: Frequency near 0.01Hz\n result: Frequency near 0.2Hz >>\n) = {body}\n");
+        let checked = check_syntax_document(&parse_syntax_document(&source), &startup).unwrap();
+        let front = checked.plots[0].checked_front();
+        let expected = if computed {
+            qualified_near_quantity_type()
+        } else {
+            near_quantity_type()
+        };
+        assert_eq!(
+            &front.inputs()[0].value_kind,
+            near_quantity_type().profile().unwrap().value_kind()
+        );
+        assert_eq!(
+            &front.outputs()[0].value_kind,
+            expected.profile().unwrap().value_kind()
+        );
+        expand_canonical_plot_for_authoring(&checked, "example", &profile).unwrap();
+    }
+}
