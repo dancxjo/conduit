@@ -1,6 +1,7 @@
 //! Installed local execution for exact checked pure expressions.
 
 use super::back::{BackBudget, BackFactory, InstalledBack};
+use crate::numerical_host::expressions::{automatic_offer, CHECKED_PROFILE, OWNED};
 use conduit_core::{ConfigurationValue, PlannedGear, MAXIMUM_STRUCTURED_CANONICAL_BYTES};
 
 pub(super) static FACTORY: BackFactory = BackFactory {
@@ -75,7 +76,9 @@ impl PureExpressionHost {
             None
         };
         Ok(Self {
-            evaluator: if placement.implementation_id.as_str()
+            evaluator: if placement.execution_profile_id.as_str() == CHECKED_PROFILE {
+                conduit_plot::PreparedPortableExpressionEvaluator::new_checked_arithmetic(&program)
+            } else if placement.implementation_id.as_str()
                 == conduit_std_offers::PURE_SCALAR_TAPE_STD_IMPLEMENTATION
             {
                 conduit_plot::PreparedPortableExpressionEvaluator::new_scalar_tape(&program)
@@ -151,7 +154,24 @@ fn validate_placement(
         .first()
         .map(|port| port.temporal)
         .ok_or("pure expression input is absent")?;
-    let offer = if placement.implementation_id.as_str()
+    let automatic = placement.capability_id.as_str().starts_with(OWNED);
+    let offer = if automatic {
+        let filter =
+            placement.kind_contract_revision.as_str() == conduit_plot::PURE_FILTER_REVISION;
+        let baseline = if filter {
+            conduit_std_offers::pure_filter_std_offer(program, temporal)
+        } else {
+            conduit_std_offers::pure_expression_std_offer(program, temporal)
+        }
+        .map_err(|why| format!("source expression contract: {why:?}"))?;
+        let selected = automatic_offer(program, baseline)?;
+        if selected.capability_id != placement.capability_id
+            || selected.realization_properties != placement.realization_properties
+        {
+            return Err("source expression selection differs from the installed profile".into());
+        }
+        selected
+    } else if placement.implementation_id.as_str()
         == conduit_std_offers::PURE_SCALAR_TAPE_STD_IMPLEMENTATION
     {
         conduit_std_offers::pure_scalar_tape_std_offer(program, temporal)?
@@ -322,3 +342,7 @@ mod scalar_tape_parity_tests;
 #[cfg(test)]
 #[path = "pure_expression_back/exact_quantity_tests.rs"]
 mod exact_quantity_tests;
+
+#[cfg(test)]
+#[path = "pure_expression_back/checked_integer_tests.rs"]
+mod checked_integer_tests;

@@ -15,6 +15,7 @@ pub use crate::native_type::law_custody::{
     NativeFamilyAnchor, NativeFamilyMaterial, NativeFamilyMember, NativeLawContext,
     NativeLawCustodyRefusal, NativeLawMaterial, NativeLawWitness,
 };
+pub use crate::native_type::native_record_requires_witness;
 use crate::prelude::*;
 use crate::{PlotCompletionPolicy, RuntimePort, Span};
 use alloc::collections::BTreeMap;

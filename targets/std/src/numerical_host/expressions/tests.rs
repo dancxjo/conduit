@@ -189,7 +189,7 @@ fn real_active_reservations_fence_reconfiguration_until_released() {
 }
 
 #[test]
-fn unretained_proof_hints_are_not_advertised_as_a_safe_reference_profile() {
+fn unretained_proof_hints_select_checked_arithmetic_instead_of_wrapping() {
     let mut program = program(&expression(". + 1"));
     let Op::Binary { proven, .. } = &mut program.root.operation else {
         panic!()
@@ -198,10 +198,14 @@ fn unretained_proof_hints_are_not_advertised_as_a_safe_reference_profile() {
     let offer =
         conduit_std_offers::pure_expression_std_offer(&program, conduit_core::PortTemporal::Value)
             .unwrap();
-    assert!(
-        prepared_reference(&program, offer, "fixture/tape-ineligible@1")
-            .unwrap_err()
-            .contains("arithmetic-witness-unavailable")
+    let checked = prepared_reference(&program, offer, "fixture/tape-ineligible@1").unwrap();
+    assert_eq!(
+        checked.implementation.execution_profile_id.as_str(),
+        CHECKED_PROFILE
+    );
+    assert_eq!(
+        checked.implementation.artifact_id.as_str(),
+        CHECKED_ARTIFACT
     );
 }
 

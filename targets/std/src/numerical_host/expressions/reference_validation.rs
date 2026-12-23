@@ -1,15 +1,22 @@
-//! Refuse portable annotations for which the reference Back retains no witness.
+//! Check type custody throughout the portable program, including unselected arms.
+//! Return true when a proof hint requires checked integer lowering on fallback.
+//! A hint never ends the walk or authorizes omission of a Native witness.
 use conduit_core::{StructuredInfoType, StructuredInfoTypeShape as Shape};
 use conduit_plot::{
     PortableExpressionNode, PortableExpressionOperation as Op, PortableExpressionProgram,
 };
 
-pub(super) fn check(program: &PortableExpressionProgram) -> Result<(), String> {
+pub(super) fn check(program: &PortableExpressionProgram) -> Result<bool, String> {
     ty(&program.input_type)?;
     ty(&program.output_type)?;
-    node(&program.root)
+    let mut checked = false;
+    node(&program.root, &mut checked)?;
+    Ok(checked)
 }
 fn ty(value: &StructuredInfoType) -> Result<(), String> {
+    if conduit_plot::native_record_requires_witness(value) {
+        return Err("std/source-expression/native-law-witness-unavailable@1".into());
+    }
     match value.shape() {
         Shape::Leaf(_) => Ok(()),
         Shape::Nominal { .. } => {
@@ -20,16 +27,16 @@ fn ty(value: &StructuredInfoType) -> Result<(), String> {
         Shape::Collection { element, .. } | Shape::Sequence { element, .. } => ty(element),
     }
 }
-fn node(value: &PortableExpressionNode) -> Result<(), String> {
+fn node(value: &PortableExpressionNode, checked: &mut bool) -> Result<(), String> {
     ty(&value.value_type)?;
     match &value.operation {
         Op::Match { scrutinee, arms } => {
-            node(scrutinee)?;
-            arms.iter().try_for_each(|(_, body)| node(body))
+            node(scrutinee, checked)?;
+            arms.iter().try_for_each(|(_, body)| node(body, checked))
         }
         Op::Binding { initializer, body } => {
-            node(initializer)?;
-            node(body)
+            node(initializer, checked)?;
+            node(body, checked)
         }
         Op::Input | Op::Local(_) | Op::Literal(_) | Op::CanonicalLiteral(_) | Op::Constant(_) => {
             Ok(())
@@ -40,33 +47,33 @@ fn node(value: &PortableExpressionNode) -> Result<(), String> {
         Op::ValueContract { value, .. }
         | Op::Projection { value, .. }
         | Op::Unary { operand: value, .. }
-        | Op::Variant { payload: value, .. } => node(value),
+        | Op::Variant { payload: value, .. } => node(value, checked),
         Op::Binary {
             proven,
             left,
             right,
             ..
         } => {
-            if *proven {
-                return Err("std/source-expression/arithmetic-witness-unavailable@1".into());
-            }
-            node(left)?;
-            node(right)
+            *checked |= *proven;
+            node(left, checked)?;
+            node(right, checked)
         }
         Op::Conditional {
             condition,
             when_true,
             when_false,
         } => {
-            node(condition)?;
-            node(when_true)?;
-            node(when_false)
+            node(condition, checked)?;
+            node(when_true, checked)?;
+            node(when_false, checked)
         }
         Op::Tuple(values)
         | Op::Collection(values)
         | Op::SemanticCall {
             arguments: values, ..
-        } => values.iter().try_for_each(node),
-        Op::Record(fields) => fields.iter().try_for_each(|(_, value)| node(value)),
+        } => values.iter().try_for_each(|v| node(v, checked)),
+        Op::Record(fields) => fields
+            .iter()
+            .try_for_each(|(_, value)| node(value, checked)),
     }
 }

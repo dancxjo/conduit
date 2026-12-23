@@ -39,46 +39,7 @@ fn the_selected_plan_retains_why_the_reference_profile_was_offered() {
     assert!(std::str::from_utf8(bytes)
         .unwrap()
         .contains("scalar-tape/fixed-integer-bool@1"));
-    let hosts = [host.advertisement().clone()];
-    let placements =
-        conduit_planner::default_expanded_placements(&authored.expanded, &hosts).unwrap();
-    let boundaries = [
-        (PortDirection::Input, "value"),
-        (PortDirection::Output, "result"),
-    ]
-    .into_iter()
-    .map(|(direction, name)| {
-        (
-            conduit_planner::ForeBoundaryKey {
-                direction,
-                front_port_id: name.into(),
-                track: ConnectionTrack::Payload,
-            },
-            conduit_planner::ConnectionQueueLimits {
-                item_capacity: 1,
-                byte_capacity: MAXIMUM_STRUCTURED_CANONICAL_BYTES as u32,
-            },
-        )
-    })
-    .collect();
-    let plan = conduit_planner::plan_expanded_authoring_with_options(
-        &authored,
-        &hosts,
-        &placements,
-        &[BaseImplementationId::from("conduit.base/local@1")],
-        conduit_planner::PlanningOptions {
-            connection_bases: &BTreeMap::new(),
-            line_candidates: &BTreeMap::new(),
-            connection_item_capacity: 1,
-            connection_byte_capacity: MAXIMUM_STRUCTURED_CANONICAL_BYTES as u32,
-            authority_grants: &[],
-            protected_resource_grants: &[],
-            line_offers: &[],
-        },
-        &boundaries,
-    )
-    .unwrap();
-    assert!(conduit_core::verify_plan(&plan));
+    let plan = planned(&authored, &host);
     assert!(
         plan.fragments[0].placements[0].realization_properties == offer.realization_properties,
         "the selected Plan dropped eligibility evidence"
@@ -110,4 +71,122 @@ fn an_unused_native_record_input_is_not_automatically_advertised() {
         host.advertisement() == &before,
         "unsupported field laws changed the Host"
     );
+}
+
+#[test]
+fn unused_record_laws_cannot_disappear_at_either_automatic_profile() {
+    for (result, body) in [("U64", "7"), ("Text", "\"ok\"")] {
+        let source = format!("type Ordered = {{\n low: U64\n high: U64\n where .low <= .high\n}}\ntype Envelope = {{\n pair: Ordered\n}}\nplot arithmetic (\n >> value: Envelope\n result: {result} >>\n) = ({body})\n");
+        let plain = authored(&source.replace(" where .low <= .high\n", ""));
+        let mut host = StdHost::new();
+        host.prepare_expression_realizations(&plain.expanded)
+            .unwrap();
+        let before = host.advertisement().clone();
+        let constrained = authored(&source);
+        let refusal = host
+            .prepare_expression_realizations(&constrained.expanded)
+            .unwrap_err();
+        assert!(
+            refusal.contains("native-law-witness-unavailable"),
+            "{refusal}"
+        );
+        assert_eq!(host.advertisement(), &before);
+    }
+}
+
+fn planned(authored: &conduit_plot::ExpandedAuthoringPlot, host: &StdHost) -> conduit_core::Plan {
+    let hosts = [host.advertisement().clone()];
+    let placements =
+        conduit_planner::default_expanded_placements(&authored.expanded, &hosts).unwrap();
+    let boundaries = [
+        (PortDirection::Input, "value"),
+        (PortDirection::Output, "result"),
+    ]
+    .into_iter()
+    .map(|(direction, name)| {
+        (
+            conduit_planner::ForeBoundaryKey {
+                direction,
+                front_port_id: name.into(),
+                track: ConnectionTrack::Payload,
+            },
+            conduit_planner::ConnectionQueueLimits {
+                item_capacity: 1,
+                byte_capacity: MAXIMUM_STRUCTURED_CANONICAL_BYTES as u32,
+            },
+        )
+    })
+    .collect();
+    let plan = conduit_planner::plan_expanded_authoring_with_options(
+        authored,
+        &hosts,
+        &placements,
+        &[BaseImplementationId::from("conduit.base/local@1")],
+        conduit_planner::PlanningOptions {
+            connection_bases: &BTreeMap::new(),
+            line_candidates: &BTreeMap::new(),
+            connection_item_capacity: 1,
+            connection_byte_capacity: MAXIMUM_STRUCTURED_CANONICAL_BYTES as u32,
+            authority_grants: &[],
+            protected_resource_grants: &[],
+            line_offers: &[],
+        },
+        &boundaries,
+    )
+    .unwrap();
+    assert!(conduit_core::verify_plan(&plan));
+    plan
+}
+
+#[test]
+fn checked_record_reaches_the_installed_host_with_lazy_integer_arithmetic() {
+    use crate::host_execution::scalar_tape_fixture::{NoTimer, Outputs};
+    use conduit_core::ConfigurationValue;
+    use conduit_plot::PortableExpressionProgram;
+    let source = "type Answer = {\n number: U64\n}\nplot arithmetic (\n >> value: U64\n result: Answer >>\n) = ({ number: . < 100 ? . + 1 : 100 / . })\n";
+    let authored = authored(source);
+    let mut host = StdHost::new();
+    host.prepare_expression_realizations(&authored.expanded)
+        .unwrap();
+    let before = host.advertisement().clone();
+    host.prepare_expression_realizations(&authored.expanded)
+        .unwrap();
+    assert_eq!(host.advertisement(), &before);
+    let plan = planned(&authored, &host);
+    let placement = &plan.fragments[0].placements[0];
+    assert_eq!(
+        placement.execution_profile_id.as_str(),
+        super::CHECKED_PROFILE
+    );
+    assert_eq!(
+        placement.configuration,
+        authored.expanded.gears[0].configuration
+    );
+    let ConfigurationValue::Text(encoded) = &placement.configuration[0].value else {
+        panic!()
+    };
+    let program = PortableExpressionProgram::from_canonical_hex(encoded).unwrap();
+    for value in [0u64, 41, 100, u64::MAX] {
+        let input = value.to_le_bytes();
+        let mut output = Outputs::default();
+        let report = host
+            .run_external_plot_to(
+                plan.fragments[0].clone(),
+                &[crate::ExternalForeInput {
+                    front_port_id: "value".into(),
+                    track: ConnectionTrack::Payload,
+                    bytes: input.to_vec(),
+                }],
+                &mut output,
+                &mut Vec::new(),
+                &mut NoTimer,
+            )
+            .unwrap();
+        assert_eq!(output.0, [program.evaluate(&input).unwrap()]);
+        let kernel = report.kernel.unwrap();
+        assert!(kernel
+            .kernel_sign
+            .iter()
+            .any(|e| e.kind == conduit_kernel::KernelEventKind::HostCallCompleted));
+    }
 }

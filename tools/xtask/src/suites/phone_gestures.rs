@@ -22,6 +22,22 @@ pub const STEPS: &[Step] = &[
         ],
     ),
     Step::new(
+        "phone-gestures.automatic-arithmetic",
+        "Check automatic structured arithmetic, retained law refusals and installed profile selection",
+        "cargo",
+        &[
+            "test",
+            "--locked",
+            "-p",
+            "conduit-std-host",
+            "--lib",
+            "--",
+            "numerical_host::expressions",
+            "pure_expression_back::checked_integer_tests",
+            "--test-threads=1",
+        ],
+    ),
+    Step::new(
         "phone-gestures.kernel",
         "Replay all four exact Source gesture programs through admitted Std Host Calls",
         "cargo",

@@ -116,3 +116,21 @@ fn semantic_id(name: &str, canonical: &[u8]) -> KindId {
     }
     KindId::from(alloc::format!("type/{name}@{suffix}"))
 }
+
+/// A Native record digest includes its field contracts, generic context and
+/// invariants. Only accept the exact no-contract, no-invariant declaration
+/// when a portable consumer has no retained Native witnesses. The caller
+/// must independently inspect nested types.
+pub fn native_record_requires_witness(value: &StructuredInfoType) -> bool {
+    let conduit_core::StructuredInfoTypeShape::Record { schema, fields } = value.shape() else {
+        return false;
+    };
+    let Some(identity) = schema.as_str().strip_prefix("type/") else {
+        return false;
+    };
+    let Some((name, _)) = identity.rsplit_once('@') else {
+        return true;
+    };
+    value.canonical_bytes().is_err()
+        || schema_identity_for_record(name, None, fields, &[], &[]) != *schema
+}
