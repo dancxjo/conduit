@@ -95,6 +95,7 @@ impl NativeOwnerReturnRoute {
                 conduit_face::TodoComponentRecipe::Flat => "flat",
                 conduit_face::TodoComponentRecipe::Grouped => "grouped",
                 conduit_face::TodoComponentRecipe::RequiredItem => "required-item",
+                conduit_face::TodoComponentRecipe::RequiredPair => "required-pair",
             };
             serde_json_core::to_slice(
                 &ComponentSelection {

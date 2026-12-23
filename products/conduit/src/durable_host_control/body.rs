@@ -1017,17 +1017,7 @@ pub(crate) fn select_native_component_mask(
     look: conduit_face::ComponentMaskLook,
     recipe: conduit_face::TodoComponentRecipe,
 ) -> Result<RemoteOwnerMaskRouteSeal, String> {
-    let recipe = match recipe {
-        conduit_face::TodoComponentRecipe::Flat => {
-            conduit_std_host::browser_admission::BrowserComponentRecipe::Flat
-        }
-        conduit_face::TodoComponentRecipe::Grouped => {
-            conduit_std_host::browser_admission::BrowserComponentRecipe::Grouped
-        }
-        conduit_face::TodoComponentRecipe::RequiredItem => {
-            conduit_std_host::browser_admission::BrowserComponentRecipe::RequiredItem
-        }
-    };
+    let recipe = recipe.into();
     match call(
         state_dir,
         Request::BodyNativeComponentMask {

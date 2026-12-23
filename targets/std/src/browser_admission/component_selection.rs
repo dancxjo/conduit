@@ -28,6 +28,7 @@ pub enum BrowserComponentRecipe {
     Flat,
     Grouped,
     RequiredItem,
+    RequiredPair,
     PatchbayNodes,
 }
 
@@ -51,6 +52,10 @@ impl BrowserComponentRecipe {
                 TODO_COMPONENT_MASK_SOURCE,
                 todo_component_mask_root(look, TodoComponentRecipe::Grouped),
             ),
+            Self::RequiredPair => (
+                TODO_COMPONENT_MASK_SOURCE,
+                todo_component_mask_root(look, TodoComponentRecipe::RequiredPair),
+            ),
             Self::RequiredItem => (
                 TODO_COMPONENT_MASK_SOURCE,
                 todo_component_mask_root(look, TodoComponentRecipe::RequiredItem),
@@ -59,10 +64,47 @@ impl BrowserComponentRecipe {
     }
 }
 
+impl From<TodoComponentRecipe> for BrowserComponentRecipe {
+    fn from(recipe: TodoComponentRecipe) -> Self {
+        match recipe {
+            TodoComponentRecipe::Flat => Self::Flat,
+            TodoComponentRecipe::Grouped => Self::Grouped,
+            TodoComponentRecipe::RequiredItem => Self::RequiredItem,
+            TodoComponentRecipe::RequiredPair => Self::RequiredPair,
+        }
+    }
+}
+
+impl BrowserComponentRecipe {
+    pub fn todo(self) -> Option<TodoComponentRecipe> {
+        Some(match self {
+            Self::Flat => TodoComponentRecipe::Flat,
+            Self::Grouped => TodoComponentRecipe::Grouped,
+            Self::RequiredItem => TodoComponentRecipe::RequiredItem,
+            Self::RequiredPair => TodoComponentRecipe::RequiredPair,
+            Self::PatchbayNodes => return None,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use conduit_face::{ComponentVisualSelection, VisualDensity, VisualPalette};
+    #[test]
+    fn required_pair_round_trips_without_widening_patchbay_authority() {
+        let recipe: BrowserComponentRecipe = serde_json::from_str(r#""required-pair""#).unwrap();
+        assert_eq!(recipe.todo(), Some(TodoComponentRecipe::RequiredPair));
+        assert_eq!(BrowserComponentRecipe::from(recipe.todo().unwrap()), recipe);
+        assert_eq!(BrowserComponentRecipe::PatchbayNodes.todo(), None);
+        let (source, root) = recipe.source_root(ComponentMaskLook::Compact);
+        assert_eq!(source, conduit_face::TODO_COMPONENT_MASK_SOURCE);
+        assert_eq!(
+            ComponentVisualSelection::from_todo_root(root).unwrap().1,
+            TodoComponentRecipe::RequiredPair
+        );
+    }
+
     #[test]
     fn patchbay_selection_keeps_its_checked_structure_across_looks() {
         let recipe: BrowserComponentRecipe = serde_json::from_str("\"patchbay-nodes\"").unwrap();

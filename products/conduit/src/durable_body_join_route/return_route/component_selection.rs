@@ -34,14 +34,10 @@ pub(super) fn serve(
         return Err("native component selection grant or basis invalid".into());
     }
     line.complete_bounded_input();
-    let recipe = match selection.recipe {
-        BrowserComponentRecipe::Flat => conduit_face::TodoComponentRecipe::Flat,
-        BrowserComponentRecipe::Grouped => conduit_face::TodoComponentRecipe::Grouped,
-        BrowserComponentRecipe::RequiredItem => conduit_face::TodoComponentRecipe::RequiredItem,
-        BrowserComponentRecipe::PatchbayNodes => {
-            return Err("native-component-recipe-unsupported".into());
-        }
-    };
+    let recipe = selection
+        .recipe
+        .todo()
+        .ok_or("native-component-recipe-unsupported")?;
     // The serialized owner validates the acknowledged old Show before replacing
     // its route. Refresh then issues the fresh bounded bearer and exact Face;
     // the guest still has to render and acknowledge the replacement Show.

@@ -304,6 +304,8 @@ pub const TODO_COMPONENT_MASK_SOURCE: &str = concat!(
     include_str!("../components/todo-mask.conduit"),
     "\n",
     include_str!("../components/todo-required-item.conduit"),
+    "\n",
+    include_str!("../components/todo-required-pair.conduit"),
 );
 
 /// Independent Patchbay recipe; canonical appearance values are shared with Todo.
@@ -354,6 +356,7 @@ pub enum TodoComponentRecipe {
     Flat,
     Grouped,
     RequiredItem,
+    RequiredPair,
 }
 
 pub fn todo_component_mask_root(
