@@ -48,71 +48,100 @@ fn imported_generation_is_idempotent_and_allows_the_next_commit() {
     );
 }
 
-fn child(mode: &str, root: &Path) -> ! {
+fn child(mode: &str, root: &Path) {
     let residence = FileDurableStateResidence::open(root, binding()).unwrap();
     match mode {
+        "absent" => {
+            assert_eq!(
+                residence.recover_value().unwrap(),
+                (RecoveryDisposition::Absent, None)
+            );
+            return;
+        }
+        "read-predecessor" => {
+            assert_eq!(
+                residence.recover_value().unwrap(),
+                (
+                    RecoveryDisposition::Recovered { generation: 1 },
+                    Some(b"published before abrupt loss".to_vec())
+                )
+            );
+            return;
+        }
+        "read-successor" => {
+            assert_eq!(
+                residence.recover_value().unwrap(),
+                (
+                    RecoveryDisposition::Recovered { generation: 2 },
+                    Some(Vec::new())
+                )
+            );
+            return;
+        }
         "commit" => {
             residence
                 .commit(1, b"published before abrupt loss")
                 .unwrap();
         }
         "torn" => {
-            #[cfg(target_os = "linux")]
-            let _publication = residence.publication().unwrap();
             residence
                 .synchronize_candidate_without_publication(2, b"unpublished candidate")
                 .unwrap();
-            // Do not let the publication guard run Drop before process loss.
-            std::process::abort();
+        }
+        "replace" => {
+            residence.commit(2, b"").unwrap();
         }
         _ => panic!("unknown child mode"),
     }
+
+    // A panic or launch failure cannot satisfy the abrupt-loss observation.
+    use std::io::Write;
+    let mut stdout = std::io::stdout().lock();
+    writeln!(stdout, "durable-state checkpoint: {mode}").unwrap();
+    stdout.flush().unwrap();
     std::process::abort()
 }
 
-fn spawn_abrupt(mode: &str, root: &Path) {
-    let status = Command::new(std::env::current_exe().unwrap())
-            .arg("--exact")
-            .arg("state_value::durable::residence::tests::fresh_process_abrupt_loss_recovers_only_published_generation")
-            .arg("--nocapture")
-            .env(CHILD_MODE, mode)
-            .env(CHILD_ROOT, root)
-            .status()
-            .unwrap();
-    #[cfg(target_os = "linux")]
-    {
-        use std::os::unix::process::ExitStatusExt;
-        assert_eq!(status.signal(), Some(libc::SIGABRT));
-    }
-    assert!(!status.success(), "child must end by abrupt process loss");
+fn run_child(root: &Path, mode: &str, abrupt: bool) {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .arg("--exact")
+        .arg("state_value::durable::residence::tests::fresh_process_abrupt_loss_recovers_only_published_generation")
+        .arg("--nocapture")
+        .env(CHILD_MODE, mode)
+        .env(CHILD_ROOT, root)
+        .current_dir(root)
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.success(),
+        !abrupt,
+        "child {mode}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let checkpoint = if abrupt {
+        format!("durable-state checkpoint: {mode}")
+    } else {
+        "1 passed; 0 failed".to_owned()
+    };
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains(&checkpoint),
+        "child did not reach its expected checkpoint: {mode}"
+    );
 }
 
 #[test]
 fn fresh_process_abrupt_loss_recovers_only_published_generation() {
     if let (Ok(mode), Ok(root)) = (std::env::var(CHILD_MODE), std::env::var(CHILD_ROOT)) {
         child(&mode, Path::new(&root));
+        return;
     }
-    let root = temporary_root("abrupt");
-    spawn_abrupt("commit", &root);
-    let residence = FileDurableStateResidence::open(&root, binding()).unwrap();
-    assert_eq!(
-        residence.recover().unwrap().0,
-        RecoveryDisposition::Recovered { generation: 1 }
-    );
-    spawn_abrupt("torn", &root);
-    let reopened = FileDurableStateResidence::open(&root, binding()).unwrap();
-    let (disposition, encoded) = reopened.recover().unwrap();
-    assert_eq!(
-        disposition,
-        RecoveryDisposition::Recovered { generation: 1 }
-    );
-    assert!(encoded.ends_with(b"published before abrupt loss"));
-    reopened.commit(2, b"after recovery").unwrap();
-    assert_eq!(
-        reopened.recover_value().unwrap().1.unwrap(),
-        b"after recovery"
-    );
-    fs::remove_dir_all(&root).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    run_child(root.path(), "absent", false);
+    run_child(root.path(), "commit", true);
+    run_child(root.path(), "torn", true);
+    run_child(root.path(), "read-predecessor", false);
+    run_child(root.path(), "replace", true);
+    run_child(root.path(), "read-successor", false);
 }
 
 #[test]
