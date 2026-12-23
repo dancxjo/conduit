@@ -115,6 +115,8 @@ mod tests {
         assert_eq!(execution.len(), 129);
         assert!(execution.contains(&"browser/indexeddb-body-document@1".into()));
         assert_eq!(advertised.capabilities.len(), 145);
+        // The separately prepared Full owner Face can join the ordinary profile.
+        assert!(advertised.capabilities.len() + 1 <= conduit_body::MAX_CANDIDATE_CAPABILITIES);
         assert!(execution.contains(&"browser/patchbay-accept-interaction@1".into()));
         let patchbay = super::super::patchbay_ingress::offer();
         assert!(advertised.capabilities.contains(&patchbay));
