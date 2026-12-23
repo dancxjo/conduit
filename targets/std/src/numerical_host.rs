@@ -7,6 +7,8 @@ use conduit_plot::ExpandedCanonicalPlot;
 pub(crate) mod coordinate_encoding;
 pub(crate) mod coordinate_step;
 mod each;
+mod enclosure_encoding;
+pub(crate) mod enclosure_step;
 mod expressions;
 pub(crate) mod ieee_encoding;
 pub(crate) mod ieee_native;
@@ -73,7 +75,16 @@ impl StdHost {
             })
             .take(33)
             .collect::<Vec<_>>();
-        if coordinate_gears.is_empty()
+        let enclosure_gears = plot
+            .gears
+            .iter()
+            .filter(|gear| {
+                gear.kind_id.as_str() == conduit_semantic_catalog::MATHEMATICAL_ENCLOSE_KIND
+            })
+            .take(33)
+            .collect::<Vec<_>>();
+        if enclosure_gears.is_empty()
+            && coordinate_gears.is_empty()
             && each.is_none()
             && gears.is_empty()
             && ieee_gears.is_empty()
@@ -82,11 +93,18 @@ impl StdHost {
                 installed_std::owns_ieee_offer(offer)
                     || installed_std::owns_near_offer(offer)
                     || installed_std::owns_coordinate_offer(offer)
+                    || installed_std::owns_enclosure_offer(offer)
             })
         {
             return Ok(());
         }
-        if gears.len() + ieee_gears.len() + near_gears.len() + coordinate_gears.len() > 32 {
+        if gears.len()
+            + ieee_gears.len()
+            + near_gears.len()
+            + coordinate_gears.len()
+            + enclosure_gears.len()
+            > 32
+        {
             return Err("std numerical source preparation exceeds 32 instances".into());
         }
         plot.validate_expansion()
@@ -102,6 +120,7 @@ impl StdHost {
                 && !installed_std::owns_ieee_offer(offer)
                 && !installed_std::owns_near_offer(offer)
                 && !installed_std::owns_coordinate_offer(offer)
+                && !installed_std::owns_enclosure_offer(offer)
         });
         advertisement
             .capabilities
@@ -147,6 +166,13 @@ impl StdHost {
             advertisement
                 .capabilities
                 .retain(|offer| !crate::flow_activation::owns_near_each_offer(offer));
+            advertisement.capabilities.push(offer);
+        }
+        for gear in enclosure_gears {
+            let offer = installed_std::enclosure_offer(&gear.configuration)?;
+            if !gear.accepts_realization(&offer) {
+                return Err("numeric/enclose-source-kind-fore-differs@1".into());
+            }
             advertisement.capabilities.push(offer);
         }
         for gear in coordinate_gears {
