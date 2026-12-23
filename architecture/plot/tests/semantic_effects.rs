@@ -486,3 +486,27 @@ fn partial_nested_contract_exposes_known_axes_with_source_custody() {
     assert!(inferred.summary().is_err());
     assert!(inferred.require_pure_expression().is_err());
 }
+
+#[test]
+fn nested_authority_survives_composition_even_with_no_data_dependence() {
+    let mut laws = pure_expression_semantic_laws();
+    laws.push(KindSemanticLaw::ResourcePorts(vec![ResourcePortContract {
+        port_id: port_id("value"),
+        class_id: ResourceClassId::from("device/frame"),
+        ownership: ResourcePortOwnership::Shared,
+        lifecycle: ResourcePortLifecycle::Play,
+        mobility: Default::default(),
+    }]));
+    let (graph, checked, profile) = expanded(laws);
+    let receipt = graph
+        .infer_semantic_effects(&checked, &profile, 64)
+        .unwrap();
+    let summary = receipt.summary().unwrap();
+    assert_eq!(summary.resource_dependence, vec![SemanticDependence::None]);
+    assert!(summary.carries_resource_authority);
+    assert!(
+        matches!(receipt.require_pure_expression(), Err(EffectInferenceRefusal::SemanticFact{
+        gear,span,refusal:PureExpressionRefusal::ResourceAuthority
+    }) if gear.ends_with("work") && SOURCE[span.start..span.end].contains("fixture/changed"))
+    );
+}

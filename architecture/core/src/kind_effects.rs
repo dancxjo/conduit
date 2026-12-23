@@ -18,6 +18,8 @@ pub struct PureExpressionFacts {
     pub time_dependence: SemanticDependence,
     pub random_dependence: SemanticDependence,
     pub resource_dependence: SemanticDependence,
+    /// A Fore carries possession, separately from dependence on input data.
+    pub carries_resource_authority: bool,
     pub suspension: SuspensionBehavior,
     pub variability: VariabilityBehavior,
     pub replay: ReplayBehavior,
@@ -74,6 +76,7 @@ pub enum TransformationRefusal {
     AmbientTime,
     AmbientRandom,
     AmbientResource,
+    ResourceAuthority,
     Suspension,
     Variability,
     ReplayIneligible,
@@ -95,6 +98,7 @@ pub enum PureExpressionRefusal {
     TimeDependence,
     RandomDependence,
     ResourceDependence,
+    ResourceAuthority,
     Suspension,
     Variability,
     ReplayIneligible,
@@ -140,6 +144,9 @@ fn require_recomputable_semantics(
     }
     if facts.random_dependence == SemanticDependence::Ambient {
         return Err(PureExpressionRefusal::RandomDependence);
+    }
+    if facts.carries_resource_authority {
+        return Err(PureExpressionRefusal::ResourceAuthority);
     }
     if facts.resource_dependence == SemanticDependence::Ambient {
         return Err(PureExpressionRefusal::ResourceDependence);
@@ -357,6 +364,9 @@ impl TransformationEligibility {
         if self.facts.random_dependence != SemanticDependence::None {
             return Err(TransformationRefusal::AmbientRandom);
         }
+        if self.facts.carries_resource_authority {
+            return Err(TransformationRefusal::ResourceAuthority);
+        }
         if self.facts.resource_dependence != SemanticDependence::None {
             return Err(TransformationRefusal::AmbientResource);
         }
@@ -438,6 +448,7 @@ fn map_recomputable_refusal(
         PureExpressionRefusal::TemporalState => TransformationRefusal::TemporalState,
         PureExpressionRefusal::TimeDependence => TransformationRefusal::AmbientTime,
         PureExpressionRefusal::RandomDependence => TransformationRefusal::AmbientRandom,
+        PureExpressionRefusal::ResourceAuthority => TransformationRefusal::ResourceAuthority,
         PureExpressionRefusal::ResourceDependence => TransformationRefusal::AmbientResource,
         PureExpressionRefusal::Suspension => TransformationRefusal::Suspension,
         PureExpressionRefusal::Variability => TransformationRefusal::Variability,

@@ -13,6 +13,8 @@ pub struct SemanticWorkKnowledge {
     pub suspension: Result<SuspensionBehavior, PureExpressionRefusal>,
     pub variability: Result<VariabilityBehavior, PureExpressionRefusal>,
     pub replay: Result<ReplayBehavior, PureExpressionRefusal>,
+    /// Derived from the checked Fore even if work laws are incomplete.
+    pub carries_resource_authority: bool,
     first_duplicate: Option<PureExpressionRefusal>,
 }
 impl SemanticWorkKnowledge {
@@ -28,6 +30,7 @@ impl SemanticWorkKnowledge {
             time_dependence: self.time_dependence?,
             random_dependence: self.random_dependence?,
             resource_dependence: self.resource_dependence?,
+            carries_resource_authority: self.carries_resource_authority,
             suspension: self.suspension?,
             variability: self.variability?,
             replay: self.replay.clone()?,
@@ -77,6 +80,7 @@ fn knowledge_from_laws(laws: &[KindSemanticLaw]) -> SemanticWorkKnowledge {
         replay: Err(PureExpressionRefusal::MissingFact(
             PureExpressionFact::Replay,
         )),
+        carries_resource_authority: false,
         first_duplicate: None,
     };
     for law in laws {
@@ -133,7 +137,9 @@ fn knowledge_from_laws(laws: &[KindSemanticLaw]) -> SemanticWorkKnowledge {
             KindSemanticLaw::ExactRealizationProperty(_) => {}
             KindSemanticLaw::Terminal(_) => {}
             KindSemanticLaw::TerminalTransduction(_) => {}
-            KindSemanticLaw::ResourcePorts(_) => {}
+            KindSemanticLaw::ResourcePorts(ports) => {
+                result.carries_resource_authority |= !ports.is_empty();
+            }
             KindSemanticLaw::ValueContracts(_) => {}
             KindSemanticLaw::KeyedJoin(_) => {}
             KindSemanticLaw::BoundedCollect(_) => {}

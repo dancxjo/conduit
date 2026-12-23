@@ -29,6 +29,14 @@ against Core's existing semantic expression rule. A refusal names the exact
 leaf and original source span. Missing and duplicate laws remain refusals,
 including when another leaf has complete pure facts.
 
+A nonempty checked `ResourcePorts` contract establishes that a Fore carries
+authority. This fact survives missing work laws and nested composition. It is
+independent of resource data dependence. An explicit immutable input can still
+be used in a pure expression, while moving or sharing possession through a
+port refuses with `ResourceAuthority`. The same distinction applies to
+recomputation, fusion, memoization, movement, replay and retry. The port
+contract describes possession without granting it.
+
 Checked `keep` declarations independently establish retained temporal state.
 Each leaf exposes its borrowed `retained_declaration` and `temporal_state`,
 including when its other Kind laws remain unknown. For a KEEP leaf, a pure-context
