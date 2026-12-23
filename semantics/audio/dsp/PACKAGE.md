@@ -182,3 +182,12 @@ boundaries are visible in the authored graph. The hosted proof runs the
 entire chain in one sealed Play and checks two full blocks and a short
 tail against reference samples, with coefficient changes at frames 12
 and 30. This is offline digital execution.
+
+The prepared block candidate reuses the checked frame programs, the sample
+projection and the same control transition. It stages up to 256 PCM samples
+and returns the exact next state to its caller. A control offset is relative
+to the start of the block and applies before that sample. Offsets must be
+strictly increasing and inside the block. The caller can discard a staged
+block and retain its committed state if evaluation refuses.
+`cargo xtask check dsp-instrument-timing` compares release-mode sealed Play
+with the prepared block candidate at 128, 240 and 256 frames.

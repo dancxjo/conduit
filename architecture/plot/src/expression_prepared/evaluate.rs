@@ -194,6 +194,19 @@ pub(super) fn evaluate_scoped<'a>(
     }
 }
 
+/// One immutable invocation input shared by its prepared constructor children.
+#[derive(Clone, Copy)]
+pub(super) struct InvocationInput<'a> {
+    bytes: &'a [u8],
+    structured: Option<conduit_core::ValidatedCanonicalStructuredValue<'a>>,
+}
+
+impl<'a> InvocationInput<'a> {
+    pub(super) fn bytes(self) -> &'a [u8] {
+        self.bytes
+    }
+}
+
 impl PreparedPortableExpressionEvaluator {
     pub fn evaluate(&mut self, input: &[u8]) -> Result<&[u8], Refusal> {
         self.evaluate_scoped(input, None)
@@ -204,6 +217,21 @@ impl PreparedPortableExpressionEvaluator {
         input: &[u8],
         locals: Option<&Local<'_>>,
     ) -> Result<&[u8], Refusal> {
+        self.evaluate_invocation(
+            InvocationInput {
+                bytes: input,
+                structured: None,
+            },
+            locals,
+        )
+    }
+
+    pub(super) fn evaluate_invocation(
+        &mut self,
+        mut invocation: InvocationInput<'_>,
+        locals: Option<&Local<'_>>,
+    ) -> Result<&[u8], Refusal> {
+        let input = invocation.bytes();
         if let Some(contract) = &self.input_value_contract {
             contract
                 .validate(input)
@@ -238,17 +266,21 @@ impl PreparedPortableExpressionEvaluator {
                 Some(*kind)
             }
             PreparedInput::Structured(expected, _) => {
-                let validated = conduit_core::validate_canonical_structured_value(input)
-                    .map_err(|_| Refusal::InvalidInput)?;
+                let validated = match invocation.structured {
+                    Some(validated) => validated,
+                    None => conduit_core::validate_canonical_structured_value(input)
+                        .map_err(|_| Refusal::InvalidInput)?,
+                };
                 if validated.type_bytes() != expected.as_ref() {
                     return Err(Refusal::InvalidInput);
                 }
+                invocation.structured = Some(validated);
                 None
             }
         };
         self.output.clear();
         match &mut self.root {
-            PreparedRoot::ResourceReference(root) => root.evaluate(input, &mut self.output)?,
+            PreparedRoot::ResourceReference(root) => root.evaluate(invocation, &mut self.output)?,
             PreparedRoot::Primitive { node, nominal_type } => {
                 let value = evaluate_scoped(node, primitive_bytes, primitive_input, locals)?;
                 if let Some(value_type) = nominal_type {
@@ -271,7 +303,9 @@ impl PreparedPortableExpressionEvaluator {
                     self.output.extend_from_slice(value.as_slice());
                 }
             }
-            PreparedRoot::Structured(root) => root.evaluate(input, &mut self.output, locals)?,
+            PreparedRoot::Structured(root) => {
+                root.evaluate(invocation, &mut self.output, locals)?
+            }
         }
         if let Some(contract) = &self.output_value_contract {
             contract

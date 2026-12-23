@@ -1,4 +1,5 @@
 //! Borrow nested exact members; only a structured final result needs scratch.
+use super::fixed_projection::{self, GuardedProjection};
 use super::{PreparedInput, PreparedPortableExpressionEvaluator, ProgramView, Refusal};
 use crate::{PortableExpressionNode, PortableExpressionOperation, PortableExpressionProjection};
 use alloc::{boxed::Box, string::String, vec::Vec};
@@ -9,8 +10,13 @@ pub(super) struct PreparedMemberSelection {
     steps: Vec<Member>,
     output_type: Vec<u8>,
     primitive: bool,
-    fixed: Option<(u32, u32)>,
+    fixed: Option<FixedSelection>,
 }
+enum FixedSelection {
+    Plain(u32, u32),
+    Guarded(Box<GuardedProjection>),
+}
+
 enum Member {
     Field(String),
     Index(u16),
@@ -123,12 +129,17 @@ pub(super) fn prepare(
         .canonical_bytes()
         .map_err(|_| Refusal::InvalidProgram)?;
     // The enclosing evaluator validates the complete exact canonical input.
-    // Only direct fixed-width primitive selections can release their names and
-    // output schema; variable layouts and constructed sources retain the path.
+    // Fixed-width primitive selections retain offsets and any variant guards.
+    // Other layouts and constructed sources retain the ordinary member path.
     let fixed = if primitive {
         match prepared_input {
             PreparedInput::Structured(prefix, _) => {
-                super::fixed_projection::prepare(input, node, prefix.len())
+                fixed_projection::prepare(input, node, prefix.len())
+                    .map(|(start, length)| FixedSelection::Plain(start, length))
+                    .or_else(|| {
+                        GuardedProjection::prepare(input, node, prefix.len())
+                            .map(|projection| FixedSelection::Guarded(Box::new(projection)))
+                    })
             }
             _ => None,
         }
@@ -156,12 +167,14 @@ impl PreparedMemberSelection {
         if !self.primitive {
             return Err(Refusal::InvalidProgram);
         }
-        if let Some((start, length)) = self.fixed {
-            // Whole-input validation and checked geometry establish the leaf
-            // framing. Still bound both the slice and its declared byte length.
-            let node = input
-                .get(start as usize..start as usize + length as usize)
-                .ok_or(Refusal::InvalidInput)?;
+        if let Some(fixed) = &self.fixed {
+            let node = match fixed {
+                FixedSelection::Plain(start, length) => {
+                    input.get(*start as usize..*start as usize + *length as usize)
+                }
+                FixedSelection::Guarded(projection) => projection.value_node(input),
+            }
+            .ok_or(Refusal::InvalidInput)?;
             let [0, a, b, c, d, bytes @ ..] = node else {
                 return Err(Refusal::InvalidInput);
             };
