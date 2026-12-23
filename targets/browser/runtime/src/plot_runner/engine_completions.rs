@@ -5,6 +5,9 @@ pub(in crate::plot_runner) fn complete_host_effect(
     scheduler: &mut TourScheduler,
     pending: &PendingHostEffect,
 ) -> Result<(), String> {
+    if matches!(pending.effect, BrowserHostEffect::BodyDocument) {
+        return Err("Body document requires a committed generation".into());
+    }
     if matches!(pending.effect, BrowserHostEffect::StemPrepare) {
         return Err("Stem requires its exact retained typed completion".into());
     }
@@ -83,6 +86,13 @@ pub(in crate::plot_runner) fn complete_host_effect_with_output(
                 .map_err(|error| format!("validate browser microphone PCM: {error:?}"))?;
             conduit_audio::MAXIMUM_PCM_FRAME_BYTES
                 + conduit_audio::PCM_FRAME_HEADER_ENCODED_LEN as u32
+        }
+        BrowserHostEffect::BodyDocument => {
+            scheduler.documents[usize::from(pending.request.node.0)]
+                .as_mut()
+                .ok_or("Body document was not prepared")?
+                .acknowledge(output)?;
+            conduit_semantic_catalog::MAXIMUM_TEXT_DOCUMENT_BYTES
         }
         BrowserHostEffect::TextEditor(_) => {
             // The authoritative editor validates encoding, revision, range and capacity

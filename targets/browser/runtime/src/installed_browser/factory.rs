@@ -290,6 +290,11 @@ pub(crate) fn advertisement_for_machinery(
         1,
     ));
     resources.push(resource_offer(
+        "browser/body-document",
+        super::body_document::RESOURCE_CLASS,
+        4,
+    ));
+    resources.push(resource_offer(
         "browser/saved-choice",
         super::saved_choice::RESOURCE_CLASS,
         4,

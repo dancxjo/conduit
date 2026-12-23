@@ -625,7 +625,7 @@
       "role": "browser-resource-storage",
       "kind": "module",
       "path": "browser-resource-storage.mjs",
-      "maximum_bytes": 4096,
+      "maximum_bytes": 8192,
       "dependencies": [
         {
           "role": "browser-application-storage",

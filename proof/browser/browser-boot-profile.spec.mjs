@@ -773,3 +773,35 @@ test("retained bytes admit one successor across connections and reject stale gen
   expect(result).toEqual({ duplicate: "StaleGeneration", race: ["Committed", "StaleGeneration"],
     outcome: "Committed", stale: "StaleGeneration", recovered: [3] });
 });
+
+test("Body document recovery fences a previous Play and isolates Body and Gear slots", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { openBrowserApplicationStorage } = await import("/targets/browser/host/assets/browser-application-storage.mjs");
+    const { prepareDocumentSlot } = await import("/targets/browser/host/assets/browser-resource-storage.mjs");
+    const storage = await openBrowserApplicationStorage("proof/document", 1, `sha256:${"a".repeat(64)}`,
+      { implementationRegistry: ["browser/indexeddb@1"] });
+    const signal = new AbortController().signal;
+    const open = (body, gear = "note") => {
+      const placement = { placement_id: crypto.randomUUID(), gear_id: gear, kind_id: "keep/body-document",
+        implementation_id: "browser/indexeddb-body-document@1", host_calls: [{ contract_id: "conduit.host/browser-body-document@1" }] };
+      const perform = prepareDocumentSlot(storage, placement, "checked");
+      return (request_sequence, candidate_hex = null) => perform({
+        schema: "conduit.browser/body-document-effect@1", checked_plot_id: "checked", gear_id: gear,
+        placement_id: placement.placement_id, maximum_output_bytes: 264, request_sequence, candidate_hex,
+      }, body, signal);
+    };
+    const original = open("one");
+    await original(0);
+    const committed = await original(1, "010000000000000061");
+    const fresh = open("one");
+    const recovered = await fresh(0);
+    const stale = await original(2, "020000000000000062").catch(error => error.code);
+    const other = await open("two")(0);
+    const sibling = await open("one", "second")(0);
+    const after = await open("one")(0);
+    storage.close();
+    return { stale, exact: [committed, recovered, after].every(bytes => bytes.length === 9 && bytes[0] === 1 && bytes[8] === 97),
+      isolated: [other, sibling].every(bytes => bytes.length === 8 && bytes.every(byte => byte === 0)) };
+  });
+  expect(result).toEqual({ stale: "StaleGeneration", exact: true, isolated: true });
+});

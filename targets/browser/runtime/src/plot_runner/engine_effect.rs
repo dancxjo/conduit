@@ -21,6 +21,7 @@ pub(in crate::plot_runner) enum BrowserHostEffect {
     PointerEvent,
     ButtonTransition,
     ApplicationEvent,
+    BodyDocument,
     TextEditor(crate::installed_browser::text_editor::EditorDocument),
     TutorialPresenterRequest,
     Manifestation(BrowserManifestation),

@@ -2,6 +2,27 @@
 use super::*;
 
 #[derive(Debug, Serialize)]
+pub(in crate::plot_runner) struct DocumentEffect {
+    pub(in crate::plot_runner) schema: &'static str,
+    pub(in crate::plot_runner) effect_kind: &'static str,
+    pub(in crate::plot_runner) source_document_id: String,
+    pub(in crate::plot_runner) checked_plot_id: String,
+    pub(in crate::plot_runner) expanded_plot_id: String,
+    pub(in crate::plot_runner) plan_id: String,
+    pub(in crate::plot_runner) fragment_id: String,
+    pub(in crate::plot_runner) active_play_id: String,
+    pub(in crate::plot_runner) placement_id: String,
+    pub(in crate::plot_runner) host_id: String,
+    pub(in crate::plot_runner) boot_id: String,
+    pub(in crate::plot_runner) request_sequence: u32,
+    pub(in crate::plot_runner) gear_id: String,
+    pub(in crate::plot_runner) maximum_output_bytes: usize,
+    pub(in crate::plot_runner) candidate_hex: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(in crate::plot_runner) source_interaction: Option<SourceInteractionEvidence>,
+}
+
+#[derive(Debug, Serialize)]
 pub(in crate::plot_runner) struct TourAudioIoEffect {
     pub(in crate::plot_runner) schema: &'static str,
     pub(in crate::plot_runner) effect_kind: &'static str,
@@ -30,6 +51,7 @@ pub(in crate::plot_runner) struct TourAudioIoEffect {
 pub(in crate::plot_runner) enum TourHostEffect {
     StemPrepare(Box<TourKeyEventEffect>),
     AudioCue(Box<crate::plot_runner::audio::AudioEffect>),
+    BodyDocument(Box<DocumentEffect>),
     AudioIo(Box<TourAudioIoEffect>),
     PitchTone(Box<crate::plot_runner::audio::PitchToneEffect>),
     ClockObservation(Box<TourKeyEventEffect>),
@@ -52,6 +74,7 @@ impl TourHostEffect {
         match self {
             Self::StemPrepare(effect) => effect.source_interaction = Some(source_interaction),
             Self::AudioCue(effect) => effect.source_interaction = Some(source_interaction),
+            Self::BodyDocument(effect) => effect.source_interaction = Some(source_interaction),
             Self::AudioIo(effect) => effect.source_interaction = Some(source_interaction),
             Self::PitchTone(effect) => effect.source_interaction = Some(source_interaction),
             Self::ClockObservation(effect) | Self::CivilClockObservation(effect) => {

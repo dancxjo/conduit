@@ -8,6 +8,7 @@ pub(super) static INSTALLATIONS: &[&BrowserInstallation] = &[
     &crate::installed_browser::ambient_wallpaper_face::INSTALLATION,
     &crate::installed_browser::ambient_clock_face::INSTALLATION,
     &crate::installed_browser::text_editor::INSTALLATION,
+    &crate::installed_browser::body_document::INSTALLATION,
     &crate::installed_browser::text_state::DOCUMENT,
     &crate::installed_browser::saved_choice::INSTALLATION,
     &crate::installed_browser::thermostat::INSTALLATION,

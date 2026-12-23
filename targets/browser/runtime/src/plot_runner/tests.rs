@@ -19,6 +19,7 @@ fn manifestation(effect: TourHostEffect) -> TourEffect {
         TourHostEffect::ClockObservation(_)
         | TourHostEffect::CivilClockObservation(_)
         | TourHostEffect::AudioCue(_)
+        | TourHostEffect::BodyDocument(_)
         | TourHostEffect::AudioIo(_)
         | TourHostEffect::PitchTone(_) => {
             panic!("unexpected clock or audio effect")
@@ -638,6 +639,7 @@ fn state_time_trace(source: &str) -> (Vec<String>, (u32, u32)) {
             TourHostEffect::ClockObservation(_)
             | TourHostEffect::CivilClockObservation(_)
             | TourHostEffect::AudioCue(_)
+            | TourHostEffect::BodyDocument(_)
             | TourHostEffect::AudioIo(_)
             | TourHostEffect::PitchTone(_) => {
                 panic!("unexpected clock or audio effect")

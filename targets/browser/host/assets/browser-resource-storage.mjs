@@ -51,3 +51,59 @@ export async function executeResourceStorageEffect(storage, effect, pendingScope
   }
   refuse("InvalidResourceEffect", "unknown Resource storage operation");
 }
+
+// A fresh writer nonce fences the previous Play even when recovery preserves
+// the exact revision. The digest covers the stable slot and the whole record.
+async function digest(bytes) {
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+}
+
+export function prepareDocumentSlot(storage, placement, checkedPlot) {
+  if (storage?.implementationId !== "browser/indexeddb@1" || storage.state !== "Initialized"
+      || typeof storage.readBytes !== "function" || typeof storage.compareExchangeBytes !== "function"
+      || placement.implementation_id !== "browser/indexeddb-body-document@1"
+      || placement.kind_id !== "keep/body-document" || placement.host_calls?.length !== 1
+      || placement.host_calls[0].contract_id !== "conduit.host/browser-body-document@1"
+      || !checkedPlot || !placement.gear_id) refuse("InvalidResourceEffect", "Body document requires its admitted durable Back");
+  let expected = null;
+  let sequence = 0;
+  let key, slot;
+  return async (effect, body, signal) => {
+    const limit = effect.maximum_output_bytes;
+    if (effect.schema !== "conduit.browser/body-document-effect@1" || effect.checked_plot_id !== checkedPlot
+        || effect.gear_id !== placement.gear_id || effect.placement_id !== placement.placement_id
+        || !body || effect.request_sequence !== sequence || !Number.isInteger(limit) || limit < 9 || limit > 264) {
+      refuse("StaleResourceEffect", "document request differs from its bound slot");
+    }
+    let document;
+    if (sequence === 0) {
+      if (effect.candidate_hex !== null) refuse("InvalidResourceEffect", "document recovery must precede edits");
+      slot = await digest(new TextEncoder().encode(JSON.stringify(["keep/body-document@1", body, checkedPlot, placement.gear_id, limit])));
+      key = "document/" + Array.from(slot, byte => byte.toString(16).padStart(2, "0")).join("");
+      expected = await storage.readBytes(key);
+      if (expected === null) document = new Uint8Array(8);
+      else {
+        if (expected.length < 56 || expected.length > limit + 48) refuse("CorruptRecord", "invalid document record length");
+        const checksum = await digest(new Uint8Array([...slot, ...expected.subarray(32)]));
+        if (!checksum.every((byte, i) => byte === expected[i])) refuse("CorruptRecord", "invalid document record digest");
+        document = expected.slice(48);
+      }
+    } else {
+      const hex = effect.candidate_hex;
+      if (typeof hex !== "string" || hex.length > limit * 2 || !/^(?:[0-9a-f]{2}){8,264}$/.test(hex)) {
+        refuse("InvalidResourceEffect", "invalid document candidate");
+      }
+      document = Uint8Array.from(hex.match(/../g), pair => Number.parseInt(pair, 16));
+    }
+    const record = new Uint8Array(48 + document.length);
+    crypto.getRandomValues(record.subarray(32, 48));
+    record.set(document, 48);
+    record.set(await digest(new Uint8Array([...slot, ...record.subarray(32)])));
+    signal.throwIfAborted();
+    await storage.compareExchangeBytes(key, expected, record);
+    expected = record;
+    sequence++;
+    signal.throwIfAborted();
+    return document;
+  };
+}

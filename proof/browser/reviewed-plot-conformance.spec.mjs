@@ -71,7 +71,16 @@ for (const [slug, expected] of cases) {
           continue;
         }
         let output = new Uint8Array();
-        if (progress.effect_kind === "text-editor") {
+        if (progress.effect_kind === "body-document") {
+          // Runner fixture only. Workspace continuity exercises the IndexedDB Back.
+          if (progress.request_sequence === 0 && progress.candidate_hex === null) output = new Uint8Array(8);
+          else if (progress.request_sequence === 1) {
+            output = Uint8Array.from(progress.candidate_hex.match(/../g), pair => Number.parseInt(pair, 16));
+            if (new DataView(output.buffer).getBigUint64(0, true) !== 1n || decoder.decode(output.slice(8)) !== expected.text) {
+              throw new Error("unexpected document publication");
+            }
+          } else throw new Error("unexpected document request");
+        } else if (progress.effect_kind === "text-editor") {
           if (progress.editor.text === expected.text) { effect = progress; break; }
           const inserted = encoder.encode(expected.text);
           output = new Uint8Array(16 + inserted.length);

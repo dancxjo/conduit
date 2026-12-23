@@ -1,5 +1,5 @@
 use super::*;
-const SOURCE: &str = include_str!("../../../../../plots/memory-lantern/main.conduit");
+const SOURCE: &str = include_str!("../../../../../plots/memory-lantern/play.conduit");
 
 fn request(effect: TourHostEffect) -> Box<TourKeyEventEffect> {
     let TourHostEffect::ApplicationEvent(effect) = effect else {
