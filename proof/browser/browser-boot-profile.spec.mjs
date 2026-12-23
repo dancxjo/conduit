@@ -805,3 +805,45 @@ test("Body document recovery fences a previous Play and isolates Body and Gear s
   });
   expect(result).toEqual({ stale: "StaleGeneration", exact: true, isolated: true });
 });
+
+test("a refused document publication preserves the commit and corrupt recovery never resets it", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { openBrowserApplicationStorage } = await import("/targets/browser/host/assets/browser-application-storage.mjs");
+    const { prepareDocumentSlot } = await import("/targets/browser/host/assets/browser-resource-storage.mjs");
+    const storage = await openBrowserApplicationStorage("proof/document-failure", 1, `sha256:${"b".repeat(64)}`,
+      { implementationRegistry: ["browser/indexeddb@1"] });
+    const placement = { placement_id: "writer", gear_id: "note", kind_id: "keep/body-document",
+      implementation_id: "browser/indexeddb-body-document@1", host_calls: [{ contract_id: "conduit.host/browser-body-document@1" }] };
+    const signal = new AbortController().signal;
+    let key;
+    const open = () => {
+      const perform = prepareDocumentSlot({ ...storage, readBytes(id) { key = id; return storage.readBytes(id); } }, placement, "checked");
+      return (request_sequence, candidate_hex = null) => perform({
+        schema: "conduit.browser/body-document-effect@1", checked_plot_id: "checked", gear_id: "note",
+        placement_id: "writer", maximum_output_bytes: 264, request_sequence, candidate_hex,
+      }, "body", signal);
+    };
+    const writer = open();
+    await writer(0);
+    await writer(1, "010000000000000061");
+    const committed = await storage.readBytes(key);
+    const { maximumApplicationBytes, maximumValueBytes } = storage.bounds;
+    let remaining = maximumApplicationBytes - committed.length;
+    for (let i = 0; remaining > 0; i++) {
+      const size = Math.min(remaining, maximumValueBytes);
+      await storage.writeBytes("filler/" + i, new Uint8Array(size));
+      remaining -= size;
+    }
+    const failure = await writer(2, "02000000000000006162").catch(error => error.code);
+    const recovered = Array.from(await open()(0));
+    const damaged = await storage.readBytes(key);
+    damaged[damaged.length - 1] ^= 1;
+    await storage.writeBytes(key, damaged);
+    const corrupt = await open()(0).catch(error => error.code);
+    const after = await storage.readBytes(key);
+    storage.close();
+    return { failure, recovered, corrupt, unchanged: damaged.every((byte, i) => byte === after[i]) };
+  });
+  expect(result).toEqual({ failure: "ApplicationCapacityExhausted", recovered: [1, 0, 0, 0, 0, 0, 0, 0, 97],
+    corrupt: "CorruptRecord", unchanged: true });
+});
