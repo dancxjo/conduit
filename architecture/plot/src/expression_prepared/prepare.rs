@@ -92,7 +92,7 @@ pub(super) fn prepare_scoped(
             right,
         } if leaf_kind(&left.value_type).is_ok() => PreparedOperation::Binary {
             operator: *operator,
-            proven: *proven,
+            proven: *proven && matches!(prepared_input.arithmetic(), IntegerArithmetic::HonorProof),
             left: Box::new(child(left)?),
             right: Box::new(child(right)?),
         },

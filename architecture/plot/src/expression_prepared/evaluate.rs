@@ -245,7 +245,7 @@ impl PreparedPortableExpressionEvaluator {
         }
         let mut primitive_bytes = input;
         let primitive_input = match &self.input {
-            PreparedInput::ResourceReference(_) => {
+            PreparedInput::ResourceReference(..) => {
                 resource_reference::validate(input)?;
                 None
             }
@@ -265,7 +265,7 @@ impl PreparedPortableExpressionEvaluator {
                 )?;
                 Some(*kind)
             }
-            PreparedInput::Structured(expected, _) => {
+            PreparedInput::Structured(expected, ..) => {
                 let validated = match invocation.structured {
                     Some(validated) => validated,
                     None => conduit_core::validate_canonical_structured_value(input)
