@@ -20,6 +20,7 @@ pub struct SelectedWork<'a> {
     pub plan: &'a Plan,
     pub origin: SelectedOrigin<'a>,
     pub knowledge: SemanticWorkKnowledge,
+    source_retained: bool,
 }
 
 #[derive(Debug)]
@@ -39,21 +40,25 @@ impl SelectedEffects<'_> {
 impl SelectedWork<'_> {
     /// Inspect a contributor even if another has already refused composition.
     pub fn require_pure_expression(&self) -> Result<(), Refusal> {
-        self.knowledge
-            .complete()
-            .and_then(|facts| facts.require_pure_expression())
-            .map_err(|refusal| match self.origin {
-                SelectedOrigin::Gear(gear, span) => Refusal::SemanticFact {
-                    gear: gear.gear_id.as_str().into(),
-                    span,
-                    refusal,
-                },
-                SelectedOrigin::Pool(pool, member) => Refusal::PoolFact {
-                    pool: pool.pool_id.as_str().into(),
-                    capability: member.capability_id.as_str().into(),
-                    refusal,
-                },
-            })
+        if self.source_retained {
+            Err(PureExpressionRefusal::TemporalState)
+        } else {
+            self.knowledge
+                .complete()
+                .and_then(|facts| facts.require_pure_expression())
+        }
+        .map_err(|refusal| match self.origin {
+            SelectedOrigin::Gear(gear, span) => Refusal::SemanticFact {
+                gear: gear.gear_id.as_str().into(),
+                span,
+                refusal,
+            },
+            SelectedOrigin::Pool(pool, member) => Refusal::PoolFact {
+                pool: pool.pool_id.as_str().into(),
+                capability: member.capability_id.as_str().into(),
+                refusal,
+            },
+        })
     }
 }
 
@@ -127,15 +132,16 @@ impl<'a> Walk<'a, '_> {
             let mut knowledge = leaf.knowledge().clone();
             // A bounded accumulator carries state between items, even when
             // its transition is pure. This makes no durable KEEP claim.
-            if plot
-                .activations
-                .iter()
-                .any(|a| a.owner_gear_id == gear.gear_id && a.initial_accumulator_bytes.is_some())
-            {
+            let source_retained = leaf.retained_declaration().is_some()
+                || plot.activations.iter().any(|a| {
+                    a.owner_gear_id == gear.gear_id && a.initial_accumulator_bytes.is_some()
+                });
+            if source_retained {
                 knowledge.temporal_state = Ok(TemporalStateBehavior::Retained);
             }
             self.rows.push(SelectedWork {
                 plan,
+                source_retained,
                 origin: SelectedOrigin::Gear(placed, leaf.origin().source_span),
                 knowledge,
             });
@@ -245,6 +251,7 @@ impl<'a> Walk<'a, '_> {
                 }
                 self.rows.push(SelectedWork {
                     plan,
+                    source_retained: false,
                     origin: SelectedOrigin::Pool(pool, member),
                     knowledge: offer.semantic_contract.work_knowledge(),
                 });

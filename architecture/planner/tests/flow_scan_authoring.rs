@@ -189,7 +189,13 @@ fn sixty_four_item_scan_keeps_exact_child_and_top_level_fore() {
         owner.knowledge.temporal_state,
         Ok(conduit_core::TemporalStateBehavior::Retained)
     );
-    assert!(effects.require_pure_expression().is_err());
+    assert!(matches!(
+        effects.require_pure_expression(),
+        Err(EffectInferenceRefusal::SemanticFact {
+            refusal: conduit_core::PureExpressionRefusal::TemporalState,
+            ..
+        })
+    ));
     let transition = &effects.work()[1];
     assert_eq!(transition.plan.plan_id, scan.selected_plan_id);
     assert_eq!(
