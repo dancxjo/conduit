@@ -151,6 +151,23 @@ pub(super) fn install(
     Ok(())
 }
 
+/// Independently selected report-bearing schema. This does not change the
+/// installed math/near Fore or admit a binary64 computation consumer.
+pub const QUALIFIED_NEAR_REVISION: &str = "numeric/quantity-near@5";
+pub const QUALIFIED_NEAR_SOURCE: &str = include_str!("../../numerical/near-v5.conduit");
+pub fn qualified_near_quantity_type() -> StructuredInfoType {
+    conduit_plot::check_syntax_document(
+        &conduit_plot::parse_syntax_document(QUALIFIED_NEAR_SOURCE),
+        &StartupCatalog::new(),
+    )
+    .expect("checked qualified Near definitions")
+    .native_types
+    .into_iter()
+    .find(|ty| ty.name == "NearQuantity")
+    .expect("qualified Near root")
+    .value_type
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -365,21 +382,4 @@ mod tests {
             }
         }
     }
-}
-
-/// Independently selected report-bearing schema. This does not change the
-/// installed math/near Fore or admit a binary64 computation consumer.
-pub const QUALIFIED_NEAR_REVISION: &str = "numeric/quantity-near@5";
-pub const QUALIFIED_NEAR_SOURCE: &str = include_str!("../../numerical/near-v5.conduit");
-pub fn qualified_near_quantity_type() -> StructuredInfoType {
-    conduit_plot::check_syntax_document(
-        &conduit_plot::parse_syntax_document(QUALIFIED_NEAR_SOURCE),
-        &StartupCatalog::new(),
-    )
-    .expect("checked qualified Near definitions")
-    .native_types
-    .into_iter()
-    .find(|ty| ty.name == "NearQuantity")
-    .expect("qualified Near root")
-    .value_type
 }
