@@ -58,44 +58,50 @@ async function digest(bytes) {
   return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
 }
 
-// One runtime owns one active Boot. A replacement Play claims its cell
-// with a fresh writer token. No volatile value is sent to IndexedDB.
+// A proposed Play reserves its complete volatile working set before Start.
+// Only an accepted Start retires the previous writer and expired Wake cells.
 const residences = new WeakMap();
-function volatileWriter({ api, hostId, bootId, wakeId }, duration, plot, gear) {
-  if (!api || !["boot", "wake"].includes(duration)
-      || ![hostId, bootId, wakeId].every(id => typeof id === "string" && id.length && id.length <= 256)) {
-    refuse("InvalidResourceEffect", "missing KEEP scope");
+export function prepareStateScope(api, hostId, bootId, proposal) {
+  const body = proposal.plan.body_id;
+  const wake = proposal.wake.wake_id;
+  const previous = residences.get(api);
+  const cells = new Map();
+  if (previous?.hostId === hostId && previous.bootId === bootId) {
+    for (const [key, cell] of previous.cells) {
+      if (cell.body !== body || !cell.wake || cell.wake === wake) cells.set(key, cell);
+    }
   }
-  const writer = {};
-  return (body, sequence, limit, value) => {
-    let residence = residences.get(api);
-    if (sequence === 0) {
-      if (!residence || residence.hostId !== hostId || residence.bootId !== bootId) {
-        residence = { hostId, bootId, cells: new Map() };
-        residences.set(api, residence);
+  const residence = { hostId, bootId, cells };
+  const reserved = new Set();
+  return {
+    activate() {
+      if (residences.get(api) !== previous) refuse("StaleGeneration", "superseded KEEP preparation");
+      residences.set(api, residence);
+    },
+    reserve(duration, plot, gear) {
+      if (!["boot", "wake"].includes(duration)
+          || ![hostId, bootId, body, wake].every(id => typeof id === "string" && id.length && id.length <= 256)) {
+        refuse("InvalidResourceEffect", "missing KEEP scope");
       }
-      for (const [key, cell] of residence.cells) {
-        if (cell.body === body && cell.wake && cell.wake !== wakeId) residence.cells.delete(key);
-      }
-    }
-    const key = JSON.stringify([body, duration, plot, gear, limit]);
-    const cells = residence.cells;
-    let cell = cells.get(key);
-    if (sequence === 0) {
-      if (!cell) {
+      const key = JSON.stringify([body, duration, plot, gear]);
+      if (reserved.has(key)) refuse("InvalidResourceEffect", "duplicate KEEP writer");
+      reserved.add(key);
+      if (!cells.has(key)) {
         if (cells.size >= 4) refuse("QuotaExhausted", "volatile KEEP slots exhausted");
-        cell = { body, wake: duration === "wake" ? wakeId : null, bytes: new Uint8Array(limit) };
-        cells.set(key, cell);
-      } else {
-        value = cell.bytes.slice(0, cell.length);
+        cells.set(key, { body, wake: duration === "wake" ? wake : null, bytes: new Uint8Array(4096) });
       }
-      cell.writer = writer;
-    } else if (cell?.writer !== writer) {
-      refuse("StaleGeneration", "retired KEEP writer");
-    }
-    cell.bytes.set(value);
-    cell.length = value.length;
-    return value;
+      const cell = cells.get(key);
+      return (owner, sequence, limit, value) => {
+        if (residences.get(api) !== residence || owner !== body || (cell.limit && cell.limit !== limit)) {
+          refuse("StaleGeneration", "retired KEEP writer or mismatched cell");
+        }
+        if (sequence === 0 && cell.limit) return cell.bytes.slice(0, cell.length);
+        cell.limit = limit;
+        cell.bytes.set(value);
+        cell.length = value.length;
+        return value;
+      };
+    },
   };
 }
 
@@ -108,7 +114,7 @@ export function prepareStateSlot(storage, placement, checkedPlot, scope) {
       || placement.kind_id !== "state/value" || placement.host_calls?.length !== 1
       || placement.host_calls[0].contract_id !== "conduit.host/browser-body-state@1"
       || !checkedPlot || !placement.gear_id) refuse("InvalidResourceEffect", "KEEP requires its admitted Back");
-  const write = volatile ? volatileWriter(scope ?? {}, duration, checkedPlot, placement.gear_id) : null;
+  const write = volatile ? scope.reserve(duration, checkedPlot, placement.gear_id) : null;
   let expected = null;
   let sequence = 0;
   let key, slot, owner, capacity;

@@ -6,7 +6,7 @@ import { openBrowserHumanInput } from "./browser-human-input.mjs";
 import { BrowserHostEffectRefusal, createPitchTonePerformer, drainBrowserEffects } from "./browser-plot-effects.mjs";
 import { openBrowserSavedChoice } from "./browser-saved-choice.mjs";
 import { BrowserStorageRefusal } from "./browser-application-storage.mjs";
-import { executeResourceStorageEffect, prepareStateSlot } from "./browser-resource-storage.mjs";
+import { executeResourceStorageEffect, prepareStateScope, prepareStateSlot } from "./browser-resource-storage.mjs";
 import { CIVIL_CLOCK_REPLY_BYTES, prepareBrowserCivilClockReply } from "./browser-civil-clock.mjs";
 import { createBrowserMonotonicTimer } from "./browser-monotonic-timer.mjs";
 import { manifestAmbientHome, manifestWallpaper, prepareBrowserWallpaperDeck, presentHomeShow, selectHomeMaskSlots } from "./browser-wallpaper-deck.mjs";
@@ -209,6 +209,7 @@ export function acquireBrowserBodyHost({ api, hostId, bootId, proposal: supplied
   if (!placements.length) throw new Error("browser Body requires at least one locally managed Plot");
   const demand = new Map();
   const stateSlots = new Map();
+  const scope = prepareStateScope(api, hostId, bootId, proposal);
   const snapshotPlacements = new Map();
   let stemPlacement = null;
   const civilClocks = new Map();
@@ -263,7 +264,7 @@ export function acquireBrowserBodyHost({ api, hostId, bootId, proposal: supplied
       if (resource.class_id === KEEP_STATE) {
         const id = placement.placement_id;
         if (stateSlots.has(id) || resource.units !== 1) throw new Error("invalid State allocation");
-        stateSlots.set(id, prepareStateSlot(storage, placement, placementPlots.get(id), { api, hostId, bootId, wakeId: proposal.wake.wake_id }));
+        stateSlots.set(id, prepareStateSlot(storage, placement, placementPlots.get(id), scope));
       }
       if (resource.class_id === WALLPAPER) {
         const call = placement.host_calls?.[0];
@@ -789,6 +790,7 @@ export function acquireBrowserBodyHost({ api, hostId, bootId, proposal: supplied
           typeof started.play?.active_play_id !== "string" || !started.play.active_play_id ||
           started.play.plan_id !== proposal.plan.plan_id || started.play.wake_id !== proposal.wake.wake_id ||
           started.play.body_id !== proposal.plan.body_id) throw new Error("invalid browser Body start output");
+      scope.activate();
       if (started.progress?.schema === "conduit.tour/manifestation-receipt@3") terminal = started.progress;
       return started;
     },

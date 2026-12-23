@@ -15,7 +15,24 @@ owns the value. Changing the duration to `for this play` selects transient
 State without changing the editor. The [predecessor](../plots/memory-lantern/play.conduit)
 uses the separate `face/editor` and `text/edit-document` contracts.
 
-The browser reserves a logical slot at admission. Before the first Current,
+The browser selects residence from the checked duration. The same editor
+can propose revisions under any of these lifetimes.
+
+| KEEP duration | What the browser retains |
+| --- | --- |
+| Omitted or `for this step` | The candidate until its output is committed to the Cords. The cell then drops the candidate. |
+| `for this play` | The current value across Steps of this Play. |
+| `for this wake` | The current value across replacement Plays of the same Wake on this runtime. |
+| `for this boot` | The current value through Lull and subsequent Wakes on this Host Boot. |
+| `for this body` or `for life` | The committed value across browser restarts in the same application storage. |
+
+The browser reserves up to four volatile Wake and Boot cells per runtime,
+each bounded to 4096 bytes. The Body, checked Plot and Gear identify a cell
+within its scope. A failed preparation leaves the existing owner intact.
+An accepted replacement fences the old writer. A new Boot starts with an
+empty volatile table. No cross-Host handoff is implied.
+
+For Body duration the browser reserves a logical slot at admission. Before the first Current,
 recovery claims the fully padded record in IndexedDB. This checks available
 space at activation and cannot guarantee future browser quota or prevent
 eviction. A stale writer or failed transaction cannot announce a new Current.

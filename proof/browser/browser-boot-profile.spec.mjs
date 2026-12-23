@@ -931,13 +931,15 @@ for (const phase of ["before commit", "after commit"]) {
 
 test("volatile KEEP fences replacement Plays and expires only at its own boundary", async ({ page }) => {
   const result = await page.evaluate(async () => {
-    const { prepareStateSlot } = await import("/targets/browser/host/assets/browser-resource-storage.mjs");
+    const { prepareStateSlot, prepareStateScope } = await import("/targets/browser/host/assets/browser-resource-storage.mjs");
     const api = {};
     function play(gear, duration, wakeId, bootId = "boot-a") {
       const placement = { placement_id: "writer", gear_id: gear, kind_id: "state/value",
         configuration: [{ key: "retained-duration", value: { Text: duration } }],
         implementation_id: "browser/volatile-state@1", host_calls: [{ contract_id: "conduit.host/browser-body-state@1" }] };
-      const perform = prepareStateSlot(null, placement, "flags", { api, hostId: "host", bootId, wakeId });
+      const scope = prepareStateScope(api, "host", bootId, { plan: { body_id: "body" }, wake: { wake_id: wakeId } });
+      const perform = prepareStateSlot(null, placement, "flags", scope);
+      scope.activate();
       return async (sequence, value = "00", signal = new AbortController().signal) => {
         const bytes = await perform({
           schema: "conduit.browser/body-state-effect@1", checked_plot_id: "flags", gear_id: gear,
@@ -960,11 +962,13 @@ test("volatile KEEP fences replacement Plays and expires only at its own boundar
     const newWake = await play("flag", "wake", "wake-b")(0);
     const sameBoot = await play("session", "boot", "wake-b")(0);
     await play("two", "boot", "wake-b")(0);
-    await play("three", "boot", "wake-b")(0);
-    const full = await play("overflow", "boot", "wake-b")(0).catch(error => error.code);
+    const last = play("three", "boot", "wake-b");
+    await last(0);
+    const full = await Promise.resolve().then(() => play("overflow", "boot", "wake-b")).catch(error => error.code);
+    const stillOwned = await last(1, "01");
     const newBoot = await play("session", "boot", "wake-c", "boot-b")(0);
-    return { replacement, stale, cancelled, preserved, newWake, sameBoot, full, newBoot };
+    return { replacement, stale, cancelled, preserved, newWake, sameBoot, full, stillOwned, newBoot };
   });
   expect(result).toEqual({ replacement: 1, stale: "StaleGeneration", cancelled: "AbortError",
-    preserved: 1, newWake: 0, sameBoot: 1, full: "QuotaExhausted", newBoot: 0 });
+    preserved: 1, newWake: 0, sameBoot: 1, full: "QuotaExhausted", stillOwned: 1, newBoot: 0 });
 });

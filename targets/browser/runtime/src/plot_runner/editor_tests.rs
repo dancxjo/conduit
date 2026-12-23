@@ -165,7 +165,14 @@ fn oversized_editor_completions_preserve_storage_and_pending_request() {
 #[test]
 fn checked_keep_controls_the_editor_lifetime() {
     let source = include_str!("../../../../../plots/memory-lantern/main.conduit");
-    for duration in ["for life", "for this play"] {
+    for duration in [
+        "",
+        "for this step",
+        "for this play",
+        "for this wake",
+        "for this boot",
+        "for life",
+    ] {
         let (mut session, effect) = TourSession::prepare(
             "browser/keep",
             "boot/keep",
@@ -173,7 +180,7 @@ fn checked_keep_controls_the_editor_lifetime() {
             1,
         )
         .unwrap();
-        if duration == "for life" {
+        if matches!(duration, "for life" | "for this wake" | "for this boot") {
             let TourHostEffect::BodyState(load) = effect else {
                 panic!("expected recovery")
             };
