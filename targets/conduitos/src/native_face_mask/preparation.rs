@@ -4,6 +4,11 @@ use super::*;
 enum Selection<'a> {
     Ordinary,
     OrdinaryCollection,
+    Layout(
+        &'a str,
+        &'a str,
+        conduit_conduitos_mask_offer::NativeMaskStorageProfile,
+    ),
     Owner(&'a RemoteOwnerMaskRouteSeal),
     Creche(
         conduit_face::CrecheComponentRecipe,
@@ -92,6 +97,33 @@ impl NativeFaceMask {
             surface_id,
             provider,
             route.map_or(Selection::Ordinary, Selection::Owner),
+        )
+    }
+
+    /// Prepare a local checked layout document before any Face arrives.
+    /// The caller selects storage explicitly. A remote owner still requires
+    /// its sealed route and cannot select a document through this entrance.
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_layout_document(
+        host_id: HostId,
+        boot_id: BootId,
+        offer_generation: OfferGeneration,
+        build_id: &str,
+        surface_id: &str,
+        provider: &NativeSurfaceProvider,
+        source: &str,
+        root: &str,
+        profile: conduit_conduitos_mask_offer::NativeMaskStorageProfile,
+    ) -> Result<Self, NativeFaceMaskError> {
+        Self::prepare_selected(
+            host_id,
+            boot_id,
+            offer_generation,
+            build_id,
+            provider.entry.base_id.clone(),
+            surface_id,
+            provider,
+            Selection::Layout(source, root, profile),
         )
     }
 
@@ -258,12 +290,16 @@ impl NativeFaceMask {
         let collection = matches!(
             &selection,
             Selection::OrdinaryCollection
+                | Selection::Layout(
+                    ..,
+                    conduit_conduitos_mask_offer::NativeMaskStorageProfile::Collection
+                )
                 | Selection::Creche(
                     ..,
                     conduit_conduitos_mask_offer::NativeMaskStorageProfile::Collection
                 )
         );
-        if collection
+        if (collection || matches!(&selection, Selection::Layout(..)))
             && (display_base_id != provider.entry.base_id
                 || provider.entry.provider_generation == 0
                 || provider.entry.lifecycle != conduit_core::BaseLifecycle::Ready
@@ -285,6 +321,22 @@ impl NativeFaceMask {
         .map_err(NativeFaceMaskError::Producer)?;
         let mut component_configuration = None;
         let mask = match selection {
+            Selection::Layout(source, root, profile) => {
+                let offer = conduit_conduitos_mask_offer::native_layout_host_advertisement(
+                    &host_id,
+                    &boot_id,
+                    offer_generation.0,
+                    &provider.entry,
+                    profile,
+                );
+                let (stage, configuration) =
+                    conduit_conduitos_mask_offer::prepare_layout_component_document(
+                        &offer, source, root, profile,
+                    )
+                    .map_err(|_| NativeFaceMaskError::Plan)?;
+                component_configuration = Some(configuration);
+                stage
+            }
             Selection::Owner(route) => {
                 let offer = crate::product_bases::native_mask_host_advertisement(
                     &host_id,
