@@ -50,6 +50,10 @@ fn startup_with_observe() -> StartupCatalog {
 }
 
 fn expanded() -> conduit_plot::ExpandedCanonicalPlot {
+    let (checked, profile) = checked_room();
+    expand_canonical_plot(&checked, "room", &profile).unwrap()
+}
+fn checked_room() -> (conduit_plot::CheckedSyntaxDocument, ProfileCatalog) {
     let startup = startup_with_observe();
     let mut profile = ProfileCatalog::new();
     profile
@@ -62,7 +66,7 @@ fn expanded() -> conduit_plot::ExpandedCanonicalPlot {
         })
         .unwrap();
     let checked = check_syntax_document(&parse_syntax_document(SOURCE), &startup).unwrap();
-    expand_canonical_plot(&checked, "room", &profile).unwrap()
+    (checked, profile)
 }
 
 fn offer_from_front(
@@ -171,8 +175,28 @@ fn requirements() -> BTreeMap<SharedPoolId, SharedPoolPlanningRequirement> {
 
 #[test]
 fn canonical_pool_is_explicitly_structural_and_seals_exact_members_and_authority() {
-    let plot = expanded();
-    let host = host(&plot);
+    use conduit_plot::semantic_effects::{EffectInferenceRefusal, SelectedOrigin};
+    let (document, mut profile) = checked_room();
+    let plot = expand_canonical_plot(&document, "room", &profile).unwrap();
+    let mut host = host(&plot);
+    let member = &mut host.capabilities[1];
+    let mut laws = conduit_plot::pure_expression_semantic_laws();
+    laws[0] = conduit_core::KindSemanticLaw::ExternalEffects(
+        conduit_core::ExternalEffectBehavior::Observable,
+    );
+    let kind = conduit_core::Kind {
+        kind_id: member.kind_id.clone(),
+        kind_contract_revision: member.kind_contract_revision.clone(),
+        startup_parameters: member.startup_parameters.clone(),
+        shorthand: member.shorthand.clone(),
+        inputs: member.inputs.clone(),
+        outputs: member.outputs.clone(),
+        configuration: vec![],
+        semantic_laws: laws,
+        limits: member.limits.clone(),
+    };
+    member.semantic_contract = kind.semantic_contract();
+    profile.insert_kind(kind).unwrap();
     let placements = default_expanded_placements(&plot, std::slice::from_ref(&host)).unwrap();
     let plan = plan_expanded_canonical_with_shared_pools(
         &plot,
@@ -195,6 +219,41 @@ fn canonical_pool_is_explicitly_structural_and_seals_exact_members_and_authority
     .unwrap();
     assert!(conduit_core::verify_plan(&plan));
     let pool = &plan.fragments[0].shared_pools[0];
+    let inspect = |advertisement: &HostAdvertisement| {
+        plot.infer_planned_effects(
+            &document,
+            &profile,
+            &plan,
+            std::slice::from_ref(advertisement),
+            64,
+        )
+    };
+    let effects = inspect(&host).unwrap();
+    let row = effects
+        .work()
+        .iter()
+        .find(|row| matches!(row.origin, SelectedOrigin::Pool(..)))
+        .unwrap();
+    assert_eq!(row.plan.plan_id, plan.plan_id);
+    assert_eq!(
+        row.knowledge,
+        host.capabilities[1].semantic_contract.work_knowledge()
+    );
+    assert_eq!(
+        row.knowledge.complete().unwrap().require_pure_expression(),
+        Err(conduit_core::PureExpressionRefusal::ExternalEffect)
+    );
+    let mut forged = host.clone();
+    forged.capabilities[1].semantic_contract.laws = conduit_plot::pure_expression_semantic_laws();
+    assert!(
+        matches!(inspect(&forged),Err(EffectInferenceRefusal::UnresolvedPool(id)) if id == pool.pool_id.as_str())
+    );
+    let mut stale = host.clone();
+    stale.offer_generation = OfferGeneration(2);
+    assert!(matches!(
+        inspect(&stale),
+        Err(EffectInferenceRefusal::UnresolvedPool(_))
+    ));
     assert_eq!(pool.maximum_members, 2);
     assert_eq!(pool.admission_authority.as_str(), "grant/room-admission");
     assert_eq!(pool.realization_envelope[0].member_capacity, 2);
