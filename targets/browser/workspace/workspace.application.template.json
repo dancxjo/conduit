@@ -350,7 +350,7 @@
       "role": "workspace-style",
       "kind": "style",
       "path": "workspace.css",
-      "maximum_bytes": 40960,
+      "maximum_bytes": 32768,
       "dependencies": []
     },
     {
