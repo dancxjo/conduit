@@ -531,31 +531,40 @@ test("actual browser entrance authors, saves, plans, and plays one canonical Plo
   }
 });
 
-for (const gain of [false, true]) {
-test(`Patchbay authors and reopens a DSP playback graph${gain ? " with adjustable gain" : ""}`, async ({ page }, info) => {
+for (const { suffix, gain, pitch } of [
+  { suffix: "", gain: false, pitch: false },
+  { suffix: " with adjustable gain", gain: true, pitch: false },
+  { suffix: " with retained pitch", gain: true, pitch: true },
+]) {
+test(`Patchbay authors and reopens a DSP playback graph${suffix}`, async ({ page }, info) => {
   test.setTimeout(90_000);
-  const server = await startAuthoringEntrance();
+  const server = await startAuthoringEntrance(pitch
+    ? "plot making {\n    pitch: keep Frequency(440Hz) for this play\n}\n"
+    : undefined);
   const open = () => page.getByRole("button", { name: "Open Plot Empty Plot", exact: true }).click();
   const gears = page.locator(".flow-frontplate.role-gear");
   const cords = page.locator(".react-flow__edge.flow-cord");
   try {
     await page.goto(server.url);
     await open();
-    await expect(gears).toHaveCount(0);
+    await expect(gears).toHaveCount(Number(pitch));
     const search = page.getByRole("searchbox", { name: "Find Plots, Gears, and Parts" });
     const names = gain
-      ? ["Generate continuous tone blocks", "Apply bounded PCM gain", "Scalar literal", "Play continuous audio"]
+      ? ["Recurring interval ticks", "Generate continuous tone blocks", "Apply bounded PCM gain", "Scalar literal", "Play continuous audio"]
       : ["Request bounded audio intervals", "Render periodic instrument", "Play audio"];
     for (const name of names) {
       await search.fill(name);
       await clickEdit(page, page.getByRole("button", { name: `Place ${name} Gear`, exact: true }));
     }
-    await expect(gears).toHaveCount(names.length);
+    await expect(gears).toHaveCount(names.length + Number(pitch));
     await search.fill("pcm");
     await expect(page.getByRole("button", { name: "Place Render periodic instrument Gear", exact: true })).toBeVisible();
     await page.screenshot({ path: info.outputPath("dsp-patchbay-palette.png") });
 
     if (gain) {
+      await selectRole(page, "Gear", "making/every Gear");
+      await page.getByRole("textbox", { name: "Configure freq", exact: true }).fill("40ms");
+      await clickEdit(page, page.locator("#authoring-actions").getByRole("button", { name: "Apply" }));
       await selectRole(page, "Gear", "making/literal Gear");
       await page.getByRole("textbox", { name: "Configure value" }).fill("500000");
       await clickEdit(page, page.locator("#authoring-actions").getByRole("button", { name: "Apply" }));
@@ -576,6 +585,7 @@ test(`Patchbay authors and reopens a DSP playback graph${gain ? " with adjustabl
       return binding.target;
     };
     const wires = gain ? [
+      ["time/every", "audio/continuous-tone", "cadence"],
       ["audio/continuous-tone", "audio/apply-gain", "source-audio"],
       ["scalar/literal", "audio/apply-gain", "amplitude"],
       ["audio/apply-gain", "audio/continuous-play"],
@@ -583,6 +593,7 @@ test(`Patchbay authors and reopens a DSP playback graph${gain ? " with adjustabl
       ["audio/render-demand", "audio/dsp/render-periodic"],
       ["audio/dsp/render-periodic", "audio/play"],
     ];
+    if (pitch) wires.push(["state/value", "audio/continuous-tone", "frequency"]);
     for (const [source, sink, input] of wires) {
       await selectRole(page, "Port", `subject:${port(source, "outgoing")}`);
       await page.getByRole("button", { name: "Start Cord here", exact: true }).click();
@@ -597,6 +608,12 @@ test(`Patchbay authors and reopens a DSP playback graph${gain ? " with adjustabl
 
     if (gain) {
       const source = await readFile(server.source, "utf8");
+      if (pitch) {
+        expect(source).toContain("keep Frequency(440Hz) for this play");
+        expect(source).toContain("pitch.current >> continuous-tone.frequency");
+      }
+      expect(source).toContain("time/every(40ms)");
+      expect(source).toContain("every.tick >> continuous-tone.cadence");
       expect(source).toContain("scalar/literal(500000)");
       expect(source).toContain("audio/apply-gain");
     }
@@ -607,7 +624,7 @@ test(`Patchbay authors and reopens a DSP playback graph${gain ? " with adjustabl
     server.child = reopened.child;
     await page.goto(reopened.url);
     await open();
-    await expect(gears).toHaveCount(names.length);
+    await expect(gears).toHaveCount(names.length + Number(pitch));
     await expect(cords).toHaveCount(wires.length);
     const restored = await current(page);
     expect(restored.authoring.source_document_id).toBe(saved.authoring.source_document_id);

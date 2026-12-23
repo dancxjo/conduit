@@ -19,6 +19,7 @@ pub(crate) fn nucleus_kind(contract: StandardKindContract, revision: &str) -> Ki
         MATH_DEADBAND_KIND => math_deadband_semantic_contract(),
         FIRST_KIND => flow_first_scalar_semantic_contract(),
         PCM_CLIP_FRAMES_KIND => pcm_clip_frames_semantic_contract(),
+        conduit_time::TIME_EVERY_KIND => conduit_time::time_every_semantic_contract(),
         AUDIO_TONE_KIND => audio_tone_semantic_contract(),
         _ => contract.into_semantic_contract(revision),
     }

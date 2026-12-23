@@ -284,3 +284,49 @@ fn gain_distinguishes_pcm_from_scalar_before_source_edits() {
         }
     }
 }
+
+#[test]
+fn current_pitch_and_recurring_cadence_connect_to_distinct_tone_inputs() {
+    use conduit_semantic_catalog::AUDIO_CONTINUOUS_TONE_KIND;
+    let mut editor = PlotEditor::from_source(
+        PathBuf::from("instrument.conduit"),
+        "plot instrument {\n    pitch: keep Frequency(440Hz) for this play\n}\n".into(),
+    )
+    .unwrap();
+    assert!(
+        editor.view().checked.diagnostics.is_empty(),
+        "{:?}",
+        editor.view().checked.diagnostics
+    );
+    editor
+        .place_palette_kind(0, &kind_id("time/every"))
+        .unwrap();
+    editor
+        .place_palette_kind(1, &kind_id(AUDIO_CONTINUOUS_TONE_KIND))
+        .unwrap();
+    for (revision, source, sink) in [
+        (2, conduit_core::STATE_VALUE_KIND, "frequency"),
+        (3, "time/every", "cadence"),
+    ] {
+        let graph = editor.patchbay_graph_for_authoring("instrument").unwrap();
+        let gear = |kind| {
+            graph
+                .gears
+                .iter()
+                .find(|g| g.kind_id == kind_id(kind))
+                .unwrap()
+        };
+        let output = &gear(source).outputs[0].identity;
+        let input = &gear(AUDIO_CONTINUOUS_TONE_KIND)
+            .inputs
+            .iter()
+            .find(|p| p.descriptor.port_id.as_str() == sink)
+            .unwrap()
+            .identity;
+        editor
+            .connect_ports(revision, &graph.expanded_plot_id, output, input)
+            .unwrap();
+    }
+    let expanded = editor.expand_plot("instrument").unwrap();
+    assert_eq!(expanded.connections.len(), 2);
+}
