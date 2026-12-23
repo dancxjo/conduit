@@ -131,6 +131,36 @@ pub fn native_record_requires_witness(value: &StructuredInfoType) -> bool {
     let Some((name, _)) = identity.rsplit_once('@') else {
         return true;
     };
-    value.canonical_bytes().is_err()
-        || schema_identity_for_record(name, None, fields, &[], &[]) != *schema
+    if value.canonical_bytes().is_err() {
+        return true;
+    }
+    if schema_identity_for_record(name, None, fields, &[], &[]) == *schema {
+        return false;
+    }
+    // Wire fields are sorted, whereas Native identities retain declaration
+    // order. For small records bind the exact law-free compiler identity in
+    // any order (at most 24 checks). Larger noncanonical records need the
+    // original declaration. Never infer absence of laws from field shape.
+    if fields.len() > 4 {
+        return true;
+    }
+    let mut order = fields.to_vec();
+    while next_order(&mut order) {
+        if schema_identity_for_record(name, None, &order, &[], &[]) == *schema {
+            return false;
+        }
+    }
+    true
+}
+
+fn next_order(fields: &mut [StructuredFieldType]) -> bool {
+    let Some(i) = fields.windows(2).rposition(|w| w[0].name() < w[1].name()) else {
+        return false;
+    };
+    let Some(j) = fields.iter().rposition(|f| f.name() > fields[i].name()) else {
+        return false;
+    };
+    fields.swap(i, j);
+    fields[i + 1..].reverse();
+    true
 }

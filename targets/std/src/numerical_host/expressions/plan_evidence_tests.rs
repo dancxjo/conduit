@@ -139,11 +139,31 @@ fn planned(authored: &conduit_plot::ExpandedAuthoringPlot, host: &StdHost) -> co
 }
 
 #[test]
-fn checked_record_reaches_the_installed_host_with_lazy_integer_arithmetic() {
+fn checked_results_reach_the_installed_host_with_lazy_integer_arithmetic() {
+    let cases = [
+        (
+            "type Answer = {\n number: U64\n}\n",
+            "Answer",
+            "{ number: . < 100 ? . + 1 : 100 / . }",
+        ),
+        (
+            "type Choice =\n small U64\n | large U64\n",
+            "Choice",
+            ". < 100 ? Choice.small(. + 1) : Choice.large(100 / .)",
+        ),
+        ("", "U64?", "some(. < 100 ? . + 1 : 100 / .)"),
+    ];
+    for (declaration, result, body) in cases {
+        play_checked(&format!(
+            "{declaration}plot arithmetic (\n >> value: U64\n result: {result} >>\n) = ({body})\n"
+        ));
+    }
+}
+
+fn play_checked(source: &str) {
     use crate::host_execution::scalar_tape_fixture::{NoTimer, Outputs};
     use conduit_core::ConfigurationValue;
     use conduit_plot::PortableExpressionProgram;
-    let source = "type Answer = {\n number: U64\n}\nplot arithmetic (\n >> value: U64\n result: Answer >>\n) = ({ number: . < 100 ? . + 1 : 100 / . })\n";
     let authored = authored(source);
     let mut host = StdHost::new();
     host.prepare_expression_realizations(&authored.expanded)
@@ -189,4 +209,19 @@ fn checked_record_reaches_the_installed_host_with_lazy_integer_arithmetic() {
             .iter()
             .any(|e| e.kind == conduit_kernel::KernelEventKind::HostCallCompleted));
     }
+}
+
+#[test]
+fn unordered_record_fields_retain_their_exact_declaration_identity() {
+    let source = "type Three = {\n z: U64\n a: U64\n b: U64\n}\nplot arithmetic (\n >> value: Three\n result: U64 >>\n) = (.z)\n";
+    let mut host = StdHost::new();
+    host.prepare_expression_realizations(&authored(source).expanded)
+        .unwrap();
+    let before = host.advertisement().clone();
+    let guarded = source.replace(" b: U64", " b: U64\n where .z <= .a");
+    assert!(host
+        .prepare_expression_realizations(&authored(&guarded).expanded)
+        .unwrap_err()
+        .contains("native-law-witness-unavailable"));
+    assert_eq!(host.advertisement(), &before);
 }

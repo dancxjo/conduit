@@ -1,5 +1,5 @@
 //! Check type custody throughout the portable program, including unselected arms.
-//! Return true when a proof hint requires checked integer lowering on fallback.
+//! Use checked fallback for structural results and for any proof hint.
 //! A hint never ends the walk or authorizes omission of a Native witness.
 use conduit_core::{StructuredInfoType, StructuredInfoTypeShape as Shape};
 use conduit_plot::{
@@ -9,7 +9,13 @@ use conduit_plot::{
 pub(super) fn check(program: &PortableExpressionProgram) -> Result<bool, String> {
     ty(&program.input_type)?;
     ty(&program.output_type)?;
-    let mut checked = false;
+    let mut checked = matches!(
+        program.output_type.shape(),
+        Shape::Record { .. }
+            | Shape::Variant { .. }
+            | Shape::Collection { .. }
+            | Shape::Sequence { .. }
+    );
     node(&program.root, &mut checked)?;
     Ok(checked)
 }
