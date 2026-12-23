@@ -1,4 +1,5 @@
 //! Bounded WAV artifacts at fixed or exact per-Play destinations.
+mod attachment;
 
 use conduit_audio::{PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation};
 use conduit_core::{ActivePlayId, BootId, OfferGeneration, PlacementId, PlanId, ResourcePoolId};
