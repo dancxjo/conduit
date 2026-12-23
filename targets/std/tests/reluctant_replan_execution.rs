@@ -18,7 +18,7 @@ fn persistent_benefit_enters_ordinary_fresh_play_and_preserves_the_old_report() 
     let before = format!("{old:?}");
     let mut gate = ReluctantReplanGate::default();
     let mut outputs = Outputs::default();
-    let result = with_request(
+    let mut result = with_request(
         &mut case,
         &old,
         &inputs(7),
@@ -36,7 +36,48 @@ fn persistent_benefit_enters_ordinary_fresh_play_and_preserves_the_old_report() 
         },
     )
     .unwrap();
-    let new = result.replacement_report.unwrap();
+    let view = result.explain_replan().unwrap();
+    assert!(view.contains("disposition=Completed"), "{view}");
+    assert!(view.contains(case.previous.plan_id.as_str()));
+    assert!(view.contains(case.candidate.plan_id.as_str()));
+    for observation in &result.decision.observations {
+        assert!(view.contains(observation.candidate.sign_id.as_str()));
+        assert!(view.contains(observation.previous.sign_id.as_str()));
+    }
+    let evaluation = result.decision.evaluated_at.clone();
+    result.decision.evaluated_at = result.decision.observations[0]
+        .previous
+        .window
+        .expires()
+        .clone();
+    let stale = result.explain_replan().unwrap();
+    assert!(stale.contains("trigger=gap"));
+    assert!(!stale.contains("disposition=Completed"));
+    result.decision.evaluated_at = evaluation;
+    let mut new = result.replacement_report.take().unwrap();
+    assert!(result.explain_replan().unwrap().contains("terminal=gap"));
+    let saved = new.observations.clone();
+    let terminal = new
+        .observations
+        .iter_mut()
+        .find(|o| matches!(o.kind, conduit_core::ObservationKind::PlanTerminal { .. }))
+        .unwrap();
+    terminal.boot_id = "foreign-boot".into();
+    result.replacement_report = Some(new);
+    assert!(result.explain_replan().unwrap().contains("terminal=gap"));
+    let mut new = result.replacement_report.take().unwrap();
+    new.observations = saved;
+    let terminal = new
+        .observations
+        .iter()
+        .find(|o| matches!(o.kind, conduit_core::ObservationKind::PlanTerminal { .. }))
+        .unwrap()
+        .clone();
+    new.observations.push(terminal);
+    result.replacement_report = Some(new);
+    assert!(result.explain_replan().unwrap().contains("terminal=gap"));
+    let mut new = result.replacement_report.take().unwrap();
+    new.observations.pop();
     assert!(result.decision.recommends_replacement());
     assert_ne!(
         new.kernel.as_ref().unwrap().active_play_id,
@@ -76,6 +117,10 @@ fn noisy_model_keeps_the_current_plan_without_calling_the_adapter() {
         },
     )
     .unwrap();
+    assert!(result
+        .explain_replan()
+        .unwrap()
+        .contains("kept reason=NetBenefitNotPersistent replacement=none"));
     assert!(result.replacement_report.is_none());
     assert_eq!(
         result.decision.keep_current,
@@ -111,6 +156,10 @@ fn changed_request_and_uncertain_old_outcome_refuse_before_consuming_the_gate() 
         error.reason,
         StdReluctantReplanRefusal::RequestChanged
     ));
+    assert_eq!(
+        error.explain_replan(),
+        Err(conduit_observatory::CostExplanationRefusal::NoRetainedDecision)
+    );
     assert!(error.decision.is_none());
     let mut uncertain = old.clone();
     uncertain
@@ -138,6 +187,10 @@ fn changed_request_and_uncertain_old_outcome_refuse_before_consuming_the_gate() 
         error.reason,
         StdReluctantReplanRefusal::PreviousOutcomeUnavailable
     ));
+    assert_eq!(
+        error.explain_replan(),
+        Err(conduit_observatory::CostExplanationRefusal::NoRetainedDecision)
+    );
     assert!(error.decision.is_none());
     assert!(outputs.0.is_empty());
     assert!(with_request(
@@ -194,6 +247,10 @@ fn current_offer_loss_cannot_use_the_snapshot_as_authority() {
         error.reason,
         StdReluctantReplanRefusal::CurrentOfferChanged
     ));
+    assert_eq!(
+        error.explain_replan(),
+        Err(conduit_observatory::CostExplanationRefusal::NoRetainedDecision)
+    );
     assert!(error.decision.is_none());
     assert!(outputs.0.is_empty());
 }
@@ -239,6 +296,9 @@ fn uncertain_new_delivery_retains_the_recommendation_and_never_automatically_rep
     assert!(
         matches!(&error.reason,StdReluctantReplanRefusal::Execution(text) if text.contains("external acknowledgement unknown"))
     );
+    let view = error.explain_replan().unwrap();
+    assert!(view.contains("execution=refused delivery=unknown"));
+    assert!(!view.contains("external acknowledgement unknown"));
     assert!(error.decision.unwrap().recommends_replacement());
     assert_eq!(output.calls, 1);
     assert_eq!(&*output.retained[0].bytes, &231u64.to_le_bytes());
@@ -319,6 +379,10 @@ fn foreign_duplicate_and_oversized_terminal_evidence_refuse_before_execution() {
             error.reason,
             StdReluctantReplanRefusal::PreviousOutcomeUnavailable
         ));
+        assert_eq!(
+            error.explain_replan(),
+            Err(conduit_observatory::CostExplanationRefusal::NoRetainedDecision)
+        );
         assert!(error.decision.is_none());
         assert!(output.0.is_empty());
     }
