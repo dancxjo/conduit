@@ -26,6 +26,18 @@ authority; the Plan, entry ID and public authority IDs are descriptive.
 then narrows the existing `BaseCapabilityTable` authority. A provider's caller
 must never manufacture its authority ceiling from an untrusted Plan.
 
+On Linux, the trusted owner can move a fresh prepared root into
+`SelectedNamespace` with one List ceiling, one Open ceiling, or both under
+distinct grant IDs. At preparation, `bind` compares the owner's current Play
+with the requested scope and uses the retained ceiling for the selected
+operation. A rejected request leaves that slot intact. Successful issuance
+consumes the slot even if the scope requested fewer operations. Withdrawal
+disables an unused slot or revokes its issued handle independently of the
+other operation. The owner must supply live Play membership and fresh issuer
+material. A canonical Play digest alone cannot establish liveness.
+This boundary is exercised by the lowered fixture below. The installed editor
+still needs a production Fore, Host binding and immutable document handoff.
+
 The root is an existing `ResourcePoolId` plus `ResourceGenerationId`, privately
 associated with one retained directory descriptor. Physical paths never enter
 plots, offers or entry identities. `ResourceEntryId` identifies a direct-child

@@ -3,6 +3,8 @@
 //! in this process remains cooperative; this API is not a syscall sandbox.
 mod admission;
 mod directory;
+mod selected;
+pub use selected::SelectedNamespace;
 
 use conduit_core::*;
 use std::fs::File;

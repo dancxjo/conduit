@@ -7,12 +7,21 @@ static ALLOCATOR: allocation_probe::Allocator = allocation_probe::Allocator;
 fn prepared_list_open_and_refusal_do_not_allocate() {
     let temp = tempfile::tempdir().unwrap();
     fs::write(temp.path().join("input"), b"input").unwrap();
-    let mut owner = provider(temp.path(), 1);
-    let (mut list, list_claim) = issue(&mut owner, LIST_CALL);
+    let (lf, l, _list_owner) = admission_full(LIST_CALL);
+    let (of, o, _open_owner) = admission_full(OPEN_CALL);
+    let list_claim = claim(&l);
+    let read_claim = claim(&o);
+    let mut owner = SelectedNamespace::new(
+        provider(temp.path(), 1),
+        Some(l.authority),
+        Some(o.authority),
+    )
+    .unwrap();
+    let mut list = bind(&mut owner, &lf, l.scope).unwrap();
     let entry = owner.list(&mut list, &list_claim).unwrap()[0]
         .entry_id
         .clone();
-    let (mut read, read_claim) = issue(&mut owner, OPEN_CALL);
+    let mut read = bind(&mut owner, &of, o.scope).unwrap();
     let mut output = [0u8; 256];
     let (_, observation) = allocation_probe::observe(|| {
         assert_eq!(owner.list(&mut list, &list_claim).unwrap().len(), 1);
