@@ -741,3 +741,35 @@ for (const client of ['application', 'identity']) {
       retained: { version: 1, stores: ['legacy'] } });
   });
 }
+
+test("retained bytes admit one successor across connections and reject stale generations", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { openBrowserApplicationStorage } = await import("/targets/browser/host/assets/browser-application-storage.mjs");
+    const open = () => openBrowserApplicationStorage("proof/retained", 1, `sha256:${"a".repeat(64)}`,
+      { implementationRegistry: ["browser/indexeddb@1"] });
+    const first = await open();
+    const second = await open();
+    const publish = (handle, expected, next) => handle.compareExchangeBytes("slot", expected, next)
+      .then(() => "Committed", error => error.code);
+    const empty = new Uint8Array();
+    await first.compareExchangeBytes("slot", null, empty);
+    const duplicate = await publish(second, null, empty);
+    const race = await Promise.all([publish(first, empty, Uint8Array.of(1)), publish(second, empty, Uint8Array.of(2))]);
+    const winner = await second.readBytes("slot");
+    const prior = winner.slice();
+    const successor = Uint8Array.of(3);
+    const commit = publish(second, winner, successor);
+    winner.fill(0);
+    successor.fill(0);
+    const outcome = await commit;
+    const stale = await publish(first, prior, Uint8Array.of(4));
+    first.close();
+    second.close();
+    const reopened = await open();
+    const recovered = Array.from(await reopened.readBytes("slot"));
+    reopened.close();
+    return { duplicate, race: race.sort(), outcome, stale, recovered };
+  });
+  expect(result).toEqual({ duplicate: "StaleGeneration", race: ["Committed", "StaleGeneration"],
+    outcome: "Committed", stale: "StaleGeneration", recovered: [3] });
+});
