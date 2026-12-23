@@ -102,7 +102,7 @@ unit m/s² : Acceleration = { reference: origin, scale: 1, prefixes: si }
 # binding Newton
 unit N : Force = { reference: origin, scale: 1, prefixes: si }
 # binding Joule
-unit J : Energy = { reference: origin, scale: 1, prefixes: si }
+unit J : Energy = { reference: origin, scale: 1, prefixes: si, coherent: kg * m * m / s / s }
 # binding Watt
 unit W : Power = { reference: origin, scale: 1, prefixes: si }
 # binding Pascal
