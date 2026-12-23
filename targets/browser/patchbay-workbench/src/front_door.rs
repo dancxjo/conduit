@@ -142,6 +142,7 @@ fn browser_authoring(
         expanded_plot_id: graph.expanded_plot_id.as_str().into(),
         source_path: document.path.display().to_string(),
         palette,
+        available_frequency_inputs: editor.available_frequency_inputs(&graph),
         configuration: graph
             .gears
             .iter()

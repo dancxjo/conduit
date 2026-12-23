@@ -540,16 +540,14 @@ for (const { suffix, gain, pitch } of [
 ]) {
 test(`Patchbay authors and reopens a DSP playback graph${suffix}`, async ({ page }, info) => {
   test.setTimeout(90_000);
-  const server = await startAuthoringEntrance(pitch
-    ? "plot making {\n    pitch: keep Frequency(440Hz) for this play\n}\n"
-    : undefined);
+  const server = await startAuthoringEntrance();
   const open = () => page.getByRole("button", { name: "Open Plot Empty Plot", exact: true }).click();
   const gears = page.locator(".flow-frontplate.role-gear");
   const cords = page.locator(".react-flow__edge.flow-cord");
   try {
     await page.goto(server.url);
     await open();
-    await expect(gears).toHaveCount(Number(pitch));
+    await expect(gears).toHaveCount(0);
     const search = page.getByRole("searchbox", { name: "Find Plots, Gears, and Parts" });
     const names = gain
       ? ["Recurring interval ticks", "Generate continuous tone blocks", "Apply bounded PCM gain", "Scalar literal", "Play continuous audio"]
@@ -558,7 +556,7 @@ test(`Patchbay authors and reopens a DSP playback graph${suffix}`, async ({ page
       await search.fill(name);
       await clickEdit(page, page.getByRole("button", { name: `Place ${name} Gear`, exact: true }));
     }
-    await expect(gears).toHaveCount(names.length + Number(pitch));
+    await expect(gears).toHaveCount(names.length);
     await search.fill("pcm");
     await expect(page.getByRole("button", { name: "Place Render periodic instrument Gear", exact: true })).toBeVisible();
     await page.screenshot({ path: info.outputPath("dsp-patchbay-palette.png") });
@@ -595,14 +593,22 @@ test(`Patchbay authors and reopens a DSP playback graph${suffix}`, async ({ page
       ["audio/render-demand", "audio/dsp/render-periodic"],
       ["audio/dsp/render-periodic", "audio/play"],
     ];
-    if (pitch) wires.push(["state/value", "audio/continuous-tone", "frequency"]);
+    if (pitch) {
+      const input = port("audio/continuous-tone", "receiving", "frequency");
+      await selectRole(page, "Port", `subject:${input}`);
+      await page.getByRole("textbox", { name: "Initial frequency", exact: true }).fill("440Hz");
+      await clickEdit(page, page.getByRole("button", { name: "Keep frequency", exact: true }));
+      await expect(gears).toHaveCount(names.length + 1);
+      await expect(cords).toHaveCount(1);
+      await expect(page.getByRole("button", { name: "Keep frequency", exact: true })).toHaveCount(0);
+    }
     for (const [source, sink, input] of wires) {
       await selectRole(page, "Port", `subject:${port(source, "outgoing")}`);
       await page.getByRole("button", { name: "Start Cord here", exact: true }).click();
       await selectRole(page, "Port", `subject:${port(sink, "receiving", input)}`);
       await clickEdit(page, page.getByRole("button", { name: "Connect selected output here", exact: true }));
     }
-    await expect(cords).toHaveCount(wires.length);
+    await expect(cords).toHaveCount(wires.length + Number(pitch));
     await page.getByRole("button", { name: "Fit", exact: true }).click();
     await page.screenshot({ path: info.outputPath("dsp-patchbay-wired.png") });
     const saved = await clickInteraction(page, page.getByRole("button", { name: "Save Plot", exact: true }));
@@ -627,7 +633,7 @@ test(`Patchbay authors and reopens a DSP playback graph${suffix}`, async ({ page
     await page.goto(reopened.url);
     await open();
     await expect(gears).toHaveCount(names.length + Number(pitch));
-    await expect(cords).toHaveCount(wires.length);
+    await expect(cords).toHaveCount(wires.length + Number(pitch));
     const restored = await current(page);
     expect(restored.authoring.source_document_id).toBe(saved.authoring.source_document_id);
     expect(restored.authoring.expanded_plot_id).toBe(saved.authoring.expanded_plot_id);

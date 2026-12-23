@@ -4,6 +4,7 @@ use crate::plot_editor::{
     check_revision_with_catalog, ensure_source_bound, GraphItemKind, PlotEditor, PlotEditorError,
 };
 use crate::PatchbayGraph;
+mod retained_frequency;
 
 impl PlotEditor {
     /// Duplicates the exact authored gear statement with a fresh local name.
