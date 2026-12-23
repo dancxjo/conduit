@@ -42,6 +42,7 @@ pub use native_alsa::{
     NativePcmInputProgress, NativePcmInputRefusal, PreparedNativeAlsaCapture,
     PreparedNativeAlsaLibrary, PreparedNativeAlsaPlayback,
 };
+mod selected_source_plan;
 pub use proof::{run_playback_proof, ExplicitPlaybackAuthorization, PlaybackProofReceipt};
 pub use render_reference::{
     PlaybackRenderReference, RenderReferenceRefusal, ReservedRenderWrite,

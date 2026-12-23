@@ -161,3 +161,65 @@ fn each_authorable_face_kind_can_be_constructed_with_an_explicit_name() {
             });
     }
 }
+
+#[test]
+fn ordinary_palette_places_and_wires_the_dsp_playback_chain() {
+    use conduit_semantic_catalog::{AUDIO_PLAY_KIND, AUDIO_RENDER_DEMAND_KIND, DSP_DEMAND_KIND};
+
+    let mut editor = editor();
+    let catalogue = editor.authoring_catalog().unwrap();
+    for (revision, kind) in [AUDIO_RENDER_DEMAND_KIND, DSP_DEMAND_KIND, AUDIO_PLAY_KIND]
+        .into_iter()
+        .enumerate()
+    {
+        let identity = kind_id(kind);
+        let entry = catalogue
+            .iter()
+            .find(|entry| entry.contract.kind_id == identity)
+            .unwrap();
+        assert!(entry.authorable, "checked palette entry for {kind}");
+        editor
+            .place_palette_kind(revision as u64, &identity)
+            .unwrap();
+    }
+
+    let port_identity = |graph: &crate::PatchbayGraph, kind, output: bool| {
+        let gear = graph
+            .gears
+            .iter()
+            .find(|gear| gear.kind_id == kind_id(kind))
+            .unwrap();
+        let ports = if output { &gear.outputs } else { &gear.inputs };
+        ports[0].identity.clone()
+    };
+    let graph = editor.patchbay_graph_for_authoring("named").unwrap();
+    let clock = port_identity(&graph, AUDIO_RENDER_DEMAND_KIND, true);
+    let sound = port_identity(&graph, AUDIO_PLAY_KIND, false);
+    let candidates = editor
+        .authoring_connections(3, &graph.expanded_plot_id, &clock)
+        .unwrap();
+    assert!(candidates
+        .iter()
+        .any(|candidate| candidate.sink_identity == sound
+            && !candidate.compatible
+            && candidate.diagnostic.is_some()));
+
+    for (revision, source, sink) in [
+        (3, AUDIO_RENDER_DEMAND_KIND, DSP_DEMAND_KIND),
+        (4, DSP_DEMAND_KIND, AUDIO_PLAY_KIND),
+    ] {
+        let graph = editor.patchbay_graph_for_authoring("named").unwrap();
+        let source = port_identity(&graph, source, true);
+        let sink = port_identity(&graph, sink, false);
+        editor
+            .connect_ports(revision, &graph.expanded_plot_id, &source, &sink)
+            .unwrap();
+    }
+
+    let source = editor.view().source;
+    let reopened = PlotEditor::from_source(PathBuf::from("named.conduit"), source.clone()).unwrap();
+    assert_eq!(reopened.view().source, source);
+    let graph = reopened.patchbay_graph_for_authoring("named").unwrap();
+    assert_eq!(graph.gears.len(), 3);
+    assert_eq!(graph.cords.len(), 2);
+}
