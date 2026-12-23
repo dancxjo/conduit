@@ -305,6 +305,20 @@ where
         self.inner.record(node, port, request, kind)
     }
 
+    fn routed_value_limit(&self) -> Option<u32> {
+        self.inner.routed_value_limit()
+    }
+    fn record_routed(
+        &mut self,
+        node: NodeId,
+        port: PortId,
+        cord: crate::CordId,
+        track: crate::scheduler::AssignedConnectionTrack,
+        bytes: Option<&[u8]>,
+    ) -> Result<KernelEvent, SignError> {
+        self.inner.record_routed(node, port, cord, track, bytes)
+    }
+
     fn record_remote(
         &mut self,
         node: NodeId,

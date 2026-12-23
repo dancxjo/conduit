@@ -297,6 +297,7 @@ where
         if !signs.is_empty()
             || signs.item_capacity() != kernel.signs.item_capacity()
             || signs.byte_capacity() != kernel.signs.byte_capacity()
+            || signs.routed_value_limit() != kernel.signs.routed_value_limit()
             || signs.retention_gap().is_some()
             || (self.remote_sign_reservation != 0
                 && signs

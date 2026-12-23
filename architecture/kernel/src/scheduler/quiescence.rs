@@ -150,7 +150,7 @@ where
                 self.set_ready(usize::from(sink.0), true);
             }
             self.signs
-                .record(source, Some(port), None, KernelEventKind::ValueRouted)?;
+                .record_routed(source, port, spec.cord, spec.track, Some(&[]))?;
         }
         Ok(first_source)
     }
