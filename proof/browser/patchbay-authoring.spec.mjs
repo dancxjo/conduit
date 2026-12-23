@@ -619,6 +619,15 @@ test(`Patchbay authors and reopens a DSP playback graph${suffix}`, async ({ page
     for (const [source, sink, input] of wires) {
       await selectRole(page, "Port", `subject:${port(source, "outgoing")}`);
       await page.getByRole("button", { name: "Start Cord here", exact: true }).click();
+      if (filter && source === "time/every") {
+        const wrong = port("gear/making/low-pass", "receiving", "source-audio");
+        await expect(page.getByRole("button", { name: "Cord source selected", exact: true })).toBeVisible();
+        await selectRole(page, "Port", `subject:${wrong}`);
+        const actions = page.locator("#authoring-actions");
+        await expect(actions.getByRole("button", { name: "Connect selected output here" })).toHaveCount(0);
+        await expect(actions).toContainText(/incompatible|mismatch|does not match|cannot connect/i);
+        await expect(cords).toHaveCount(1);
+      }
       await selectRole(page, "Port", `subject:${port(sink, "receiving", input)}`);
       await clickEdit(page, page.getByRole("button", { name: "Connect selected output here", exact: true }));
     }
