@@ -201,6 +201,7 @@ fn failure_after_each_payload_push_cannot_leave_unowned_references() {
             let retired = kernel
                 .try_retire()
                 .unwrap_or_else(|_| panic!("must retire"));
+            assert!(retired.commit_faulted);
             assert!(retired
                 .drivers
                 .iter()

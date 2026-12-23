@@ -13,6 +13,8 @@ pub struct RetiredExecution<D, S, E, const NODES: usize> {
     pub decisions: u32,
     pub logical_invocations: u64,
     pub cancelled: bool,
+    /// A publication failure forced cleanup without an ordinary cancellation Sign.
+    pub commit_faulted: bool,
 }
 
 impl<
@@ -57,6 +59,20 @@ where
             None,
             KernelEventKind::CancellationRequested,
         )?;
+        self.discard_execution();
+        self.signs
+            .record(NodeId(0), None, None, KernelEventKind::RunCancelled)?;
+        Ok(())
+    }
+
+    /// A fallible sink may have accepted a prefix. Do not try that sink again
+    /// or roll back one staged reference after some recipients took custody.
+    pub(super) fn abort_commit(&mut self) {
+        self.commit_faulted = true;
+        self.discard_execution();
+    }
+
+    fn discard_execution(&mut self) {
         for (node, driver) in self.drivers[..self.active_nodes].iter_mut().enumerate() {
             if !self.completed[node] {
                 driver.cancel();
@@ -83,9 +99,6 @@ where
         }
         self.ready.clear();
         self.cancelled = true;
-        self.signs
-            .record(NodeId(0), None, None, KernelEventKind::RunCancelled)?;
-        Ok(())
     }
 
     /// Refuses active/quiescent execution and outstanding queue/host ownership.
@@ -112,6 +125,7 @@ where
             decisions: self.decisions,
             logical_invocations: self.logical_invocations,
             cancelled: self.cancelled,
+            commit_faulted: self.commit_faulted,
         })
     }
 }
