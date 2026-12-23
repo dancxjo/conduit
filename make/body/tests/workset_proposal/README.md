@@ -10,14 +10,21 @@ membership or a workset, create authority, or start a Plan/Play. Adoption is the
 separate guarded owner operation in
 [#6449](https://github.com/dancxjo/conduit/issues/6449).
 
-`propose.conduit` imports the checked snapshot/context/label/digest Types from
+`propose.conduit` imports the checked snapshot, context, label, digest, reply and refusal Types from
 `semantics/language/source_check_info.conduit`. An authoring context links their
-actual checked Native owners under `language/source-check/{snapshot,context,label,digest}`;
+actual checked Native owners under `language/source-check/{snapshot,context,label,digest,reply,refusal}`;
 matching names alone do not supply those owners. The conformance fixture resolves each private checked owner with
 `check_prepared_decode_native` before `insert_checked_native_type`; it does not
 substitute a public schema.
 
-The first authored compositions accept one observed retained Plot and one
+`review-checked-source` consumes the canonical reply from the ordinary
+`check-source` Plot. An accepted check may still lack a checked identity
+for the requested entry. Only the selected case passes its snapshot,
+context, entry and checked identity to the proposal expressions. A missing
+entry, rejected check, unprepared request and refusal remain distinct.
+None requests removal.
+
+The proposal expressions accept one observed retained Plot and one
 checked candidate:
 
 - `propose-add` proposes both retained and candidate Plots.
