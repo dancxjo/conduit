@@ -543,8 +543,9 @@ test(`Patchbay authors and reopens a DSP playback graph${gain ? " with adjustabl
     await open();
     await expect(gears).toHaveCount(0);
     const search = page.getByRole("searchbox", { name: "Find Plots, Gears, and Parts" });
-    const names = ["Request bounded audio intervals", "Render periodic instrument", "Play audio"];
-    if (gain) names.push("Apply bounded PCM gain", "Scalar literal");
+    const names = gain
+      ? ["Generate continuous tone blocks", "Apply bounded PCM gain", "Scalar literal", "Play continuous audio"]
+      : ["Request bounded audio intervals", "Render periodic instrument", "Play audio"];
     for (const name of names) {
       await search.fill(name);
       await clickEdit(page, page.getByRole("button", { name: `Place ${name} Gear`, exact: true }));
@@ -574,16 +575,14 @@ test(`Patchbay authors and reopens a DSP playback graph${gain ? " with adjustabl
       expect(binding, `${kind} ${direction}`).toBeDefined();
       return binding.target;
     };
-    const wires = [["audio/render-demand", "audio/dsp/render-periodic"]];
-    if (gain) {
-      wires.push(
-        ["audio/dsp/render-periodic", "audio/apply-gain", "source-audio"],
-        ["scalar/literal", "audio/apply-gain", "amplitude"],
-        ["audio/apply-gain", "audio/play"],
-      );
-    } else {
-      wires.push(["audio/dsp/render-periodic", "audio/play"]);
-    }
+    const wires = gain ? [
+      ["audio/continuous-tone", "audio/apply-gain", "source-audio"],
+      ["scalar/literal", "audio/apply-gain", "amplitude"],
+      ["audio/apply-gain", "audio/continuous-play"],
+    ] : [
+      ["audio/render-demand", "audio/dsp/render-periodic"],
+      ["audio/dsp/render-periodic", "audio/play"],
+    ];
     for (const [source, sink, input] of wires) {
       await selectRole(page, "Port", `subject:${port(source, "outgoing")}`);
       await page.getByRole("button", { name: "Start Cord here", exact: true }).click();

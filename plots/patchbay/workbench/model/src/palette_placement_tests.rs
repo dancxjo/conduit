@@ -226,12 +226,19 @@ fn ordinary_palette_places_and_wires_the_dsp_playback_chain() {
 
 #[test]
 fn gain_distinguishes_pcm_from_scalar_before_source_edits() {
-    use conduit_semantic_catalog::{AUDIO_GAIN_KIND, DSP_DEMAND_KIND, SCALAR_LITERAL_KIND};
+    use conduit_semantic_catalog::{
+        AUDIO_CONTINUOUS_TONE_KIND, AUDIO_GAIN_KIND, DSP_DEMAND_KIND, SCALAR_LITERAL_KIND,
+    };
 
     let mut editor = editor();
-    for (revision, kind) in [DSP_DEMAND_KIND, AUDIO_GAIN_KIND, SCALAR_LITERAL_KIND]
-        .into_iter()
-        .enumerate()
+    for (revision, kind) in [
+        DSP_DEMAND_KIND,
+        AUDIO_GAIN_KIND,
+        SCALAR_LITERAL_KIND,
+        AUDIO_CONTINUOUS_TONE_KIND,
+    ]
+    .into_iter()
+    .enumerate()
     {
         editor
             .place_palette_kind(revision as u64, &kind_id(kind))
@@ -248,25 +255,29 @@ fn gain_distinguishes_pcm_from_scalar_before_source_edits() {
     let gain = gear(AUDIO_GAIN_KIND);
     assert_eq!(gain.inputs.len(), 2);
     for (kind, target) in [
-        (DSP_DEMAND_KIND, "source-audio"),
-        (SCALAR_LITERAL_KIND, "amplitude"),
+        (DSP_DEMAND_KIND, None),
+        (AUDIO_CONTINUOUS_TONE_KIND, Some("source-audio")),
+        (SCALAR_LITERAL_KIND, Some("amplitude")),
     ] {
         let output = &gear(kind).outputs[0].identity;
         let candidates = editor
-            .authoring_connections(3, &graph.expanded_plot_id, output)
+            .authoring_connections(4, &graph.expanded_plot_id, output)
             .unwrap();
         for input in &gain.inputs {
             let candidate = candidates
                 .iter()
                 .find(|item| item.sink_identity == input.identity)
                 .unwrap();
-            let compatible = input.descriptor.port_id.as_str() == target;
-            assert_eq!(candidate.compatible, compatible);
+            let compatible = Some(input.descriptor.port_id.as_str()) == target;
+            assert_eq!(
+                candidate.compatible, compatible,
+                "{kind} {input:?} {candidate:?}"
+            );
             if !compatible {
                 assert!(candidate.diagnostic.is_some());
                 let before = editor.view();
                 assert!(editor
-                    .connect_ports(3, &graph.expanded_plot_id, output, &input.identity)
+                    .connect_ports(4, &graph.expanded_plot_id, output, &input.identity)
                     .is_err());
                 assert_eq!(editor.view(), before);
             }

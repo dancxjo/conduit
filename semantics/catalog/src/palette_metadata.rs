@@ -126,7 +126,7 @@ pub fn palette_metadata(kind_id: &KindId) -> Option<PaletteMetadata> {
             &["audio", "dsp", "oscillator", "filter", "gain", "pcm"],
             PaletteIconKey::Type,
         ),
-        crate::AUDIO_PLAY_KIND => metadata(
+        crate::AUDIO_PLAY_KIND | crate::AUDIO_CONTINUOUS_PLAY_KIND => metadata(
             PaletteCategory::Transform,
             &["audio", "output", "playback", "speakers", "pcm"],
             PaletteIconKey::Type,
