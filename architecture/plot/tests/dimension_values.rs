@@ -390,3 +390,24 @@ fn coherent_coordinates_bind_source_and_exact_catalogue_members() {
         .prepare_coherent_conversion("J", &units, BUILTIN_JOULE)
         .is_none());
 }
+
+#[test]
+fn equal_local_spans_in_distinct_sources_do_not_alias_unit_evidence() {
+    let first =
+        parse_syntax_document("unit aa : Distance = { reference: m, scale: 2, prefixes: si }");
+    let second =
+        parse_syntax_document("unit bb : Distance = { reference: m, scale: 3, prefixes: si }");
+    assert_eq!(first.units[0].span, second.units[0].span);
+    let base = checked_physical_catalog_for_document(&first, &StartupCatalog::new()).unwrap();
+    let combined = checked_physical_catalog_for_document(&second, &base).unwrap();
+    for (symbol, owner, declaration) in [
+        ("aa", &first, "aa"),
+        ("bb", &second, "bb"),
+        ("kbb", &second, "bb"),
+    ] {
+        let origin = combined.physical_unit_source(symbol).unwrap();
+        assert_eq!(origin.source_document_id, owner.source_document_id());
+        assert_eq!(origin.declaration_symbol, declaration);
+        assert_eq!(origin.declaration_span, owner.units[0].span);
+    }
+}
