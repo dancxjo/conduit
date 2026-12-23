@@ -2,23 +2,7 @@
 use super::*;
 #[test]
 fn installed_filter_chain_requires_output_authority_and_retains_history() {
-    let source = r#"plot making {
- pitch: keep Frequency(440Hz) for this play
- every: time/every(40ms)
- continuous-tone: audio/continuous-tone
- low-pass: audio/dsp/low-pass(12345)
- low-pass-2: audio/dsp/low-pass(8192)
- literal: scalar/literal(500000)
- apply-gain: audio/apply-gain
- continuous-play: audio/continuous-play
- pitch.current >> continuous-tone.frequency
- every.tick >> continuous-tone.cadence
- continuous-tone.audio >> low-pass.source-audio
- low-pass.audio >> low-pass-2.source-audio
- low-pass-2.audio >> apply-gain.source-audio
- literal >> apply-gain.amplitude
- apply-gain.audio >> continuous-play.audio
-}"#;
+    let source = include_str!("../../../../../proof/browser/fixtures/filtered-instrument.conduit");
     let (mut session, started) = prepare(fixture::with_output(&[source], true)).unwrap();
     let mut progress = started.progress;
     let mut blocks = 0;

@@ -644,6 +644,9 @@ test(`Patchbay authors and reopens a DSP playback graph${suffix}`, async ({ page
         expect(source).toContain("pitch.current >> continuous-tone.frequency");
       }
       if (filter) {
+        await writeFile(info.outputPath("filtered-instrument.conduit"), source);
+        // The installed-kernel test consumes this exact export, including placement order.
+        expect(source).toBe(await readFile(new URL("./fixtures/filtered-instrument.conduit", import.meta.url), "utf8"));
         expect(source).toContain("low-pass: audio/dsp/low-pass(12345)");
         expect(source).toContain("low-pass-2: audio/dsp/low-pass(8192)");
         expect(source).toContain("continuous-tone.audio >> low-pass.source-audio");
