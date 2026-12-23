@@ -64,7 +64,7 @@ fn exercise_objective(
         critical_tradeoff,
         extra_gear,
         |_| {},
-        inspect,
+        |global, greedy, hosts, _, _| inspect(global, greedy, hosts),
     )
 }
 fn exercise_configured(
@@ -78,6 +78,8 @@ fn exercise_configured(
         Result<GlobalPlacementResult, GlobalPlacementRefusal>,
         Result<CostPlannedRealizations<'_>, CostPlanningError<'_>>,
         &[HostAdvertisement],
+        &conduit_plot::CheckedPlot,
+        CostPlanningInputs<'_, '_>,
     ),
 ) {
     let source = if extra_gear {
@@ -248,7 +250,7 @@ fn exercise_configured(
         inputs,
         &mut ExactNumericWork::new(100_000_000),
     );
-    inspect(global, greedy, &hosts);
+    inspect(global, greedy, &hosts, &plot, inputs);
 }
 #[test]
 fn joint_mode_finds_the_admitted_arrangement_that_greedy_starves() {
@@ -400,7 +402,7 @@ fn multiple_pools_of_one_class_defer_prefix_rejection_to_ordinary_plan() {
                 host.resources.push(alternate);
             }
         },
-        |global, _, _| {
+        |global, _, _, _, _| {
             assert!(matches!(
                 global,
                 Err(GlobalPlacementRefusal::NoFeasibleAssignment {
@@ -413,3 +415,6 @@ fn multiple_pools_of_one_class_defer_prefix_rejection_to_ordinary_plan() {
         },
     );
 }
+
+#[path = "resource_cost_global/deadline.rs"]
+mod deadline;

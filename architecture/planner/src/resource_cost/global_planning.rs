@@ -5,6 +5,9 @@ use crate::{PlacementChoice, PlacementChoices, PlannerError, RealizationDecision
 use alloc::{collections::BTreeMap, vec::Vec};
 use conduit_core::{ExactNumericWork, ExactRational, Plan, ResourceObservation};
 use conduit_plot::CheckedPlot;
+mod deadline;
+pub(super) use deadline::DeadlineGate;
+pub use deadline::*;
 mod objective;
 mod prefix_capacity;
 mod search;
@@ -98,7 +101,7 @@ pub fn plan_global_realizations_with_objective<'a>(
     objective: GlobalPlacementObjective,
     work: &mut ExactNumericWork,
 ) -> Result<GlobalPlacementResult, GlobalPlacementRefusal> {
-    plan_global(plot, inputs, budget, objective, None, work)
+    plan_global(plot, inputs, budget, objective, None, None, work)
 }
 
 /// Critical-path Time with separately scoped incremental Cord transfer costs.
@@ -117,6 +120,7 @@ pub fn plan_global_realizations_with_transfer_costs<'a>(
         budget,
         GlobalPlacementObjective::CriticalPathFulfillmentTime,
         Some(transfer),
+        None,
         work,
     )
 }
@@ -127,6 +131,7 @@ fn plan_global<'a>(
     budget: GlobalPlacementBudget,
     objective: GlobalPlacementObjective,
     transfer: Option<GlobalTransferInputs<'a>>,
+    deadline: Option<&mut DeadlineGate>,
     work: &mut ExactNumericWork,
 ) -> Result<GlobalPlacementResult, GlobalPlacementRefusal> {
     use GlobalPlacementRefusal as R;
@@ -156,7 +161,7 @@ fn plan_global<'a>(
         if operation.demand.class().gear() != gear {
             return Err(R::Input(CostEvidenceRefusal::WorkClassChanged));
         }
-        let selection = select_realization_with_costs(
+        let selection = super::selection::select_candidates(
             operation.demand,
             CostSelectionInputs {
                 hosts: inputs.hosts,
@@ -170,6 +175,7 @@ fn plan_global<'a>(
                 unavailable: operation.unavailable,
             },
             work,
+            deadline.as_deref(),
         )
         .map_err(R::Candidate)?;
         let ignore = operation.unavailable == UnavailableCostPolicy::IgnoreCostsIfIncomplete
@@ -228,6 +234,7 @@ fn plan_global<'a>(
         capacity_pruned: 0,
         disposition: GlobalPlacementDisposition::Exhaustive,
         best: None,
+        deadline,
         objective,
         transfer,
         order: order.as_deref(),
