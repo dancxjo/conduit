@@ -597,7 +597,7 @@ test(`Patchbay authors and reopens a DSP playback graph${gain ? " with adjustabl
 
     if (gain) {
       const source = await readFile(server.source, "utf8");
-      expect(source).toContain("scalar/literal(value = 500000)");
+      expect(source).toContain("scalar/literal(500000)");
       expect(source).toContain("audio/apply-gain");
     }
     const stopped = new Promise(resolve => server.child.once("exit", resolve));
