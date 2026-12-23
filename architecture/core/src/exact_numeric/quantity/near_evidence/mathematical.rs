@@ -25,7 +25,8 @@ pub struct PreparedMathematicalNearQuantityVerifier {
 /// Verified value/error data. This does not attest the supplier's execution.
 pub struct VerifiedMathematicalNearQuantity<'a> {
     projection: BorrowedMathematicalQuantityBinary32<'a>,
-    maximum_error: ExactRational,
+    requested_limit: crate::Quantity,
+    claim: Binary32ErrorClaim,
     source_wire_digest: [u8; 32],
 }
 impl<'a> VerifiedMathematicalNearQuantity<'a> {
@@ -44,7 +45,13 @@ impl<'a> VerifiedMathematicalNearQuantity<'a> {
         &self.projection
     }
     pub const fn maximum_error(&self) -> ExactRational {
-        self.maximum_error
+        self.claim.maximum()
+    }
+    pub const fn claim(&self) -> Binary32ErrorClaim {
+        self.claim
+    }
+    pub const fn requested_limit(&self) -> crate::Quantity {
+        self.requested_limit
     }
     pub const fn source_wire_digest(&self) -> [u8; 32] {
         self.source_wire_digest
@@ -173,9 +180,10 @@ impl PreparedMathematicalNearQuantityVerifier {
         frame
             .validate_kind(quantity_kind)
             .map_err(|_| Refusal::Physical)?;
-        let requested = crate::Quantity::decode(leaf(field(value, "requested-limit")?)?)
+        let requested_limit = crate::Quantity::decode(leaf(field(value, "requested-limit")?)?)
             .map_err(|_| Refusal::InvalidLimit)?;
-        let requested = RationalQuantity::from_quantity(requested, work).map_err(rational_error)?;
+        let requested =
+            RationalQuantity::from_quantity(requested_limit, work).map_err(rational_error)?;
         let physical = RationalQuantity::new(ExactRational::ZERO, frame.unit(), frame.role())
             .map_err(rational_error)?;
         let limit = effective_limit(requested, physical, work)?;
@@ -250,7 +258,7 @@ impl PreparedMathematicalNearQuantityVerifier {
         if rounding != expected_rounding || target != receipt.target().coordinate() {
             return Err(Refusal::InvalidClaim);
         }
-        check_claim(
+        let claim = check_claim(
             &receipt,
             field(value, "claim")?
                 .variant_tag()
@@ -260,7 +268,8 @@ impl PreparedMathematicalNearQuantityVerifier {
         )?;
         Ok(VerifiedMathematicalNearQuantity {
             projection: receipt,
-            maximum_error: claimed,
+            requested_limit,
+            claim,
             source_wire_digest: digest,
         })
     }
@@ -270,12 +279,14 @@ fn check_claim(
     tag: &str,
     claimed: ExactRational,
     work: &mut ExactNumericWork,
-) -> Result<(), Refusal> {
+) -> Result<Binary32ErrorClaim, Refusal> {
     if tag == "exact_distance" {
         if receipt.error() != Binary32ErrorClaim::ExactDistance(claimed) {
             return Err(Refusal::InvalidClaim);
         }
-    } else if tag != "certified_bound"
+        return Ok(Binary32ErrorClaim::ExactDistance(claimed));
+    }
+    if tag != "certified_bound"
         || receipt
             .error()
             .maximum()
@@ -285,7 +296,7 @@ fn check_claim(
     {
         return Err(Refusal::InvalidClaim);
     }
-    Ok(())
+    Ok(Binary32ErrorClaim::CertifiedBound(claimed))
 }
 fn projection_refusal(why: crate::MathematicalQuantityBinary32Refusal) -> Refusal {
     use crate::MathematicalQuantityBinary32Refusal as R;

@@ -8,6 +8,9 @@ pub enum NearQuantityAlgorithm {
     ExactRational,
     Binary32,
 }
+pub fn enclosed_near_quantity_type() -> StructuredInfoType {
+    super::named("EnclosedNearQuantity")
+}
 pub fn near_quantity_type() -> StructuredInfoType {
     super::named("NearQuantity")
 }

@@ -99,3 +99,27 @@ type NearQuantity = {
     claim: NearQuantityErrorClaim
     representation: NearQuantityRepresentation
 }
+
+# An explicit wider source frame and named midpoint strategy. Historical
+# NearQuantity documents keep their two-case representation and byte ceiling.
+type EnclosedNearRepresentation =
+    exact_rational MathematicalValue
+    | binary32 {
+        target: F32 finite
+        rounding: NumericalRounding
+    }
+    | enclosed_binary32 {
+        target: F32 finite
+        rounding: NumericalRounding
+    }
+type EnclosedNearQuantity = {
+    source: MathematicalValue
+    source-wire: Bytes <= 33829B
+    requested-limit: Quantity
+    unit: Unit
+    role: NearQuantityRole
+    maximum-error: MathematicalValue
+    limit: MathematicalValue
+    claim: NearQuantityErrorClaim
+    representation: EnclosedNearRepresentation
+}

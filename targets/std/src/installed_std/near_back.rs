@@ -96,6 +96,9 @@ fn offer(limit: Quantity, algorithm: NearQuantityAlgorithm) -> Result<Capability
         concat!(
             include_str!("near_back.rs"),
             include_str!("../numerical_host/near_step.rs"),
+            include_str!("../numerical_host/near_step/evidence.rs"),
+            include_str!("../numerical_host/near_step/lifecycle.rs"),
+            include_str!("../numerical_host/near_step/live.rs"),
             include_str!("../numerical_host/near_encoding.rs"),
             include_str!("../../../../semantics/catalog/src/numerical_realization/near.rs"),
             include_str!("../../../../semantics/catalog/numerical/types.conduit"),

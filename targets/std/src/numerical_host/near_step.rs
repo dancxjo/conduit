@@ -1,4 +1,5 @@
 //! One finite input-consuming numerical projection through the existing kernel.
+pub(crate) mod enclosed;
 mod evidence;
 mod lifecycle;
 mod live;
@@ -311,21 +312,15 @@ impl ProjectionIds {
         }
     }
 }
-fn checked_report<'a, D: ProjectionDomain<Detail: evidence::Detail>, P: ProjectionPolicy<D>>(
+fn report_input<'a, D: ProjectionDomain>(
     domain: &'a D,
-    policy: &'a P,
     source: &'a D::Source,
     target: &'a D::Target,
     facts: &'a [ProjectionFact<'a, D>],
     ids: &'a ProjectionIds,
-    capture: Option<&mut evidence::Capture<'_>>,
-) -> Result<(), NearRefusal> {
-    // Zero-loss reports also require the actual consuming parameters to pass.
-    if !policy.permits(source, target, facts) {
-        return Err(NearRefusal::Tolerance);
-    }
+) -> ProjectionInput<'a, D> {
     let id = |s: &'a [u8]| text(core::str::from_utf8(s).unwrap());
-    let input = ProjectionInput {
+    ProjectionInput {
         basis: ProjectionBasis {
             report: id(&ids.report),
             source: id(&ids.source),
@@ -344,7 +339,22 @@ fn checked_report<'a, D: ProjectionDomain<Detail: evidence::Detail>, P: Projecti
         selected_attempt: None,
         mechanism: ProjectionMechanism::Completed,
         diagnostics: &[],
-    };
+    }
+}
+fn checked_report<'a, D: ProjectionDomain<Detail: evidence::Detail>, P: ProjectionPolicy<D>>(
+    domain: &'a D,
+    policy: &'a P,
+    source: &'a D::Source,
+    target: &'a D::Target,
+    facts: &'a [ProjectionFact<'a, D>],
+    ids: &'a ProjectionIds,
+    capture: Option<&mut evidence::Capture<'_>>,
+) -> Result<(), NearRefusal> {
+    // Zero-loss reports also require the actual consuming parameters to pass.
+    if !policy.permits(source, target, facts) {
+        return Err(NearRefusal::Tolerance);
+    }
+    let input = report_input(domain, source, target, facts, ids);
     if let Some(capture) = capture {
         return capture.encode(domain, policy, input);
     }

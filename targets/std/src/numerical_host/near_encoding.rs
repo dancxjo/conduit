@@ -58,16 +58,39 @@ fn leaf(
 }
 impl PreparedNearEncoding {
     pub fn new() -> Result<Self, StructuredInfoRefusal> {
-        let ty = near_quantity_type();
+        Self::prepare(
+            near_quantity_type(),
+            "binary32",
+            2 + EXACT_RATIONAL_MAX_ENCODED_BYTES,
+            QUANTITY_VALUE_MAX_ENCODED_BYTES,
+            NUMERICAL_NEAR_MAX_BYTES as usize,
+        )
+    }
+    pub fn enclosed() -> Result<Self, StructuredInfoRefusal> {
+        Self::prepare(
+            conduit_semantic_catalog::enclosed_near_quantity_type(),
+            "enclosed_binary32",
+            MATHEMATICAL_VALUE_MAX_ENCODED_BYTES,
+            MATHEMATICAL_QUANTITY_MAX_ENCODED_BYTES,
+            MATHEMATICAL_NEAR_EVIDENCE_MAX_BYTES,
+        )
+    }
+    fn prepare(
+        ty: StructuredInfoType,
+        strategy: &str,
+        source_bound: usize,
+        wire_bound: usize,
+        result_bound: usize,
+    ) -> Result<Self, StructuredInfoRefusal> {
         let representation = field(&ty, "representation");
-        let floating = case(&representation, "binary32");
+        let floating = case(&representation, strategy);
         let math = field(&ty, "source");
         let role = field(&ty, "role");
         let claim = field(&ty, "claim");
         Ok(Self {
-            source: leaf(&math, 2 + EXACT_RATIONAL_MAX_ENCODED_BYTES)?,
+            source: leaf(&math, source_bound)?,
             requested_limit: leaf(&field(&ty, "requested-limit"), QUANTITY_ENCODED_LEN)?,
-            wire: leaf(&field(&ty, "source-wire"), QUANTITY_VALUE_MAX_ENCODED_BYTES)?,
+            wire: leaf(&field(&ty, "source-wire"), wire_bound)?,
             unit: leaf(&field(&ty, "unit"), UNIT_ENCODED_LEN)?,
             error: leaf(
                 &field(&ty, "maximum-error"),
@@ -82,7 +105,7 @@ impl PreparedNearEncoding {
             rounding: tag(&field(&floating, "rounding"), "nearest_ties_even")?,
             floating: PreparedStructuredComposer::new(&floating, 4096)?,
             representation: PreparedStructuredComposer::new(&representation, 8192)?,
-            result: PreparedStructuredComposer::new(&ty, NUMERICAL_NEAR_MAX_BYTES as usize)?,
+            result: PreparedStructuredComposer::new(&ty, result_bound)?,
             roles: [
                 tag(&role, "linear")?,
                 tag(&role, "point")?,
@@ -131,12 +154,56 @@ impl PreparedNearEncoding {
         algorithm: NearQuantityAlgorithm,
         projection: Option<&PreparedQuantityBinary32Projection>,
     ) -> Result<&[u8], StructuredInfoRefusal> {
-        let (error, claim) = match projection.map(|p| p.error()) {
+        let mut bytes = [0; 2 + EXACT_RATIONAL_MAX_ENCODED_BYTES];
+        let n = MathematicalValue::rational(source.coordinate())
+            .encode(&mut bytes)
+            .map_err(|_| StructuredInfoRefusal::WrongType)?;
+        let target = match (algorithm, projection) {
+            (NearQuantityAlgorithm::ExactRational, None) => None,
+            (NearQuantityAlgorithm::Binary32, Some(p)) => Some(("binary32", p.target(), p.error())),
+            _ => return Err(StructuredInfoRefusal::WrongType),
+        };
+        self.compose(
+            &bytes[..n],
+            wire,
+            requested_limit,
+            limit,
+            (source.unit(), source.role()),
+            target,
+        )
+    }
+    pub fn encode_enclosed(
+        &mut self,
+        receipt: &BorrowedMathematicalQuantityBinary32<'_>,
+        requested: Quantity,
+    ) -> Result<&[u8], StructuredInfoRefusal> {
+        if receipt.midpoint().numeric().rounding() != Binary32Rounding::NearestTiesEven {
+            return Err(StructuredInfoRefusal::WrongType);
+        }
+        let source = receipt.source();
+        self.compose(
+            source.coordinate().encoded(),
+            source.encoded(),
+            requested,
+            receipt.maximum_error(),
+            (source.unit(), source.role()),
+            Some(("enclosed_binary32", receipt.target(), receipt.error())),
+        )
+    }
+    fn compose(
+        &mut self,
+        coordinate: &[u8],
+        wire: &[u8],
+        requested_limit: Quantity,
+        limit: RationalQuantity,
+        physical: (Unit, QuantityRole),
+        target: Option<(&str, QuantityBinary32, Binary32ErrorClaim)>,
+    ) -> Result<&[u8], StructuredInfoRefusal> {
+        let (error, claim) = match target.map(|(_, _, error)| error) {
             Some(Binary32ErrorClaim::ExactDistance(v)) => (v, 0),
             Some(Binary32ErrorClaim::CertifiedBound(v)) => (v, 1),
             None => (ExactRational::ZERO, 0),
         };
-        let mut source_bytes = [0; 2 + EXACT_RATIONAL_MAX_ENCODED_BYTES];
         let mut error_bytes = [0; 2 + EXACT_RATIONAL_MAX_ENCODED_BYTES];
         let mut limit_bytes = [0; 2 + EXACT_RATIONAL_MAX_ENCODED_BYTES];
         let write = |q: ExactRational, bytes: &mut [u8]| {
@@ -144,40 +211,33 @@ impl PreparedNearEncoding {
                 .encode(bytes)
                 .map_err(|_| StructuredInfoRefusal::WrongType)
         };
-        let source_len = write(source.coordinate(), &mut source_bytes)?;
         let error_len = write(error, &mut error_bytes)?;
         let limit_len = write(limit.coordinate(), &mut limit_bytes)?;
-        let source_value = self.source.leaf(&source_bytes[..source_len])?;
+        let source_value = self.source.leaf(coordinate)?;
         let wire_value = self.wire.leaf(wire)?;
         let requested_limit_value = self.requested_limit.leaf(&requested_limit.encode())?;
-        let unit_value = self.unit.leaf(&source.unit().encode())?;
+        let unit_value = self.unit.leaf(&physical.0.encode())?;
         let error_value = self.error.leaf(&error_bytes[..error_len])?;
         let limit_value = self.limit.leaf(&limit_bytes[..limit_len])?;
-        let representation = match algorithm {
-            NearQuantityAlgorithm::ExactRational => {
-                if projection.is_some() {
-                    return Err(StructuredInfoRefusal::WrongType);
-                }
-                let exact = self.exact.leaf(&source_bytes[..source_len])?;
+        let representation = match target {
+            None => {
+                let exact = self.exact.leaf(coordinate)?;
                 self.representation.variant(
                     "exact_rational",
                     validate_canonical_structured_value(exact)?,
                 )?
             }
-            NearQuantityAlgorithm::Binary32 => {
-                let p = projection.ok_or(StructuredInfoRefusal::WrongType)?;
-                let target = self
-                    .target
-                    .leaf(&p.target().coordinate().bits().to_le_bytes())?;
+            Some((strategy, value, _)) => {
+                let target = self.target.leaf(&value.coordinate().bits().to_le_bytes())?;
                 let floating = self.floating.record(&[
                     validate_canonical_structured_value(&self.rounding)?,
                     validate_canonical_structured_value(target)?,
                 ])?;
                 self.representation
-                    .variant("binary32", validate_canonical_structured_value(floating)?)?
+                    .variant(strategy, validate_canonical_structured_value(floating)?)?
             }
         };
-        let role = match source.role() {
+        let role = match physical.1 {
             QuantityRole::Linear => 0,
             QuantityRole::Point => 1,
             QuantityRole::Delta => 2,
