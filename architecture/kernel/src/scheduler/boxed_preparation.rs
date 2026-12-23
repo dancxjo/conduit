@@ -96,6 +96,7 @@ where
             active_cords,
             &node_specs,
             &cord_specs,
+            signs.routed_value_limit(),
             &routes,
         )?;
         // Evaluate constructors before transferring any affine input owner.
