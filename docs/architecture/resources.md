@@ -42,7 +42,11 @@ existing kernel HostedValueStore for payload residency and reference counting.
 Construction and reader installation occur before play. Candidate bytes are not
 readable until publication; published bytes are never exposed mutably. Fixed
 reader slots and monotonic lease issuance prevent lease replay, and leases bind
-resource identity, version and local owner/handle scope. Exact grants are checked
+resource identity, version and the exact prepared provider. Even identical
+owner, Boot, handle and version bindings receive distinct process-local scopes.
+Preparation issues scopes from 1 through u64::MAX − 1 and refuses exhaustion
+without wrapping. These private reader leases cannot be transferred to another
+process or restored from a portable ResourceRef. Exact grants are checked
 on every operation. The host supplies admitted bindings; a ResourceRef is never
 a grant. Retirement waits for readers, releases storage and makes the generation
 lost. Another generation uses another sealed binding, leaving the old plan and

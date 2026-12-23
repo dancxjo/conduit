@@ -1,6 +1,7 @@
 //! A bounded local Resource provider over the kernel's immutable value storage.
 //! Platform dispatch must supply its exact admitted authority grant on every call.
 mod cost;
+mod scope;
 
 use conduit_core::{
     AuthorityGrantId, BoundedResourceRef, ResourceAccessMode, ResourceBinding,
@@ -28,7 +29,7 @@ pub enum ResourcePublicationRefusal {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub struct ResourceReadLease {
-    scope: [u8; 32],
+    scope: u64,
     identity: conduit_core::ResourceSemanticIdentity,
     version: conduit_core::ResourceVersionIdentity,
     slot: usize,
@@ -56,7 +57,7 @@ pub struct HostedResourceGeneration {
     publication: Publication,
     leases: Vec<Option<u64>>,
     next_lease: u64,
-    scope: [u8; 32],
+    scope: u64,
     additional_readers: Vec<ResourceReferenceBinding>,
 }
 
@@ -102,14 +103,7 @@ impl HostedResourceGeneration {
             offer.contract.maximum_bytes,
         )
         .map_err(ResourcePublicationRefusal::Storage)?;
-        let scope = conduit_core::semantic_digest(
-            "resource-lease-scope@1",
-            format!(
-                "{:?}",
-                (&offer.owner_host, &offer.owner_boot, &access_binding.handle)
-            )
-            .as_bytes(),
-        );
+        let scope = scope::issue()?;
         Ok(Self {
             binding: binding.clone(),
             scope,

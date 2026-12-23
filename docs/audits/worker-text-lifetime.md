@@ -28,3 +28,19 @@ This checks the Play-scoped right to release the worker's reservation.
 It does not test a separately issued resource read lease, cloning private
 ledger tokens, hostile process confinement, DMA, or durable Boot allocation.
 Those distinctions matter to the wider [lifetime review](https://github.com/dancxjo/conduit/issues/6409).
+
+## Companion resource provider control
+
+Run `cargo xtask prove resource-frame --locked`. The publication test
+`retired_lease_cannot_read_or_release_reprepared_identical_binding` releases
+the first reader and retires A, then publishes B with exactly the same binding,
+version and bytes. Both choose the first reader slot and first local issuance.
+The copied lease from A must fail both read and release with `StaleLease`.
+B must still refuse retirement until its own reader reads and releases.
+The provider must then reclaim all payload bytes.
+
+Each preparation takes one checked process-local scope. Both that counter
+and the per-provider reader counter issue 1 through u64::MAX − 1 and refuse
+at u64::MAX. A private counter test exercises repeated exhaustion without
+resetting the live allocator. Scope allocation happens outside Play. This
+provider control is separate from the worker's Play-scoped reservation above.
