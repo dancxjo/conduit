@@ -200,27 +200,39 @@ impl PreparedTodoSpokenTemplate {
                 }
             }
         }
-        // All admitted essential warnings survive either rhetorical style.
+        // Only the projected count line is replaced by typed template slots.
+        // A warning can share its Status subject, in either text order.
+        let summary = crate::count_summary(facts.remaining(), facts.completed());
+        let mut found_summary = false;
         for subject in face
             .subjects
             .iter()
             .filter(|s| s.role == conduit_face::FaceRole::Status)
         {
+            let owner = subject.identity == "todo/status";
+            if owner
+                && !face.relationships.iter().any(|r| {
+                    r.source == facts.list().identity
+                        && r.target == subject.identity
+                        && r.kind == conduit_face::FaceRelationshipKind::Contains
+                })
+            {
+                return Err(R::Facts(TodoFactRefusal::Missing));
+            }
             for text in face.text.iter().filter(|t| t.subject == subject.identity) {
-                if subject.identity != "todo/status" {
-                    if !face.disclosures.iter().any(|d| {
-                        d.subject == subject.identity
-                            && matches!(
-                                d.level,
-                                conduit_face::FaceDisclosureLevel::Primary
-                                    | conduit_face::FaceDisclosureLevel::Context
-                            )
-                    }) {
-                        return Err(R::Facts(TodoFactRefusal::Disclosure));
+                crate::facts::disclosed(face, &subject.identity).map_err(R::Facts)?;
+                if owner && text.text == summary {
+                    if found_summary {
+                        return Err(R::Facts(TodoFactRefusal::Duplicate));
                     }
+                    found_summary = true;
+                } else {
                     warnings.push(&text.text);
                 }
             }
+        }
+        if !found_summary {
+            return Err(R::Facts(TodoFactRefusal::Missing));
         }
         let controls = controls.join("; ");
         let warnings = warnings.join(" ");

@@ -270,3 +270,63 @@ fn actual_owner_face_binds_checked_todo_wording() {
         println!("{name}: {}", wording.wording());
     }
 }
+
+#[test]
+fn shared_status_keeps_warnings_and_requires_the_disclosed_owner_summary() {
+    use conduit_face::{FaceDisclosureLevel, FaceText};
+    use conduit_todo_face::TodoFactRefusal;
+    let original = fixture::face(3, 20, true);
+    let warning = "Warning: changes are pending.";
+    for name in [
+        "spoken/todo-brief-template",
+        "spoken/todo-expanded-template",
+    ] {
+        let template = producer(name);
+        let evaluate = |face: &conduit_face::Face| {
+            let facts = TodoFaceFacts::prepare(face).unwrap();
+            template.evaluate(face, &facts, &[], "en")
+        };
+        for index in [0, 1] {
+            let mut value = original.clone();
+            value.text.insert(
+                index,
+                FaceText {
+                    subject: "todo/status".into(),
+                    text: warning.into(),
+                },
+            );
+            let words = evaluate(&fixture::rehash(value)).unwrap();
+            assert_eq!(words.wording().matches(warning).count(), 1);
+            assert!(!words.wording().contains('·'));
+        }
+        let mut hidden = original.clone();
+        hidden
+            .disclosures
+            .iter_mut()
+            .find(|d| d.subject == "todo/status")
+            .unwrap()
+            .level = FaceDisclosureLevel::SelectedDetail;
+        assert!(matches!(
+            evaluate(&fixture::rehash(hidden)),
+            Err(TodoTemplateRefusal::Facts(TodoFactRefusal::Disclosure))
+        ));
+        let mut detached = original.clone();
+        detached.relationships.retain(|r| r.target != "todo/status");
+        assert!(matches!(
+            evaluate(&fixture::rehash(detached)),
+            Err(TodoTemplateRefusal::Facts(TodoFactRefusal::Missing))
+        ));
+        let mut replaced = original.clone();
+        replaced.text[0].text = warning.into();
+        assert!(matches!(
+            evaluate(&fixture::rehash(replaced)),
+            Err(TodoTemplateRefusal::Facts(TodoFactRefusal::Missing))
+        ));
+        let mut duplicate = original.clone();
+        duplicate.text.push(duplicate.text[0].clone());
+        assert!(matches!(
+            evaluate(&fixture::rehash(duplicate)),
+            Err(TodoTemplateRefusal::Facts(TodoFactRefusal::Duplicate))
+        ));
+    }
+}

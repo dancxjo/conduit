@@ -37,6 +37,13 @@ pub enum TodoFaceError {
     CommandRefused(conduit_todo_plot::TodoRefusal),
 }
 
+fn count_summary(open: u64, completed: u64) -> alloc::string::String {
+    format!(
+        "{open} {} left · {completed} completed",
+        if open == 1 { "thing" } else { "things" }
+    )
+}
+
 /// Project one validated Todo generation as Plot-owned Face truth. An owner
 /// may advertise actions only after it has admitted an exact return route to
 /// this Plot's current Play; a read-only route still exposes the same content.
@@ -50,10 +57,7 @@ pub fn todo_fragment(
     let status = "todo/status".to_string();
     let open = state.items.iter().filter(|item| !item.complete).count();
     let completed = state.items.len() - open;
-    let count = format!(
-        "{open} {} left · {completed} completed",
-        if open == 1 { "thing" } else { "things" }
-    );
+    let count = count_summary(open as u64, completed as u64);
     let mut fragment = FaceFragment {
         basis,
         subjects: vec![
