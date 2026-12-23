@@ -235,7 +235,10 @@ pub fn derive_planned_transformation_eligibility(
         implementation_id: placement.implementation_id.clone(),
         facts,
         back_has_host_calls: !placement.host_calls.is_empty(),
-        back_has_resources: !placement.resources.is_empty(),
+        // A selected provider or pool still binds work when no direct units are charged.
+        back_has_resources: !placement.resources.is_empty()
+            || placement.base.is_some()
+            || !placement.pool_references.is_empty(),
         back_has_authority: !placement.authority.is_empty(),
     })
 }
