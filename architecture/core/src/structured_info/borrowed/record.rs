@@ -6,6 +6,16 @@ use super::{
 };
 
 impl<'a> ValidatedCanonicalStructuredValue<'a> {
+    /// Count fields without walking or validating any leaf a second time.
+    pub(crate) fn record_field_count(self) -> Result<usize, StructuredInfoRefusal> {
+        let mut kind = Cursor::new(self.type_bytes);
+        if kind.byte()? != 2 {
+            return Err(StructuredInfoRefusal::WrongType);
+        }
+        kind.text()?;
+        kind.length()
+    }
+
     /// Borrow one exact record member without allocating an owned value tree.
     /// The returned view retains its original type, including nominal identity.
     pub fn record_field(self, name: &str) -> Result<Option<Self>, StructuredInfoRefusal> {

@@ -1,6 +1,7 @@
 //! Installed local execution for exact checked pure expressions.
 
 use super::back::{BackBudget, BackFactory, InstalledBack};
+use crate::numerical_host::qualified;
 use conduit_core::{ConfigurationValue, PlannedGear, MAXIMUM_STRUCTURED_CANONICAL_BYTES};
 
 pub(super) static FACTORY: BackFactory = BackFactory {
@@ -22,10 +23,25 @@ pub(super) static FILTER_FACTORY: BackFactory = BackFactory {
 pub(super) use conduit_semantic_catalog::PureExpressionBack;
 
 pub(super) struct PureExpressionHost {
-    evaluator: conduit_plot::PreparedPortableExpressionEvaluator,
+    evaluator: Evaluator,
     filter_output: Option<PreparedFilterOutput>,
 }
 
+enum Evaluator {
+    Ordinary(Box<conduit_plot::PreparedPortableExpressionEvaluator>),
+    Qualified(Box<qualified::Prepared>),
+}
+impl Evaluator {
+    fn evaluate(
+        &mut self,
+        input: &[u8],
+    ) -> Result<&[u8], conduit_plot::PortableExpressionEvaluationRefusal> {
+        match self {
+            Self::Ordinary(e) => e.evaluate(input),
+            Self::Qualified(e) => e.execute(input),
+        }
+    }
+}
 enum PreparedFilterOutput {
     Flow(Vec<u8>),
     Value(conduit_core::PreparedOptionalInfoEncoder),
@@ -56,6 +72,12 @@ impl PureExpressionHost {
     fn from_placement(placement: &PlannedGear) -> Result<Self, String> {
         let program = program_from_placement(placement)?;
         validate_placement(placement, &program)?;
+        if placement.execution_profile_id.as_str() == qualified::PROFILE {
+            return Ok(Self {
+                evaluator: Evaluator::Qualified(Box::new(qualified::Prepared::new(&program)?)),
+                filter_output: None,
+            });
+        }
         let filter_output = if placement.kind_contract_revision.as_str()
             == conduit_plot::PURE_FILTER_REVISION
         {
@@ -75,20 +97,22 @@ impl PureExpressionHost {
             None
         };
         Ok(Self {
-            evaluator: if placement.implementation_id.as_str()
-                == conduit_std_offers::PURE_SCALAR_TAPE_STD_IMPLEMENTATION
-            {
-                conduit_plot::PreparedPortableExpressionEvaluator::new_scalar_tape(&program)
-            } else if placement.execution_profile_id.as_str()
-                == conduit_std_offers::PURE_EXACT_QUANTITY_STD_PROFILE
-            {
-                conduit_plot::PreparedPortableExpressionEvaluator::new_with_exact_quantities(
-                    &program,
-                )
-            } else {
-                conduit_plot::PreparedPortableExpressionEvaluator::new(&program)
-            }
-            .map_err(|error| format!("prepare pure expression evaluator: {error:?}"))?,
+            evaluator: Evaluator::Ordinary(Box::new(
+                if placement.implementation_id.as_str()
+                    == conduit_std_offers::PURE_SCALAR_TAPE_STD_IMPLEMENTATION
+                {
+                    conduit_plot::PreparedPortableExpressionEvaluator::new_scalar_tape(&program)
+                } else if placement.execution_profile_id.as_str()
+                    == conduit_std_offers::PURE_EXACT_QUANTITY_STD_PROFILE
+                {
+                    conduit_plot::PreparedPortableExpressionEvaluator::new_with_exact_quantities(
+                        &program,
+                    )
+                } else {
+                    conduit_plot::PreparedPortableExpressionEvaluator::new(&program)
+                }
+                .map_err(|error| format!("prepare pure expression evaluator: {error:?}"))?,
+            )),
             filter_output,
         })
     }
@@ -151,7 +175,16 @@ fn validate_placement(
         .first()
         .map(|port| port.temporal)
         .ok_or("pure expression input is absent")?;
-    let offer = if placement.implementation_id.as_str()
+    let offer = if matches!(
+        program.root.operation,
+        conduit_plot::PortableExpressionOperation::QualifiedQuantity { .. }
+    ) {
+        let expected = qualified::offer(program, temporal)?;
+        if placement.realization_properties != expected.realization_properties {
+            return Err("qualified arithmetic binding differs from checked offer".into());
+        }
+        expected
+    } else if placement.implementation_id.as_str()
         == conduit_std_offers::PURE_SCALAR_TAPE_STD_IMPLEMENTATION
     {
         conduit_std_offers::pure_scalar_tape_std_offer(program, temporal)?
@@ -233,7 +266,7 @@ fn prepare(
         ))
     } else {
         Ok(InstalledBack::PureExpression(PureExpressionBack::new(
-            MAXIMUM_STRUCTURED_CANONICAL_BYTES as u32,
+            placement.host_calls[0].maximum_input_bytes,
         )))
     }
 }
@@ -256,6 +289,12 @@ pub(super) fn refusal_detail(refusal: &conduit_plot::PortableExpressionEvaluatio
         conduit_plot::PortableExpressionEvaluationRefusal::UnsupportedSemanticCall(_) => 5,
         conduit_plot::PortableExpressionEvaluationRefusal::UnsupportedType(_) => 6,
         conduit_plot::PortableExpressionEvaluationRefusal::UnprovedMathematicalComparison => 7,
+        conduit_plot::PortableExpressionEvaluationRefusal::MathematicalArithmetic(reason) => {
+            conduit_plot::mathematical_arithmetic_failure_detail(reason)
+        }
+        conduit_plot::PortableExpressionEvaluationRefusal::SquareRoot(reason) => {
+            conduit_plot::square_root_failure_detail(reason)
+        }
         conduit_plot::PortableExpressionEvaluationRefusal::InverseAngle(reason) => {
             conduit_plot::inverse_angle_failure_detail(reason)
         }

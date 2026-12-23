@@ -3,7 +3,9 @@ use alloc::{format, string::String, vec, vec::Vec};
 use conduit_core::*;
 use conduit_plot::{ProfileCatalog, StartupCatalog};
 mod coordinates;
+mod enclosure;
 pub use coordinates::*;
+pub use enclosure::*;
 mod ieee;
 mod near;
 pub use ieee::*;
@@ -192,6 +194,7 @@ pub fn install_numerical_catalogs(
         .insert_kind(kind)
         .map_err(|why| format!("numeric Kind: {why:?}"))?;
     near::install(startup, profile)?;
+    enclosure::install(startup, profile)?;
     coordinates::install(startup, profile)?;
     ieee::install(startup, profile)
 }

@@ -42,6 +42,18 @@ pub(crate) fn prepare(
     let hosts = [host.advertisement().clone()];
     let placements = conduit_planner::default_expanded_placements(&authored.expanded, &hosts)
         .map_err(|e| format!("{e:?}"))?;
+    let enclosed =
+        child.expanded.gears[0].kind_id.as_str() == conduit_semantic_catalog::ENCLOSED_NEAR_KIND;
+    let input_bound = if enclosed {
+        MATHEMATICAL_QUANTITY_MAX_ENCODED_BYTES
+    } else {
+        QUANTITY_VALUE_MAX_ENCODED_BYTES
+    };
+    let output_bound = if enclosed {
+        MATHEMATICAL_NEAR_EVIDENCE_MAX_BYTES
+    } else {
+        NEAR_QUANTITY_EVIDENCE_MAX_BYTES
+    };
     let boundaries = authored
         .input_bindings
         .iter()
@@ -49,14 +61,14 @@ pub(crate) fn prepare(
             (
                 PortDirection::Input,
                 binding.front_port_id.clone(),
-                QUANTITY_VALUE_MAX_ENCODED_BYTES as u32,
+                input_bound as u32,
             )
         })
         .chain(authored.output_bindings.iter().map(|binding| {
             (
                 PortDirection::Output,
                 binding.front_port_id.clone(),
-                NEAR_QUANTITY_EVIDENCE_MAX_BYTES as u32,
+                output_bound as u32,
             )
         }))
         .map(|(direction, front_port_id, byte_capacity)| {
@@ -85,7 +97,7 @@ pub(crate) fn prepare(
             connection_bases: &BTreeMap::new(),
             line_candidates: &BTreeMap::new(),
             connection_item_capacity: 1,
-            connection_byte_capacity: NEAR_QUANTITY_EVIDENCE_MAX_BYTES as u32,
+            connection_byte_capacity: output_bound as u32,
             authority_grants: &[],
             protected_resource_grants: &[],
             line_offers: &[],
