@@ -1,5 +1,8 @@
 //! Ordinary numerical Fore ownership over one sealed Body Play.
 //! The queue is a producer boundary; scheduling and numeric work stay in the kernel.
+pub use crate::numerical_host::near_encoding::qualified::{
+    PreparedQualifiedRecord, QualifiedRecordRefusal,
+};
 pub use crate::numerical_host::near_step::enclosed::{
     EnclosedConsumer, EnclosedProducer, EnclosedRefusal,
 };

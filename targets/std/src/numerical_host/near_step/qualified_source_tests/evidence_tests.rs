@@ -294,3 +294,107 @@ fn replay_binds_the_whole_allowance_profile_and_encoded_target() {
     );
     assert_eq!(guard.finish(), 0);
 }
+
+#[test]
+fn staged_record_replays_every_field_and_refuses_short_output_without_growth() {
+    use crate::numerical_fore::{PreparedQualifiedRecord, QualifiedRecordRefusal as E};
+    let p = program("0.2Hz", "(. + 10000000000000000Hz) - 10000000000000000Hz");
+    let supplier = incoming("0.1Hz", "0.001Hz", NearQuantityAlgorithm::Binary32);
+    let frame = supplier.state.encoding.encoded();
+    let mut producer = prepare(&p);
+    let mut consumer = prepare(&p);
+    let result = producer.execute(frame, &mut work()).unwrap();
+    let target = result.target();
+    let facts = result.projection_facts();
+    let basis = input(&result, &target, &facts).basis;
+    let mut writer = PreparedQualifiedRecord::new(MAXIMUM_STRUCTURED_CANONICAL_BYTES).unwrap();
+    let mut reader = PreparedQualifiedRecord::new(MAXIMUM_STRUCTURED_CANONICAL_BYTES).unwrap();
+    let guard = crate::allocation_probe::begin();
+    let bytes = writer.stage(&result, basis).unwrap();
+    assert_eq!(
+        reader.verify(bytes, &mut consumer, basis, &mut work()),
+        Ok(target)
+    );
+    assert_eq!(guard.finish(), 0);
+    assert!(reader.prepared_heap_bytes() >= bytes.len());
+    let mut short = PreparedQualifiedRecord::new(bytes.len() - 1).unwrap();
+    assert_eq!(short.stage(&result, basis), Err(E::Extent));
+    assert_eq!(
+        short.verify(bytes, &mut consumer, basis, &mut work()),
+        Err(E::Extent)
+    );
+    let mut exact = PreparedQualifiedRecord::new(bytes.len()).unwrap();
+    assert_eq!(exact.stage(&result, basis).unwrap(), bytes);
+    assert_eq!(
+        reader.verify(frame, &mut consumer, basis, &mut work()),
+        Err(E::Schema)
+    );
+    let root = validate_canonical_structured_value(bytes).unwrap();
+    let wire = root
+        .record_field("source-wire")
+        .unwrap()
+        .unwrap()
+        .primitive_bytes(BYTES_INFO_ID)
+        .unwrap();
+    assert_eq!(
+        QuantityValueView::decode(wire, &mut work())
+            .unwrap()
+            .rational(&mut work())
+            .unwrap(),
+        result.source()
+    );
+    let requested = root
+        .record_field("requested-limit")
+        .unwrap()
+        .unwrap()
+        .primitive_bytes(QUANTITY_INFO_ID)
+        .unwrap();
+    assert_eq!(
+        Quantity::decode(requested).unwrap(),
+        Quantity::parse_plot_literal("0.2Hz").unwrap()
+    );
+    let payload = root
+        .record_field("representation")
+        .unwrap()
+        .unwrap()
+        .variant_payload("binary64_computation")
+        .unwrap()
+        .unwrap();
+    let field = |v: ValidatedCanonicalStructuredValue<'_>, name: &str, kind: &str| {
+        let b = v
+            .record_field(name)
+            .unwrap()
+            .unwrap()
+            .primitive_bytes(kind)
+            .unwrap();
+        b.as_ptr() as usize - bytes.as_ptr() as usize + b.len() - 1
+    };
+    for (offset, expected) in [
+        (
+            field(payload, "program", BYTES_INFO_ID),
+            E::ArtifactMismatch,
+        ),
+        (
+            field(root, "projection-evidence", BYTES_INFO_ID),
+            E::RecordMismatch,
+        ),
+        (field(root, "source-wire", BYTES_INFO_ID), E::RecordMismatch),
+        (field(payload, "target", F64_INFO_ID) - 7, E::RecordMismatch),
+    ] {
+        let mut bad = bytes.to_vec();
+        bad[offset] ^= 1;
+        assert_eq!(
+            reader.verify(&bad, &mut consumer, basis, &mut work()),
+            Err(expected)
+        );
+    }
+    let mut changed = bytes.to_vec();
+    changed[field(payload, "incoming", BYTES_INFO_ID)] ^= 1;
+    assert!(reader
+        .verify(&changed, &mut consumer, basis, &mut work())
+        .is_err());
+    assert_eq!(
+        reader.verify(bytes, &mut consumer, basis, &mut work()),
+        Ok(target)
+    );
+}

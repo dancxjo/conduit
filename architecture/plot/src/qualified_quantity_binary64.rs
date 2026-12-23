@@ -46,6 +46,7 @@ pub struct PreparedQualifiedQuantityBinary64 {
     program_digest: [u8; 32],
     input_kind: KindId,
     input_limit: RationalQuantity,
+    requested_limit: Quantity,
     input_maximum_bytes: u32,
     verifier: PreparedNearQuantityVerifier,
     unit: Unit,
@@ -61,6 +62,7 @@ pub struct PreparedQualifiedQuantityBinary64 {
 pub struct QualifiedQuantityBinary64Result<'a> {
     algorithm: &'a PreparedBinary64Algorithm,
     source: RationalQuantity,
+    requested_limit: Quantity,
     incoming_evidence: &'a [u8],
     incoming_source_digest: [u8; 32],
     incoming_digest: [u8; 32],
@@ -83,6 +85,9 @@ impl QualifiedQuantityBinary64Result<'_> {
     }
     pub const fn source(&self) -> RationalQuantity {
         self.source
+    }
+    pub const fn requested_limit(&self) -> Quantity {
+        self.requested_limit
     }
     pub fn incoming_evidence(&self) -> &[u8] {
         self.incoming_evidence
@@ -111,8 +116,8 @@ impl PreparedQualifiedQuantityBinary64 {
         else {
             return Err(R::Program);
         };
-        let (input_kind, input_limit, schema) = contract(input, work)?;
-        let (_, output_limit, _) = contract(output, work)?;
+        let (input_kind, input_limit, schema, _) = contract(input, work)?;
+        let (_, output_limit, _, requested_limit) = contract(output, work)?;
         if role == QuantityRole::Point {
             return Err(R::UnsupportedRole);
         }
@@ -184,6 +189,7 @@ impl PreparedQualifiedQuantityBinary64 {
             program_digest,
             input_kind: input_kind.clone(),
             input_limit,
+            requested_limit,
             input_maximum_bytes: input.maximum_bytes,
             verifier,
             unit,
@@ -293,6 +299,7 @@ impl PreparedQualifiedQuantityBinary64 {
             admitted_work,
             spent_work: admitted_work - work.remaining(),
             source,
+            requested_limit: self.requested_limit,
             incoming_evidence: incoming,
             incoming_source_digest: verified.source_wire_digest(),
             incoming_digest: Sha256::digest(incoming).into(),
@@ -306,7 +313,7 @@ impl PreparedQualifiedQuantityBinary64 {
 fn contract<'a>(
     c: &'a CheckedValueContract,
     work: &mut ExactNumericWork,
-) -> Result<(&'a KindId, RationalQuantity, StructuredInfoType), R> {
+) -> Result<(&'a KindId, RationalQuantity, StructuredInfoType, Quantity), R> {
     let [ValueConstraint::NearQuantity {
         source_kind,
         limit,
@@ -315,12 +322,13 @@ fn contract<'a>(
     else {
         return Err(R::Program);
     };
-    let limit = RationalQuantity::from_quantity(**limit, work).map_err(|e| match e {
+    let requested = **limit;
+    let limit = RationalQuantity::from_quantity(requested, work).map_err(|e| match e {
         RationalQuantityRefusal::Numeric(e) => R::Work(e),
         _ => R::Physical,
     })?;
     let schema = StructuredInfoType::from_canonical_bytes(schema).map_err(|_| R::Program)?;
-    Ok((source_kind, limit, schema))
+    Ok((source_kind, limit, schema, requested))
 }
 
 fn rational_error(error: RationalQuantityRefusal) -> R {

@@ -1,4 +1,5 @@
 //! Prepared qualified-result encoding; original wire bytes remain inspectable.
+pub mod qualified;
 use conduit_core::*;
 use conduit_semantic_catalog::{
     near_quantity_type, NearQuantityAlgorithm, NUMERICAL_NEAR_MAX_BYTES,
