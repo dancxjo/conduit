@@ -1,5 +1,5 @@
 {
-  "identity": "21d4295da3a7559c406e67d4b82b5b79cb3117596e8ab9c28ac0503cbadf6477",
+  "identity": "12c246c91ecf92e5c8fd7733e2687a2b17243b7ac903806de050f361b70de9ef",
   "revision": 1,
   "basis": {
     "body_id": "0b0de524d645eeae327aa9dd7db15af525dcc2411666cae9b28b52b4880b3868",
@@ -203,6 +203,16 @@
       "name": "Capability audio-tone"
     },
     {
+      "identity": "capability/patchbay-portable/host/patchbay-portable/boot/std/pcm16-block@1",
+      "role": "Capability",
+      "name": "Capability std/pcm16-block@1"
+    },
+    {
+      "identity": "capability/patchbay-portable/host/patchbay-portable/boot/std/dsp-render-periodic@1",
+      "role": "Capability",
+      "name": "Capability std/dsp-render-periodic@1"
+    },
+    {
       "identity": "capability/patchbay-portable/host/patchbay-portable/boot/body-wake",
       "role": "Capability",
       "name": "Capability body-wake"
@@ -386,6 +396,16 @@
       "identity": "capability/browser/tab-3/browser/tab-3/boot/audio-tone",
       "role": "Capability",
       "name": "Capability audio-tone"
+    },
+    {
+      "identity": "capability/browser/tab-3/browser/tab-3/boot/std/pcm16-block@1",
+      "role": "Capability",
+      "name": "Capability std/pcm16-block@1"
+    },
+    {
+      "identity": "capability/browser/tab-3/browser/tab-3/boot/std/dsp-render-periodic@1",
+      "role": "Capability",
+      "name": "Capability std/dsp-render-periodic@1"
     },
     {
       "identity": "capability/browser/tab-3/browser/tab-3/boot/body-wake",
@@ -581,6 +601,16 @@
     },
     {
       "source": "host/patchbay-portable/host/boot/patchbay-portable/boot",
+      "target": "capability/patchbay-portable/host/patchbay-portable/boot/std/pcm16-block@1",
+      "kind": "Contains"
+    },
+    {
+      "source": "host/patchbay-portable/host/boot/patchbay-portable/boot",
+      "target": "capability/patchbay-portable/host/patchbay-portable/boot/std/dsp-render-periodic@1",
+      "kind": "Contains"
+    },
+    {
+      "source": "host/patchbay-portable/host/boot/patchbay-portable/boot",
       "target": "capability/patchbay-portable/host/patchbay-portable/boot/body-wake",
       "kind": "Contains"
     },
@@ -762,6 +792,16 @@
     {
       "source": "candidate/c88d2f4b2859659ecbde3b42daafc677932b52cedeecca768e77b83c3fa66deb",
       "target": "capability/browser/tab-3/browser/tab-3/boot/audio-tone",
+      "kind": "Contains"
+    },
+    {
+      "source": "candidate/c88d2f4b2859659ecbde3b42daafc677932b52cedeecca768e77b83c3fa66deb",
+      "target": "capability/browser/tab-3/browser/tab-3/boot/std/pcm16-block@1",
+      "kind": "Contains"
+    },
+    {
+      "source": "candidate/c88d2f4b2859659ecbde3b42daafc677932b52cedeecca768e77b83c3fa66deb",
+      "target": "capability/browser/tab-3/browser/tab-3/boot/std/dsp-render-periodic@1",
       "kind": "Contains"
     },
     {
@@ -1906,7 +1946,7 @@
       "subject": "host/patchbay-portable/host/boot/patchbay-portable/boot",
       "name": "capability-count",
       "value": {
-        "Count": 20
+        "Count": 22
       }
     },
     {
@@ -2484,6 +2524,62 @@
       }
     },
     {
+      "subject": "capability/patchbay-portable/host/patchbay-portable/boot/std/pcm16-block@1",
+      "name": "capability-id",
+      "value": {
+        "Identity": "std/pcm16-block@1"
+      }
+    },
+    {
+      "subject": "capability/patchbay-portable/host/patchbay-portable/boot/std/pcm16-block@1",
+      "name": "kind-id",
+      "value": {
+        "Identity": "audio/block-pcm16"
+      }
+    },
+    {
+      "subject": "capability/patchbay-portable/host/patchbay-portable/boot/std/pcm16-block@1",
+      "name": "availability",
+      "value": {
+        "Text": "Available"
+      }
+    },
+    {
+      "subject": "capability/patchbay-portable/host/patchbay-portable/boot/std/pcm16-block@1",
+      "name": "freshness",
+      "value": {
+        "Text": "Fresh"
+      }
+    },
+    {
+      "subject": "capability/patchbay-portable/host/patchbay-portable/boot/std/dsp-render-periodic@1",
+      "name": "capability-id",
+      "value": {
+        "Identity": "std/dsp-render-periodic@1"
+      }
+    },
+    {
+      "subject": "capability/patchbay-portable/host/patchbay-portable/boot/std/dsp-render-periodic@1",
+      "name": "kind-id",
+      "value": {
+        "Identity": "audio/dsp/render-periodic"
+      }
+    },
+    {
+      "subject": "capability/patchbay-portable/host/patchbay-portable/boot/std/dsp-render-periodic@1",
+      "name": "availability",
+      "value": {
+        "Text": "Available"
+      }
+    },
+    {
+      "subject": "capability/patchbay-portable/host/patchbay-portable/boot/std/dsp-render-periodic@1",
+      "name": "freshness",
+      "value": {
+        "Text": "Fresh"
+      }
+    },
+    {
       "subject": "capability/patchbay-portable/host/patchbay-portable/boot/body-wake",
       "name": "capability-id",
       "value": {
@@ -2753,7 +2849,7 @@
       "subject": "candidate/c88d2f4b2859659ecbde3b42daafc677932b52cedeecca768e77b83c3fa66deb",
       "name": "capability-count",
       "value": {
-        "Count": 20
+        "Count": 22
       }
     },
     {
@@ -3157,6 +3253,48 @@
     },
     {
       "subject": "capability/browser/tab-3/browser/tab-3/boot/audio-tone",
+      "name": "availability",
+      "value": {
+        "Text": "advertised"
+      }
+    },
+    {
+      "subject": "capability/browser/tab-3/browser/tab-3/boot/std/pcm16-block@1",
+      "name": "capability-id",
+      "value": {
+        "Identity": "std/pcm16-block@1"
+      }
+    },
+    {
+      "subject": "capability/browser/tab-3/browser/tab-3/boot/std/pcm16-block@1",
+      "name": "kind-id",
+      "value": {
+        "Identity": "audio/block-pcm16"
+      }
+    },
+    {
+      "subject": "capability/browser/tab-3/browser/tab-3/boot/std/pcm16-block@1",
+      "name": "availability",
+      "value": {
+        "Text": "advertised"
+      }
+    },
+    {
+      "subject": "capability/browser/tab-3/browser/tab-3/boot/std/dsp-render-periodic@1",
+      "name": "capability-id",
+      "value": {
+        "Identity": "std/dsp-render-periodic@1"
+      }
+    },
+    {
+      "subject": "capability/browser/tab-3/browser/tab-3/boot/std/dsp-render-periodic@1",
+      "name": "kind-id",
+      "value": {
+        "Identity": "audio/dsp/render-periodic"
+      }
+    },
+    {
+      "subject": "capability/browser/tab-3/browser/tab-3/boot/std/dsp-render-periodic@1",
       "name": "availability",
       "value": {
         "Text": "advertised"

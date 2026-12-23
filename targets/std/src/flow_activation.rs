@@ -21,6 +21,9 @@ pub use value_scan::{
 mod value_pair;
 pub use value_pair::PreparedValuePairFactory;
 
+mod dsp_demand;
+pub use dsp_demand::PreparedDspDemandBack;
+
 mod local_expression;
 mod near_each;
 mod near_quantity;
@@ -302,3 +305,9 @@ mod pcm_packing_factory;
 pub use pcm_packing_factory::Pcm16PackingFactory;
 mod value_scan_factory;
 pub use value_scan_factory::PreparedValueScanFactory;
+
+mod pcm_block;
+pub use pcm_block::PreparedPcm16BlockBack;
+
+pub(crate) mod pcm_block_factory;
+pub use pcm_block_factory::Pcm16BlockFactory;

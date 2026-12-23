@@ -448,7 +448,7 @@ pub(super) fn wait_for_stage_with_budget(
                 format!("guest did not emit {stage} within {budget:?}"),
             );
         }
-        thread::sleep(Duration::from_millis(1));
+        thread::sleep(live_serial::POLL_INTERVAL);
     }
 }
 
@@ -473,7 +473,7 @@ pub(super) fn wait_for_stage_count(
                 format!("guest did not emit {count} occurrences of {stage}"),
             );
         }
-        thread::sleep(Duration::from_millis(1));
+        thread::sleep(live_serial::POLL_INTERVAL);
     }
 }
 

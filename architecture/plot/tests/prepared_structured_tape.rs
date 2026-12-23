@@ -160,3 +160,6 @@ fn conditional_record_field_keeps_following_constant_field_on_both_branches() {
         );
     }
 }
+
+#[path = "prepared_structured_tape/checked_arithmetic.rs"]
+mod checked_arithmetic;

@@ -15,6 +15,14 @@ suite definition with the current checkout before executing any step. A stale
 dispatcher from a shared build cache refuses instead of running an older proof
 subset; rebuild from the current checkout using a separate cache.
 
+## Release targets
+
+Hosted releases cover Linux and Windows. macOS is suspended because hosted
+ARM64 jobs repeatedly expired before a runner accepted them. The installer
+source remains available. The pipeline omits macOS from scheduling, artifact
+verification and publication together. Restore its target and download link
+together when native capacity is available.
+
 ## Candidate
 
 The pipeline scans the diff, checks patch hygiene, Rust formatting, locked
@@ -339,6 +347,33 @@ newer pending updates coalesce. The full target list is explicit in
 `tools/ci/pipeline/targets.mjs`; adding a target changes both scheduling and the
 required publication set. There is no second product build campaign.
 
+### Coordinate dev admission
+
+The integration shepherd coordinates one `dev` admission cycle at a time.
+Record the shepherd, current `dev` base, selected ready PR heads, and observed
+Integration run in the existing batch PR or integration issue. Contributors
+can prepare branches and run Candidate while that cycle is active.
+
+- Start a feature cycle from successful Integration for the current `dev`
+  tip. Combine compatible ready changes in one ordinary PR when they can
+  share Candidate. Preserve the original PR heads and proof references.
+  Review the combined changes and require Candidate on their combined preview.
+- Merge the selected batch and let Integration finish for its exact tip.
+  Hold unrelated merges, including ready PRs that arrive during the run.
+  If another update advances `dev`, check the current tip and its queued run
+  before admitting more work. Keep existing successful Candidate receipts
+  for unchanged PRs.
+- When Integration fails, keep features waiting while the shepherd admits
+  the smallest reviewed repair or revert. Verify Integration of the repaired
+  tip before taking the next feature batch.
+
+Use the ordinary PR route until the existing
+[integration train](integration-train.md) has a verified live deployment.
+The [machine-writer contract](train-machine-writer.md) and
+[#6509](https://github.com/dancxjo/conduit/issues/6509) own activation and
+exact-source adoption. Enable cheap inputs only after the
+[activation prerequisites](cheap-train-inputs.md) are verified.
+
 Unit jobs retain finite per-shard wall-clock limits: foundation has 90 minutes,
 products and the ordinary Host groups have 70, ConduitOS has 120, and lint has
 40. The cold foundation path includes its main tests, doctests and a separate
@@ -371,6 +406,15 @@ siblings; test failures are never automatically retried. For ordinary dev
 publication, a retained product from an earlier attempt must match a successful
 target job and its artifact upload in both that attempt and the final attempt's
 job inventory. The publisher still verifies the exact source, tree, and bytes.
+
+If a required job was cancelled before GitHub assigned a runner or ran a
+step, inspect the job record for that evidence. After the run finishes, the
+shepherd may make one retry of the affected lane and its dependent jobs if
+that exact source still needs proof. Keep successful sibling jobs and their
+receipts. If the only affected lane was cancelled, select it by job ID so it
+is included in the retry. Use the replacement run for a newer `dev` tip.
+A product assertion, budget refusal, or missing required result needs its
+own diagnosis based on the observed lane.
 
 Build proof for firmware and boards without CI hardware remains **build proof
 only**. Executable smoke, browser execution, and ConduitOS emulator boot are

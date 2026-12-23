@@ -75,6 +75,12 @@ pub struct PreparedPortableExpressionEvaluator {
     output: Vec<u8>,
 }
 
+#[derive(Clone, Copy)]
+enum IntegerArithmetic {
+    HonorProof,
+    AlwaysCheck,
+}
+
 #[derive(Clone)]
 enum PreparedInput {
     Primitive {
@@ -83,9 +89,10 @@ enum PreparedInput {
         nominal_type: Option<SharedBytes>,
         quantity_profile: conduit_core::QuantityValueProfile,
         maximum_bytes: Option<u32>,
+        arithmetic: IntegerArithmetic,
     },
-    Structured(SharedBytes, Option<u32>),
-    ResourceReference(Option<u32>),
+    Structured(SharedBytes, Option<u32>, IntegerArithmetic),
+    ResourceReference(Option<u32>, IntegerArithmetic),
 }
 
 impl PreparedInput {
@@ -93,16 +100,18 @@ impl PreparedInput {
         value_type: &conduit_core::StructuredInfoType,
         maximum_bytes: Option<u32>,
         quantity_profile: conduit_core::QuantityValueProfile,
+        arithmetic: IntegerArithmetic,
     ) -> Result<Self, Refusal> {
         Ok(match value_type.shape() {
             StructuredInfoTypeShape::Leaf(_) if resource_reference::is_reference(value_type) => {
-                PreparedInput::ResourceReference(maximum_bytes)
+                PreparedInput::ResourceReference(maximum_bytes, arithmetic)
             }
             StructuredInfoTypeShape::Leaf(_) => PreparedInput::Primitive {
                 kind: leaf_kind(value_type)?,
                 info_kind: prepare_info_kind(value_type)?,
                 nominal_type: None,
                 quantity_profile,
+                arithmetic,
                 maximum_bytes,
             },
             StructuredInfoTypeShape::Nominal { representation, .. }
@@ -112,6 +121,7 @@ impl PreparedInput {
                     kind: leaf_kind(value_type)?,
                     info_kind: prepare_info_kind(value_type)?,
                     quantity_profile,
+                    arithmetic,
                     maximum_bytes,
                     nominal_type: Some(
                         value_type
@@ -127,8 +137,17 @@ impl PreparedInput {
                     .map_err(|_| Refusal::InvalidProgram)?
                     .into(),
                 maximum_bytes,
+                arithmetic,
             ),
         })
+    }
+
+    fn arithmetic(&self) -> IntegerArithmetic {
+        match self {
+            Self::Primitive { arithmetic, .. }
+            | Self::Structured(_, _, arithmetic)
+            | Self::ResourceReference(_, arithmetic) => *arithmetic,
+        }
     }
 
     fn quantity_profile(&self) -> conduit_core::QuantityValueProfile {
@@ -136,7 +155,7 @@ impl PreparedInput {
             Self::Primitive {
                 quantity_profile, ..
             } => *quantity_profile,
-            Self::Structured(..) | Self::ResourceReference(_) => {
+            Self::Structured(..) | Self::ResourceReference(..) => {
                 conduit_core::QuantityValueProfile::Decimal
             }
         }
@@ -144,8 +163,8 @@ impl PreparedInput {
     fn maximum_bytes(&self) -> Option<u32> {
         match self {
             Self::Primitive { maximum_bytes, .. }
-            | Self::Structured(_, maximum_bytes)
-            | Self::ResourceReference(maximum_bytes) => *maximum_bytes,
+            | Self::Structured(_, maximum_bytes, _)
+            | Self::ResourceReference(maximum_bytes, _) => *maximum_bytes,
         }
     }
 }
@@ -280,7 +299,21 @@ impl PortableExpressionProgram {
 
 impl PreparedPortableExpressionEvaluator {
     pub fn new(program: &PortableExpressionProgram) -> Result<Self, Refusal> {
-        Self::new_profile(program, conduit_core::QuantityValueProfile::Decimal)
+        Self::new_profile(
+            program,
+            conduit_core::QuantityValueProfile::Decimal,
+            IntegerArithmetic::HonorProof,
+        )
+    }
+
+    /// Check integer operations even when a portable hint claims a range proof.
+    /// This preserves the canonical program and does not verify Native laws.
+    pub fn new_checked_arithmetic(program: &PortableExpressionProgram) -> Result<Self, Refusal> {
+        Self::new_profile(
+            program,
+            conduit_core::QuantityValueProfile::Decimal,
+            IntegerArithmetic::AlwaysCheck,
+        )
     }
 
     /// Explicit finite exact-coordinate evaluator profile. Currently restricted
@@ -298,17 +331,23 @@ impl PreparedPortableExpressionEvaluator {
             ));
         }
         quantity_profile::admit_primitive_nodes(&program.root)?;
-        Self::new_profile(program, conduit_core::QuantityValueProfile::Exact)
+        Self::new_profile(
+            program,
+            conduit_core::QuantityValueProfile::Exact,
+            IntegerArithmetic::HonorProof,
+        )
     }
 
     fn new_profile(
         program: &PortableExpressionProgram,
         quantity_profile: conduit_core::QuantityValueProfile,
+        arithmetic: IntegerArithmetic,
     ) -> Result<Self, Refusal> {
         let input = PreparedInput::for_type(
             &program.input_type,
             program.input_maximum_bytes,
             quantity_profile,
+            arithmetic,
         )?;
         program
             .validate_input_bound()

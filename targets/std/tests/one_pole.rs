@@ -194,18 +194,37 @@ fn owned_closing_flow_preserves_all_frames_under_input_pressure_and_held_outputs
         .iter()
         .map(|bytes| p.evaluate(bytes).unwrap())
         .collect::<Vec<_>>();
-    for (gap, hold) in [(0, 1), (3, 5)] {
-        let (plan, front, _) = preparation::prepare(OWNER, "OnePoleFrame", "dsp/one-pole");
-        assert_eq!(
-            front.inputs()[0].temporal,
-            PortTemporal::Flow { closes: true }
-        );
-        assert_eq!(
-            front.outputs()[0].temporal,
-            PortTemporal::Flow { closes: true }
-        );
-        let registry = conduit_std_host::flow_activation::standard_child_registry().unwrap();
-        let outputs = flow_kernel::run(plan, &front, registry, &inputs, gap, hold);
-        assert_eq!(outputs, expected);
+    let legacy = OWNER
+        .replace(
+            "previous = !.reset ? .history : 0;",
+            "let previous = !.reset ? .history : 0",
+        )
+        .replace("low = (.sample", "let low = (.sample")
+        .replace("/ 16384;", "/ 16384")
+        .replace(
+            "difference = .sample - low;",
+            "let difference = .sample - low",
+        )
+        .replace("OnePoleOutcome.samples({", "in OnePoleOutcome.samples({");
+    let (current, _, _) = preparation::prepare(OWNER, "OnePoleFrame", "dsp/one-pole");
+    let (old, _, _) = preparation::prepare(&legacy, "OnePoleFrame", "dsp/one-pole");
+    assert_ne!(current.source_document_id, old.source_document_id);
+    assert_eq!(current.checked_plot_id, old.checked_plot_id);
+
+    for source in [OWNER, &legacy] {
+        for (gap, hold) in [(0, 1), (3, 5)] {
+            let (plan, front, _) = preparation::prepare(source, "OnePoleFrame", "dsp/one-pole");
+            assert_eq!(
+                front.inputs()[0].temporal,
+                PortTemporal::Flow { closes: true }
+            );
+            assert_eq!(
+                front.outputs()[0].temporal,
+                PortTemporal::Flow { closes: true }
+            );
+            let registry = conduit_std_host::flow_activation::standard_child_registry().unwrap();
+            let outputs = flow_kernel::run(plan, &front, registry, &inputs, gap, hold);
+            assert_eq!(outputs, expected);
+        }
     }
 }

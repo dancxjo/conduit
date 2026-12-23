@@ -31,10 +31,10 @@ plot dsp/one-pole (
     .remaining < 0 || .remaining > 65536 ? OnePoleOutcome.invalid_profile :
     .remaining == 0 ? OnePoleOutcome.budget_exhausted :
     (
-        let previous = !.reset ? .history : 0
-        let low = (.sample * (16384 - .retention_q14) + previous * .retention_q14) / 16384
-        let difference = .sample - low
-        in OnePoleOutcome.samples({
+        previous = !.reset ? .history : 0;
+        low = (.sample * (16384 - .retention_q14) + previous * .retention_q14) / 16384;
+        difference = .sample - low;
+        OnePoleOutcome.samples({
             low: low,
             high: difference < -32767 ? -32767 : difference > 32767 ? 32767 : difference,
             history: low,

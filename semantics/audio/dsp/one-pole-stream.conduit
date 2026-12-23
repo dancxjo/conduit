@@ -8,6 +8,16 @@ type PoleMessage =
     frame PoleCommand
     | state OnePoleOutcome
 
+type PoleSignal = {
+    low: I32
+    high: I32
+}
+type PoleSignalOutcome =
+    samples PoleSignal
+    | invalid_profile
+    | budget_exhausted
+    | cancelled
+
 plot pole/inputs (
     >> pair: PolePair
     frame: OnePoleFrame >>
@@ -61,4 +71,28 @@ plot pole/scan (
     filter: scan(initial, maximum-items = 64) pole/combine()
     commands >> filter.item
     filter.combined >> frames
+}
+
+plot pole/signal (
+    >> message: PoleMessage...| <= 32768B
+    result: PoleSignalOutcome...| >>
+) = (
+    !(. is state) ? PoleSignalOutcome.invalid_profile :
+    .state is samples ? PoleSignalOutcome.samples({low: .state.samples.low, high: .state.samples.high}) :
+    .state is budget_exhausted ? PoleSignalOutcome.budget_exhausted :
+    .state is cancelled ? PoleSignalOutcome.cancelled :
+    PoleSignalOutcome.invalid_profile
+)
+
+# The Fore accepts one signal sample and its controls in the same frame.
+# History and the finite budget are initialized here and retained by Scan.
+plot dsp/one-pole-stream (
+    >> commands: PoleCommand...|
+    frames: PoleSignalOutcome...| >>
+) {
+    filter: pole/scan(initial = state(samples({low: 0, high: 0, history: 0, remaining: 64})))
+    signal: pole/signal()
+    commands >> (PoleMessage.frame(.)) >> filter.commands
+    filter.frames >> signal.message
+    signal.result >> frames
 }

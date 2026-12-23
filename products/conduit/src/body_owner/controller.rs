@@ -75,7 +75,9 @@ mod runtime_face;
 mod workset_revision;
 pub(crate) use direct_spoken_route::DirectSpokenStart;
 #[cfg(target_os = "linux")]
-pub(in crate::durable_host) use workset_revision::ambient_workset_migration::migrate_stopped_ambient_workset;
+pub(in crate::durable_host) use workset_revision::ambient_workset_migration::{
+    install_stopped_resident_chat, migrate_stopped_ambient_workset,
+};
 #[path = "llm_spoken_route.rs"]
 mod llm_spoken_route;
 pub(crate) use llm_spoken_route::LlmSpokenStart;

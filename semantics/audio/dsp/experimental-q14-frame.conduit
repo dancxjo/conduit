@@ -85,6 +85,14 @@ type SharedGainResult = {
     context: SharedExcitationControl
     outcome: GainOutcome
 }
+type PeriodicInstrumentFeedback = {
+    feedback1_q14: I32 in -8192..=8192
+    feedback2_q14: I32 in -4096..=4096
+}
+type PeriodicInstrumentFrameControl =
+    keep
+    | feedback PeriodicInstrumentFeedback
+
 type SharedExcitationStage =
     context SharedExcitationControl
     | noise NoiseStepOutcome
@@ -96,6 +104,7 @@ type SharedExcitationStage =
     | excitation_context IndependentExcitationContext
     | excitation IndependentExcitationResult
     | tick Boolean
+    | instrument_control PeriodicInstrumentFrameControl
     | rejected
 
 type SharedExcitationProfileSeed = {
@@ -103,6 +112,14 @@ type SharedExcitationProfileSeed = {
     b: I32
     c: I32
 }
+# A 48 kHz instrument audition takes whole Hz and explicit Q14 coefficients.
+type PeriodicInstrumentStart = {
+    word: I32 in 0..=65535
+    frequency_hz: I32 in 100..=6000
+    feedback1_q14: I32 in -8192..=8192
+    feedback2_q14: I32 in -4096..=4096
+}
+
 # Two-source controls contain independent cursors, never recursive Stage values.
 type DspMixerChannels = {
     left: MixerChannel
@@ -127,6 +144,28 @@ plot shared-excitation-music-start (
     >> value: SharedExcitationSeed
     result: SharedExcitationStage >>
 ) = (SharedExcitationStage.context({cursor: {word: .word, remaining: 160, frame: 0, total: 160, attack: 8, release: 16, sample: 0, periodic: true, period_q8: 4096, phase_q8: 0, b: 0, c: 0, y1: 0, y2: 0}, next_word: .word, next_remaining: 160, noise: 0, filtered: 0, level: 0, valid: false}))
+
+# Period counts Q8 frame units. Integer division truncates toward zero.
+plot periodic-instrument-start (
+    >> request: PeriodicInstrumentStart
+    result: SharedExcitationStage >>
+) = (
+    .frequency_hz < 100 || .frequency_hz > 6000 ||
+    .word < 0 || .word > 65535 ||
+    .feedback1_q14 < -8192 || .feedback1_q14 > 8192 ||
+    .feedback2_q14 < -4096 || .feedback2_q14 > 4096 ?
+    SharedExcitationStage.rejected :
+    SharedExcitationStage.context({
+        cursor: {
+            word: .word, remaining: 160, frame: 0, total: 160, attack: 8,
+            release: 16, sample: 0, periodic: true,
+            period_q8: (48000 * 256) / .frequency_hz, phase_q8: 0,
+            b: .feedback1_q14, c: .feedback2_q14, y1: 0, y2: 0
+        },
+        next_word: .word, next_remaining: 160, noise: 0,
+        filtered: 0, level: 0, valid: false
+    })
+)
 
 plot shared-excitation-profile-start (
     >> value: SharedExcitationProfileSeed

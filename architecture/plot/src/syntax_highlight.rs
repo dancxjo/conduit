@@ -225,6 +225,9 @@ fn punctuation(text: &str) -> Option<(usize, SyntaxHighlightKind)> {
     }
     let character = text.chars().next()?;
     let following = &text[character.len_utf8()..];
+    if crate::surface_lex::mathematical_gear_glyph_v1(character) {
+        return Some((character.len_utf8(), SyntaxHighlightKind::Operator));
+    }
     match character {
         '(' | ')' | '{' | '}' | '[' | ']' | ',' => {
             Some((character.len_utf8(), SyntaxHighlightKind::Delimiter))

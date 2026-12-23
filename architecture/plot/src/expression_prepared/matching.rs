@@ -58,7 +58,12 @@ impl PreparedMatch {
                         output_type: output,
                         root: body,
                     },
-                    PreparedInput::for_type(input_type, None, prepared_input.quantity_profile())?,
+                    PreparedInput::for_type(
+                        input_type,
+                        None,
+                        prepared_input.quantity_profile(),
+                        prepared_input.arithmetic(),
+                    )?,
                     locals,
                 )?;
                 Ok(Arm {

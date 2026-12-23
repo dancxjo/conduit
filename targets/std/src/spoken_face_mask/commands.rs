@@ -1,6 +1,8 @@
 //! Commands over one exact acknowledged Face and its bounded reading cursors.
+mod capture;
 use super::*;
 use crate::hosted_microphone::{PlaybackEchoTurn, RecognitionInterval};
+pub use capture::CapturedChatTurn;
 use conduit_face::FaceInteraction;
 use conduit_tongues::CommittedUserMessage;
 

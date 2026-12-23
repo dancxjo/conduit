@@ -12,13 +12,23 @@ pub enum FollowUpRefusal {
     ClockRegression,
     ElapsedOverflow,
     Evaluation,
+    ReplyPending,
+    UnexpectedReply,
 }
 
 pub struct PreparedSpokenFollowUp {
     evaluator: PreparedPortableExpressionEvaluator,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Listening {
+    Open,
+    JustAdmitted,
+    AwaitingReply,
+}
+
 pub struct ActiveSpokenFollowUp {
+    listening: Listening,
     observed: Option<Instant>,
     play: ActivePlayId,
     last: Option<Instant>,
@@ -41,6 +51,7 @@ impl PreparedSpokenFollowUp {
     pub fn bind(self, play: ActivePlayId) -> ActiveSpokenFollowUp {
         ActiveSpokenFollowUp {
             play,
+            listening: Listening::Open,
             observed: None,
             last: None,
             evaluator: self.evaluator,
@@ -56,12 +67,52 @@ impl ActiveSpokenFollowUp {
         if self.observed.is_some_and(|prior| now < prior) {
             return Err(FollowUpRefusal::ClockRegression);
         }
+        if self.listening == Listening::AwaitingReply {
+            return Err(FollowUpRefusal::ReplyPending);
+        }
+        self.listening = Listening::Open;
         self.observed = Some(now);
         Ok(())
     }
 
     pub(super) fn accept_observed(&mut self) {
         self.last = self.observed;
+        self.listening = Listening::JustAdmitted;
+    }
+
+    /// Select half-duplex operation at admission, before the next observation.
+    /// Full-duplex callers leave the original admission clock running.
+    pub fn wait_for_reply(&mut self, play: &ActivePlayId) -> Result<(), FollowUpRefusal> {
+        if play != &self.play {
+            return Err(FollowUpRefusal::WrongPlay);
+        }
+        if self.listening != Listening::JustAdmitted {
+            return Err(FollowUpRefusal::UnexpectedReply);
+        }
+        self.listening = Listening::AwaitingReply;
+        Ok(())
+    }
+
+    /// Only the owner reopening capture after a successful drain calls this.
+    /// This clock transition conveys no evidence of acoustic delivery.
+    pub fn resume_listening(
+        &mut self,
+        play: &ActivePlayId,
+        now: Instant,
+    ) -> Result<(), FollowUpRefusal> {
+        if play != &self.play {
+            return Err(FollowUpRefusal::WrongPlay);
+        }
+        if self.listening != Listening::AwaitingReply {
+            return Err(FollowUpRefusal::UnexpectedReply);
+        }
+        if self.observed.is_some_and(|prior| now < prior) {
+            return Err(FollowUpRefusal::ClockRegression);
+        }
+        self.observed = Some(now);
+        self.last = Some(now);
+        self.listening = Listening::Open;
+        Ok(())
     }
 
     pub fn admitted(&mut self, play: &ActivePlayId, now: Instant) -> Result<(), FollowUpRefusal> {

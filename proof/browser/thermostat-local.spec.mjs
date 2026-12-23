@@ -50,7 +50,7 @@ test('static Handbook Thermostat uses one real local Play, acknowledged Face act
   // A full serial Candidate took 207 seconds through the capacity actions
   // and 240 seconds through independent Body startup. Budget for the remaining
   // assertions and cleanup while keeping each action's own deadline.
-  testInfo.setTimeout(360_000);
+  testInfo.setTimeout(240_000);
   const started = performance.now();
   const phase = name => console.log(`THERMOSTAT_PHASE ${name} ${Math.round(performance.now() - started)}ms`);
   const site = await stageStaticApplications();
@@ -247,4 +247,5 @@ test('static Handbook Thermostat uses one real local Play, acknowledged Face act
     await session?.context.close();
     await site.close();
   }
+  phase('complete');
 });

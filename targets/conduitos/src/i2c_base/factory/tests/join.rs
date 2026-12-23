@@ -12,6 +12,7 @@ const SOURCE: &str = concat!(
 pub(super) fn install(
     startup: &mut StartupCatalog,
     profile: &mut ProfileCatalog,
+    exact: bool,
 ) -> (CapabilityOffer, crate::flow_zip::FlowZipOperationFactory) {
     let checked = check_syntax_document(
         &parse_syntax_document(include_str!(
@@ -35,12 +36,19 @@ pub(super) fn install(
     };
     let left = contract(state);
     let right = contract(event);
-    conduit_semantic_catalog::install_flow_zip_finite_kind(
-        &left, state, &right, event, startup, profile,
-    )
-    .unwrap();
+    let install = if exact {
+        conduit_semantic_catalog::install_flow_zip_exact_kind
+    } else {
+        conduit_semantic_catalog::install_flow_zip_finite_kind
+    };
+    install(&left, state, &right, event, startup, profile).unwrap();
     let mut joins = crate::flow_zip::FlowZipOperationFactory::default();
-    let offer = joins.install(&left, state, &right, event).unwrap();
+    let offer = if exact {
+        joins.install_exact(&left, state, &right, event)
+    } else {
+        joins.install(&left, state, &right, event)
+    }
+    .unwrap();
     (offer, joins)
 }
 

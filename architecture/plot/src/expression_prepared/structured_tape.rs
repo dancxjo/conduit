@@ -1,4 +1,5 @@
 //! Linear constructor encoding; scalar/effect-free leaf semantics stay shared.
+use super::InvocationInput;
 use super::{append, child, constant_child, ChildEvaluator, PreparedChild};
 use crate::expression_prepared::fixed_projection;
 use crate::expression_prepared::{PreparedInput, ProgramView, Refusal};
@@ -54,7 +55,11 @@ impl StructuredTape {
         Some(tape)
     }
 
-    pub(super) fn evaluate(&mut self, input: &[u8], output: &mut Vec<u8>) -> Result<(), Refusal> {
+    pub(super) fn evaluate(
+        &mut self,
+        input: InvocationInput<'_>,
+        output: &mut Vec<u8>,
+    ) -> Result<(), Refusal> {
         let mut pc = 0;
         while pc < self.code.len() {
             match self.code[pc] {
@@ -67,6 +72,7 @@ impl StructuredTape {
                 }
                 Operation::InputNode { start, length } => {
                     let bytes = input
+                        .bytes()
                         .get(start as usize..start as usize + length as usize)
                         .ok_or(Refusal::InvalidInput)?;
                     append(output, bytes)?;
@@ -82,7 +88,7 @@ impl StructuredTape {
                         .get_mut(usize::from(value))
                         .ok_or(Refusal::InvalidProgram)?
                         .evaluator
-                        .evaluate(input)?
+                        .evaluate_invocation(input, None)?
                     {
                         [0] => {
                             pc = usize::from(target);
@@ -185,7 +191,7 @@ impl StructuredTape {
             self.length(encoded.len())?;
             return self.bytes(&encoded);
         }
-        if let PreparedInput::Structured(prefix, _) = input {
+        if let PreparedInput::Structured(prefix, ..) = input {
             if let Some((start, length)) =
                 fixed_projection::prepare(program.input_type, node, prefix.len())
             {

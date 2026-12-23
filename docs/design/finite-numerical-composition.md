@@ -10,7 +10,7 @@ The Fold declares its initial I64 value and maximum accepted item count.
 
 ```conduit
 zipped: flow/zip/exact
-sum: fold(0, maximum-items = capacity) numeric/combine-product()
+sum: fold(0, maximum-items = extent(samples)) numeric/combine-product()
 left >> flow/traverse() >> zipped.left
 right >> flow/traverse() >> zipped.right
 zipped.paired >> sum.item
@@ -32,7 +32,7 @@ a separate bounded port and remains part of the expanded graph.
 
 | Source | Lines before | Lines after | Named catalog or Plot Gear declarations before | After |
 |---|---:|---:|---:|---:|
-| Integer dot product | 49 | 39 | 6 | 2 |
+| Integer dot product | 49 | 38 | 6 | 2 |
 | Norm | 78 | 67 | 7 | 2 |
 | Cosine | 89 | 81 | 6 | 2 |
 

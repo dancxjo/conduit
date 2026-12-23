@@ -65,6 +65,7 @@ impl PatchbayApplicationPort {
         let mut bounds_error = None;
         let mut checked_subjects = 0;
         let mut subject_order = SubjectOrder::default();
+        let mut next_disclosure = 0;
         let body = format!("body/{}", body.as_str());
         // Source subjects already belong to the observation. Seeding these
         // preserves the shared emitter's existing subject/disclosure decision.
@@ -184,10 +185,9 @@ impl PatchbayApplicationPort {
                         && indexed.relationships.contains_all(content.relationships)
                         && indexed.properties.contains_all(content.properties)
                         && content.texts.iter().all(|item| face.text.contains(item))
-                        && content
-                            .disclosures
-                            .iter()
-                            .all(|item| face.disclosures.contains(item))
+                        && content.disclosures.iter().all(|item| {
+                            contains_from(&face.disclosures, item, &mut next_disclosure)
+                        })
                         && face
                             .actions
                             .iter()
@@ -213,6 +213,26 @@ impl PatchbayApplicationPort {
         }
     }
 }
+
+// An adjacent disclosure often follows the last match. Try that entry first,
+// then scan in the original order so reordered facts cost at most one extra
+// complete comparison. No entry needs to be checked twice.
+fn contains_from<T: PartialEq>(values: &[T], value: &T, next: &mut usize) -> bool {
+    if values.get(*next) == Some(value) {
+        *next += 1;
+        return true;
+    }
+    let Some((offset, _)) = values
+        .iter()
+        .enumerate()
+        .find(|(offset, entry)| *offset != *next && *entry == value)
+    else {
+        return false;
+    };
+    *next = offset + 1;
+    true
+}
+
 /// Index the emitter's append-only subject identities by exact string order.
 struct SubjectOrder {
     offsets: [u16; conduit_face::MAX_FACE_SUBJECTS],
@@ -323,6 +343,39 @@ fn contains(face: &Face, fragment: &FaceFragment) -> bool {
 mod tests {
     use super::*;
     use conduit_core::{ActivePlayId, CheckedPlotId, PlanId};
+    #[test]
+    fn disclosure_cursor_checks_ordered_and_reordered_exact_values() {
+        let values = [("one", 0), ("two", 1), ("three", 2)];
+        let mut next = 0;
+        assert!(contains_from(&values, &values[0], &mut next));
+        assert_eq!(next, 1);
+        assert!(contains_from(&values, &values[2], &mut next));
+        assert_eq!(next, values.len());
+        assert!(contains_from(&values, &values[1], &mut next));
+        assert_eq!(next, 2);
+        assert!(contains_from(&values, &values[1], &mut next));
+        assert!(!contains_from(&values, &("two", 2), &mut next));
+        assert_eq!(next, 2);
+    }
+    #[test]
+    fn reordered_disclosure_adds_at_most_one_comparison() {
+        use core::cell::Cell;
+        struct Counted<'a>(u8, &'a Cell<usize>);
+        impl PartialEq for Counted<'_> {
+            fn eq(&self, other: &Self) -> bool {
+                self.1.set(self.1.get() + 1);
+                self.0 == other.0
+            }
+        }
+        let comparisons = Cell::new(0);
+        let values = core::array::from_fn::<_, 16, _>(|i| Counted(i as u8, &comparisons));
+        let mut next = 0;
+        for (offset, query) in values.iter().enumerate().rev() {
+            comparisons.set(0);
+            assert!(contains_from(&values, query, &mut next));
+            assert!(comparisons.get() <= offset + 2);
+        }
+    }
     #[test]
     fn later_checkpoint_cannot_reuse_an_earlier_identity_with_changed_facts() {
         use conduit_face::{FaceRole, FaceSubject};

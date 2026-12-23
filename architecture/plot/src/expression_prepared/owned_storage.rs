@@ -127,7 +127,7 @@ impl PreparedPortableExpressionEvaluator {
     pub fn qualified_retained_backing_bytes(
         &self,
     ) -> Result<usize, QualifiedExpressionStorageRefusal> {
-        if !matches!(self.input, PreparedInput::ResourceReference(_))
+        if !matches!(self.input, PreparedInput::ResourceReference(..))
             || self.input_value_contract.is_some()
             || self.output_value_contract.is_some()
         {

@@ -1,17 +1,28 @@
 use super::*;
 
-fn expand_source(label: &str, source: &str) -> (String, serde_json::Value) {
+fn with_source<T>(label: &str, source: &str, inspect: impl FnOnce(&Path) -> T) -> T {
     let path = std::env::temp_dir().join(format!(
         "conduit-type-expansion-{label}-{}.conduit",
         std::process::id()
     ));
     std::fs::write(&path, source).unwrap();
-    let human = run(&path, false).unwrap();
-    let json = run(&path, true).unwrap();
-    let inspected = crate::inspection::inspect(&path).unwrap();
-    assert!(inspected.contains("checked Type:"));
+    let result = inspect(&path);
     std::fs::remove_file(path).unwrap();
+    result
+}
+
+fn expansion_views(path: &Path) -> (String, serde_json::Value) {
+    let human = run(path, false).unwrap();
+    let json = run(path, true).unwrap();
     (human, serde_json::from_str(&json).unwrap())
+}
+
+fn expand_source(label: &str, source: &str) -> (String, serde_json::Value) {
+    with_source(label, source, |path| {
+        let inspected = crate::inspection::inspect(path).unwrap();
+        assert!(inspected.contains("checked Type:"));
+        expansion_views(path)
+    })
 }
 
 #[test]
@@ -192,6 +203,7 @@ fn closed_type_import_reports_original_owner_source() {
         source_document_id: "consumer",
         expansions: Vec::new(),
         checked_fores: Vec::new(),
+        activation_bounds: Vec::new(),
         native_types: Vec::new(),
         type_families: Vec::new(),
         imports,
@@ -231,4 +243,53 @@ fn checked_fore_reports_exact_value_kind_source_and_explicit_byte_bound() {
     assert_eq!(port["value_kind"], fore["ports"][1]["value_kind"]);
     assert!(human.contains("Checked Fore of `demo`"));
     assert!(human.contains("checked maximum 512 bytes"));
+}
+
+#[test]
+fn derived_and_explicit_activation_ceilings_have_the_same_checked_limit() {
+    let source = r"type Vector = collection U64 = 3
+plot integer/add (
+ >> accumulator: U64 <= 28B
+ >> item: U64 <= 28B
+ combined: U64 <= 28B >>
+) {
+}
+plot reductions (
+ >> items: U64...| <= 28B
+ result: U64 <= 28B >>
+) {
+ sum: fold(0, maximum-items = extent(Vector)) integer/add()
+ items >> sum.item
+ sum.combined >> result
+}
+";
+    let (human, derived) = with_source("extent-derived", source, expansion_views);
+    assert!(human.contains("maximum items: 3 (fixed collection extent of Vector)"));
+    let derived_bound = &derived["activation_bounds"][0];
+    assert_eq!(derived_bound["basis"]["kind"], "collection_extent");
+    assert_eq!(derived_bound["basis"]["name"], "Vector");
+    assert_eq!(derived_bound["resolved_maximum_items"], 3);
+    assert_eq!(derived_bound["input_maximum_bytes"], 28);
+    let span = &derived_bound["source_span"];
+    let start = span["start"].as_u64().unwrap() as usize;
+    let end = span["end"].as_u64().unwrap() as usize;
+    assert_eq!(&source[start..end], derived_bound["authored"]);
+
+    let (human, explicit) = with_source(
+        "extent-explicit",
+        &source.replace("extent(Vector)", "3"),
+        expansion_views,
+    );
+    assert!(human.contains("maximum items: 3 (explicit count)"));
+    let explicit_bound = &explicit["activation_bounds"][0];
+    assert_eq!(explicit_bound["basis"]["kind"], "explicit");
+    assert_eq!(explicit_bound["resolved_maximum_items"], 3);
+    assert_eq!(
+        derived_bound["checked_plot_id"],
+        explicit_bound["checked_plot_id"]
+    );
+    assert_ne!(
+        derived["source_document_id"],
+        explicit["source_document_id"]
+    );
 }

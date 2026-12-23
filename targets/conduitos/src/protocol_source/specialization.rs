@@ -34,6 +34,10 @@ pub enum ProtocolSpecialization {
         left: ProtocolValue,
         right: ProtocolValue,
     },
+    ExactZip {
+        left: ProtocolValue,
+        right: ProtocolValue,
+    },
     FeedbackZip {
         left: ProtocolValue,
         right: ProtocolValue,

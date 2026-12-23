@@ -98,3 +98,35 @@ fn candidate_cancellation_releases_payload_and_bad_extent_does_not_consume_stora
     assert_eq!(frame.payload_residencies(), 0);
     assert_eq!(frame.publish(&writer()), Err(Refusal::Lost));
 }
+
+#[test]
+fn retired_lease_cannot_read_or_release_reprepared_identical_binding() {
+    let publish = || {
+        let mut frame = prepared(ResourceSharing::SingleWriterPublished, 2);
+        frame
+            .write_candidate(&writer(), &vec![42; FRAME_BYTES])
+            .unwrap();
+        frame.publish(&writer()).unwrap();
+        frame
+    };
+    let mut a = publish();
+    let stale = a.acquire(&reader()).unwrap();
+    a.release(stale).unwrap();
+    a.retire(&writer()).unwrap();
+
+    // Same Host, Boot, handle, version, content, reader, slot and local issuance.
+    let mut b = publish();
+    assert_eq!(a.reference(), b.reference());
+    let live = b.acquire(&reader()).unwrap();
+    let stale_read = b.read(stale).map(|bytes| bytes.len());
+    let stale_release = b.release(stale);
+    assert_eq!(
+        (stale_read, stale_release),
+        (Err(Refusal::StaleLease), Err(Refusal::StaleLease))
+    );
+    assert_eq!(b.retire(&writer()), Err(Refusal::ReadersPresent));
+    assert_eq!(b.read(live).unwrap(), vec![42; FRAME_BYTES]);
+    b.release(live).unwrap();
+    b.retire(&writer()).unwrap();
+    assert_eq!(b.resident_bytes(), 0);
+}

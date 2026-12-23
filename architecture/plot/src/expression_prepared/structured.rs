@@ -1,5 +1,6 @@
 //! Allocation-stable construction of anonymous structured expression results.
 
+use super::evaluate::InvocationInput;
 use super::{Local, PreparedInput, PreparedPortableExpressionEvaluator, ProgramView, Refusal};
 use crate::{PortableExpressionNode, PortableExpressionOperation, PortableExpressionProgram};
 use alloc::{boxed::Box, string::String, vec::Vec};
@@ -54,17 +55,14 @@ enum ChildEvaluator {
     Dynamic(Box<PreparedPortableExpressionEvaluator>),
 }
 impl ChildEvaluator {
-    fn evaluate(&mut self, input: &[u8]) -> Result<&[u8], Refusal> {
-        self.evaluate_scoped(input, None)
-    }
-    fn evaluate_scoped(
+    fn evaluate_invocation(
         &mut self,
-        input: &[u8],
+        input: InvocationInput<'_>,
         locals: Option<&Local<'_>>,
     ) -> Result<&[u8], Refusal> {
         match self {
             Self::Constant { encoded, .. } => Ok(encoded),
-            Self::Dynamic(evaluator) => evaluator.evaluate_scoped(input, locals),
+            Self::Dynamic(evaluator) => evaluator.evaluate_invocation(input, locals),
         }
     }
     fn output_bytes(&self) -> &[u8] {
@@ -260,7 +258,7 @@ impl PreparedStructuredExpression {
 
     pub(super) fn evaluate(
         &mut self,
-        input: &[u8],
+        input: InvocationInput<'_>,
         output: &mut Vec<u8>,
         locals: Option<&Local<'_>>,
     ) -> Result<(), Refusal> {
@@ -270,24 +268,27 @@ impl PreparedStructuredExpression {
                 return tape.evaluate(input, output);
             }
             PreparedShape::Match(selection) => {
-                return append(output, selection.evaluate(input, locals)?);
+                return append(output, selection.evaluate(input.bytes(), locals)?);
             }
             PreparedShape::Binding {
                 kind,
                 initializer,
                 body,
             } => {
-                let initial = initializer.evaluator.evaluate_scoped(input, locals)?;
+                let initial = initializer.evaluator.evaluate_invocation(input, locals)?;
                 let local = Local::new(locals, *kind, initial)?;
-                return append(output, body.evaluator.evaluate_scoped(input, Some(&local))?);
+                return append(
+                    output,
+                    body.evaluator.evaluate_invocation(input, Some(&local))?,
+                );
             }
-            PreparedShape::Input => return append(output, input),
+            PreparedShape::Input => return append(output, input.bytes()),
             PreparedShape::Constant(bytes) => return append(output, bytes),
             PreparedShape::SequenceSelected(selection) => {
-                return selection.evaluate_into(input, output);
+                return selection.evaluate_into(input.bytes(), output);
             }
             PreparedShape::Selected(selection) => {
-                return selection.evaluate_into(input, output);
+                return selection.evaluate_into(input.bytes(), output);
             }
             _ => (),
         }
@@ -297,12 +298,15 @@ impl PreparedStructuredExpression {
             when_false,
         } = &mut self.shape
         {
-            let selected = match condition.evaluator.evaluate_scoped(input, locals)? {
+            let selected = match condition.evaluator.evaluate_invocation(input, locals)? {
                 [1] => when_true,
                 [0] => when_false,
                 _ => return Err(Refusal::InvalidProgram),
             };
-            append(output, selected.evaluator.evaluate_scoped(input, locals)?)?;
+            append(
+                output,
+                selected.evaluator.evaluate_invocation(input, locals)?,
+            )?;
             return Ok(());
         }
         append(output, &self.type_prefix)?;
@@ -345,17 +349,21 @@ impl PreparedStructuredExpression {
 }
 
 impl PreparedChild {
-    fn append_node(&mut self, input: &[u8], output: &mut Vec<u8>) -> Result<(), Refusal> {
+    fn append_node(
+        &mut self,
+        input: InvocationInput<'_>,
+        output: &mut Vec<u8>,
+    ) -> Result<(), Refusal> {
         self.append_scoped(input, output, None)
     }
 
     fn append_scoped(
         &mut self,
-        input: &[u8],
+        input: InvocationInput<'_>,
         output: &mut Vec<u8>,
         locals: Option<&Local<'_>>,
     ) -> Result<(), Refusal> {
-        self.evaluator.evaluate_scoped(input, locals)?;
+        self.evaluator.evaluate_invocation(input, locals)?;
         let encoded = self.evaluator.output_bytes();
         match &self.output {
             ChildOutput::Leaf => {

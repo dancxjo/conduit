@@ -8,7 +8,7 @@ The accepted input sequence defines cadence. The scan admits a positive finite
 item count before Play and carries normal and abnormal termination through the
 existing activation contract.
 
-The [one-pole example](../../targets/std/tests/fixtures/one-pole-recurrence.conduit)
+The [one-pole example](../../semantics/audio/dsp/one-pole-stream.conduit)
 accepts sample commands with explicit reset and cancellation. Its combine Plot
 supplies the previous Q14 history and remaining budget to the authored filter
 equation. Reset applies to the current sample. The semantic `cancelled` result

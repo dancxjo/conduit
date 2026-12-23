@@ -169,6 +169,7 @@ pub(super) fn activation_capacity(
             Some(CanonicalStartupValue::Literal(value)) => value.parse::<u16>().ok(),
             _ => None,
         },
+        crate::ActivationCapacity::CollectionExtent(_) => None,
     };
     exact.filter(|count| *count > 0).ok_or_else(|| {
         CanonicalExpansionDiagnostic::new(

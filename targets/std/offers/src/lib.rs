@@ -404,3 +404,8 @@ pub mod installed_model {
         LOCAL_MODEL_QUEUE_KIB_RESOURCE,
     ];
 }
+
+mod dsp_demand;
+pub use dsp_demand::*;
+mod pcm_block;
+pub use pcm_block::*;

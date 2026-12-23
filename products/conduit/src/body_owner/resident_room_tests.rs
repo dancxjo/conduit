@@ -93,7 +93,7 @@ fn resident_dialogue_routes_each_microphone_turn() {
 #[test]
 #[ignore = "requires explicit room consent for two encounters in one resident Wake"]
 fn resident_dialogue_renews_after_expiry() {
-    run_room(Limit::Deadline(125_000), true);
+    run_room(Limit::Deadline(155_000), true);
 }
 
 #[test]

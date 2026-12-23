@@ -10,7 +10,7 @@ use conduit_planner::{
 };
 use conduit_plot::{
     check_syntax_document, expand_canonical_plot_for_authoring, parse_syntax_document,
-    CanonicalBackCatalog, KindProjection, KindSignature, ProfileCatalog, StartupCatalog,
+    CanonicalBackCatalog, KindSignature, ProfileCatalog, StartupCatalog,
 };
 use std::collections::BTreeMap;
 
@@ -57,7 +57,15 @@ fn sixty_four_item_scan_keeps_exact_child_and_top_level_fore() {
         .unwrap();
     let mut profile = ProfileCatalog::new();
     profile
-        .insert(KindProjection {
+        .insert_kind(conduit_core::Kind {
+            startup_parameters: vec![],
+            shorthand: None,
+            semantic_laws: conduit_plot::pure_expression_semantic_laws(),
+            limits: CapabilityLimits {
+                max_active_instances: 1,
+                max_queue_items: 1,
+                max_queue_bytes: 512,
+            },
             kind_id: kind_id("test/combine"),
             kind_contract_revision: KindIdentity::from("test/combine@1"),
             inputs: vec![
@@ -170,6 +178,55 @@ fn sixty_four_item_scan_keeps_exact_child_and_top_level_fore() {
     let PlannedActivationEntry::Scan(scan) = &plan.activations[0] else {
         panic!("the authored scan must select a scan activation")
     };
+    use conduit_plot::semantic_effects::EffectInferenceRefusal;
+    let effects = authoring
+        .expanded
+        .infer_planned_effects(&document, &profile, &plan, &hosts, 64)
+        .unwrap();
+    assert_eq!(effects.work().len(), 2);
+    let owner = &effects.work()[0];
+    assert_eq!(
+        owner.knowledge.temporal_state,
+        Ok(conduit_core::TemporalStateBehavior::Retained)
+    );
+    assert!(matches!(
+        effects.require_pure_expression(),
+        Err(EffectInferenceRefusal::SemanticFact {
+            refusal: conduit_core::PureExpressionRefusal::TemporalState,
+            ..
+        })
+    ));
+    let transition = &effects.work()[1];
+    assert_eq!(transition.plan.plan_id, scan.selected_plan_id);
+    assert_eq!(
+        transition.plan.expanded_plot_id,
+        child.expanded.expanded_plot_id
+    );
+    assert_eq!(
+        transition.plan.source_document_id,
+        child.expanded.source_document_id
+    );
+    assert_eq!(
+        transition.knowledge,
+        child.expanded.gears[0].semantic_contract.work_knowledge()
+    );
+    transition
+        .knowledge
+        .complete()
+        .unwrap()
+        .require_pure_expression()
+        .unwrap();
+    assert!(matches!(
+        authoring
+            .expanded
+            .infer_planned_effects(&document, &profile, &plan, &hosts, 3),
+        Err(EffectInferenceRefusal::Capacity)
+    ));
+    let mut forged = authoring.expanded.clone();
+    forged.gears[0].semantic_contract.laws = conduit_plot::pure_expression_semantic_laws();
+    assert!(forged
+        .infer_planned_effects(&document, &profile, &plan, &hosts, 64)
+        .is_err());
     assert_eq!(scan.limits.maximum_items, 64);
     assert_eq!(scan.selected_plan_id, scan.selected_plan.plan_id);
     assert!(scan.selected_plan.fragments.iter().any(|fragment| fragment
