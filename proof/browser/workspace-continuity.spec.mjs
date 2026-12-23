@@ -1,19 +1,24 @@
 import { enterMemoryText, memoryEditor } from "./workspace-editor.mjs";
 import { BROWSER_COLD_PREPARATION_MS, waitForWorkspacePreparation } from "./browser-preparation.mjs";
 import { expect, test } from "@playwright/test";
-import { mkdtemp, symlink, rm } from "node:fs/promises";
+import { cp, mkdtemp, readFile, symlink, rm, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { startStaticProduct } from "./static-product-server.mjs";
 
 let root, entrance;
-test.beforeAll(async () => {
+test.beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "conduit-workspace-continuity-"));
   await symlink(resolve("target/workspace-product"), join(root, "workspace"));
 });
-test.afterAll(async () => { if (root) await rm(root, { recursive: true }); });
+
 test.beforeEach(async () => { entrance = await startStaticProduct(root, "/conduit/"); });
-test.afterEach(() => entrance?.child.kill());
+test.afterEach(async () => {
+  entrance?.child.kill();
+  if (root) await rm(root, { recursive: true });
+});
 
 test("Workspace returns a retained Body to its Plots without a parallel application", async ({ page, context }) => {
   test.setTimeout(20_000 + BROWSER_COLD_PREPARATION_MS);
@@ -60,4 +65,63 @@ test("Memory Lantern recovers the committed document and advances its revision a
   await expect(editor).toHaveAttribute("data-revision", revision);
   await enterMemoryText(page, message + ".");
   await expect(editor).toHaveAttribute("data-revision", String(BigInt(revision) + 1n));
+});
+
+// Build a previous-Source fixture using the same reviewed package builder.
+// Only the initial and library inventories differ. The Body is born through
+// Workspace and no test code writes its identity, workset or document storage.
+async function stagePreviousLantern() {
+  const prior = join(root, "prior");
+  await cp(resolve("target/workspace-product"), prior, { recursive: true });
+  const source = await readFile("plots/memory-lantern/play.conduit", "utf8");
+  for (const file of ["initial-body.conduit", "workspace-catalog.json"]) {
+    const path = join(prior, "plots", file);
+    const inventory = JSON.parse(await readFile(path, "utf8"));
+    const plot = inventory.plots.find(item => item.slug === "memory-lantern");
+    plot.source = source;
+    if (file === "workspace-catalog.json") {
+      expect(plot.previous).toBeDefined();
+      Object.assign(plot, plot.previous);
+      delete plot.previous;
+      plot.required_kinds = ["face/editor", "text/edit-document"];
+    }
+    await writeFile(path, JSON.stringify(inventory));
+  }
+  await promisify(execFile)(process.execPath, ["targets/browser/tools/build-browser-application-package.mjs",
+    "targets/browser/workspace/workspace.application.template.json", prior, "workspace.application.json"]);
+  await rm(join(root, "workspace"));
+  await symlink(prior, join(root, "workspace"));
+}
+
+test("a retained Body adopts the reviewed Lantern replacement before waking", async ({ page }) => {
+  test.setTimeout(30_000 + 3 * BROWSER_COLD_PREPARATION_MS);
+  await stagePreviousLantern();
+  await page.goto(new URL("workspace/", entrance.url).href);
+  await page.getByRole("button", { name: "Birth Body", exact: true }).click();
+  await page.getByRole("button", { name: "wake body", exact: true }).click();
+  await waitForWorkspacePreparation(page);
+  const current = () => page.evaluate(() => globalThis.__conduitWorkspace.current());
+  const first = await current();
+  await page.evaluate(() => globalThis.__conduitWorkspace.settled());
+  await rm(join(root, "workspace"));
+  await symlink(resolve("target/workspace-product"), join(root, "workspace"));
+  await page.reload();
+  const update = page.getByRole("button", { name: "Update Memory Lantern", exact: true });
+  await expect(update).toBeVisible({ timeout: BROWSER_COLD_PREPARATION_MS });
+  expect((await current()).initial_plots).toEqual(first.initial_plots);
+  await update.click();
+  await waitForWorkspacePreparation(page);
+  const upgraded = await current();
+  expect(upgraded.body_id).toBe(first.body_id);
+  expect(upgraded.initial_plots).toHaveLength(first.initial_plots.length);
+  expect(upgraded.initial_plots.filter(plot => !first.initial_plots.some(old =>
+    old.checked_plot_id === plot.checked_plot_id))).toHaveLength(1);
+  await enterMemoryText(page, "In principio erat Verbum");
+  await page.reload();
+  await waitForWorkspacePreparation(page);
+  const returned = await current();
+  expect(returned.body_id).toBe(first.body_id);
+  expect(returned.boot_id).not.toBe(upgraded.boot_id);
+  await expect(memoryEditor(page)).toHaveValue("In principio erat Verbum");
+  await expect(memoryEditor(page)).toHaveAttribute("data-revision", "1");
 });
