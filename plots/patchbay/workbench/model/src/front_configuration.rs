@@ -7,7 +7,7 @@ use conduit_human::{
     HumanInteractionProposal, InteractionFamily, InteractionProposalPayload, InteractionValue,
     TEXT_INFO_ID,
 };
-use conduit_plot::{parse_syntax_document, Argument, BackStatement};
+use conduit_plot::{parse_syntax_document, BackStatement};
 use conduit_semantic_catalog::KindConfigurationRule;
 
 use crate::{PatchbayGraph, PlotEditor, PlotEditorError};
@@ -162,36 +162,24 @@ impl PlotEditor {
             })
             .ok_or_else(|| PlotEditorError::UnknownGear(gear_name.into()))?;
         let spelling = configuration_spelling(&field.rule, &value);
-        let mut candidate = self.source.clone();
-        if let Some(argument) = named.invocation.arguments.iter().find(|argument| {
-            matches!(argument,
-            Argument::Named { name, .. } if name.text == key)
-        }) {
-            let Argument::Named { value, .. } = argument else {
-                unreachable!()
-            };
-            candidate.replace_range(value.span.start..value.span.end, &spelling);
-        } else if let Some(Argument::Positional(expression)) = gear
+        let index = gear
             .semantic_contract
             .configuration
             .iter()
-            .position(|candidate| candidate.key == key)
-            .and_then(|index| named.invocation.arguments.get(index))
-        {
-            candidate.replace_range(expression.span.start..expression.span.end, &spelling);
-        } else if named.invocation.arguments.is_empty() {
-            candidate.insert_str(named.invocation.span.end, &format!("({key} = {spelling})"));
-        } else {
-            let closing = self.source[named.invocation.span.start..named.invocation.span.end]
-                .rfind(')')
-                .map(|offset| named.invocation.span.start + offset)
-                .ok_or_else(|| {
-                    PlotEditorError::InvalidConfiguration(
-                        "cannot locate invocation argument boundary".into(),
-                    )
-                })?;
-            candidate.insert_str(closing, &format!(", {key} = {spelling}"));
-        }
+            .position(|field| field.key == key)
+            .ok_or_else(|| PlotEditorError::UnknownConfiguration(key.into()))?;
+        let candidate = patchbay_graph::authoring::replace_argument(
+            &self.source,
+            &named.invocation,
+            index,
+            key,
+            &spelling,
+        )
+        .ok_or_else(|| {
+            PlotEditorError::InvalidConfiguration(
+                "cannot locate invocation argument boundary".into(),
+            )
+        })?;
         self.apply_candidate(candidate)
     }
 }

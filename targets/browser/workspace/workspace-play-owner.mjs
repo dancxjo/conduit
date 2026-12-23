@@ -375,6 +375,27 @@ export async function presentCanvas(context) {
     name.className = 'pb-name';
     element('small', node, home ? (fact(s,'observed-plot-state') ?? 'unknown') + ' · ' + fact(s,'checked-plot-id')?.slice(0,10)
       : s.source ?? fact(s,'kind-id') ?? fact(s,'back-source'));
+    if (draft) {
+      for (const setting of session.draft.settings.filter(item => item.gear === fact(s,'semantic-id'))) {
+        const row = element('div', node, '', 'pb-setting');
+        const label = element('label',row,setting.key);
+        const input = element('input',label);
+        input.setAttribute('aria-label', label.textContent);
+        input.inputMode = 'numeric';
+        input.maxLength = 21;
+        input.value = setting.value;
+        const submit = button(row,'Apply', () => editor.apply({
+          kind:'Configure',gear:setting.gear,key:setting.key,value:input.value,
+        }));
+        submit.disabled = true;
+        input.oninput = () => { submit.disabled = input.value === setting.value; };
+        input.onkeydown = event => {
+          event.stopPropagation();
+          if (event.key === 'Enter') { event.preventDefault(); submit.click(); }
+          if (event.key === 'Escape') { input.value = setting.value; submit.disabled = true; }
+        };
+      }
+    }
     for (const p of children(s.identity, 'Port')) {
       const label = p.name.length > 44 ? p.name.slice(0,32) + '…' : p.name;
       const port = button(node, label, () => inspect(p));
@@ -443,7 +464,7 @@ export async function presentCanvas(context) {
     magnify(event.deltaY > 0 ? .9 : 1/.9, event.clientX-rect.left, event.clientY-rect.top);
   };
   area.onpointerdown = event => {
-    if (event.button || event.target.closest('button,path') || !event.isPrimary) return;
+    if (event.button || event.target.closest('button,path,input,label') || !event.isPrimary) return;
     const node = event.target.closest('article');
     const x = event.clientX, y = event.clientY;
     const left = node ? node.offsetLeft : layout.x, top = node ? node.offsetTop : layout.y;
@@ -563,7 +584,7 @@ function draftControls({context, session, board, toolbar, area, redraw, inspecto
   button(toolbar,'Redo', () => apply(null,'redo')).disabled = !session.redo.length;
   button(toolbar,'Source', () => {
     panel('Checked Source · revision ' + draft.revision);
-    element('code',inspector,draft.checked_plot_id);
+    element('code',inspector,'Checked Plot · ' + draft.checked_plot_id);
     element('pre',inspector,draft.source);
   });
   const save = button(toolbar,'Save draft', async () => {

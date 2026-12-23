@@ -335,3 +335,7 @@ output:has(.pb-board) [data-patchbay-status] {flex:none;margin:0;height:2.4rem;p
 .pb-scene .outgoing[data-tone] {border-right-color:var(--cord,var(--amber))}
 .pb-scene .receiving[data-tone] {border-left-color:var(--cord,var(--amber))}
 .pb-scene path[data-tone]:is(:focus,:hover,.pb-selected) {stroke:var(--ink)}
+.pb-setting {display:flex;gap:6px;align-items:end}
+.pb-setting label {display:grid;gap:4px;min-width:0;font-size:12px}
+.pb-setting input {width:100%;min-width:0;min-height:44px;padding:6px;border:1px solid var(--line);color:var(--ink);background:var(--field);border-radius:6px;font:14px ui-monospace,monospace}
+.pb-board .pb-setting button {flex:none;white-space:nowrap}

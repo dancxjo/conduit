@@ -219,7 +219,18 @@ test('author a checked Plot from the resident Patchbay canvas', async ({ page },
   const cords = board.locator('path[data-subject]');
   const message = visiblePlotOutput(page).locator('[data-patchbay-status]');
   await press('Fit all');
-  await page.screenshot({path:testInfo.outputPath("before-wire.png")});
+  const gain = board.getByRole('textbox', { name:'value', exact:true });
+  const retention = board.getByRole('textbox', { name:'retention-q14', exact:true });
+  await retention.fill('99999999');
+  await retention.press('Enter');
+  await expect(message).toContainText('InvalidSetting');
+  await retention.press('Escape');
+  await expect(retention).toHaveValue('8192');
+  await retention.fill('12345');
+  await retention.press('Enter');
+  await gain.fill('500000');
+  await gain.press('Enter');
+  await page.screenshot({path:testInfo.outputPath('before-wire.png')});
   await port('literal/output/value').dragTo(port('low-pass/input/source-audio'),{timeout:4000});
   await expect(message).toContainText('Incompatible');
   await expect(cords).toHaveCount(0);
@@ -259,6 +270,8 @@ test('author a checked Plot from the resident Patchbay canvas', async ({ page },
   await press('Undo');
   await press('Source');
   const source = await board.locator('pre').innerText();
+  expect(source).toContain('low-pass: audio/dsp/low-pass(12345)');
+  expect(source).toContain('literal: scalar/literal(500000)');
   expect(source).toContain('continuous-tone.audio >> low-pass.source-audio');
   expect(source).toContain('low-pass.audio >> apply-gain.source-audio');
   expect(source).toContain('apply-gain.audio >> continuous-play.audio');
@@ -288,6 +301,8 @@ test('author a checked Plot from the resident Patchbay canvas', async ({ page },
   await page.getByRole('navigation',{name:'Your plots'}).getByRole('button',{name:'Patchbay',exact:true}).click();
   await press('Make a Plot');
   await expect(cords).toHaveCount(5);
+  await expect(gain).toHaveValue('500000');
+  await expect(retention).toHaveValue('12345');
   await press('Source');
   expect(await board.locator('pre').innerText()).toEqual(source);
   await press('Close');

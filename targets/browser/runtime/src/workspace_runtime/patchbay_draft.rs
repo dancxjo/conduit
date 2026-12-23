@@ -1,6 +1,6 @@
 //! Pure, bounded Workspace authoring. No installation, Host offer or mutation of the active Play.
 use super::{encode, BodyLifecycleSession, Refusal};
-use conduit_core::KindConfigurationRule;
+use conduit_core::{ConfigurationValue, KindConfigurationRule};
 use conduit_plot::{BackStatement, CordStage, ProfileCatalog, StartupCatalog};
 use conduit_semantic_catalog::GearPalette;
 use patchbay_application::authoring::{self, PatchbayGraph, PatchbayPortCompatibility};
@@ -31,12 +31,30 @@ struct Edit {
 #[derive(Deserialize)]
 #[serde(tag = "kind", deny_unknown_fields)]
 enum Operation {
-    Place { kind_id: String },
-    Remove { gear: String },
-    Duplicate { gear: String },
-    Replace { source: String },
-    Connect { source: String, sink: String },
-    Disconnect { cord: String },
+    Place {
+        kind_id: String,
+    },
+    Configure {
+        gear: String,
+        key: String,
+        value: String,
+    },
+    Remove {
+        gear: String,
+    },
+    Duplicate {
+        gear: String,
+    },
+    Replace {
+        source: String,
+    },
+    Connect {
+        source: String,
+        sink: String,
+    },
+    Disconnect {
+        cord: String,
+    },
 }
 
 fn check(
@@ -210,6 +228,58 @@ pub(super) fn project(body: &BodyLifecycleSession, draft: Draft) -> Result<Vec<u
                 change_gear(&mut source, &graph, &gear, true, &startup)?
             }
             Operation::Replace { source: prior } => source = prior,
+            Operation::Configure { gear, key, value } => {
+                let target = graph
+                    .gears
+                    .iter()
+                    .find(|g| g.identity == gear)
+                    .ok_or("Unknown Gear")?;
+                let name = target
+                    .gear_id
+                    .as_str()
+                    .strip_prefix("making/")
+                    .ok_or("Not a direct Gear")?;
+                let kind = profile
+                    .canonical_kind(&target.kind_id)
+                    .ok_or("Kind unavailable")?;
+                let (index, field) = kind
+                    .configuration
+                    .iter()
+                    .enumerate()
+                    .find(|(_, f)| f.key == key)
+                    .ok_or("Unknown setting")?;
+                let number = match field.default_value {
+                    ConfigurationValue::I64(_) => {
+                        ConfigurationValue::I64(value.parse().map_err(|_| "Expected an integer")?)
+                    }
+                    ConfigurationValue::U64(_) => ConfigurationValue::U64(
+                        value.parse().map_err(|_| "Expected an unsigned integer")?,
+                    ),
+                    _ => return Err("Not a numeric setting".into()),
+                };
+                conduit_plot::validate_configuration_value(field, &number)
+                    .map_err(|e| Refusal::new("InvalidSetting", e.to_string()))?;
+                let syntax =
+                    conduit_plot::parse_syntax_document_with_glyph_notations(&source, &startup);
+                let invocation = syntax.plots[0]
+                    .back
+                    .iter()
+                    .find_map(|s| match s {
+                        BackStatement::NamedGear(named) if named.name.text == name => {
+                            Some(&named.invocation)
+                        }
+                        _ => None,
+                    })
+                    .ok_or("Unknown Gear invocation")?;
+                source = authoring::replace_argument(
+                    &source,
+                    invocation,
+                    index,
+                    &key,
+                    &authoring::configuration_spelling(&field.rule, &number),
+                )
+                .ok_or("Invalid argument span")?;
+            }
             Operation::Place { kind_id } => {
                 let entry = entries
                     .iter()
@@ -260,6 +330,18 @@ pub(super) fn project(body: &BodyLifecycleSession, draft: Draft) -> Result<Vec<u
             disclosures: &mut vec![],
         },
     );
+    // Decimal strings preserve the entire integer range across the JS boundary.
+    let mut settings = Vec::new();
+    for gear in &graph.gears {
+        for control in &gear.controls {
+            let value = match control.value {
+                ConfigurationValue::U64(v) => v.to_string(),
+                ConfigurationValue::I64(v) => v.to_string(),
+                _ => continue,
+            };
+            settings.push(json!({"gear":gear.identity,"key":control.key,"value":value}));
+        }
+    }
     let palette = entries
         .iter()
         .map(|e| json!({"id":e.kind_id,"name":e.plain_name,"summary":e.summary}))
@@ -267,7 +349,7 @@ pub(super) fn project(body: &BodyLifecycleSession, draft: Draft) -> Result<Vec<u
     encode(
         &json!({"schema":"conduit.workspace/checked-draft@1","source":source,"revision":revision,
         "source_document_id":graph.source_document_id,"checked_plot_id":graph.checked_plot_id,
-        "expanded_plot_id":graph.expanded_plot_id,"palette":palette,
+        "expanded_plot_id":graph.expanded_plot_id,"palette":palette,"settings":settings,
         "subjects":subjects,"relationships":relationships,"properties":properties}),
     )
 }

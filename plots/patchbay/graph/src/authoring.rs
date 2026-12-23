@@ -98,3 +98,36 @@ pub fn configuration_spelling(rule: &KindConfigurationRule, value: &Configuratio
         (_, ConfigurationValue::TemperatureDifference(value)) => value.source().to_string(),
     }
 }
+
+/// Replace only the argument of the invocation selected in this source revision.
+pub fn replace_argument(
+    source: &str,
+    invocation: &conduit_plot::Invocation,
+    index: usize,
+    key: &str,
+    spelling: &str,
+) -> Option<String> {
+    use conduit_plot::Argument;
+    let mut candidate = source.to_string();
+    let named = invocation.arguments.iter().find_map(|arg| match arg {
+        Argument::Named { name, value, .. } if name.text == key => Some(value),
+        _ => None,
+    });
+    let positional = match invocation.arguments.get(index) {
+        Some(Argument::Positional(value)) => Some(value),
+        _ => None,
+    };
+    if let Some(value) = named.or(positional) {
+        let range = value.span.start..value.span.end;
+        source.get(range.clone())?;
+        candidate.replace_range(range, spelling);
+    } else if invocation.arguments.is_empty() {
+        source.get(..invocation.span.end)?;
+        candidate.insert_str(invocation.span.end, &format!("({key} = {spelling})"));
+    } else {
+        let range = invocation.span.start..invocation.span.end;
+        let close = invocation.span.start + source.get(range)?.rfind(')')?;
+        candidate.insert_str(close, &format!(", {key} = {spelling}"));
+    }
+    Some(candidate)
+}
