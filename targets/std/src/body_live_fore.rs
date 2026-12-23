@@ -50,6 +50,7 @@ pub struct BodyLiveForeQueue {
     maximum_items: u16,
     control: RunControl,
     initial: Option<(PlannedForePort, Vec<u8>)>,
+    quantity_profile: conduit_core::QuantityValueProfile,
     resident_chat: bool,
     wait_timeout: Option<Duration>,
     state: Arc<Mutex<QueueState>>,
@@ -125,6 +126,7 @@ impl BodyLiveForeQueue {
             maximum_items,
             control,
             initial: None,
+            quantity_profile: conduit_core::QuantityValueProfile::Decimal,
             resident_chat: false,
             wait_timeout: None,
             state: Arc::new(Mutex::new(QueueState {
@@ -202,6 +204,7 @@ impl BodyLiveForeQueue {
             maximum_items,
             control,
             initial: None,
+            quantity_profile: conduit_core::QuantityValueProfile::Decimal,
             resident_chat: false,
             wait_timeout: None,
             state: Arc::new(Mutex::new(QueueState {
@@ -303,6 +306,7 @@ impl BodyLiveForeQueue {
             maximum_items: 1,
             control,
             initial: Some(((*current_port).clone(), current)),
+            quantity_profile: conduit_core::QuantityValueProfile::Decimal,
             resident_chat: false,
             wait_timeout: Some(wait_timeout),
             state: Arc::new(Mutex::new(QueueState {

@@ -35,6 +35,21 @@ fn default_request() -> StructuredConfigurationValue {
     .unwrap()
 }
 pub fn quantity_coordinates_semantic_contract() -> Kind {
+    coordinate_contract(
+        QUANTITY_COORDINATES_KIND,
+        QUANTITY_COORDINATES_REVISION,
+        QUANTITY_VALUE_MAX_ENCODED_BYTES as u32,
+    )
+}
+pub const MATHEMATICAL_COORDINATES_KIND: &str = "math/coordinates-mathematical";
+pub fn mathematical_coordinates_semantic_contract() -> Kind {
+    coordinate_contract(
+        MATHEMATICAL_COORDINATES_KIND,
+        "physical/quantity-coordinates-mathematical@1",
+        MATHEMATICAL_QUANTITY_MAX_ENCODED_BYTES as u32,
+    )
+}
+fn coordinate_contract(name: &str, revision: &str, extent: u32) -> Kind {
     let request = quantity_coordinate_request_type()
         .profile()
         .unwrap()
@@ -57,8 +72,8 @@ pub fn quantity_coordinates_semantic_contract() -> Kind {
         contract: CheckedValueContract::new(kind, bound, vec![]).unwrap(),
     };
     Kind {
-        kind_id: kind_id(QUANTITY_COORDINATES_KIND),
-        kind_contract_revision: QUANTITY_COORDINATES_REVISION.into(),
+        kind_id: kind_id(name),
+        kind_contract_revision: revision.into(),
         startup_parameters: vec![FrontStartupParameter {
             name: "request".into(),
             value_type: request.clone(),
@@ -98,12 +113,12 @@ pub fn quantity_coordinates_semantic_contract() -> Kind {
                 contract(
                     FrontValueLocation::Input(port_id("value")),
                     kind_id(QUANTITY_INFO_ID),
-                    QUANTITY_VALUE_MAX_ENCODED_BYTES as u32,
+                    extent,
                 ),
                 contract(
                     FrontValueLocation::Output(port_id("result")),
                     kind_id(QUANTITY_INFO_ID),
-                    QUANTITY_VALUE_MAX_ENCODED_BYTES as u32,
+                    extent,
                 ),
                 contract(
                     FrontValueLocation::Output(port_id("evidence")),
@@ -159,23 +174,28 @@ pub(super) fn install(
     startup: &mut StartupCatalog,
     profile: &mut ProfileCatalog,
 ) -> Result<(), String> {
-    let kind = quantity_coordinates_semantic_contract();
-    startup
-        .insert(conduit_plot::KindSignature {
-            kind: QUANTITY_COORDINATES_KIND.into(),
-            startup_parameters: vec![conduit_plot::StartupParameterSignature {
-                name: "request".into(),
-                value_type: "QuantityCoordinateRequest".into(),
-                default: None,
-            }],
-        })
-        .map_err(|why| format!("coordinates signature: {why:?}"))?;
-    startup
-        .insert_fore(QUANTITY_COORDINATES_KIND, kind.checked_front())
-        .map_err(|why| format!("coordinates Fore: {why:?}"))?;
-    profile
-        .insert_kind(kind)
-        .map_err(|why| format!("coordinates Kind: {why:?}"))?;
+    for kind in [
+        quantity_coordinates_semantic_contract(),
+        mathematical_coordinates_semantic_contract(),
+    ] {
+        let name = kind.kind_id.as_str();
+        startup
+            .insert(conduit_plot::KindSignature {
+                kind: name.into(),
+                startup_parameters: vec![conduit_plot::StartupParameterSignature {
+                    name: "request".into(),
+                    value_type: "QuantityCoordinateRequest".into(),
+                    default: None,
+                }],
+            })
+            .map_err(|why| format!("coordinates signature: {why:?}"))?;
+        startup
+            .insert_fore(name, kind.checked_front())
+            .map_err(|why| format!("coordinates Fore: {why:?}"))?;
+        profile
+            .insert_kind(kind)
+            .map_err(|why| format!("coordinates Kind: {why:?}"))?;
+    }
     Ok(())
 }
 

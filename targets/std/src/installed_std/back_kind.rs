@@ -271,6 +271,7 @@ pub(super) enum InstalledBack {
     NativeU64Expression(crate::flow_activation::PreparedNativeU64ExpressionBack),
     LocalExpression(crate::flow_activation::PreparedLocalExpressionBack),
     Numerical(conduit_semantic_catalog::NumericalRealizationBack),
+    QuantityCoordinate(crate::numerical_host::coordinate_step::QuantityCoordinateBack),
     NearQuantity(crate::numerical_host::near_step::NearQuantityBack),
     IeeeBinary64(crate::numerical_host::ieee_step::IeeeBinary64Back),
     StructuredLiteral(StructuredLiteralBack),

@@ -1,0 +1,43 @@
+type NumericalRounding =
+    nearest_ties_even
+    | toward_zero
+    | toward_positive
+    | toward_negative
+
+type NearQuantityRole =
+    linear
+    | point
+    | delta
+type NearQuantityErrorClaim =
+    exact_distance
+    | certified_bound
+type NearQuantityRepresentation =
+    exact_rational MathematicalValue
+    | binary32 {
+        target: F32 finite
+        rounding: NumericalRounding
+    }
+    | enclosed_binary32 {
+        target: F32 finite
+        rounding: NumericalRounding
+    }
+    # Source-bound computation requires an explicitly prepared replay profile.
+    # Artifacts remain finite; the enclosing Near contract also caps total bytes.
+    | binary64_computation {
+        target: F64 finite
+        rounding: NumericalRounding
+        program: Bytes <= 131072B
+        incoming: Bytes <= 131072B
+    }
+type NearQuantity = {
+    projection-evidence: Bytes <= 131072B
+    source: MathematicalValue
+    source-wire: Bytes <= 33829B
+    requested-limit: Quantity
+    unit: Unit
+    role: NearQuantityRole
+    maximum-error: MathematicalValue
+    limit: MathematicalValue
+    claim: NearQuantityErrorClaim
+    representation: NearQuantityRepresentation
+}

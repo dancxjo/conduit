@@ -425,6 +425,7 @@ installed_step_dispatch!(
     LocalExpression,
     NativeU64Expression,
     Numerical,
+    QuantityCoordinate,
     NearQuantity,
     IeeeBinary64,
     StructuredLiteral,

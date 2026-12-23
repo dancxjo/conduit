@@ -39,7 +39,8 @@ impl KernelCompositeHost {
     }
 }
 
-pub(super) fn child_play_id(
+/// Derive the same parent-bound child identity for execution and retrospective verification.
+pub fn child_play_id(
     parent: &ActivePlayId,
     activation_id: &str,
     plan: &conduit_core::PlanId,
