@@ -1,0 +1,247 @@
+use super::*;
+use conduit_audio::PcmFrameHeader;
+use conduit_composite::{
+    KernelCompositeSignStorage, KernelCompositeStatus, KernelCompositeTerminal,
+};
+use conduit_kernel::scheduler::RemoteIngressOutcome;
+use conduit_plot::*;
+use std::time::{Duration, Instant};
+
+fn prepare() -> (common_source_recurrence::Fixture, StructuredInfoType) {
+    let package = conduit_semantic_catalog::prepare_dsp_source_package().unwrap();
+    let stage = package
+        .checked
+        .native_types
+        .iter()
+        .find(|ty| ty.name == "SharedExcitationStage")
+        .unwrap();
+    let seed = expand_canonical_plot_for_authoring(
+        &package.checked,
+        "periodic-instrument-start",
+        &package.profiles,
+    )
+    .unwrap();
+    let ConfigurationValue::Text(program) = &seed.expanded.gears[0].configuration[0].value else {
+        panic!("checked instrument initializer");
+    };
+    let program = PortableExpressionProgram::from_canonical_hex(program).unwrap();
+    let StructuredInfoTypeShape::Record { fields, .. } = program.input_type.shape() else {
+        panic!("typed instrument request");
+    };
+    let request = StructuredInfoValue::record(
+        program.input_type.clone(),
+        fields
+            .iter()
+            .map(|field| {
+                let sample = match field.name() {
+                    "frequency_hz" => 440_i32,
+                    "feedback1_q14" => 4096,
+                    "feedback2_q14" => -2048,
+                    "word" => 31,
+                    name => panic!("instrument startup field {name}"),
+                };
+                StructuredFieldValue::new(
+                    field.name(),
+                    StructuredInfoValue::leaf(
+                        field.value_type().clone(),
+                        sample.to_le_bytes().to_vec(),
+                    )
+                    .unwrap(),
+                )
+                .unwrap()
+            })
+            .collect(),
+    )
+    .unwrap();
+    let encoded = program
+        .evaluate(&request.canonical_bytes().unwrap())
+        .unwrap();
+    let parent = expand_canonical_plot_for_authoring(
+        &package.checked,
+        "periodic-instrument-pcm",
+        &package.profiles,
+    )
+    .unwrap();
+    assert_eq!(
+        parent.expanded.activations[0]
+            .initial_accumulator_bytes
+            .as_deref(),
+        Some(encoded.as_slice())
+    );
+    let fixture = common_source_recurrence::prepare_expanded(
+        conduit_std_host::StdHost::new().advertisement(),
+        &package.checked,
+        &package.profiles,
+        parent,
+        "instrument-frame-step",
+        stage.value_type.clone(),
+    );
+    assert_eq!(
+        fixture.plan.source_document_id,
+        package.checked.source_document_id
+    );
+    let command = &package
+        .checked
+        .native_types
+        .iter()
+        .find(|ty| ty.name == "PeriodicInstrumentFrameControl")
+        .unwrap()
+        .value_type;
+    (fixture, command.clone())
+}
+
+fn control(ty: &StructuredInfoType, feedback: Option<[i32; 2]>) -> Vec<u8> {
+    let StructuredInfoTypeShape::Variant { cases, .. } = ty.shape() else {
+        panic!("typed instrument control");
+    };
+    let tag = if feedback.is_some() {
+        "feedback"
+    } else {
+        "keep"
+    };
+    let payload_type = cases
+        .iter()
+        .find(|case| case.tag() == tag)
+        .unwrap()
+        .payload_type();
+    let payload = if let Some([first, second]) = feedback {
+        let StructuredInfoTypeShape::Record { fields, .. } = payload_type.shape() else {
+            panic!("checked filter coefficient record");
+        };
+        StructuredInfoValue::record(
+            payload_type.clone(),
+            fields
+                .iter()
+                .map(|field| {
+                    let number = match field.name() {
+                        "feedback1_q14" => first,
+                        "feedback2_q14" => second,
+                        name => panic!("unexpected filter coefficient {name}"),
+                    };
+                    StructuredFieldValue::new(
+                        field.name(),
+                        StructuredInfoValue::leaf(
+                            field.value_type().clone(),
+                            number.to_le_bytes().to_vec(),
+                        )
+                        .unwrap(),
+                    )
+                    .unwrap()
+                })
+                .collect(),
+        )
+        .unwrap()
+    } else {
+        StructuredInfoValue::leaf(payload_type.clone(), vec![]).unwrap()
+    };
+    StructuredInfoValue::variant(ty.clone(), tag, payload)
+        .unwrap()
+        .canonical_bytes()
+        .unwrap()
+}
+
+#[test]
+fn packaged_instrument_renders_pcm_in_one_sealed_play() {
+    let (fixture, command) = prepare();
+    let mut host = kernel::boundary::prepare(
+        fixture.plan,
+        &fixture.front,
+        &fixture.registry,
+        KernelCompositeSignStorage {
+            additional_local_items: 2048,
+            additional_remote_items: 256,
+        },
+    );
+    let input = &fixture.front.inputs()[0];
+    let output = &fixture.front.outputs()[0];
+    let controls = [None, Some([-4096, 1024]), Some([8192, 4096])].map(|update| ValuePayload {
+        value_kind: input.value_kind.clone(),
+        encoded: control(&command, update),
+    });
+    let mut captured = ValuePayload {
+        value_kind: output.value_kind.clone(),
+        encoded: Vec::with_capacity(541),
+    };
+    let mut blocks = [(); 3].map(|()| Vec::with_capacity(541));
+    let start = Instant::now();
+    let ((steps, first_output), allocation) = kernel::allocation_probe::observe(|| {
+        host.start().unwrap();
+        let mut first_output = Duration::ZERO;
+        let mut steps = 0;
+        let (mut accepted, mut emitted) = (0, 0);
+        let (mut closed, mut complete) = (false, false);
+        for _ in 0..16000 {
+            steps += 1;
+            if accepted < 34 {
+                if let RemoteIngressOutcome::Accepted { sequence } = host
+                    .admit_input(
+                        &input.port_id,
+                        accepted,
+                        &controls[match accepted {
+                            12 => 1,
+                            30 => 2,
+                            _ => 0,
+                        }],
+                    )
+                    .unwrap()
+                {
+                    assert_eq!(sequence, accepted);
+                    accepted += 1;
+                }
+            } else if !closed {
+                host.close_input(&input.port_id).unwrap();
+                closed = true;
+            }
+            let status = host.step().unwrap();
+            if let Some(sequence) = host.output_into(&output.port_id, &mut captured).unwrap() {
+                if emitted == 0 {
+                    first_output = start.elapsed();
+                }
+                assert_eq!(sequence, emitted as u64);
+                blocks[emitted].extend_from_slice(&captured.encoded);
+                host.complete_output(&output.port_id, sequence).unwrap();
+                emitted += 1;
+            }
+            if status == KernelCompositeStatus::Complete {
+                complete = true;
+                break;
+            }
+        }
+        assert!(complete && closed);
+        assert_eq!(emitted, 3);
+        assert_eq!(
+            host.output_terminal_into(&output.port_id, &mut captured)
+                .unwrap(),
+            Some(KernelCompositeTerminal::Normal)
+        );
+        (steps, first_output)
+    });
+    let play_elapsed = start.elapsed();
+    eprintln!(
+        "offline instrument: 34 frames, 3 blocks, {steps} outer steps, first output in \
+         {first_output:?}, complete in {play_elapsed:?} ({:.0} frames/s)",
+        34.0 / play_elapsed.as_secs_f64()
+    );
+    assert_eq!((allocation.allocations, allocation.reallocations), (0, 0));
+    let mut cursor = 0;
+    let mut samples = Vec::new();
+    for (bytes, count) in blocks.iter().zip([16, 16, 2]) {
+        let (header, pcm) = PcmFrameHeader::decode_frame(bytes).unwrap();
+        assert_eq!(header.sample_rate_hz(), 48000);
+        assert_eq!(header.frame_count(), count);
+        assert_eq!(header.start_frame(), cursor);
+        cursor += u64::from(count);
+        let (frames, remainder) = pcm.as_chunks::<2>();
+        assert!(remainder.is_empty());
+        samples.extend(frames.iter().copied().map(i16::from_le_bytes));
+    }
+    assert_eq!(samples.len(), 34);
+    // Independent wide arithmetic keeps filter history at frames 12 and 30.
+    assert_eq!(
+        samples,
+        [
+            0, 1, 7, 18, 33, 52, 76, 136, 147, 152, 165, 180, 134, 217, 146, 177, 172, 184, 187,
+            270, 180, 211, 203, 211, 210, 298, 193, 226, 211, 216, 414, 513, 693, 720
+        ]
+    );
+}

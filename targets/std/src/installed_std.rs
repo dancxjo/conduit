@@ -72,6 +72,7 @@ mod ipa_constructor_back;
 mod near_back;
 mod numerical_back;
 mod patchbay_interaction_factory;
+mod pcm_block_back;
 mod pcm_clip_frames_back;
 mod prepared_face_route;
 mod quantity_observation_factory;

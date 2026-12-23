@@ -204,6 +204,15 @@ pub fn run_producer(
     connection_bytes: u32,
     inputs: &[ExternalForeInput],
 ) -> Vec<ExternalForeDelivery> {
+    run_producer_with_plan(authored, offers, connection_bytes, inputs).1
+}
+
+pub fn run_producer_with_plan(
+    authored: &ExpandedAuthoringPlot,
+    offers: Vec<CapabilityOffer>,
+    connection_bytes: u32,
+    inputs: &[ExternalForeInput],
+) -> (Plan, Vec<ExternalForeDelivery>) {
     let mut advertisement = StdHost::new().advertisement().clone();
     advertisement.capabilities.extend(offers);
     let mut host = StdHost::from_advertisement(advertisement.clone()).unwrap();
@@ -228,7 +237,7 @@ pub fn run_producer(
         &mut NoTimer,
     )
     .unwrap();
-    outputs.0
+    (plan, outputs.0)
 }
 
 #[allow(dead_code)]

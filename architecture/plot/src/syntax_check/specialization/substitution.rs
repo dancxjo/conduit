@@ -22,11 +22,14 @@ pub(super) fn plot(
     }
     for statement in &mut syntax.back {
         match statement {
-            BackStatement::NamedGear(gear) => invocation(
-                &mut gear.invocation,
-                type_substitutions,
-                behavior_substitutions,
-            ),
+            BackStatement::NamedGear(gear) => {
+                invocation(
+                    &mut gear.invocation,
+                    type_substitutions,
+                    behavior_substitutions,
+                );
+                activation(&mut gear.activation, type_substitutions);
+            }
             BackStatement::Cord(cord) => {
                 stages(&mut cord.stages, type_substitutions, behavior_substitutions)
             }
@@ -43,6 +46,19 @@ pub(super) fn plot(
     }
     for local in &mut syntax.local_plots {
         plot(local, type_substitutions, behavior_substitutions);
+    }
+}
+
+pub(super) fn activation(
+    mode: &mut Option<crate::ActivationSyntax>,
+    substitutions: &BTreeMap<String, String>,
+) {
+    if let Some(crate::ActivationCapacity::CollectionExtent(name)) =
+        mode.as_mut().map(crate::ActivationSyntax::capacity_mut)
+    {
+        if let Some(concrete) = substitutions.get(name) {
+            name.clone_from(concrete);
+        }
     }
 }
 

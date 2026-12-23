@@ -171,6 +171,7 @@ pub(super) enum InstalledBack {
     FlowZipExact(FlowZipExactBack),
     FlowMergeText(conduit_composite::FlowMergeFiniteBack),
     FlowCollect(Box<FlowCollectBack>),
+    Pcm16Block(Box<crate::flow_activation::PreparedPcm16BlockBack>),
     FlowTraverse(Box<FlowTraverseBack>),
     FlowSingleton(Box<conduit_composite::FlowSingletonBack>),
     BodyScan(Box<BodyScanBack>),

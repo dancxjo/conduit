@@ -389,3 +389,6 @@ mod independent;
 
 #[path = "dsp_package_frames/modulation.rs"]
 mod modulation;
+
+#[path = "dsp_package_frames/instrument.rs"]
+mod instrument;

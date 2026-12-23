@@ -1,4 +1,6 @@
 //! A temporary owner journal and a real explicitly selected model. No live installation writes.
+#[path = "resident_lifecycle_tests.rs"]
+mod lifecycle;
 use super::*;
 #[path = "resident_context_tests.rs"]
 mod context;
@@ -100,45 +102,8 @@ fn run_residents(
         recorded,
         requested: false,
     };
-    let (root, prior) = named_fixture("Pete Oakesworth");
-    let retained = prior.session.evidence().clone();
-    let config = StdHostConfig {
-        host_id: prior.host.advertisement().host_id.clone(),
-        boot_id: "boot/three-residents".into(),
-        offer_generation: conduit_core::OfferGeneration(1),
-    };
-    drop(prior);
-    let weather = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    weather.set_nonblocking(true).unwrap();
-    let host = prepare(config, &root, &weather);
-    let mut owner = Owner::resume(host, retained.clone()).unwrap();
-    owner.restore_execution(&root).unwrap();
-    let plots = [
-        (
-            include_str!("../../../../plots/ambient-home/main.conduit"),
-            "ambient-resident",
-        ),
-        (
-            include_str!("../../../../plots/patchbay/main.conduit"),
-            "patchbay",
-        ),
-        (
-            include_str!("../../../../plots/live-conversation/main.conduit"),
-            "resident-chat-turns",
-        ),
-    ]
-    .map(|(text, entry)| {
-        let source = crate::plot_source::parse(text).unwrap();
-        let expanded = source.expand_named_for_authoring(entry).unwrap();
-        (source, expanded)
-    });
-    let sources = plots.each_ref().map(|(source, plot)| (source, plot));
-    owner
-        .commit_ready_workset_revision(&root, &retained, &sources)
-        .unwrap();
+    let (root, mut owner, weather) = lifecycle::install();
     let current = state::load(&root).unwrap().unwrap();
-    assert_eq!(current.body_id, retained.body_id);
-    assert_eq!(current.body.workset.len(), 3);
     // For recorded input discard every prepared Back and the owner that
     // committed the workset. Only retained Sources and selections survive.
     if questions.recorded.is_some() {

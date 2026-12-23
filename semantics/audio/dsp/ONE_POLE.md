@@ -35,6 +35,12 @@ coefficient sequence is retained separately.
 This component does not establish physical playback, calibrated pressure,
 band-limited oscillation, or completion of the parent DSP issue.
 
+Use `audio/dsp/one-pole-value` inside a checked Value-to-Value step such as a
+Scan combine Plot. Its `frame` and `result` ports retain the exact
+`OnePoleFrame` and `OnePoleOutcome` Types. The enclosing Scan owns
+initialization, history, and its finite activation count. The closing-Flow
+`audio/dsp/one-pole` export remains available for caller-supplied frame state.
+
 The installed proof derives an explicitly named Value temporal profile from
 the unchanged owned equation and verifies their canonical expression programs
 are identical. Production local-expression factories execute it in the ordinary
@@ -45,3 +51,15 @@ frame/state inputs, gapped admission, held output pressure and normal closure.
 The Value-profile case proves recurrence continuation from committed state;
 the Flow case proves transport of caller-supplied frame/state items. Neither
 introduces hidden feedback or establishes physical playback.
+
+
+The [bounded stream Source](one-pole-stream.conduit) shows the signal and
+coefficient supplied together for each accepted frame. It initializes zero
+history and admits up to 64 frames. Its output carries low and high samples
+or a typed refusal. The existing hosted recurrence proof exercises the same
+underlying Scan and combine Plot with a selectable initial state. The stream
+Fore and its fixed initializer are checked through authoring expansion.
+`cargo xtask check acoustic-flow` exercises the stream's own sealed hosted
+Play with changing coefficients, reset, acknowledged output under pressure,
+and a sticky cancellation outcome. Two producer partitions produce the same
+reference samples without allocations during Play.

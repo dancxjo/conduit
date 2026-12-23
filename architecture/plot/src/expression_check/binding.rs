@@ -89,6 +89,10 @@ mod tests {
             ("(let flag = . let flag = . in flag)", "flag"),
             ("(let flag = . in flag) || flag", "flag"),
             ("(let flag = . in .)", "flag"),
+            ("(flag = flag; .)", "flag"),
+            ("(flag = later; later = .; flag)", "later"),
+            ("(flag = .; flag = .; flag)", "flag"),
+            ("(flag = .; flag) || flag", "flag"),
         ] {
             let syntax = crate::pure_expression::parse(source, source, 0).unwrap();
             let error = check_expression(&syntax, &context).unwrap_err();
@@ -114,6 +118,13 @@ mod tests {
         let syntax = crate::pure_expression::parse(source, source, 0).unwrap();
         let checked = check_expression(&syntax, &context).unwrap();
         let program = PortableExpressionProgram::from_checked(&checked).unwrap();
+        let definitions = ". == 0 ? . : (quotient = . / .; twice = quotient + quotient; twice + .)";
+        let syntax = crate::pure_expression::parse(definitions, definitions, 0).unwrap();
+        let checked_definitions = check_expression(&syntax, &context).unwrap();
+        assert_eq!(
+            program,
+            PortableExpressionProgram::from_checked(&checked_definitions).unwrap()
+        );
         let hex = crate::expression_program::checked_canonical_hex(&checked).unwrap();
         assert_eq!(program.canonical_hex().unwrap(), hex);
         let mut decoded = PortableExpressionProgram::from_canonical_hex(&hex).unwrap();

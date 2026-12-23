@@ -99,12 +99,11 @@ the same shared contract. An active owner must hand off before another agent
 takes over that seam. Keep speculative tickets unbranched; isolated worktrees
 may prepare nonoverlapping work without creating competing PRs.
 
-Move a reviewed result through its required green merge/integration or an
-explicit handoff before admitting the next result. While checks run, continue
-independent investigation, proof, or requested isolated preparation. If combined
-`dev` is red, the shepherd repairs or reverts the smallest cause before feature
-admission; preserve held branches and evidence. A handoff names the issue,
-branch/head, owned files, completed proof, remaining gate, and next owner.
+Coordinate the admission of ready results through the integration shepherd
+using the [development admission cycle](docs/contributing/ci.md#coordinate-dev-admission).
+Branch work and Candidate proof can proceed during integration. A handoff
+names the issue, branch/head, owned files, completed proof, remaining gate,
+and next owner.
 
 | Follow-up | Share one PR when… | Separate when… |
 |---|---|---|

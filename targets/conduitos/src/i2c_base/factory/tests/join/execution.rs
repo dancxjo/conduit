@@ -94,18 +94,23 @@ fn assert_pair(output: &ValuePayload, state: &[u8], event: &[u8], exposed: bool)
 
 #[test]
 fn bme280_source_state_event_join_runs_in_native_kernel_and_drains_without_bus_effects() {
-    run_join(false);
+    run_join(false, false);
 }
 
 #[test]
 fn retained_native_join_exposes_a_typed_pair_without_a_downstream_schema_owner() {
-    run_join(true);
+    run_join(true, false);
 }
 
-fn run_join(exposed: bool) {
+#[test]
+fn exact_join_keeps_closed_context_until_delayed_event() {
+    run_join(true, true);
+}
+
+fn run_join(exposed: bool, exact: bool) {
     let (mut startup, mut profile) = I2cContract::prepare().unwrap().catalogs();
     crate::protocol_test_support::install_clock_result(&mut startup);
-    let (offer, _) = install(&mut startup, &mut profile);
+    let (offer, _) = install(&mut startup, &mut profile, exact);
     let pair_bound = offer
         .semantic_contract
         .value_contracts()
@@ -117,6 +122,11 @@ fn run_join(exposed: bool) {
     let bare = alloc::format!(
         "{SOURCE}\nplot native-bare-pair (\n >> state: BmeProtocolState...| <= 4096B\n >> event: BmeProtocolEvent...| <= 4096B\n >> request: I2cTransaction...|\n paired: BmePair...| <= {pair_bound}B >>\n result: I2cResult...| >>\n) {{\n join: flow/zip/finite\n bus: machine/i2c/transact\n state >> join.left\n event >> join.right\n join.paired >> paired\n request >> bus >> result\n}}\n"
     );
+    let bare = if exact {
+        bare.replace("flow/zip/finite", "flow/zip/exact")
+    } else {
+        bare
+    };
     let source = if exposed { bare.as_str() } else { SOURCE };
     let name = if exposed {
         "native-bare-pair"
@@ -237,14 +247,21 @@ fn run_join(exposed: bool) {
     assert_pair(&output, &state_a, &event_a, exposed);
     play.admit_input(&state_port.port_id, 1, &payload(&state_port, &state_b))
         .unwrap();
+    if exact {
+        play.close_input(&state_port.port_id).unwrap();
+        for _ in 0..64 {
+            play.step().unwrap();
+        }
+    }
     play.admit_input(&event_port.port_id, 1, &payload(&event_port, &event_b))
         .unwrap();
-    // Admit and form the second pair before closing either finite stream.
-    // Zip closure intentionally discards a still-unmatched member.
+    // Shortest-stream pairing requires both values before either close.
     for _ in 0..64 {
         play.step().unwrap();
     }
-    play.close_input(&state_port.port_id).unwrap();
+    if !exact {
+        play.close_input(&state_port.port_id).unwrap();
+    }
     play.close_input(&event_port.port_id).unwrap();
     for _ in 0..64 {
         play.step().unwrap();

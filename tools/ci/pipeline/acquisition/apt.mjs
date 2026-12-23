@@ -13,6 +13,7 @@ import path from 'node:path';
 const hash = value => createHash('sha256').update(value).digest('hex');
 const mirrorIndexSizeMismatch = /^E: Failed to fetch https:\/\/(?:archive|security)\.ubuntu\.com\/ubuntu\/dists\/\S+\s+File has unexpected size \(\d+ != \d+\)\. Mirror sync in progress\?/m;
 const mirrorIndexTransportFailure = /^E: Failed to fetch https:\/\/(?:archive|security)\.ubuntu\.com\/ubuntu\/dists\/\S+\s+(?:Connection failed|Could not wait for server fd - select \(11: Resource temporarily unavailable\))\s+\[IP: [^\]\r\n]+\]\s*$/m;
+const primaryReleaseRouteFailure = /^Err:\d+ https:\/\/archive\.ubuntu\.com\/ubuntu noble(?:-updates)? (?:InRelease|Release)\r?\n[ \t]+Cannot initiate the connection to archive\.ubuntu\.com:443 \([0-9a-f]*:[0-9a-f:]+\)\. - connect \(101: Network is unreachable\)/m;
 const mirrorPackageTransportFailure = /^E: Failed to fetch https:\/\/(?:archive|security)\.ubuntu\.com\/ubuntu\/pool\/\S+\.deb\s+(?:Connection failed|Could not wait for server fd - select \(11: Resource temporarily unavailable\))\s+\[IP: [^\]\r\n]+\]\s*$/m;
 const mirrorPackageMissing = /^E: Failed to fetch https:\/\/(?:archive|security)\.ubuntu\.com\/ubuntu\/pool\/\S+\.deb\s+404\s+Not Found/m;
 function execute(program, args, { input } = {}) {
@@ -110,14 +111,16 @@ export function acquireApt(requested, options = {}) {
       privileged('apt-get', [...aptOptions(), 'update']);
     } catch (error) {
       try { (options.failureDiagnostics ?? emitAptFailureDiagnostics)(); } catch {}
+      const message = error?.message ?? String(error);
       if (ubuntuDnsFailure(error)) {
         dns = (options.recoverDns ?? recoverUbuntuDns)();
         if (!dns) throw error;
         report.dnsRecovery = dns.identity;
         privileged('apt-get', [...aptOptions(), 'update']);
-      } else if (mirrorIndexTransportFailure.test(error?.message ?? String(error))) {
+      } else if (mirrorIndexTransportFailure.test(message) ||
+          (scope.transportFallbackSource && primaryReleaseRouteFailure.test(message))) {
         refreshIndexes(scope.transportFallbackSource ?? scope.source);
-      } else if (mirrorIndexSizeMismatch.test(error?.message ?? String(error))) {
+      } else if (mirrorIndexSizeMismatch.test(message)) {
         // Discard the failed index set and request fresh authenticated metadata.
         refreshIndexes();
       } else {
