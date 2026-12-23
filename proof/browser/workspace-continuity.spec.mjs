@@ -1,4 +1,4 @@
-import { enterMemoryText } from "./workspace-editor.mjs";
+import { enterMemoryText, memoryEditor } from "./workspace-editor.mjs";
 import { BROWSER_COLD_PREPARATION_MS, waitForWorkspacePreparation } from "./browser-preparation.mjs";
 import { expect, test } from "@playwright/test";
 import { mkdtemp, symlink, rm } from "node:fs/promises";
@@ -34,4 +34,30 @@ test("Workspace returns a retained Body to its Plots without a parallel applicat
   expect(returned.boot_id).not.toBe(first.boot_id);
   expect(returned.active_play_id).not.toBe(first.active_play_id);
   await enterMemoryText(returnedWorkspace, "r");
+});
+
+test("Memory Lantern recovers the committed document and advances its revision after reload", async ({ page }) => {
+  test.setTimeout(20_000 + 2 * BROWSER_COLD_PREPARATION_MS);
+  await page.goto(new URL("workspace/", entrance.url).href);
+  await page.getByRole("button", { name: "Birth Body", exact: true }).click();
+  await page.getByRole("button", { name: "wake body", exact: true }).click();
+  await waitForWorkspacePreparation(page);
+  const first = await page.evaluate(() => globalThis.__conduitWorkspace.current());
+  const message = "In principio erat Verbum";
+  const editor = memoryEditor(page);
+  await enterMemoryText(page, "In principio");
+  await enterMemoryText(page, message);
+  await page.evaluate(() => globalThis.__conduitWorkspace.settled());
+  const revision = await editor.getAttribute("data-revision");
+  expect(BigInt(revision)).toBeGreaterThan(1n);
+
+  await page.reload();
+  await waitForWorkspacePreparation(page);
+  const next = await page.evaluate(() => globalThis.__conduitWorkspace.current());
+  expect(next.body_id).toBe(first.body_id);
+  expect(next.boot_id).not.toBe(first.boot_id);
+  await expect(editor).toHaveValue(message);
+  await expect(editor).toHaveAttribute("data-revision", revision);
+  await enterMemoryText(page, message + ".");
+  await expect(editor).toHaveAttribute("data-revision", String(BigInt(revision) + 1n));
 });
