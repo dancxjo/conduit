@@ -21,6 +21,7 @@ pub(super) fn parameters(
         Some("system") => Ok(None),
         Some("celsius") => Ok(Some(TemperatureDisplayUnit::Celsius)),
         Some("fahrenheit") => Ok(Some(TemperatureDisplayUnit::Fahrenheit)),
+        Some("kelvin") => Ok(Some(TemperatureDisplayUnit::Kelvin)),
         _ => Err("unsupported temperature preference".into()),
     }
 }
@@ -78,12 +79,18 @@ mod tests {
             .replace("  limits =", r#"  base = {kind: "locale/regional-preferences", implementation: "hosted/linux-regional-preferences@1", initialization: {temperature: "fahrenheit"}}
   limits ="#);
         let path = state.join("regional.host.conduit");
-        std::fs::write(&path, source).unwrap();
+        std::fs::write(&path, &source).unwrap();
         super::super::configure(&state, Some(&path), false).unwrap();
         let preference = viewer_preferences(&state).unwrap().unwrap();
         assert_eq!(
             preference.temperature,
             Some(TemperatureDisplayUnit::Fahrenheit)
+        );
+        std::fs::write(&path, source.replace("fahrenheit", "kelvin")).unwrap();
+        super::super::configure(&state, Some(&path), false).unwrap();
+        assert_eq!(
+            viewer_preferences(&state).unwrap().unwrap().temperature,
+            Some(TemperatureDisplayUnit::Kelvin)
         );
         std::fs::remove_dir_all(state.parent().unwrap()).unwrap();
     }

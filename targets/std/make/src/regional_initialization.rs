@@ -12,7 +12,7 @@ pub(super) fn contract() -> BaseInitializationContract {
             key: "temperature".into(),
             default_value: ConfigurationValue::Text("system".into()),
             rule: KindConfigurationRule::TextOneOf {
-                values: ["system", "celsius", "fahrenheit"]
+                values: ["system", "celsius", "fahrenheit", "kelvin"]
                     .map(String::from)
                     .to_vec(),
             },
@@ -62,6 +62,12 @@ mod tests {
         assert_ne!(
             with_override.configuration_id(),
             checked(&source.replace("fahrenheit", "system"))
+                .unwrap()
+                .configuration_id()
+        );
+        assert_ne!(
+            with_override.configuration_id(),
+            checked(&source.replace("fahrenheit", "kelvin"))
                 .unwrap()
                 .configuration_id()
         );

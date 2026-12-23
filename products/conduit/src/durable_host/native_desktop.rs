@@ -63,10 +63,7 @@ impl NativeDesktop {
         let contact = durable_host::membership::selected_member_contact(state)?;
         let preferred_temperature = durable_host::viewer_preferences(state)?
             .and_then(|preferences| preferences.temperature)
-            .map(|temperature| match temperature {
-                conduit_face::TemperatureDisplayUnit::Celsius => conduit_core::Unit::Celsius,
-                conduit_face::TemperatureDisplayUnit::Fahrenheit => conduit_core::Unit::Fahrenheit,
-            });
+            .map(conduit_face::TemperatureDisplayUnit::unit);
         Ok(Self {
             carrier: None,
             connection: None,
