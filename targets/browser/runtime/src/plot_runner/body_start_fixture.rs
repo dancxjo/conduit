@@ -9,6 +9,10 @@ pub(in crate::plot_runner) fn request() -> BodyStartRequest {
 }
 
 pub(in crate::plot_runner) fn request_from_sources(sources: &[&str]) -> BodyStartRequest {
+    with_output(sources, false)
+}
+
+pub(super) fn with_output(sources: &[&str], audio_output: bool) -> BodyStartRequest {
     let (startup, catalog) = crate::installed_browser::catalogs().unwrap();
     let hosts = [crate::installed_browser::advertisement(
         "body-host".into(),
@@ -43,27 +47,58 @@ pub(in crate::plot_runner) fn request_from_sources(sources: &[&str]) -> BodyStar
                     .unwrap(),
             );
             let placements = default_expanded_placements(plot, &hosts).unwrap();
-            conduit_planner::plan_expanded_authoring_with_activations(
-                &checked,
-                &authoring,
-                &catalog,
-                &conduit_plot::CanonicalBackCatalog::new(),
-                &hosts,
-                &placements,
-                &local_bases(),
-                PlanningOptions {
-                    connection_bases: &BTreeMap::new(),
-                    line_candidates: &BTreeMap::new(),
-                    connection_item_capacity: 1,
-                    connection_byte_capacity: crate::installed_browser::MAXIMUM_BROWSER_VALUE_BYTES
-                        as u32,
-                    authority_grants: &[],
-                    protected_resource_grants: &[],
-                    line_offers: &[],
-                },
-                &crate::installed_browser::patchbay_owner_installation::fore_bounds(&authoring),
-            )
-            .unwrap()
+            let plan = |grants: &[conduit_core::AuthorityGrant]| {
+                conduit_planner::plan_expanded_authoring_with_activations(
+                    &checked,
+                    &authoring,
+                    &catalog,
+                    &conduit_plot::CanonicalBackCatalog::new(),
+                    &hosts,
+                    &placements,
+                    &local_bases(),
+                    PlanningOptions {
+                        connection_bases: &BTreeMap::new(),
+                        line_candidates: &BTreeMap::new(),
+                        connection_item_capacity: 1,
+                        connection_byte_capacity:
+                            crate::installed_browser::MAXIMUM_BROWSER_VALUE_BYTES as u32,
+                        authority_grants: grants,
+                        protected_resource_grants: &[],
+                        line_offers: &[],
+                    },
+                    &crate::installed_browser::patchbay_owner_installation::fore_bounds(&authoring),
+                )
+            };
+            if !audio_output {
+                return plan(&[]).unwrap();
+            }
+            assert!(matches!(
+                plan(&[]),
+                Err(conduit_planner::PlannerError::AuthorityGrantMissing(_))
+            ));
+            let host = &hosts[0];
+            let mut grants = Vec::new();
+            for placement in placements.by_gear.values() {
+                let offer = host
+                    .capabilities
+                    .iter()
+                    .find(|c| c.capability_id == placement.capability_id)
+                    .unwrap();
+                for requirement in &offer.authority_requirements {
+                    assert_eq!(
+                        requirement.contract_id.as_str(),
+                        crate::installed_browser::audio_io::PLAY_AUTHORITY
+                    );
+                    grants.push(conduit_core::authority_grant(
+                        &format!("grant/test-output/{}", grants.len()),
+                        requirement,
+                        host.host_id.clone(),
+                        host.boot_id.clone(),
+                        offer.capability_id.clone(),
+                    ));
+                }
+            }
+            plan(&grants).unwrap()
         })
         .collect::<Vec<_>>();
     let body = conduit_body::Body::born(

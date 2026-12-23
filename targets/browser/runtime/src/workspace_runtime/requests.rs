@@ -191,7 +191,7 @@ pub(super) enum Request {
         boot_id: BootId,
         source: String,
         joined_lines: Vec<crate::creche::JoinedLineObservation>,
-        browser_audio_authority: bool,
+        browser_audio_authority: crate::creche::BrowserAudioAuthority,
     },
     Started {
         host_id: HostId,

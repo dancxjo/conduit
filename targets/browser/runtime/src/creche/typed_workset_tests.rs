@@ -126,7 +126,7 @@ fn phone_theremin_checks_with_exact_two_axis_browser_realizations() {
         &crate::installed_browser::local_bases(),
         &[],
         super::PlanningAuthority {
-            browser_audio: true,
+            browser_audio: crate::creche::BrowserAudioAuthority::Duplex,
         },
     )
     .unwrap();

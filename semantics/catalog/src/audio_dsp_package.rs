@@ -77,11 +77,7 @@ pub fn prepare_dsp_source_package() -> Result<DspSourcePackage, String> {
         profiles::value_profile(gain_owner, "dsp/gain", "dsp/gain-value")?,
         profiles::carried_profile(gain_owner, "dsp/gain", "dsp/gain-carry")?
     );
-    let one_pole_owner = include_str!("../../audio/dsp/one-pole.conduit");
-    let one_pole = format!(
-        "{one_pole_owner}\n{}",
-        profiles::value_profile(one_pole_owner, "dsp/one-pole", "dsp/one-pole-value")?
-    );
+    let one_pole = one_pole_source()?;
     let mixer_owner = include_str!("../../audio/dsp/mixer.conduit");
     let mixer = format!(
         "{mixer_owner}\n{}\n{}",
@@ -240,4 +236,12 @@ pub fn prepare_dsp_source_package() -> Result<DspSourcePackage, String> {
         startup,
         profiles,
     })
+}
+
+pub(crate) fn one_pole_source() -> Result<String, String> {
+    let one_pole_owner = include_str!("../../audio/dsp/one-pole.conduit");
+    Ok(format!(
+        "{one_pole_owner}\n{}",
+        profiles::value_profile(one_pole_owner, "dsp/one-pole", "dsp/one-pole-value")?
+    ))
 }
