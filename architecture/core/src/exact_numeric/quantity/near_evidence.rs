@@ -133,6 +133,11 @@ impl PreparedNearQuantityVerifier {
             return Err(Refusal::Extent);
         }
         let value = validate_pinned_frame(schema, encoded)?;
+        // A checked computation output may carry an inline report. This
+        // ordinary reader has no independently prepared program to replay it.
+        if value.record_field_count().map_err(|_| Refusal::Malformed)? != 9 {
+            return Err(Refusal::UnsupportedRepresentation);
+        }
         Self::verify_validated(
             value,
             quantity_kind,

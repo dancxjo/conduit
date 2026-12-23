@@ -70,3 +70,45 @@ pub(super) fn checked_refinements(
     }
     Ok((maximum, constraints))
 }
+
+// This registration is a checking profile, never a Source-visible type alias.
+// Keep the legacy qualification for inputs and identity/pass-through outputs.
+const COMPUTED_OUTPUT: &str = "@qualified-arithmetic-output";
+impl StartupCatalog {
+    pub fn install_qualified_arithmetic_output(
+        &mut self,
+        ty: StructuredInfoType,
+    ) -> Result<(), alloc::string::String> {
+        if !conduit_core::PreparedReportedNearVerifier::supports_computation(&ty) {
+            return Err("qualified arithmetic requires a computation evidence schema".into());
+        }
+        self.ensure_structured_type(COMPUTED_OUTPUT, ty)
+    }
+}
+
+pub(super) fn bind_arithmetic_output(
+    plot: &PlotSyntax,
+    port: &str,
+    kind: &mut KindId,
+    constraints: &mut [ValueConstraint],
+    catalog: &StartupCatalog,
+) -> Result<(), StructuredInfoRefusal> {
+    use crate::{BackStatement, CordStage, ExpressionSyntax};
+    let [ValueConstraint::NearQuantity { schema, .. }] = constraints else {
+        return Ok(());
+    };
+    let Some(output) = catalog.structured_type(COMPUTED_OUTPUT) else {
+        return Ok(());
+    };
+    // Inspect the canonical Cord, never the optional expression-body spelling.
+    let arithmetic=plot.back.iter().any(|statement|{
+        let BackStatement::Cord(cord)=statement else{return false;};
+        matches!(cord.stages.as_slice(), [..,CordStage::PureExpression(expr),CordStage::Reference(end)]
+            if end.text==port && matches!(expr.syntax,ExpressionSyntax::Binary{..}|ExpressionSyntax::Unary{..}))
+    });
+    if arithmetic {
+        *kind = output.profile()?.value_kind().clone();
+        *schema = output.canonical_bytes()?;
+    }
+    Ok(())
+}

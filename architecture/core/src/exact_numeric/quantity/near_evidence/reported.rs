@@ -8,6 +8,10 @@ pub struct PreparedReportedNearVerifier {
     schema: Vec<u8>,
 }
 impl PreparedReportedNearVerifier {
+    /// Definition admission only. A valid schema is never a value witness.
+    pub fn supports_computation(schema: &StructuredInfoType) -> bool {
+        schema::reported_schema(schema) && schema::has_computation(schema)
+    }
     pub fn new(schema: &StructuredInfoType) -> Result<Self, Refusal> {
         if !schema::reported_schema(schema) {
             return Err(Refusal::Schema);
