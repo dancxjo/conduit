@@ -44,7 +44,12 @@ pub(crate) fn run(
     } else {
         None
     };
-    let mut execution = NumericalFore::from_plan(host, plan)?;
+    let (mut execution, frames) = if artifacts.is_some() {
+        let (execution, frames) = NumericalFore::with_projection_frames(host, plan)?;
+        (execution, Some(frames))
+    } else {
+        (NumericalFore::from_plan(host, plan)?, None)
+    };
     let body_plan = metadata.as_ref().map(|_| execution.body_plan().clone());
     let mut input = std::io::stdin().lock();
     let mut output = std::io::stdout().lock();
@@ -118,6 +123,7 @@ pub(crate) fn run(
                 body,
                 &report,
                 accepted.take().ok_or("missing input inventory")?,
+                frames.as_ref().ok_or("missing live projection frames")?,
             )?;
             std::fs::create_dir(directory).map_err(|e| e.to_string())?;
             std::fs::write(directory.join("inputs.json"), inputs.inputs)

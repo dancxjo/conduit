@@ -325,7 +325,7 @@ impl StdHost {
             self.native_source.as_ref(),
             self.hosted_frame.as_ref(),
         );
-        if let Some((plan, _)) = &control.routed_budget {
+        if let Some((plan, _)) = control.routed_budget.as_deref() {
             if !installed_standard || plan != &fragment.plan_id {
                 return Err("routed observation requires the selected installed Std Plan".into());
             }

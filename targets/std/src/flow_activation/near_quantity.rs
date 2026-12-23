@@ -39,3 +39,31 @@ impl KernelOperationFactory for NearQuantityFactory {
         Ok(Box::new(installed_std::prepare_near_value(placement)?))
     }
 }
+
+/// The observed registry is scoped to one sealed, reusable Near child.
+pub(crate) struct ObservedFactory(pub(crate) crate::numerical_fore::ProjectionFrames);
+impl KernelOperationFactory for ObservedFactory {
+    fn implementation_id(&self) -> &ImplementationId {
+        NearQuantityFactory.implementation_id()
+    }
+    fn budget(&self, placement: &PlannedGear) -> Result<KernelOperationBudget, String> {
+        NearQuantityFactory.budget(placement)
+    }
+    fn prepare(
+        &self,
+        _: &PlannedGear,
+        _: &mut HostedValueStore,
+    ) -> Result<Box<dyn StepBack<FIXED_KERNEL_STORAGE_PORTS_PER_NODE> + Send>, String> {
+        Err("projection capture requires reusable numerical admission".into())
+    }
+    fn prepare_reusable_value(
+        &self,
+        placement: &PlannedGear,
+        _: &mut HostedValueStore,
+    ) -> Result<ReusableKernelOperation, String> {
+        let back = installed_std::prepare_near_value(placement)?;
+        Ok(Box::new(
+            crate::numerical_host::near_step::ObservedNear::prepare(back, self.0.clone())?,
+        ))
+    }
+}

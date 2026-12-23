@@ -25,7 +25,7 @@ pub(super) fn prepare_installed(
     control: &crate::RunControl,
 ) -> Result<HostedSignLog, String> {
     let mut log = prepare(event_items, !lowered.fore_ports.is_empty())?;
-    if let Some((plan, maximum)) = &control.routed_budget {
+    if let Some((plan, maximum)) = control.routed_budget.as_deref() {
         if plan != &lowered.identity.plan_id {
             return Err("foreign routed observation Plan".into());
         }

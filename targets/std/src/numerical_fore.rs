@@ -2,7 +2,7 @@
 //! The queue is a producer boundary; scheduling and numeric work stay in the kernel.
 use crate::numerical_host::near_step::NEAR_NUMERICAL_WORK;
 pub use crate::numerical_host::near_step::{
-    NearRefusal, NumericalProjectionReplay, NumericalReplayWork,
+    NearRefusal, NumericalProjectionReplay, NumericalReplayWork, ProjectionFrames,
 };
 use crate::{
     body_execution::{BodyForeOutputAdapter, BodyRunReport, BodyRunRequest},
@@ -143,7 +143,23 @@ impl NumericalVerifier {
 }
 impl NumericalFore {
     /// Consume the real installed Host and its already checked/planned Source.
-    pub fn from_plan(mut host: StdHost, plan: Plan) -> Result<Self, String> {
+    pub fn from_plan(host: StdHost, plan: Plan) -> Result<Self, String> {
+        Self::start(host, plan, None)
+    }
+    /// Reserve one bounded CPE slot per admitted invocation before Play.
+    pub fn with_projection_frames(
+        host: StdHost,
+        plan: Plan,
+    ) -> Result<(Self, ProjectionFrames), String> {
+        let frames = ProjectionFrames::prepare(&plan)?;
+        let execution = Self::start(host, plan, Some(frames.clone()))?;
+        Ok((execution, frames))
+    }
+    fn start(
+        mut host: StdHost,
+        plan: Plan,
+        projections: Option<ProjectionFrames>,
+    ) -> Result<Self, String> {
         let verifier = NumericalVerifier::prepare(&plan)?;
         let body = Body::born(
             plan.source_document_id.clone(),
@@ -167,7 +183,7 @@ impl NumericalFore {
             }],
         )
         .map_err(error)?;
-        let control = RunControl::default();
+        let control = RunControl::default().with_projection_frames(projections);
         let queue =
             BodyLiveForeQueue::for_near_each_plan(&body_plan.plots[0].plan, control.clone(), 1)?;
         let body_plan = Arc::new(body_plan);

@@ -185,6 +185,7 @@ fn empty_and_refused_inputs_never_invent_accepted_pairs() {
         let dir = run(input, name, success);
         let text = inspect(&dir.join("inputs.json"), true);
         assert!(text.contains(&format!("accepted pairs {count}")));
+        assert!(!dir.join(format!("projection-{count}.cpe")).exists());
         fs::remove_dir_all(dir).unwrap();
     }
 }
@@ -201,5 +202,7 @@ fn exhausted_play_retains_all_sixty_four_pairs_without_starting_a_successor() {
         64
     );
     assert!(text.contains("invocation 63 child"));
+    assert!(dir.join("projection-63.cpe").is_file());
+    assert!(!dir.join("projection-64.cpe").exists());
     fs::remove_dir_all(dir).unwrap();
 }

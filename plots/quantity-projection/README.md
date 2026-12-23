@@ -33,7 +33,7 @@ and numerical receipts. A later rejected line can leave an accepted prefix.
 Use the terminal report to determine how the Play ended. Keep the directory
 private if the Source or input values are sensitive.
 
-Each accepted pair also has a reconstructed projection report. To compare
+Each accepted pair also has a live projection report. To compare
 the first report with its retained input, output, and sealed numerical policy,
 run the following command.
 
@@ -41,8 +41,10 @@ run the following command.
 conduit inspect new-directory/projection-0.cpe --inputs new-directory/inputs.json --invocation 0
 ```
 
-The writer repeats the selected computation after Play and requires an exact
-byte match with the delivered NearQuantity before publishing a frame. The
+Artifact capture reserves one 32 KiB frame per admitted invocation before Play.
+The child stages the report with its output and transfers it at Step commit.
+The writer publishes only accepted pairs after independently reproducing the
+delivered NearQuantity and matching the entire committed frame byte for byte. The
 inspector checks the input inventory and independently reconstructs the whole
 frame. It uses the original producer allowance for each reconstruction and a
 separate 32 KiB staging buffer. The comparison checks mathematical content.
