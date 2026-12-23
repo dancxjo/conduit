@@ -109,6 +109,22 @@ impl PreparedMathematicalQuantityConversion {
         work.charge(local.spent()).map_err(R::Numeric)?;
         result
     }
+    pub(super) fn execute_angle_coordinates<'a>(
+        &mut self,
+        input: &'a [u8],
+        target: Unit,
+        output: &mut [u8],
+        work: &mut ExactNumericWork,
+    ) -> Result<super::AngleCoordinateConversion<'a>, super::AngleRadianQuantityRefusal> {
+        super::PreparedAngleRadianQuantityConversion::convert_to_prepared(
+            &mut self.builder,
+            &mut self.coordinate,
+            input,
+            target,
+            output,
+            work,
+        )
+    }
     fn convert<'source>(
         &mut self,
         encoded: &'source [u8],

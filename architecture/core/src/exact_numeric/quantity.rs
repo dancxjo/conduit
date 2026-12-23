@@ -7,6 +7,8 @@ use crate::{
 };
 use core::cmp::Ordering;
 
+mod angle_radians;
+pub use angle_radians::*;
 mod arithmetic;
 mod binary32;
 mod enclosure;
