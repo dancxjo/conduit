@@ -443,21 +443,25 @@ fn complete_source_review_command_keeps_biography_and_rejects_substituted_entry(
     let original = fs::read(root.join("body/biography.json")).unwrap();
     let revision = biography.body.workload_revision.to_string();
     let remove = biography.body.workset.plots()[0].checked_plot_id.as_str();
-    let run = || {
-        let cli = Cli::try_parse_from([
-            "conduit",
-            "body",
-            "propose-workset",
-            "--state-dir",
-            root.to_str().unwrap(),
-            "--expected-body",
-            biography.body_id.as_str(),
-            "--expected-workload-revision",
-            &revision,
-            "--remove-checked-plot",
-            remove,
-            "--check-complete-sources",
-        ])
+    let run = |extra: &[&str]| {
+        let cli = Cli::try_parse_from(
+            [
+                "conduit",
+                "body",
+                "propose-workset",
+                "--state-dir",
+                root.to_str().unwrap(),
+                "--expected-body",
+                biography.body_id.as_str(),
+                "--expected-workload-revision",
+                &revision,
+                "--remove-checked-plot",
+                remove,
+                "--check-complete-sources",
+            ]
+            .into_iter()
+            .chain(extra.iter().copied()),
+        )
         .unwrap();
         let Some(Command::Body {
             command: Some(BodyCommand::Workset(command)),
@@ -467,12 +471,24 @@ fn complete_source_review_command_keeps_biography_and_rejects_substituted_entry(
         };
         command.run()
     };
-    run().unwrap();
+    run(&[]).unwrap();
+    let snapshot = root.join("placement.json");
+    let mut ad = conduit_std_host::StdHost::new().advertisement().clone();
+    let args = ["--placement-snapshot", snapshot.to_str().unwrap()];
+    fs::write(&snapshot, serde_json::to_vec(&ad).unwrap()).unwrap();
+    let inventory = fs::read(root.join(FILE)).unwrap();
+    run(&args).unwrap();
+    ad.capabilities.clear();
+    fs::write(&snapshot, serde_json::to_vec(&ad).unwrap()).unwrap();
+    let refusal = run(&args).unwrap_err();
+    assert!(refusal.contains("snapshot placement refused"), "{refusal}");
+    assert_eq!(fs::read(root.join(FILE)).unwrap(), inventory);
+    run(&[]).unwrap();
     sources.entries[1].entry = "absent".into();
     write_json_atomic(&root.join(FILE), &sources).unwrap();
-    assert!(run().is_err());
+    assert!(run(&[]).is_err());
     fs::remove_file(root.join(FILE)).unwrap();
-    assert!(run().unwrap_err().contains("inventory is missing"));
+    assert!(run(&[]).unwrap_err().contains("inventory is missing"));
     assert_eq!(
         fs::read(root.join("body/biography.json")).unwrap(),
         original

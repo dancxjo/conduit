@@ -34,6 +34,8 @@ mod model_native_inference;
 mod native_law_custody;
 #[path = "../suites/native_source_laws.rs"]
 mod native_source_laws;
+#[path = "../suites/numerical_collections.rs"]
+mod numerical_collections;
 #[path = "../suites/parser_scorer.rs"]
 mod parser_scorer;
 #[path = "../suites/pete_cognition.rs"]
@@ -124,6 +126,7 @@ pub fn run(args: CheckArgs, opts: &GlobalOpts) -> Result<(), StepError> {
         CheckSuite::KernelTakeover => run_suite(KERNEL_TAKEOVER_STEPS, &root, opts),
         CheckSuite::PlanningS2 => run_suite(PLANNING_S2_STEPS, &root, opts),
         CheckSuite::FixedNumericDsp => run_suite(fixed_numeric_dsp::STEPS, &root, opts),
+        CheckSuite::NumericalCollections => run_suite(numerical_collections::STEPS, &root, opts),
         CheckSuite::CrechePreparation => run_suite(creche_preparation::STEPS, &root, opts),
         CheckSuite::NativeSourceLaws => run_suite(native_source_laws::STEPS, &root, opts),
         CheckSuite::SemanticEffects => run_suite(semantic_effects::STEPS, &root, opts),
@@ -144,6 +147,7 @@ pub fn run(args: CheckArgs, opts: &GlobalOpts) -> Result<(), StepError> {
         CheckSuite::CategoricalRuntime => run_suite(categorical_runtime::STEPS, &root, opts),
         CheckSuite::ModelInference => run_suite(model_inference::STEPS, &root, opts),
         CheckSuite::ModelNativeBacking => run_suite(model_native_backing::STEPS, &root, opts),
+        CheckSuite::ModelNativeWindow => run_suite(model_native_inference::WINDOW, &root, opts),
         CheckSuite::ModelNativeInference => run_suite(model_native_inference::STEPS, &root, opts),
         CheckSuite::AcousticFlow => run_suite(acoustic_flow::STEPS, &root, opts),
         CheckSuite::AsrCommonLanguage => run_suite(asr_common_language::STEPS, &root, opts),

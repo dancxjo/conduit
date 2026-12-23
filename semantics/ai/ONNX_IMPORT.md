@@ -340,3 +340,33 @@ candidate, retain access after teardown or stream partial waveforms.
 On a configured Linux x86-64 CPU Host, `cargo xtask check model-native-inference`
 checks the retention grant, two distinct output digests and versions, the
 parent allocation probe, and refusal without output beyond the call budget.
+
+### Nested graph diagnostics
+
+A graph-valued node attribute stops metadata and operator inspection with
+`NestedGraph { node, attribute }`. Both positions start at zero and count
+only nodes in the outer graph and attributes within that node, in wire order.
+This includes both singular and repeated graph payloads. Inspection stops
+before traversing the nested bytes. No partial operator inventory is eligible
+for provider selection. The refusal identifies the first such payload reached
+during inspection and makes no claim about the validity of its contents.
+
+The opt-in `inspect_onnx_with_branches` preparation API inspects both arms of
+single-output, standard-domain `If` nodes and returns the combined operator
+inventory with the outer metadata. The 4,096-node limit includes the outer
+graph and every arm together. Each arm must be named, nonempty and flat,
+with one typed tensor output. The two element types must agree. Branch-local
+inputs, initializers, sparse data and further graph attributes are refused.
+Captured outer values and inline tensor attributes use the existing envelope.
+
+This inspection does not establish topology, rank agreement, runtime buffer
+bounds or execution eligibility. In particular a conditional squeeze can
+change rank. The ordinary resource binder still requires the flat profile.
+
+An owner can explicitly choose `ImportedOnnxResource::bind_with_branches`
+under the default byte limit. It keeps the existing resource and signature
+checks and binds the combined operator inventory to the imported resource.
+Its sidecar identity uses `model/onnx-bounded-if-signature@1`, so even a flat
+graph inspected this way needs a separately reviewed checkpoint. Exact Back
+admission checks the opset domain and operator allowlist for both arms.
+This does not extend the installed native worker's set of eligible layouts.

@@ -65,6 +65,13 @@ pub struct RecognitionInterval {
     clip_sha256: [u8; 32],
 }
 
+impl RecognitionInterval {
+    pub(in crate::hosted_microphone) fn matches_clip(self, encoded: &[u8]) -> bool {
+        encoded.len() == self.clip_bytes as usize
+            && <[u8; 32]>::from(Sha256::digest(encoded)) == self.clip_sha256
+    }
+}
+
 impl std::fmt::Debug for RecognitionInterval {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("RecognitionInterval(..)")
@@ -72,6 +79,12 @@ impl std::fmt::Debug for RecognitionInterval {
 }
 
 impl BoundPlaybackEcho {
+    /// Evidence sealed with this exact clip, available before recognition.
+    /// Zero reference frames alone do not establish that playback was idle.
+    pub fn summary(&self) -> PlaybackEchoSummary {
+        self.summary
+    }
+
     /// Supply the same opaque key to parallel consumers before ASR completes.
     pub fn interval(&self) -> RecognitionInterval {
         RecognitionInterval {
@@ -233,4 +246,65 @@ impl PlaybackEchoEvidence {
             self.summary.projected_raw_energy += raw_energy;
         }
     }
+}
+
+impl RecognitionInterval {
+    pub(crate) fn ends_within(self, accepted_frames: u64) -> bool {
+        self.frames != 0
+            && self
+                .first
+                .checked_add(self.frames)
+                .is_some_and(|end| end <= accepted_frames)
+    }
+
+    pub(in crate::hosted_microphone) fn capture_clock(self) -> u64 {
+        self.clock
+    }
+}
+
+#[test]
+fn qualification_preserves_interval_and_refuses_a_replacement_producer() {
+    use crate::hosted_microphone::FiniteCaptureSource;
+    use conduit_core::bind_active_play;
+    let source = |boot: &str| {
+        let play = bind_active_play(&"plan".into(), &"host".into(), &boot.into(), 1);
+        FiniteCaptureSource::bind(&play, &"capture".into()).unwrap()
+    };
+    let original = source("original");
+    let next = source("next");
+    let interval = RecognitionInterval {
+        clock: original.clock(),
+        first: 42,
+        frames: 1600,
+        clip_bytes: 3300,
+        clip_sha256: [3; 32],
+    };
+    let bound = original.qualify(interval).unwrap();
+    assert_eq!(next.qualify(interval), None);
+    for other in [
+        RecognitionInterval {
+            first: 43,
+            ..interval
+        },
+        RecognitionInterval {
+            frames: 1599,
+            ..interval
+        },
+        RecognitionInterval {
+            clip_bytes: 3301,
+            ..interval
+        },
+        RecognitionInterval {
+            clip_sha256: [4; 32],
+            ..interval
+        },
+    ] {
+        assert_ne!(bound, original.qualify(other).unwrap());
+    }
+    let restarted = RecognitionInterval {
+        clock: next.clock(),
+        ..interval
+    };
+    assert_ne!(bound, next.qualify(restarted).unwrap());
+    assert_eq!(format!("{bound:?}"), "QualifiedRecognitionInterval(..)");
 }

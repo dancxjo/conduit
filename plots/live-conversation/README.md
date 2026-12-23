@@ -64,6 +64,25 @@ Review is read-only. It neither installs a model nor reserves resources.
 The endpoint stays in the separate model selection. Boot must still verify
 the selected provider against its IMAGE, and the Plan must admit the work.
 
+### Check a stopped Ambient owner before Wake
+
+After the owner retains the matching model selection, checked configuration
+and Make IMAGE, use the observed Body ID and workload revision.
+
+```sh
+conduit body migrate-ambient-workset --prepare-only --state-dir "$owner" \
+  --expected-body "$body" --expected-workload-revision "$revision"
+```
+
+Preparation takes both owner locks and can recover a pending owner journal.
+It rechecks the provider and initializes the selected equipment in a private
+Boot. The returned `advertisement` describes that Boot only. Treat the output
+as local equipment information. The Boot ends when the command exits.
+
+This check does not adopt a workset, start a Play or prove aggregate capacity.
+The legacy migration still refuses a model-equipped owner. Keep
+`--prepare-only` in place when checking equipment.
+
 ## Selected-speaker run for #7407
 
 The native `live_mask_plays_two_replies_on_selected_speaker_in_one_wake` proof
@@ -227,6 +246,15 @@ The pinned Tongues source already provides plan-to-phoneme projection before
 the ONNX backend. The installed path must couple that projection to the
 committed speech intent and admit limits for the symbolic axes explicitly.
 
+The shared API23 loader on Forebrain reports a more specific signature
+after opening this checkpoint. The second output axis becomes the fixed
+extent 1 with no symbol. The loaded shape is therefore
+`[batch_size, 1, 1, Unsqueezeoutput_dim_3]`. The installed metadata test
+checks the loaded ports independently and rejects the unresolved graph
+declaration at this later boundary. Keep the original graph declaration
+for import. Neither observation bounds the final sample count or admits
+the checkpoint for execution.
+
 On Forebrain the exact 63,201,294-byte Ryan graph passed
 `ImportedOnnxResource::bind_with_inspection_budget` with a 64 MiB preparation
 budget on candidate `adea9d27fd`. The local test retained custody of the
@@ -271,6 +299,58 @@ two calls before refusing the third. These are observed process limits
 for the probe inputs, not a worker admission profile or worst-case bounds.
 The observed abort also requires a supervisor terminal distinct from
 successful output or graceful refusal.
+
+### Committed text through the frozen Ryan worker
+
+The opt-in Forebrain test `installed_tongues_commit_to_frozen_waveforms`
+feeds split text deltas through one streaming committer. The projection
+companion in `proof/audio/playback-reference/native/tongues_projection.rs`
+uses `speaking` and `tongues-tts` (default features disabled) from Tongues
+`b03702798db5a5e7d174278ac2fc1233f171b02e`. It requires the English
+lexicon. The parent supplies the verified voice configuration and checks
+ordered replies. Only the isolated worker runs the graph. This fixture
+covers four short clauses with at most 80 IDs each. Reserving 64 MiB of
+scratch before freezing allowed the longer clauses to finish under the
+same private memory ceiling. This observation establishes no general bound
+for arbitrary text.
+
+With the dictionary alone, Tongues omitted the unknown surname and still
+produced a finite waveform. The companion now refuses unknown or guessed
+pronunciations. The fixture uses the existing pronunciation table to render
+“Oakesworth” as “Oaks worth” for projection only. The committed spelling
+stays intact. Whisper Tiny English transcribed the in-memory digital output
+as “My name is Pete Oaksworth. I am listening. We are having a conversation.
+What would you like to know?” Separate recognition of each clause agreed.
+This is synthetic evidence. Live Mask selection, room playback and capture,
+and continuing conversation require separate proof.
+
+### Retained Ryan output through a PCM conversion Play
+
+The same installed test accepts an optional fresh WAV destination through
+the internal fixture setting `CONDUIT_TEST_RYAN_WAV`. The observer reads
+the four retained tensor generations after the parent has acknowledged
+all four replies. It projects finite samples to 22,050 Hz mono signed PCM,
+with at most 117 frames per block and one continuous sample clock.
+It adds no silence. A separate checked Plot feeds the closing PCM Flow
+through `audio/convert-pcm-profile` and `audio/play` with a WAV grant.
+The Plan includes exactly those two Gears. The synthesis worker remains
+outside that Play. The test checks the successful terminal, admitted
+block count, cumulative frame conversion and file payload against the
+artifact receipt. This receipt cannot establish speaker delivery.
+
+On Forebrain, 112,128 input frames produced 244,089 stereo frames at
+48 kHz. The one-item queue admitted all 961 blocks. The 3,837 full
+attempts did not advance the input sequence. The two channels agreed
+and neither clipped. Whisper Tiny English independently decoded all
+four clauses from a 16 kHz mono copy. This was synthetic input with no
+microphone capture or personal enrollment.
+
+The converter now declares closing input and output Flows. Single-text
+synthesis retains one text Value and declares a closing PCM output Flow
+because one request may generate many blocks. Both Kind revisions advanced
+to 3. Recheck and replan older selections before using the new contracts.
+
+### Installed owner checks
 
 The standing Victus owner reported Pete Oakesworth in Lulled state with no
 current realization. A non-adopting `body propose-workset` check against

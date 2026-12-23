@@ -1,0 +1,41 @@
+with data/pair/paired as IntegerReductionPair
+
+# Checked integer arithmetic in source. The traverser owns the exact input
+# Type and closes after its last item. The fold owns its separate work bound.
+plot numeric/add-square (
+    >> pair: IntegerReductionPair
+    result: I64 >>
+) = (.0 + value/i64(.1) * value/i64(.1))
+
+plot numeric/retain-total (
+    >> value: I64 <= 8B
+    total: I64 <= 8B >>
+) = (.)
+
+plot numeric/combine-square (
+    >> accumulator: I64 <= 8B
+    >> item: I32 <= 4B
+    combined: I64 <= 8B >>
+) {
+    pair: data/pair()
+    accumulator >> pair.left
+    item >> pair.right
+    add: numeric/add-square()
+    retain: numeric/retain-total()
+    pair.paired >> add.pair
+    add.result >> retain.value
+    retain.total >> combined
+}
+
+plot numeric/squared-norm (
+    samples: type
+    capacity: U16
+    >> vector: samples <= 1024B
+    result: I64 <= 8B >>
+) {
+    traversal: flow/traverse()
+    sum: fold(0, maximum-items = capacity) numeric/combine-square()
+    vector >> traversal.collection
+    traversal.values >> sum.item
+    sum.combined >> result
+}

@@ -169,5 +169,8 @@ fn fresh_process_recovery() {
         "boot/fresh-child",
     )
     .expect("same Body recovers its exact committed reference");
-    super::readback::read(root, body, recovered);
+    assert_eq!(
+        super::readback::read(root, body, recovered, 11, |_, _, _| ()).0,
+        residence::JSON
+    );
 }

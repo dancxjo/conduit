@@ -22,9 +22,11 @@ const PAIR_DIGEST: [u8; 32] = [
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Layout {
+    Window,
     Scalar,
     Expand,
     Pair,
+    Duplicate,
     Mixed,
     Sequence,
 }
@@ -37,29 +39,41 @@ impl Layout {
             return Err(NativeBackingRefusal::IdentityMismatch);
         }
         let digest: [u8; 32] = Sha256::digest(graph).into();
+        Self::for_digest(digest)
+            .filter(|layout| layout.model_bytes() == graph.len())
+            .ok_or(NativeBackingRefusal::IdentityMismatch)
+    }
+    pub(super) fn for_digest(digest: [u8; 32]) -> Option<Self> {
         Self::ALL
             .into_iter()
-            .find(|layout| {
-                layout.model_bytes() == graph.len()
-                    && digest
-                        == match layout {
-                            Self::Scalar => super::profile::MODEL_SHA256,
-                            Self::Expand => [
-                                235, 54, 139, 79, 35, 96, 125, 166, 76, 181, 194, 170, 83, 193, 0,
-                                115, 168, 134, 67, 135, 127, 220, 193, 165, 110, 122, 194, 105, 99,
-                                41, 71, 193,
-                            ],
-                            Self::Pair => PAIR_DIGEST,
-                            Self::Mixed => MIXED_DIGEST,
-                            Self::Sequence => SEQUENCE_DIGEST,
-                        }
-            })
-            .ok_or(NativeBackingRefusal::IdentityMismatch)
+            .find(|layout| layout.graph_digest() == digest)
+    }
+    pub(super) fn graph_digest(self) -> [u8; 32] {
+        match self {
+            Self::Window => [
+                64, 38, 194, 95, 50, 137, 70, 87, 129, 18, 54, 89, 232, 1, 60, 83, 225, 222, 29,
+                106, 151, 186, 65, 199, 18, 230, 136, 72, 118, 140, 113, 14,
+            ],
+            Self::Scalar => super::profile::MODEL_SHA256,
+            Self::Expand => [
+                235, 54, 139, 79, 35, 96, 125, 166, 76, 181, 194, 170, 83, 193, 0, 115, 168, 134,
+                67, 135, 127, 220, 193, 165, 110, 122, 194, 105, 99, 41, 71, 193,
+            ],
+            Self::Duplicate => [
+                212, 34, 41, 123, 211, 212, 238, 77, 30, 131, 191, 30, 207, 236, 170, 58, 255, 116,
+                192, 40, 83, 170, 174, 58, 228, 12, 193, 132, 216, 40, 109, 8,
+            ],
+            Self::Pair => PAIR_DIGEST,
+            Self::Mixed => MIXED_DIGEST,
+            Self::Sequence => SEQUENCE_DIGEST,
+        }
     }
     pub(crate) fn model_bytes(self) -> usize {
         match self {
+            Self::Window => 3_273_561,
             Self::Scalar => 77,
             Self::Expand => 101,
+            Self::Duplicate => 102,
             Self::Pair => 115,
             Self::Mixed => 116,
             Self::Sequence => 94,
@@ -67,36 +81,44 @@ impl Layout {
     }
     pub(super) fn backing_profile(self) -> &'static str {
         match self {
+            Self::Window => "std/linux-x86_64-glibc/ort-1.23.2-cpu-window-f32@1",
             Self::Scalar => super::profile::PROFILE,
             Self::Expand => "std/linux-x86_64-glibc/ort-1.23.2-cpu-expand-f32@1",
             Self::Sequence => "std/linux-x86_64-glibc/ort-1.23.2-cpu-bounded-i64@1",
             Self::Mixed => "std/linux-x86_64-glibc/ort-1.23.2-cpu-mixed-pair@1",
+            Self::Duplicate => "std/linux-x86_64-glibc/ort-1.23.2-cpu-f32-duplicate@1",
             Self::Pair => "std/linux-x86_64-glibc/ort-1.23.2-cpu-f32-pair-swap@1",
         }
     }
     pub(crate) fn names(self) -> &'static [&'static str] {
         match self {
-            Self::Scalar | Self::Expand => &["scalar"],
+            Self::Window => &["window"],
+            Self::Duplicate | Self::Scalar | Self::Expand => &["scalar"],
             Self::Sequence => &["input"],
             Self::Pair | Self::Mixed => &["left", "right"],
         }
     }
     pub(crate) fn inputs(self) -> &'static [&'static CStr] {
         match self {
+            Self::Window => &[c"audio"],
             Self::Scalar | Self::Expand | Self::Sequence => &[c"x"],
+            Self::Duplicate => &[c"a"],
             Self::Pair | Self::Mixed => &[c"a", c"b"],
         }
     }
     pub(crate) fn outputs(self) -> &'static [&'static CStr] {
         match self {
+            Self::Window => &[c"se"],
             Self::Scalar | Self::Expand | Self::Sequence => &[c"y"],
-            Self::Pair | Self::Mixed => &[c"c", c"d"],
+            Self::Duplicate | Self::Pair | Self::Mixed => &[c"c", c"d"],
         }
     }
     pub(crate) fn count(self) -> usize {
         self.names().len()
     }
-    pub(super) const ALL: [Self; 5] = [
+    pub(super) const ALL: [Self; 7] = [
+        Self::Window,
+        Self::Duplicate,
         Self::Expand,
         Self::Scalar,
         Self::Pair,
@@ -106,7 +128,8 @@ impl Layout {
     pub(crate) fn elements(self) -> &'static [TensorElement] {
         use TensorElement::*;
         match self {
-            Self::Scalar | Self::Expand => &[F32],
+            Self::Window => &[F32],
+            Self::Duplicate | Self::Scalar | Self::Expand => &[F32],
             Self::Pair => &[F32, F32],
             Self::Mixed => &[I64, F32],
             Self::Sequence => &[I64],
@@ -114,39 +137,76 @@ impl Layout {
     }
     pub(crate) fn widths(self) -> &'static [usize] {
         match self {
+            Self::Window => &[16_000],
             Self::Sequence => &[1, 2],
             _ => &[1],
         }
     }
     pub(crate) const EXPANDED: usize = 29_696;
     pub(crate) fn output_width(self, width: usize) -> usize {
-        if self == Self::Expand {
+        if self == Self::Window {
+            256
+        } else if self == Self::Expand {
             Self::EXPANDED
         } else {
             width
         }
     }
     pub(crate) fn output_bytes(self) -> usize {
-        self.payload_bytes(self.output_width(*self.widths().last().unwrap()))
+        self.output_payload_bytes(self.output_width(*self.widths().last().unwrap()))
     }
     pub(super) fn reply_bytes(self) -> usize {
-        self.output_bytes() + usize::from(self == Self::Sequence)
+        self.output_bytes() + if self == Self::Sequence { 4 } else { 0 }
     }
     pub(crate) fn output_rank(self) -> usize {
-        usize::from(matches!(self, Self::Expand | Self::Sequence))
+        if self == Self::Window {
+            2
+        } else {
+            usize::from(matches!(self, Self::Expand | Self::Sequence))
+        }
     }
     pub(crate) fn rank(self) -> usize {
-        usize::from(self == Self::Sequence)
+        if self == Self::Window {
+            2
+        } else {
+            usize::from(self == Self::Sequence)
+        }
     }
     pub(crate) fn range(self, index: usize) -> std::ops::Range<usize> {
         self.active_range(index, *self.widths().last().unwrap())
     }
     pub(crate) fn active_range(self, index: usize, width: usize) -> std::ops::Range<usize> {
-        let start: usize = self.elements()[..index]
+        Self::port_range(self.elements(), index, width)
+    }
+    pub(crate) fn output_names(self) -> &'static [&'static str] {
+        match self {
+            Self::Window => &["features"],
+            Self::Duplicate => &["left", "right"],
+            _ => self.names(),
+        }
+    }
+    pub(crate) fn output_elements(self) -> &'static [TensorElement] {
+        match self {
+            Self::Duplicate => &[TensorElement::F32; 2],
+            _ => self.elements(),
+        }
+    }
+    pub(crate) fn output_range(self, index: usize, width: usize) -> std::ops::Range<usize> {
+        Self::port_range(self.output_elements(), index, width)
+    }
+    pub(crate) fn output_payload_bytes(self, width: usize) -> usize {
+        self.output_range(self.outputs().len() - 1, width).end
+    }
+    fn port_range(
+        elements: &[TensorElement],
+        index: usize,
+        width: usize,
+    ) -> std::ops::Range<usize> {
+        let start: usize = elements[..index]
             .iter()
-            .map(|e| e.byte_width() as usize)
+            .map(|e| width * e.byte_width() as usize)
             .sum();
-        start..start + width * self.elements()[index].byte_width() as usize
+        start..start + width * elements[index].byte_width() as usize
     }
     pub(crate) fn bytes(self) -> usize {
         self.range(self.count() - 1).end
@@ -166,26 +226,41 @@ impl Layout {
     }
     // Fixed-size envelopes keep allocation and read bounds independent of the peer.
     // Only a prepared width may select a shorter prefix. Padding must be zero.
+    #[cfg(test)]
     pub(super) fn pack(self, payload: &[u8], frame: &mut [u8]) -> Result<(), NativeBackingRefusal> {
+        self.pack_parts(&[payload], frame)
+    }
+
+    /// The adapter has checked every named port. Copy its borrowed bytes
+    /// directly into the prepared envelope without a payload-sized temporary.
+    pub(super) fn pack_parts(
+        self,
+        parts: &[&[u8]],
+        frame: &mut [u8],
+    ) -> Result<(), NativeBackingRefusal> {
         if frame.len() != self.wire_bytes() {
             return Err(NativeBackingRefusal::Protocol);
         }
-        if payload.len() > frame.len() {
+        if parts.len() != self.inputs().len() {
             return Err(NativeBackingRefusal::InvalidInput);
         }
-        self.write_trailer(payload.len(), &mut frame[payload.len()..])?;
-        frame[..payload.len()].copy_from_slice(payload);
-        Ok(())
-    }
-    pub(super) fn write_trailer(
-        self,
-        bytes: usize,
-        trailer: &mut [u8],
-    ) -> Result<(), NativeBackingRefusal> {
-        let width = self.width_for(bytes)?;
-        if bytes.checked_add(trailer.len()) != Some(self.wire_bytes()) {
-            return Err(NativeBackingRefusal::Protocol);
+        // Aggregate bytes do not establish the boundary between typed ports.
+        // Select one specialization for the whole request before any writes.
+        let width = self
+            .widths()
+            .iter()
+            .copied()
+            .find(|&width| {
+                parts
+                    .iter()
+                    .enumerate()
+                    .all(|(index, part)| part.len() == self.active_range(index, width).len())
+            })
+            .ok_or(NativeBackingRefusal::InvalidInput)?;
+        for (index, part) in parts.iter().enumerate() {
+            frame[self.active_range(index, width)].copy_from_slice(part);
         }
+        let trailer = &mut frame[self.payload_bytes(width)..];
         trailer.fill(0);
         if self == Self::Sequence {
             *trailer.last_mut().ok_or(NativeBackingRefusal::Protocol)? = width as u8;
@@ -199,7 +274,7 @@ impl Layout {
         let width = if self == Self::Sequence {
             usize::from(frame[self.bytes()])
         } else {
-            1
+            self.widths()[0]
         };
         if !self.widths().contains(&width) {
             return Err(NativeBackingRefusal::InvalidInput);
@@ -208,19 +283,46 @@ impl Layout {
         if frame[n..self.bytes()].iter().any(|&b| b != 0) {
             return Err(NativeBackingRefusal::Protocol);
         }
+        if self == Self::Window && !finite_f32(&frame[..n]) {
+            return Err(NativeBackingRefusal::InvalidInput);
+        }
         Ok(&frame[..n])
+    }
+    pub(super) fn valid_output(self, bytes: &[u8]) -> bool {
+        bytes.len() == self.output_bytes() && finite_f32(bytes)
     }
     pub(super) fn source_index(self, output: usize) -> usize {
         match self {
+            Self::Window => output,
             Self::Scalar | Self::Expand | Self::Mixed | Self::Sequence => output,
+            Self::Duplicate => 0,
             Self::Pair => 1 - output,
         }
     }
 }
 
+fn finite_f32(bytes: &[u8]) -> bool {
+    let (values, tail) = bytes.as_chunks::<4>();
+    tail.is_empty() && values.iter().all(|v| f32::from_le_bytes(*v).is_finite())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn window_frame_uses_full_selected_width_and_refuses_nonfinite_tail() {
+        let layout = Layout::Window;
+        let mut frame = vec![0; layout.wire_bytes()];
+        assert_eq!(layout.unpack(&frame).unwrap().len(), 64000);
+        frame[63996..].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert_eq!(
+            layout.unpack(&frame),
+            Err(NativeBackingRefusal::InvalidInput)
+        );
+        assert!(!layout.valid_output(&frame[64000 - 1024..]));
+        assert!(!layout.valid_output(&frame[..1020]));
+        assert!(layout.valid_output(&frame[..1024]));
+    }
     #[test]
     fn exact_graph_selects_layout_without_trusting_the_extent() {
         let mut graph = *include_bytes!("../../tests/fixtures/model-pair-f32.onnx");

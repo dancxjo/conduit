@@ -94,13 +94,15 @@ impl PreparedNativeModel {
         let deadline = preparation_io::Deadline::new(
             std::time::Instant::now() + super::profile::PREPARATION_IO_TIMEOUT,
         );
-        protocol::send(
+        protocol::send_bootstrap(
             &mut deadline.io(&mut input),
             &Bootstrap {
+                reply_format: protocol::ReplyFormat::BoundedV1,
                 profile,
                 grant,
-                graph: resource.resource().bytes().to_vec(),
+                graph_sha256: layout.graph_digest(),
             },
+            resource.resource().bytes(),
         )
         .map_err(|error| deadline.classify(error))?;
         let ready: Prepared = protocol::receive(&mut deadline.io(&mut output))
@@ -112,14 +114,7 @@ impl PreparedNativeModel {
         ledger.validate(grant)?;
         // The kernel's stopped-at-ready process map, not a declared byte count,
         // verifies the exact backing and domain spans before this object exists.
-        let observed = Snapshot::capture(guard.child.id())?.ledger(
-            layout,
-            ledger.fixed_io_span,
-            ledger.execution_stack_span,
-        )?;
-        if observed != ledger {
-            return Err(NativeBackingRefusal::InvalidLedger);
-        }
+        Snapshot::capture(guard.child.id())?.verify_ledger(layout.backing_profile(), &ledger)?;
         let mut prepared_input = deadline.io(&mut input);
         prepared_input
             .write_all(b"G")
@@ -147,9 +142,9 @@ impl PreparedNativeModel {
             failed: false,
         })
     }
-    /// Parent-owned receive storage lies outside the child mapping ledger.
-    pub(crate) fn reply_capacity(&self) -> u64 {
-        self.exchange.reply_capacity() as u64
+    /// Parent-owned request and reply storage lies outside the child mapping ledger.
+    pub(crate) fn frame_capacity(&self) -> u64 {
+        self.exchange.frame_capacity()
     }
     pub fn ledger(&self) -> &BackingLedger {
         &self.ledger
@@ -158,16 +153,8 @@ impl PreparedNativeModel {
         if self.failed {
             return Err(NativeBackingRefusal::ProviderLost);
         }
-        let observed = Snapshot::capture(self.child.id())?.ledger(
-            self.layout,
-            self.ledger.fixed_io_span,
-            self.ledger.execution_stack_span,
-        )?;
-        if observed == self.ledger {
-            Ok(())
-        } else {
-            Err(NativeBackingRefusal::InvalidLedger)
-        }
+        Snapshot::capture(self.child.id())?
+            .verify_ledger(self.layout.backing_profile(), &self.ledger)
     }
     pub fn resource(&self) -> &ImportedOnnxResource {
         &self.resource
@@ -178,6 +165,9 @@ impl PreparedNativeModel {
         }
         if self.current.is_some() {
             return Err(NativeBackingRefusal::Capacity);
+        }
+        if self.layout.wire_bytes() > MAX_WIRE {
+            return Err(NativeBackingRefusal::UnsupportedProfile);
         }
         let mut request = [0u8; 5 + MAX_WIRE];
         request[0] = 2;
@@ -204,11 +194,11 @@ impl PreparedNativeModel {
     }
     /// Reserve the sole in-flight slot; poll performs at most one write/read.
     pub fn begin_f32(&mut self, value: f32) -> Result<NativeRequestId, NativeBackingRefusal> {
-        self.begin_values(&value.to_le_bytes())
+        self.begin_values(&[&value.to_le_bytes()])
     }
     pub(crate) fn begin_values(
         &mut self,
-        values: &[u8],
+        values: &[&[u8]],
     ) -> Result<NativeRequestId, NativeBackingRefusal> {
         if self.failed {
             return Err(NativeBackingRefusal::ProviderLost);
@@ -223,7 +213,7 @@ impl PreparedNativeModel {
             transport: self.transport,
             sequence: self.next,
         };
-        self.exchange.begin(self.next, values)?;
+        self.exchange.begin_parts(self.next, values)?;
         self.current = Some(id);
         Ok(id)
     }

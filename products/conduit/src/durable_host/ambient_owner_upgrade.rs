@@ -28,7 +28,9 @@ pub(super) fn migrate(
         .as_ref()
         .is_none_or(|binding| binding.body_id != expected_body)
         || installation.joined_body_state.is_some()
-        || installation.selected_model.is_some()
+        // A private Boot can check the independently retained model. The
+        // legacy migration has no authority to migrate a model-equipped owner.
+        || (!prepare_only && installation.selected_model.is_some())
         || installation.selected_speech.is_some()
         || installation.selected_todo_checkpoint.is_some()
     {
@@ -43,6 +45,9 @@ pub(super) fn migrate(
         .ok_or("Ambient migration requires installed replacement construction")?;
     if selected.requires_scanout()? || selected.has_residence_source() {
         return Err("Ambient migration requires the headless owner IMAGE".into());
+    }
+    if installation.selected_model.is_some() && !selected.is_ambient_owner()? {
+        return Err("model preparation requires the Ambient owner IMAGE".into());
     }
     let config = StdHostConfig {
         host_id: installation.host_id.as_str().into(),
@@ -71,6 +76,7 @@ pub(super) fn migrate(
                 "body_id": expected_body,
                 "boot_id": advertisement.boot_id,
                 "image_id": image.image_id,
+                "advertisement": advertisement,
                 "bases": advertisement.bases,
                 "implementations": advertisement.capabilities.iter().map(|offer| &offer.implementation.implementation_id).collect::<Vec<_>>(),
             })

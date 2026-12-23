@@ -21,7 +21,7 @@ use super::flow_gate_back::FlowGateScalarBack;
 use super::flow_join_by_key_back::FlowJoinByKeyBack;
 use super::flow_pressure_backs::FlowPressureBack;
 use super::flow_state_backs::{FlowTeeScalarBack, StateLatestScalarBack};
-use super::flow_zip_back::FlowZipBack;
+use super::flow_zip_back::{FlowZipBack, FlowZipExactBack};
 use super::generated_speech_commit_back::GeneratedSpeechCommitBack;
 use super::house_prompt_back::HousePromptBack;
 use super::http::{HttpClientBack, HttpServerBack};
@@ -94,7 +94,7 @@ use super::vision_describe_back::VisionDescribeBack;
 use super::vision_experience_back::VisionExperienceBack;
 use super::wav_artifact_back::WavArtifactBack;
 use conduit_composite::KernelScanBack as BodyScanBack;
-use conduit_data::FlowCollectBack;
+use conduit_data::{FlowCollectBack, FlowTraverseBack};
 use conduit_todo_plot::TodoCombineBack;
 
 // Todo's fixed scratch is prepared on the heap before Play so every installed
@@ -168,8 +168,11 @@ pub(super) enum InstalledBack {
     TodoCheckpoint(crate::todo_checkpoint_call::TodoCheckpointBack),
     TodoCheckpointRead(crate::todo_checkpoint_read_call::TodoCheckpointReadBack),
     FlowZip(FlowZipBack),
+    FlowZipExact(FlowZipExactBack),
     FlowMergeText(conduit_composite::FlowMergeFiniteBack),
     FlowCollect(Box<FlowCollectBack>),
+    FlowTraverse(Box<FlowTraverseBack>),
+    FlowSingleton(Box<conduit_composite::FlowSingletonBack>),
     BodyScan(Box<BodyScanBack>),
     BodyEach(Box<conduit_composite::KernelEachBack>),
     FlowJoinByKey(Box<FlowJoinByKeyBack>),

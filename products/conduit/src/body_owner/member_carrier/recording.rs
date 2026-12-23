@@ -277,6 +277,7 @@ impl Owner {
             Some(attributed.payload().to_vec()),
             maximum_millis,
             None,
+            None,
             |owner, outcome| {
                 before_terminal_journal(outcome);
                 let retained =

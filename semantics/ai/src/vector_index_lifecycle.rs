@@ -35,6 +35,19 @@ pub struct VectorIndexMaintenanceReceipt {
 }
 
 impl VectorIndexState {
+    /// Restore already committed membership under an independently selected
+    /// current contract and fresh authorities. No maintenance or mutation is
+    /// replayed. The caller must first verify the retained generation.
+    pub fn from_retained_members(
+        contract: crate::VectorIndexContract,
+        authorities: Vec<crate::VectorIndexAuthorization>,
+        members: Vec<VectorIndexMember>,
+    ) -> Result<Self, VectorIndexResourceRefusal> {
+        let mut state = Self::new(contract, authorities)?;
+        state.members = state.validate_replacement_members(members)?;
+        Ok(state)
+    }
+
     pub fn begin_maintenance(
         &mut self,
         handle: &VectorIndexHandle,

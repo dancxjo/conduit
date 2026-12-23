@@ -229,3 +229,16 @@ fn continuous_tone_retains_current_frequency_and_preserves_explicit_terminal_law
     assert_eq!(tone.kind_contract_revision.as_str(), AUDIO_TONE_REVISION);
     continuous.validate().unwrap();
 }
+
+#[test]
+fn profile_conversion_preserves_closing_pcm_flows() {
+    let contract = audio_convert_pcm_profile_contract();
+    for port in [&contract.inputs[0], &contract.outputs[0]] {
+        assert_eq!(port.value_kind.as_str(), AUDIO_PCM_INFO_ID);
+        assert_eq!(port.temporal, PortTemporal::Flow { closes: true });
+    }
+    assert_eq!(
+        contract.terminal_behavior,
+        KindTerminalBehavior::CompletesWhenInputsClose
+    );
+}

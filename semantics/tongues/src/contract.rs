@@ -10,7 +10,7 @@ use conduit_plot::{
 use serde::{Deserialize, Serialize};
 
 pub const SPEECH_SYNTHESIZE_KIND: &str = "speech/synthesize";
-pub const SPEECH_SYNTHESIZE_REVISION: &str = "conduit.speech/synthesize@2";
+pub const SPEECH_SYNTHESIZE_REVISION: &str = "conduit.speech/synthesize@3";
 pub const SPEECH_SYNTHESIZE_STREAM_KIND: &str = "speech/synthesize-stream";
 pub const SPEECH_SYNTHESIZE_STREAM_REVISION: &str = "conduit.speech/synthesize-stream@3";
 pub const AUDIO_PLAY_KIND: &str = "audio/play";
@@ -67,7 +67,7 @@ pub fn synthesize_contract() -> SpeechContract {
         kind_id: kind_id(SPEECH_SYNTHESIZE_KIND),
         kind_contract_revision: KindIdentity::from(SPEECH_SYNTHESIZE_REVISION),
         inputs: vec![port("text", TEXT_VALUE_KIND, PortDirection::Input)],
-        outputs: vec![port("audio", AUDIO_PCM_INFO_ID, PortDirection::Output)],
+        outputs: vec![flow_port("audio", AUDIO_PCM_INFO_ID, PortDirection::Output)],
         limits: CapabilityLimits {
             max_active_instances: 1,
             max_queue_items: 1,
@@ -296,6 +296,13 @@ mod tests {
         for forbidden in ["ALSA", "CPAL", "WebAudio", "WAV", "device", "model", "Base"] {
             assert!(!encoded.contains(forbidden), "found {forbidden}");
         }
+    }
+
+    #[test]
+    fn one_text_request_can_produce_multiple_pcm_blocks() {
+        let single = synthesize_contract();
+        assert_eq!(single.inputs[0].temporal, PortTemporal::Value);
+        assert_eq!(single.outputs, streaming_synthesize_contract().outputs);
     }
 
     #[test]

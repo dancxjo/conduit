@@ -1,0 +1,106 @@
+with data/pair/paired as BeliefPair
+
+# The scalar is the probability of state 1 in integer permille.
+# The same finite message Type carries the scan accumulator and commands.
+type BeliefMessage =
+    posterior I32
+    | prediction_only I32
+    | reset I32
+    | observed Boolean
+    | missing
+    | impossible
+    | zero_evidence
+    | invalid_input
+
+type PredictedBelief = {
+    prior: I32
+    evidence: BeliefMessage
+}
+type BeliefWeights = {
+    one: I32
+    zero: I32
+    status: BeliefMessage
+}
+
+plot belief/route (
+    >> pair: BeliefPair
+    predicted: PredictedBelief >>
+) = (
+    .1 is reset ? {prior: .1.reset, evidence: .1} :
+    !(.1 is observed || .1 is missing || .1 is impossible)
+        ? {prior: 0, evidence: BeliefMessage.invalid_input} :
+    .0 is zero_evidence ? {prior: 0, evidence: .0} :
+    .0 is posterior ? {prior: .0.posterior, evidence: .1} :
+    .0 is prediction_only ? {prior: .0.prediction_only, evidence: .1} :
+    {prior: 0, evidence: BeliefMessage.invalid_input}
+)
+
+# P(1 | 0) = 0.1 and P(1 | 1) = 0.8. Missing evidence keeps the prediction.
+plot belief/predict (
+    >> input: PredictedBelief
+    predicted: PredictedBelief >>
+) = (
+    .prior < 0 || .prior > 1000 ? {prior: 0, evidence: BeliefMessage.invalid_input} :
+    .evidence is reset ? . :
+    {prior: 100 + 7 * .prior / 10, evidence: .evidence}
+)
+
+# Observation likelihood ratios are 3:1 and 1:3.
+plot belief/weights (
+    >> predicted: PredictedBelief
+    weights: BeliefWeights >>
+) = (
+    .evidence is invalid_input || .evidence is zero_evidence || .evidence is impossible
+        ? {one: 0, zero: 0, status: .evidence} :
+    !(.evidence is observed)
+        ? {one: .prior, zero: 1000 - .prior, status: .evidence} :
+    .evidence.observed
+        ? {one: .prior * 3, zero: 1000 - .prior, status: .evidence} :
+    {one: .prior, zero: (1000 - .prior) * 3, status: .evidence}
+)
+
+plot belief/normalize (
+    >> weights: BeliefWeights
+    outcome: BeliefMessage >>
+) = (
+    .status is invalid_input ? BeliefMessage.invalid_input :
+    .one + .zero == 0 ? BeliefMessage.zero_evidence :
+    .status is missing ? BeliefMessage.prediction_only(.one) :
+    BeliefMessage.posterior(.one * 1000 / (.one + .zero))
+)
+
+plot belief/retain (
+    >> state: BeliefMessage <= 32768B
+    result: BeliefMessage <= 32768B >>
+) = (.)
+
+plot belief/combine (
+    >> accumulator: BeliefMessage <= 32768B
+    >> item: BeliefMessage <= 32768B
+    combined: BeliefMessage <= 32768B >>
+) {
+    pair: data/pair()
+    accumulator >> pair.left
+    item >> pair.right
+    route: belief/route()
+    predict: belief/predict()
+    weight: belief/weights()
+    normalize: belief/normalize()
+    retain: belief/retain()
+    pair.paired >> route.pair
+    route.predicted >> predict.input
+    predict.predicted >> weight.predicted
+    weight.weights >> normalize.weights
+    normalize.outcome >> retain.state
+    retain.result >> combined
+}
+
+plot belief/scan (
+    initial: BeliefMessage
+    >> commands: BeliefMessage...| <= 32768B
+    frames: BeliefMessage...| <= 32768B >>
+) {
+    belief: scan(initial, maximum-items = 64) belief/combine()
+    commands >> belief.item
+    belief.combined >> frames
+}

@@ -338,6 +338,7 @@ impl ChatFaceState {
             subject: "chat/status".into(),
             text: match self.connection {
                 ChatConnectionState::Connecting => "Connecting",
+                ChatConnectionState::Connected if self.body_reply_pending() => "Reply pending",
                 ChatConnectionState::Connected => "Connected",
                 ChatConnectionState::Disconnected => "Disconnected",
             }
@@ -373,16 +374,11 @@ impl ChatFaceState {
                 level: FaceDisclosureLevel::Primary,
             });
         }
-        if let Some(turn) = self
-            .latest_committed_human
-            .as_ref()
-            .filter(|_| self.closed_body_reply_stream)
-        {
-            properties.push(FaceProperty {
-                subject: "chat/history".into(),
-                name: crate::CHAT_CLOSED_BODY_REPLY_TURN_PROPERTY.into(),
-                value: FacePropertyValue::Identity(turn.clone()),
-            });
+        if let Some(turn) = &self.latest_committed_human {
+            properties.push(crate::reply_state_property(
+                turn,
+                self.closed_body_reply_stream,
+            ));
         }
         for row in &self.messages {
             let identity = match row {
@@ -400,7 +396,7 @@ impl ChatFaceState {
                     text.clone(),
                     committed_turn
                         .as_ref()
-                        .map(|turn| ("chat/committed-human-turn", turn)),
+                        .map(|turn| (crate::CHAT_COMMITTED_HUMAN_TURN_PROPERTY, turn)),
                 ),
                 MessageRow::Reply {
                     segment,
@@ -425,7 +421,7 @@ impl ChatFaceState {
             }
             let label = match author {
                 Some(BodyChatRole::Body) => "Body",
-                Some(BodyChatRole::Human) => "Human",
+                Some(BodyChatRole::Human) => crate::committed_human::SHARED_HUMAN_LABEL,
                 None => "Chat message",
             };
             if let Some(author) = author {
@@ -469,6 +465,9 @@ impl ChatFaceState {
                 .expect("checked chat configuration has a finite text contract")],
                 disclosure: FaceDisclosureLevel::CurrentAction,
                 availability: match self.connection {
+                    ChatConnectionState::Connected if self.body_reply_pending() => {
+                        unavailable("chat/reply-pending")
+                    }
                     ChatConnectionState::Connected => FaceActionAvailability::Available,
                     ChatConnectionState::Connecting => unavailable("connection/connecting"),
                     ChatConnectionState::Disconnected => unavailable("connection/disconnected"),

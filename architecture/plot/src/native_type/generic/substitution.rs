@@ -253,20 +253,27 @@ impl Context<'_> {
                 minimum_items,
                 maximum_items,
                 span,
-            } => Ok(TypeExpressionSyntax::Sequence {
-                element: Box::new(self.expression(element, substitutions)?),
-                minimum_items: Box::new(super::integer::extent(
-                    minimum_items,
-                    &substitutions.values,
-                    true,
-                )?),
-                maximum_items: Box::new(super::integer::extent(
-                    maximum_items,
-                    &substitutions.values,
-                    false,
-                )?),
-                span: *span,
-            }),
+            } => {
+                let element = self.expression(element, substitutions)?;
+                let minimum = super::integer::extent(minimum_items, &substitutions.values, true)?;
+                let maximum = super::integer::extent(maximum_items, &substitutions.values, false)?;
+                let minimum_count = minimum.literal_value().expect("normalized extent");
+                let maximum_count = maximum.literal_value().expect("normalized extent");
+                if minimum_count > maximum_count {
+                    return Err(super::error(
+                        maximum.span(),
+                        alloc::format!(
+                            "sequence maximum is {maximum_count} items; use at least {minimum_count} to admit its minimum"
+                        ),
+                    ));
+                }
+                Ok(TypeExpressionSyntax::Sequence {
+                    element: Box::new(element),
+                    minimum_items: Box::new(minimum),
+                    maximum_items: Box::new(maximum),
+                    span: *span,
+                })
+            }
         }
     }
 }

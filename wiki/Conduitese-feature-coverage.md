@@ -39,6 +39,49 @@ for the published product's exact release.
 | Cancellation request `~` and terminal propagation | [[Cancellation|Terminals-and-concurrency#semantic-cancellation]] |
 | Inferred effect eligibility and semantic realization | [[Effects|Effects-and-realization]] with [[Body Chat|Conduitese-by-example#body-chat-application-meaning-model-choice-still-realization]] |
 
+## Formatting and checking authored algorithms
+
+Run `conduit fmt <source.conduit>` to print formatted Source, or
+`conduit fmt <source.conduit> --check` to check the file in place. The
+formatter preserves the layout required by multiline variant Types and
+indents record payloads inside their cases. In the
+[one-pole filter](https://github.com/dancxjo/conduit/blob/773f730c66554527879e864b845aeaf6d2ac483a/semantics/audio/dsp/one-pole.conduit), formatting preserves
+the expanded expression program and its result, including the `let` bindings
+and nested record. Changed bytes receive a new Source identity.
+
+Run `conduit check <source.conduit> --json` for located diagnostics. For
+`type Vector<N: U16> = collection U8 = N`, specializing `Vector<1025>`
+identifies `N` as the failing extent and prints the resolved count and the
+allowed range. Reversed sequence bounds identify the maximum expression and
+the minimum count it must admit. A voltage literal supplied for a
+Temperature default identifies the exact literal, the expected quantity
+and the declared compatible units. These failures occur during Source checking.
+
+A nonexhaustive expression match reports the Source location of the match,
+the expected and present arm counts, and the exact case to add. For example,
+removing the absent observation arm from Pete's energy classifier identifies
+`[EnergyReserve.absent]`.
+
+The structured planner reports a different failure code for each realization
+boundary. Use `CND-PLN-012` to compare the expected Fore roles, Types, timing and
+value contracts, `CND-PLN-015` to check the selected Back's Kind revision and
+semantic laws, and `CND-PLN-006` to check whether an eligible Back is available.
+The public diagnostic keeps private Host details redacted.
+
+Run `conduit expand <source.conduit> --json` to inspect checked Fore
+ports alongside the closed Type shapes and source spans. The port view
+lists its resolved Info kind, temporal mode, checked value byte bound and
+any explicit authored bound. Queue capacity, work and the selected Back
+are properties of a Plan.
+
+Patchbay's Cord inspection shows the authored Plot, line and column when
+the checked graph carries one exact source origin. The Patchbay Workbench
+opens the composite filter with its named child and exact input and output
+ports. The layout test moves the DSP Gear and reopens its geometry with
+identical Source, checked Plot and expanded Plot identities. An edit to the filter's
+arithmetic changes the child Plot and the expanded graph while retaining
+the outer Fore. The previous graph selection then refuses as stale.
+
 ## Values, Types and pure computation
 
 | Current feature | Example in this handbook |

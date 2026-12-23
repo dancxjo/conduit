@@ -21,119 +21,18 @@ use conduit_host_make::{
 use conduit_std_host::{StdHost, StdHostConfig};
 use std::time::{Duration, Instant};
 
-fn prepare(
-    config: StdHostConfig,
-    root: &std::path::Path,
-    weather: &std::net::TcpListener,
-) -> StdHost {
-    use crate::{
-        cli::{Cli, Command, HostCommand, HostServiceCommand},
-        durable_host::{
-            read_installation, selected_host_configuration, selected_model, write_json_atomic,
-        },
-    };
-    use clap::Parser;
-    let cli = Cli::try_parse_from([
-        "conduit",
-        "host",
-        "service",
-        "install",
-        "release.json",
-        "--state-dir",
-        "fixture",
-        "--selected-model",
-        &std::env::var("CONDUIT_PROOF_OLLAMA_MODEL").unwrap(),
-        "--model-endpoint",
-        &std::env::var("CONDUIT_PROOF_OLLAMA").unwrap(),
-        "--model-memory-mib",
-        "4096",
-        "--model-profile",
-        "stream-generate-turns",
-    ])
-    .unwrap();
-    let Some(Command::Host {
-        command:
-            Some(HostCommand::Service {
-                command: HostServiceCommand::Install { model, .. },
-            }),
-    }) = cli.command
-    else {
-        panic!("installed model options")
-    };
-    let selected_model::Change::Replace(selection) = selected_model::change(model).unwrap() else {
-        panic!("explicit model selection")
-    };
-    let source = include_str!("../../../../targets/std/profiles/linux-ambient.host.conduit")
-        .replace(
-            "127.0.0.1:18309",
-            &weather.local_addr().unwrap().to_string(),
-        );
-    let catalog = conduit_workspace_make::catalog();
-    let packages = conduit_workspace_make::package_set();
-    let template = check_host_configuration(
-        parse_host_configuration_conduit(&source).unwrap(),
-        &catalog,
-        &packages,
-    )
-    .unwrap();
-    let source = crate::durable_host::selected_host_configuration::construction::source_for_offer(
-        &template,
-        selection.reviewed_offer(),
-        true,
-    )
-    .unwrap();
-    let checked = check_host_configuration(
-        parse_host_configuration_conduit(&source).unwrap(),
-        &catalog,
-        &packages,
-    )
-    .unwrap();
-    let (image, _) = build_default_host_image(
-        checked.profile().clone(),
-        &catalog,
-        &packages,
-        &BuildInputs {
-            source_identity: "fixture/resident-conversation".into(),
-            toolchain_available: true,
-        },
-    )
-    .unwrap();
-
-    let path = root.join("installation.json");
-    let mut installation = read_installation(&path).unwrap();
-    installation.selected_model = Some(*selection);
-    write_json_atomic(&path, &installation).unwrap();
-    let host_source = root.join("resident.host.conduit");
-    let host_image = root.join("resident.image.json");
-    fs::write(&host_source, source).unwrap();
-    fs::write(&host_image, serde_json::to_vec(&image).unwrap()).unwrap();
-    selected_host_configuration::configure_with_image(
-        root,
-        Some(&host_source),
-        false,
-        Some(&host_image),
-    )
-    .unwrap();
-    let installed = read_installation(&path).unwrap();
-    installed
-        .selected_host_configuration
-        .as_ref()
-        .unwrap()
-        .initialize_image(
-            config,
-            Some((root, &installed)),
-            #[cfg(feature = "native-display")]
-            None,
-            #[cfg(feature = "native-display")]
-            None,
-        )
-        .unwrap()
-}
+#[path = "resident_equipment_tests.rs"]
+mod equipment;
+use equipment::{prepare, reopen};
+#[path = "resident_dialogue_tests.rs"]
+mod dialogue;
+#[path = "resident_room_tests.rs"]
+mod room;
 
 #[test]
 #[ignore = "requires explicitly selected Ollama equipment"]
 fn three_residents_share_one_owner_wake() {
-    run_residents(None);
+    run_residents(None, None);
 }
 
 #[test]
@@ -159,7 +58,7 @@ fn recorded_questions_share_one_owner_wake() {
                 }
             }
         });
-        run_residents(Some((request, turns)));
+        run_residents(Some((request, turns)), None);
     });
 }
 
@@ -170,9 +69,14 @@ struct Questions {
 
 impl Questions {
     fn poll(&mut self, sequence: u64, text: &str) -> Option<PreparedTurn> {
-        let Some((request, turns)) = &self.recorded else {
+        if self.recorded.is_none() {
             return Some(controlled::controlled_turn(text, sequence));
-        };
+        }
+        self.poll_recorded(sequence)
+    }
+
+    fn poll_recorded(&mut self, sequence: u64) -> Option<PreparedTurn> {
+        let (request, turns) = self.recorded.as_ref().unwrap();
         if !self.requested {
             request.try_send(sequence).unwrap();
             self.requested = true;
@@ -188,7 +92,10 @@ impl Questions {
     }
 }
 
-fn run_residents(recorded: Option<(std::sync::mpsc::SyncSender<u64>, Receiver<PreparedTurn>)>) {
+fn run_residents(
+    recorded: Option<(std::sync::mpsc::SyncSender<u64>, Receiver<PreparedTurn>)>,
+    mut output: Option<room::Output>,
+) {
     let mut questions = Questions {
         recorded,
         requested: false,
@@ -204,7 +111,6 @@ fn run_residents(recorded: Option<(std::sync::mpsc::SyncSender<u64>, Receiver<Pr
     let weather = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     weather.set_nonblocking(true).unwrap();
     let host = prepare(config, &root, &weather);
-    let mailbox = host.body_conversation_context_source().unwrap();
     let mut owner = Owner::resume(host, retained.clone()).unwrap();
     owner.restore_execution(&root).unwrap();
     let plots = [
@@ -233,15 +139,47 @@ fn run_residents(recorded: Option<(std::sync::mpsc::SyncSender<u64>, Receiver<Pr
     let current = state::load(&root).unwrap().unwrap();
     assert_eq!(current.body_id, retained.body_id);
     assert_eq!(current.body.workset.len(), 3);
-    let mut prepared = Some(encounter::prepare(&owner, "Pete", &["Buddy"]));
-    let mut worker = owner.start_service_run(&root, 30_000, false, 0).unwrap();
-    let until = Instant::now() + Duration::from_secs(40);
+    // For recorded input discard every prepared Back and the owner that
+    // committed the workset. Only retained Sources and selections survive.
+    if questions.recorded.is_some() {
+        let prior = owner.host.advertisement().clone();
+        drop(owner);
+        let config = StdHostConfig {
+            host_id: prior.host_id,
+            boot_id: "boot/recorded-resume".into(),
+            offer_generation: conduit_core::OfferGeneration(1),
+        };
+        let fresh = reopen(config, &root);
+        assert_ne!(fresh.advertisement().boot_id, prior.boot_id);
+        owner = crate::durable_host::owner::resume_service(fresh, &root).unwrap();
+        let resumed = owner.session.evidence();
+        assert_eq!(resumed.body_id, current.body_id);
+        assert_eq!(resumed.friendly_name, current.friendly_name);
+        assert_eq!(
+            resumed.body.workload_revision,
+            current.body.workload_revision
+        );
+        assert_eq!(resumed.body.workset, current.body.workset);
+        assert!(owner.session.realization().is_none());
+    }
+    let mailbox = owner.host.body_conversation_context_source().unwrap();
+    let mut prepared = Some(encounter::prepare(&owner, "Pete", &["Buddy", "Hey Pete"]));
+    let budget = if let Some(lab) = &output {
+        lab.service_millis()
+    } else {
+        30_000
+    };
+    let mut viewer = Viewer::prepare();
+    let mut worker = owner.start_service_run(&root, budget, false, 0).unwrap();
+    let until = Instant::now() + Duration::from_millis(budget + 10_000);
     let mut encounter = None;
+    let mut dialogue = dialogue::Dialogue::default();
     let mut readings = 0;
     let mut started = false;
     let mut expected_turn: Option<reply::Readout> = None;
     let mut answered = false;
     let mut submitted = 0;
+    let mut awaiting_drain = false;
     let speech_first = questions.recorded.is_some();
     while !worker.progress(&mut owner, &root).unwrap() {
         assert!(Instant::now() < until);
@@ -267,7 +205,9 @@ fn run_residents(recorded: Option<(std::sync::mpsc::SyncSender<u64>, Receiver<Pr
             let active = owner.session.realization().unwrap();
             assert_eq!(active.plan.plots.len(), 3);
             context::assert_started(&owner, &mailbox);
-            if readings < 2 {
+            if output.as_ref().is_some_and(|lab| lab.dialogue) {
+                encounter = Some(prepared.take().unwrap().bind(&owner.session).unwrap());
+            } else if readings < 2 {
                 let (question, property) = if readings == 0 {
                     ("Pete, what time is it?", "local-time")
                 } else {
@@ -277,43 +217,87 @@ fn run_residents(recorded: Option<(std::sync::mpsc::SyncSender<u64>, Receiver<Pr
                     )
                 };
                 if let Some(input) = questions.poll(readings + 1, question) {
-                    let (mask, _execution) = present(&face);
+                    let mask = viewer.present(&face);
                     let current = encounter.get_or_insert_with(|| {
                         prepared.take().unwrap().bind(&owner.session).unwrap()
                     });
-                    encounter::read_property(
+                    let admitted = encounter::read_property(
                         &face,
                         mask.show().unwrap(),
                         &input,
-                        property,
+                        (property, output.as_ref()),
                         readings + 1,
                         current,
                         &owner,
                     );
-                    readings += 1;
+                    if readings == 0 {
+                        if let Some(lab) = &output {
+                            lab.opening_result(admitted);
+                        }
+                    }
+                    readings += u64::from(admitted);
                 }
                 std::thread::sleep(Duration::from_millis(5));
                 continue;
             }
             started = true;
         }
+        if let Some(lab) = output.as_mut().filter(|lab| lab.dialogue) {
+            if started
+                && !answered
+                && dialogue.progress(
+                    &mut owner,
+                    encounter.as_mut().unwrap(),
+                    &mut questions,
+                    lab,
+                    &mut viewer,
+                )
+            {
+                answered = true;
+                worker.request_lull().unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(5));
+            continue;
+        }
         if let Some(turn) = expected_turn.as_mut() {
-            if let Some(reply) = turn.progress(&owner) {
+            if let Some(reply) = turn.progress(&owner, output.as_ref(), &mut viewer) {
                 assert!(!reply.trim().is_empty());
                 eprintln!("Closed Chat reply in resident Play: {reply:?}");
                 expected_turn = None;
-                if submitted == 2 {
-                    answered = true;
-                    worker.request_lull().unwrap();
+                if let Some(lab) = &output {
+                    lab.finish();
+                    awaiting_drain = true;
                 }
             }
         }
-        if started && submitted < 2 && expected_turn.is_none() {
+        if awaiting_drain {
+            let lab = output.as_mut().unwrap();
+            if !lab.drained() {
+                std::thread::sleep(Duration::from_millis(5));
+                continue;
+            }
+            awaiting_drain = false;
+            if lab.final_reply() {
+                output = None;
+            } else {
+                lab.turn += 1;
+            }
+        }
+        if submitted == 2 && expected_turn.is_none() && !answered {
+            answered = true;
+            worker.request_lull().unwrap();
+        }
+        if started && !answered && submitted < 2 && expected_turn.is_none() {
             // Recorded speech must reach Chat without a typed greeting priming it.
             // Keep the opposite Mask order in the controlled run.
             let queue = submitted;
-            let identity = if (submitted == 0) == speech_first {
-                let Some(input) = questions.poll(3, "What are you doing right now?") else {
+            let identity = if output.is_some() || (submitted == 0) == speech_first {
+                let cue = output
+                    .as_ref()
+                    .map_or((3, "What are you doing right now?"), |lab| {
+                        (lab.turn, lab.expected())
+                    });
+                let Some(input) = questions.poll(cue.0, cue.1) else {
                     std::thread::sleep(Duration::from_millis(5));
                     continue;
                 };
@@ -325,17 +309,37 @@ fn run_residents(recorded: Option<(std::sync::mpsc::SyncSender<u64>, Receiver<Pr
                         .unwrap()
                         .current_follow_up
                 );
-                send_recognition(&mut owner, &face, &input, current, queue)
+                send_recognition(&mut viewer, &mut owner, &face, &input, current, queue, cue)
             } else {
                 let face = owner.local_face_snapshot().unwrap();
-                send(&mut owner, &face, "How do tides work?", 1, queue)
+                send(
+                    &mut viewer,
+                    &mut owner,
+                    &face,
+                    "How do tides work?",
+                    1,
+                    queue,
+                )
             };
             submitted += 1;
             expected_turn = Some(reply::Readout::new(identity));
         }
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(started && answered, "{:?}", owner.last_execution);
+    viewer.close();
+    if let Some(lab) = output
+        .as_ref()
+        .filter(|lab| matches!(lab.limit, room::Limit::Deadline(_)))
+    {
+        assert!(
+            started && worker.retained_clean_deadline(),
+            "{:?}",
+            owner.last_execution
+        );
+        dialogue.finish_deadline(lab);
+    } else {
+        assert!(started && answered, "{:?}", owner.last_execution);
+    }
     assert!(owner.session.realization().is_none());
     assert!(owner.runtime_chat.is_none() && owner.runtime_patchbay.is_none());
     assert_eq!(
@@ -346,6 +350,7 @@ fn run_residents(recorded: Option<(std::sync::mpsc::SyncSender<u64>, Receiver<Pr
 }
 
 fn send(
+    viewer: &mut Viewer,
     owner: &mut Owner,
     face: &conduit_face::Face,
     text: &str,
@@ -354,7 +359,7 @@ fn send(
 ) -> String {
     use conduit_face::{FaceInteraction, FaceInteractionArgument};
     use conduit_std_host::terminal_face_mask::TerminalMaskExecution;
-    let (mask, mut execution) = present(face);
+    let mask = viewer.present(face);
     let show = mask.show().unwrap();
     let action = face
         .actions
@@ -374,7 +379,7 @@ fn send(
         sequence,
     )
     .unwrap();
-    let interaction = execution.interact(interaction).unwrap().interaction;
+    let interaction = viewer.execution.interact(interaction).unwrap().interaction;
     let receipt = owner.apply_runtime_chat_action(show, &interaction).unwrap();
     assert_eq!(receipt["queue_sequence"], queue);
     assert!(owner.apply_runtime_chat_action(show, &interaction).is_err());
@@ -388,6 +393,7 @@ fn send(
 // Submit a spoken Chat turn through the same live Fore, preserving its
 // recognition identity all the way through the closed Body reply.
 fn send_recognition(
+    viewer: &mut Viewer,
     owner: &mut Owner,
     face: &conduit_face::Face,
     input: &PreparedTurn,
@@ -395,8 +401,9 @@ fn send_recognition(
         host::body_execution::spoken_follow_up::ActiveSpokenFollowUp,
     >,
     queue: u64,
+    (sequence, expected): (u64, &str),
 ) -> String {
-    let (mask, _execution) = present(face);
+    let mask = viewer.present(face);
     let show = mask.show().unwrap();
 
     use host::body_execution::spoken_encounter::{OwnerSpokenRoute, SpokenObservation};
@@ -405,7 +412,7 @@ fn send_recognition(
         face,
         show,
         turn: &turn,
-        sequence: 3,
+        sequence,
         now: Instant::now(),
     };
     let reader =
@@ -416,12 +423,15 @@ fn send_recognition(
     else {
         panic!("expected a current conversational follow-up")
     };
-    let action = input.action(face, show, 3).unwrap();
+    let action = input.action(face, show, sequence).unwrap();
     assert_eq!(pending.action(), &action);
-    assert_eq!(
-        action.message().text.trim(),
-        "What are you doing right now?"
-    );
+    let words = |s: &str| {
+        s.split(|c: char| !c.is_alphabetic())
+            .filter(|w| !w.is_empty())
+            .map(str::to_lowercase)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(words(&action.message().text), words(expected));
     let receipt = owner.apply_runtime_chat_action(show, pending).unwrap();
     assert_eq!(receipt["queue_sequence"], queue);
     assert_eq!(
@@ -430,8 +440,20 @@ fn send_recognition(
     );
     let advanced = owner.local_face_snapshot().unwrap().revision;
     assert_ne!(advanced, face.revision);
+    assert!(matches!(
+        encounter.route(&owner.session, &mut reader(), observation()),
+        Err(host::body_execution::spoken_encounter::EncounterRefusal::StaleObservation)
+    ));
+    // A new sequence still cannot authorize an obsolete Show.
     let OwnerSpokenRoute::Chat(stale) = encounter
-        .route(&owner.session, &mut reader(), observation())
+        .route(
+            &owner.session,
+            &mut reader(),
+            SpokenObservation {
+                sequence: sequence + 1,
+                ..observation()
+            },
+        )
         .unwrap()
     else {
         panic!("expected original route")
@@ -442,17 +464,37 @@ fn send_recognition(
     receipt["turn_identity"].as_str().unwrap().to_owned()
 }
 
-fn present(
-    face: &conduit_face::Face,
-) -> (
-    conduit_std_host::terminal_face_mask::TerminalFaceMask,
-    conduit_std_host::terminal_mask_execution::HostedTerminalMaskExecution,
-) {
-    use conduit_std_host::terminal_face_mask::TerminalFaceMask;
-    use conduit_std_host::terminal_mask_execution::HostedTerminalMaskExecution;
-    let viewer = StdHost::new();
-    let mut execution = HostedTerminalMaskExecution::new(viewer.advertisement()).unwrap();
-    let mut mask = TerminalFaceMask::prepare(face.clone(), 100, 40).unwrap();
-    mask.present(&mut execution, &mut Vec::new()).unwrap();
-    (mask, execution)
+use host::terminal_mask_execution::HostedTerminalMaskExecution;
+
+// One observer and one checked Mask Plan per run. Every revision still
+// runs a fresh presentation Play with its own acknowledged Show.
+struct Viewer {
+    execution: HostedTerminalMaskExecution,
+    host: StdHost,
+}
+
+impl Viewer {
+    fn prepare() -> Self {
+        let host = StdHost::new();
+        let execution = HostedTerminalMaskExecution::new(host.advertisement()).unwrap();
+        Self { execution, host }
+    }
+
+    fn close(&mut self) {
+        use host::terminal_face_mask::TerminalMaskExecution;
+        self.execution
+            .validate_current_host(self.host.advertisement())
+            .unwrap();
+        if self.execution.has_pending_play() {
+            self.execution.close_without_input().unwrap();
+        }
+    }
+
+    fn present(&mut self, face: &conduit_face::Face) -> host::terminal_face_mask::TerminalFaceMask {
+        self.close();
+        let mut mask =
+            host::terminal_face_mask::TerminalFaceMask::prepare(face.clone(), 100, 40).unwrap();
+        mask.present(&mut self.execution, &mut Vec::new()).unwrap();
+        mask
+    }
 }

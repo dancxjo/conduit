@@ -136,6 +136,7 @@ impl SpokenFaceSession {
 }
 
 mod selection;
+pub use selection::SpokenReplyProgress;
 
 #[cfg(test)]
 mod text_readout_tests;

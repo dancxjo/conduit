@@ -158,9 +158,20 @@ impl<'a> BodyResidences<'a> {
             }
         }
         if let Some(context) = context {
-            let _ = context;
             if state_count == 0 {
                 return Err("Body residence has no exact durable State".into());
+            }
+            if let Some(expected) = context.selection.state_precondition {
+                if state_count != 1 {
+                    return Err("Body State precondition requires exactly one State".into());
+                }
+                states
+                    .iter_mut()
+                    .flatten()
+                    .next()
+                    .ok_or("Body State precondition has no selected State")?
+                    .require_current(expected)
+                    .map_err(|error| format!("Body State precondition: {error:?}"))?;
             }
             #[cfg(target_os = "linux")]
             if context.selection.json_snapshot.is_some() != json.is_some() {

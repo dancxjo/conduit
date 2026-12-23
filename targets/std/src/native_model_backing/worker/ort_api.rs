@@ -1,10 +1,12 @@
 //! Optional API23 bindings loaded from one caller-identified installed artifact.
+mod run;
 mod signature;
 mod storage;
 use super::super::{NativeBackingRefusal, NativeCpuProfile};
 use crate::native_model_backing::{Layout, MAX_PAYLOAD, MAX_PORTS};
 use ort_sys::*;
 use sha2::{Digest, Sha256};
+use signature::Signature;
 use std::{
     ffi::{CStr, CString},
     io::Read,
@@ -44,6 +46,82 @@ fn digest_file(file: &mut std::fs::File) -> Result<[u8; 32], NativeBackingRefusa
     }
     Ok(digest.finalize().into())
 }
+// The disposable worker owns the API, library, environment and session
+// until process exit. Opening a session does not authorize a Run.
+unsafe fn open_cpu_session(
+    profile: &NativeCpuProfile,
+    graph: &[u8],
+) -> Result<(&'static OrtApi, *mut OrtSession), NativeBackingRefusal> {
+    // Pin the verified inode across loading; replacement of the configured path
+    // cannot substitute an unchecked runtime between hashing and dlopen.
+    let mut runtime =
+        std::fs::File::open(&profile.runtime_library).map_err(|_| NativeBackingRefusal::Io)?;
+    if digest_file(&mut runtime)? != profile.runtime_sha256 {
+        return Err(NativeBackingRefusal::IdentityMismatch);
+    }
+    let path = CString::new(format!("/proc/self/fd/{}", runtime.as_raw_fd()))
+        .map_err(|_| NativeBackingRefusal::UnsupportedProfile)?;
+    let library = unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
+    if library.is_null() {
+        return Err(NativeBackingRefusal::UnsupportedProfile);
+    }
+    let symbol = unsafe { libc::dlsym(library, c"OrtGetApiBase".as_ptr()) };
+    if symbol.is_null() {
+        return Err(NativeBackingRefusal::UnsupportedProfile);
+    }
+    let entry: unsafe extern "system" fn() -> *const OrtApiBase =
+        unsafe { std::mem::transmute(symbol) };
+    let base = unsafe { entry().as_ref() }.ok_or(NativeBackingRefusal::UnsupportedProfile)?;
+    let version = unsafe { (base.GetVersionString)() };
+    if version.is_null() || unsafe { CStr::from_ptr(version) }.to_bytes() != b"1.23.2" {
+        return Err(NativeBackingRefusal::UnsupportedProfile);
+    }
+    let api =
+        unsafe { (base.GetApi)(23).as_ref() }.ok_or(NativeBackingRefusal::UnsupportedProfile)?;
+    let mut env = ptr::null_mut();
+    let mut options = ptr::null_mut();
+    let mut session = ptr::null_mut();
+    unsafe {
+        check(
+            api,
+            (api.CreateEnv)(
+                OrtLoggingLevel::ORT_LOGGING_LEVEL_ERROR,
+                c"conduit-native-backing".as_ptr(),
+                &mut env,
+            ),
+        )?;
+        check(api, (api.CreateSessionOptions)(&mut options))?;
+        check(api, (api.SetIntraOpNumThreads)(options, 1))?;
+        check(api, (api.SetInterOpNumThreads)(options, 1))?;
+        check(
+            api,
+            (api.SetSessionExecutionMode)(options, ExecutionMode::ORT_SEQUENTIAL),
+        )?;
+        check(
+            api,
+            (api.SetSessionGraphOptimizationLevel)(
+                options,
+                GraphOptimizationLevel::ORT_DISABLE_ALL,
+            ),
+        )?;
+        check(api, (api.DisableCpuMemArena)(options))?;
+        check(api, (api.DisableMemPattern)(options))?;
+        check(
+            api,
+            (api.CreateSessionFromArray)(
+                env,
+                graph.as_ptr().cast(),
+                graph.len(),
+                options,
+                &mut session,
+            ),
+        )?;
+    }
+    if session.is_null() {
+        return Err(NativeBackingRefusal::BackingPreparation);
+    }
+    Ok((api, session))
+}
 impl NativeSession {
     pub unsafe fn prepare(
         profile: &NativeCpuProfile,
@@ -53,77 +131,15 @@ impl NativeSession {
     ) -> Result<Self, NativeBackingRefusal> {
         let regions = layout.tensor_regions()?;
         regions.span(io.addr())?;
-        if layout.bytes() > MAX_PAYLOAD {
+        if layout != Layout::Window && layout.bytes() > MAX_PAYLOAD {
             return Err(NativeBackingRefusal::UnsupportedProfile);
         }
         // SAFETY: the worker mapped the exact checked span for this layout.
         let output_base = unsafe { io.add(regions.output_start()) };
-        // Pin the verified inode across loading; replacement of the configured path
-        // cannot substitute an unchecked runtime between hashing and dlopen.
-        let mut runtime =
-            std::fs::File::open(&profile.runtime_library).map_err(|_| NativeBackingRefusal::Io)?;
-        if digest_file(&mut runtime)? != profile.runtime_sha256 {
-            return Err(NativeBackingRefusal::IdentityMismatch);
-        }
-        let path = CString::new(format!("/proc/self/fd/{}", runtime.as_raw_fd()))
-            .map_err(|_| NativeBackingRefusal::UnsupportedProfile)?;
-        let library = unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
-        if library.is_null() {
-            return Err(NativeBackingRefusal::UnsupportedProfile);
-        }
-        let symbol = unsafe { libc::dlsym(library, c"OrtGetApiBase".as_ptr()) };
-        if symbol.is_null() {
-            return Err(NativeBackingRefusal::UnsupportedProfile);
-        }
-        let entry: unsafe extern "system" fn() -> *const OrtApiBase =
-            unsafe { std::mem::transmute(symbol) };
-        let base = unsafe { entry().as_ref() }.ok_or(NativeBackingRefusal::UnsupportedProfile)?;
-        let version = unsafe { (base.GetVersionString)() };
-        if version.is_null() || unsafe { CStr::from_ptr(version) }.to_bytes() != b"1.23.2" {
-            return Err(NativeBackingRefusal::UnsupportedProfile);
-        }
-        let api = unsafe { (base.GetApi)(23).as_ref() }
-            .ok_or(NativeBackingRefusal::UnsupportedProfile)?;
-        let mut env = ptr::null_mut();
-        let mut options = ptr::null_mut();
-        let mut session = ptr::null_mut();
+        let (api, session) = unsafe { open_cpu_session(profile, graph)? };
         let mut memory = ptr::null_mut();
         let mut bindings = Vec::with_capacity(layout.widths().len());
         unsafe {
-            check(
-                api,
-                (api.CreateEnv)(
-                    OrtLoggingLevel::ORT_LOGGING_LEVEL_ERROR,
-                    c"conduit-native-backing".as_ptr(),
-                    &mut env,
-                ),
-            )?;
-            check(api, (api.CreateSessionOptions)(&mut options))?;
-            check(api, (api.SetIntraOpNumThreads)(options, 1))?;
-            check(api, (api.SetInterOpNumThreads)(options, 1))?;
-            check(
-                api,
-                (api.SetSessionExecutionMode)(options, ExecutionMode::ORT_SEQUENTIAL),
-            )?;
-            check(
-                api,
-                (api.SetSessionGraphOptimizationLevel)(
-                    options,
-                    GraphOptimizationLevel::ORT_DISABLE_ALL,
-                ),
-            )?;
-            check(api, (api.DisableCpuMemArena)(options))?;
-            check(api, (api.DisableMemPattern)(options))?;
-            check(
-                api,
-                (api.CreateSessionFromArray)(
-                    env,
-                    graph.as_ptr().cast(),
-                    graph.len(),
-                    options,
-                    &mut session,
-                ),
-            )?;
             signature::verify(api, session, layout)?;
             check(
                 api,
@@ -136,10 +152,25 @@ impl NativeSession {
             // Shape specializations share one I/O mapping. The worker has exactly
             // one in-flight call, and selects only one set of bindings per Run.
             for &width in layout.widths() {
+                let sequence = [(c"sequence", width as i64)];
+                let binding = signature::Binding {
+                    symbols: match layout {
+                        Layout::Window => {
+                            &[(c"samples", 16_000), (c"channels", 1), (c"Ifse_dim_0", 1)]
+                        }
+                        Layout::Sequence => &sequence,
+                        _ => &[],
+                    },
+                };
                 let mut input = [ptr::null_mut(); MAX_PORTS];
                 let mut output = [ptr::null_mut(); MAX_PORTS];
                 for (index, slot) in input.iter_mut().chain(output.iter_mut()).enumerate() {
-                    if index % MAX_PORTS >= layout.count() {
+                    let elements = if index >= MAX_PORTS {
+                        layout.output_elements()
+                    } else {
+                        layout.elements()
+                    };
+                    if index % MAX_PORTS >= elements.len() {
                         continue;
                     }
                     let port = index % MAX_PORTS;
@@ -149,31 +180,24 @@ impl NativeSession {
                     } else {
                         width
                     };
-                    let shape = [extent as i64];
-                    let range = layout.active_range(port, extent);
+                    let range = if is_output {
+                        layout.output_range(port, extent)
+                    } else {
+                        layout.active_range(port, extent)
+                    };
                     let offset = regions.offset(
                         index >= MAX_PORTS,
                         range.clone(),
-                        layout.elements()[port].byte_width() as usize,
+                        elements[port].byte_width() as usize,
                     )?;
                     let region = io.add(offset).cast();
-                    check(
+                    *slot = binding.create(
                         api,
-                        (api.CreateTensorWithDataAsOrtValue)(
-                            memory,
-                            region,
-                            range.len(),
-                            shape.as_ptr(),
-                            if is_output {
-                                layout.output_rank()
-                            } else {
-                                layout.rank()
-                            },
-                            signature::element(layout, port),
-                            slot,
-                        ),
+                        memory,
+                        layout.port(is_output, port),
+                        region,
+                        range.len(),
                     )?;
-                    storage::verify(api, *slot, region, range.len())?;
                 }
                 bindings.push(Bindings { input, output });
             }
@@ -190,17 +214,11 @@ impl NativeSession {
         })
     }
     pub fn infer(&mut self, values: &[u8]) -> Result<&[u8], NativeBackingRefusal> {
-        let count = self.layout.count();
-        let mut input_names = [ptr::null(); MAX_PORTS];
-        let mut output_names = [ptr::null(); MAX_PORTS];
-        for i in 0..count {
-            input_names[i] = self.layout.inputs()[i].as_ptr();
-            output_names[i] = self.layout.outputs()[i].as_ptr();
-        }
+        let count = self.layout.outputs().len();
         let bytes = values.len();
         let width = self.layout.width_for(bytes)?;
         let output_width = self.layout.output_width(width);
-        let output_bytes = self.layout.payload_bytes(output_width);
+        let output_bytes = self.layout.output_payload_bytes(output_width);
         let binding = &self.bindings[self
             .layout
             .widths()
@@ -214,41 +232,57 @@ impl NativeSession {
             // Pre-fill each output with the complement of its expected
             // bytes so an unwritten port cannot pass even for an all-ones input.
             let output = std::slice::from_raw_parts_mut(self.output_base, output_bytes);
-            for i in 0..count {
-                let source = &values[self.layout.active_range(self.layout.source_index(i), width)];
-                for (dst, src) in output[self.layout.active_range(i, output_width)]
-                    .iter_mut()
-                    .zip(source.iter().cycle())
-                {
-                    *dst = !*src;
+            if self.layout == Layout::Window {
+                output.fill(0xff);
+            } else {
+                for i in 0..count {
+                    let source =
+                        &values[self.layout.active_range(self.layout.source_index(i), width)];
+                    for (dst, src) in output[self.layout.output_range(i, output_width)]
+                        .iter_mut()
+                        .zip(source.iter().cycle())
+                    {
+                        *dst = !*src;
+                    }
                 }
             }
         }
-        let inputs = binding.input.map(|p| p.cast_const());
         let mut outputs = binding.output;
+        // SAFETY: the selected width owns all active input and output
+        // bindings. Fixed profiles never request runtime-owned storage.
         unsafe {
-            check(
+            run::bound(
                 self.api,
-                (self.api.Run)(
-                    self.session,
-                    ptr::null(),
-                    input_names.as_ptr(),
-                    inputs.as_ptr(),
-                    count,
-                    output_names.as_ptr(),
-                    count,
-                    outputs.as_mut_ptr(),
-                ),
+                self.session,
+                self.layout,
+                &binding.input,
+                &mut outputs,
             )?;
         }
         if outputs != binding.output {
             return Err(NativeBackingRefusal::InvalidOutput);
         }
-        // SAFETY: synchronous Run completed into the original bindings.
-        // Preparation checked the pointer and exact extent for this width.
+        for (port, &value) in outputs[..count].iter().enumerate() {
+            let range = self.layout.output_range(port, output_width);
+            // SAFETY: preparation admitted each range in this mapping.
+            // Run has returned and the original bindings remain live.
+            unsafe {
+                storage::result_span(
+                    self.api,
+                    value,
+                    range.len(),
+                    Some(self.output_base.add(range.start).cast()),
+                )?;
+            }
+        }
+        // SAFETY: every active output still covers its exact CPU region.
         // The worker owns the mapping for the session lifetime. Borrowing
         // the session prevents another Run while the reply is being packed.
-        Ok(unsafe { std::slice::from_raw_parts(self.output_base, output_bytes) })
+        let output = unsafe { std::slice::from_raw_parts(self.output_base, output_bytes) };
+        if self.layout == Layout::Window && !self.layout.valid_output(output) {
+            return Err(NativeBackingRefusal::InvalidOutput);
+        }
+        Ok(output)
     }
 }
 unsafe fn check(api: &OrtApi, status: OrtStatusPtr) -> Result<(), NativeBackingRefusal> {

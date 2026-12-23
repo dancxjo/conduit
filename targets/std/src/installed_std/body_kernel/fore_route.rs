@@ -248,10 +248,12 @@ impl<'a> BodyForeRoute<'a> {
         let maximum_items = u16::try_from(maximum_deliveries)
             .map_err(|_| "Body Fore delivery Sign capacity overflow")?
             .max(self.inputs.input_items());
-        external_fore_feeder::remote_sign_items_with_current_capacity(
+        external_fore_feeder::remote_sign_items_with_input_lifetimes(
             &self.ports,
             maximum_items,
             self.current_capacity,
+            None,
+            |port| self.inputs.input_items_for_port(port, maximum_items),
         )
     }
 

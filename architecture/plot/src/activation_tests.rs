@@ -203,7 +203,9 @@ fn select_specialization_keeps_the_exact_predicate_but_outputs_the_retained_item
     let activation = select.gears[0].activation.as_ref().unwrap();
     assert_eq!(
         activation.mode,
-        crate::ActivationSyntax::Select { maximum_items: 4 }
+        crate::ActivationSyntax::Select {
+            maximum_items: crate::ActivationCapacity::Exact(4)
+        }
     );
     assert_eq!(
         activation.input.value_kind.as_str(),
@@ -380,4 +382,47 @@ fn scan_refuses_a_unary_combine_plot_instead_of_faking_unary_activation() {
     let error =
         check_syntax_document(&parse_syntax_document(&source), &StartupCatalog::new()).unwrap_err();
     assert_eq!(error.code, "CND-FRM-065");
+}
+
+#[test]
+fn one_authored_fold_specializes_two_exact_u16_capacities() {
+    let source = FOLD_SOURCE
+        .replace("initial: U64", "initial: U64\n capacity: U16")
+        .replace("maximum-items = 4", "maximum-items = capacity")
+        .replace(
+            "folded: flow/fold-integers(initial = 7)",
+            "small: flow/fold-integers(initial = 7, capacity = 3)\n large: flow/fold-integers(initial = 7, capacity = 64)",
+        );
+    let checked =
+        check_syntax_document(&parse_syntax_document(&source), &StartupCatalog::new()).unwrap();
+    let expanded = crate::expand_canonical_plot(&checked, "main", &ProfileCatalog::new()).unwrap();
+    expanded.validate_expansion().unwrap();
+    let capacities = expanded
+        .activations
+        .iter()
+        .map(|activation| {
+            (
+                activation.owner_gear_id.as_str(),
+                activation.mode.maximum_items(),
+            )
+        })
+        .collect::<alloc::collections::BTreeMap<_, _>>();
+    assert_eq!(capacities.get("main/small/folder"), Some(&Some(3)));
+    assert_eq!(capacities.get("main/large/folder"), Some(&Some(64)));
+
+    let zero = source.replace("capacity = 3", "capacity = 0");
+    let checked =
+        check_syntax_document(&parse_syntax_document(&zero), &StartupCatalog::new()).unwrap();
+    assert!(crate::expand_canonical_plot(&checked, "main", &ProfileCatalog::new()).is_err());
+
+    for invalid in [
+        source.replace("capacity = 3", "capacity = 65536"),
+        source.replace("capacity: U16", "capacity: U64"),
+        source.replace("maximum-items = capacity", "maximum-items = items"),
+    ] {
+        assert!(
+            check_syntax_document(&parse_syntax_document(&invalid), &StartupCatalog::new())
+                .is_err()
+        );
+    }
 }

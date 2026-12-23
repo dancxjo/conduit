@@ -155,9 +155,12 @@ mod flow_coalesce_finite_back;
 mod flow_collect_back;
 mod flow_join_by_key_back;
 mod flow_merge_text_back;
+mod flow_singleton_back;
+mod flow_traverse_back;
 mod flow_zip_back;
 mod fore_sign_storage;
 mod json_snapshot_back;
+pub(crate) mod local_collection_operations;
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use json_snapshot_back::prepare_json_snapshot_for_allocation_test;
 mod durable_state_host;
@@ -1060,7 +1063,7 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
             }
         }
         if accepted_stop.is_none() {
-            fore_inputs.feed_next(&mut scheduler)?;
+            fore_inputs.feed_next(scheduler.as_mut())?;
         }
         while let Some(cancellation) = scheduler.next_host_cancellation() {
             let cancelled_operation = host_calls

@@ -1,19 +1,8 @@
-//! Shared recorded-clip proof through the local Whisper adapter.
-pub(super) fn whisper_adapter() -> super::host::hosted_speech_recognition::WhisperSpeechAdapter {
-    use super::host::hosted_speech_recognition::{
-        read_language_coverage, WhisperDiscovery, WhisperLimits,
-    };
-    let root = std::path::PathBuf::from(std::env::var_os("CONDUIT_PROOF_WHISPER_DIR").unwrap());
-    WhisperDiscovery::inspect(root.join("whisper-cli"), root.join("ggml-tiny.en.bin"))
-        .unwrap()
-        .declare_language_coverage(read_language_coverage(&root.join("coverage.bin")).unwrap())
-        .unwrap()
-        .initialize(WhisperLimits::clip_recognition(
-            4,
-            std::time::Duration::from_secs(10),
-        ))
-        .unwrap()
-}
+//! Recorded-clip proof through the local Whisper adapter.
+#[path = "whisper_adapter.rs"]
+pub(super) mod equipment;
+use super::host;
+pub(super) use equipment::whisper_adapter;
 
 pub(super) fn recorded_samples(input: &str) -> Vec<i16> {
     let bytes = std::fs::read(std::env::var_os(input).unwrap()).unwrap();
@@ -41,7 +30,7 @@ pub(super) fn whisper_turn(
     .unwrap();
     // Prepare the recorded turn outside the observer. This measures the adapter
     // separately and never waits for a child process in the Body scheduler.
-    super::controlled::prepare(samples, sequence, |clip| {
+    super::controlled::prepare_at(samples, sequence * samples.len() as u64, |clip| {
         let start = std::time::Instant::now();
         let result = adapter.recognize_clip(clip, &language, || false).unwrap();
         eprintln!("Whisper clip recognized in {:?}", start.elapsed());

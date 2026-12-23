@@ -48,6 +48,8 @@ pub enum CheckSuite {
     SemanticEffects,
     /// Check fixed-profile DSP, conversion, closing-Flow and owned-memory contracts.
     FixedNumericDsp,
+    /// Run bounded authored numerical collections and their native reference proof.
+    NumericalCollections,
     /// Check Crib/Stem preparation and bounded reviewed Linux source building.
     #[value(name = "crib-preparation", alias = "creche-preparation")]
     CrechePreparation,
@@ -83,6 +85,8 @@ pub enum CheckSuite {
     ModelNativeBacking,
     /// Prove actual native CPU named inference through Source/Plan/Play and finite parent storage.
     ModelNativeInference,
+    /// Exercise the explicitly supplied window encoder with synthetic waveforms.
+    ModelNativeWindow,
     /// Prove exact Angle-to-radian reference transport and certified numerical realization.
     AngleReference,
     /// Prove first-class physical values, derived quantities and installed Plan/Play.

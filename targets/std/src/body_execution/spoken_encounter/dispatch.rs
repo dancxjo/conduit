@@ -15,6 +15,8 @@ pub struct SpokenObservation<'a> {
     pub face: &'a Face,
     pub show: &'a MaskShow,
     pub turn: &'a PlaybackEchoTurn<'a>,
+    /// Monotonic within this owner encounter across Mask refreshes.
+    /// Retries keep their original sequence until admission.
     pub sequence: u64,
     pub now: Instant,
 }
@@ -30,9 +32,15 @@ pub enum OwnerSpokenRoute<'a> {
 pub struct PendingSpokenChat<'a> {
     owner: &'a mut OwnerEncounter<ActiveSpokenFollowUp>,
     action: SpokenChatAction,
+    sequence: u64,
 }
 
 impl OwnerEncounter<ActiveSpokenFollowUp> {
+    fn accept(&mut self, sequence: u64) {
+        self.last_admitted = Some(sequence);
+        self.follow.accept_observed();
+    }
+
     fn check_face(
         &self,
         session: &BodyLifecycleSession,
@@ -64,6 +72,14 @@ impl OwnerEncounter<ActiveSpokenFollowUp> {
         input: SpokenObservation<'_>,
     ) -> Result<OwnerSpokenRoute<'_>, EncounterRefusal> {
         self.check_face(session, input.face)?;
+        // Reject replay before observing its clock or mutating the reader.
+        // Perception alone and unsuccessful submissions consume no admission.
+        if self
+            .last_admitted
+            .is_some_and(|last| input.sequence <= last)
+        {
+            return Err(EncounterRefusal::StaleObservation);
+        }
         let encounter = self.turn(session, input.now)?;
         let routed = mask
             .route_encounter(
@@ -78,13 +94,14 @@ impl OwnerEncounter<ActiveSpokenFollowUp> {
             SpokenRecognitionInteraction::PerceptionOnly => OwnerSpokenRoute::PerceptionOnly,
             SpokenRecognitionInteraction::Reading(result) => {
                 if result.reading {
-                    self.follow.accept_observed();
+                    self.accept(input.sequence);
                 }
                 OwnerSpokenRoute::Reading(result)
             }
             SpokenRecognitionInteraction::Chat(action) => {
                 OwnerSpokenRoute::Chat(PendingSpokenChat {
                     owner: self,
+                    sequence: input.sequence,
                     action,
                 })
             }
@@ -112,7 +129,7 @@ impl PendingSpokenChat<'_> {
             .action
             .submit_to_resident_chat(committed, face, show, queue)?;
         if matches!(admission, BodyLiveForeAdmission::Accepted { .. }) {
-            self.owner.follow.accept_observed();
+            self.owner.accept(self.sequence);
         }
         Ok((self.action, admission))
     }

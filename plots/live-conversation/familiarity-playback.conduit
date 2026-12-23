@@ -1,0 +1,15 @@
+# Decide only whether this clip is clear of the Body's own playback for
+# speaker comparison. Independent words may still reach Chat during playback.
+# The owner must account for all local output over this exact interval.
+# A missing reference by itself cannot distinguish quiet from lost evidence.
+type FamiliarityPlaybackEvidence = {
+    playback_accounted_for: Boolean
+    capture_frames: Count
+    playback_reference_frames: Count
+}
+plot familiarity-playback (
+    >> evidence: FamiliarityPlaybackEvidence
+    clear: Boolean >>
+) = (
+    .playback_accounted_for && .capture_frames > 0 && .playback_reference_frames == 0
+)

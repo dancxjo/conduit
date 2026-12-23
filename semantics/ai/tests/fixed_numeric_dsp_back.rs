@@ -12,6 +12,79 @@ use conduit_kernel::{
 mod fixture;
 use conduit_ai::fixed_numeric_dsp_back::FixedDspBack;
 use fixture::{frame, gear, plan};
+fn source_norm_finish() -> (
+    StructuredInfoType,
+    conduit_plot::PreparedPortableExpressionEvaluator,
+) {
+    use conduit_plot::*;
+    let source = include_str!("../finite_float_norm.conduit");
+    let types = source
+        .split_once("type NormTotal")
+        .unwrap()
+        .1
+        .split_once("plot numeric/sum-square")
+        .unwrap()
+        .0;
+    let finish = source
+        .split_once("plot numeric/finish-norm")
+        .unwrap()
+        .1
+        .split_once("plot numeric/retain-norm-result")
+        .unwrap()
+        .0;
+    let source = format!("type NormTotal{types}plot numeric/finish-norm{finish}");
+    let checked =
+        check_syntax_document(&parse_syntax_document(&source), &StartupCatalog::new()).unwrap();
+    let expanded = expand_canonical_plot_for_authoring(
+        &checked,
+        "numeric/finish-norm",
+        &ProfileCatalog::new(),
+    )
+    .unwrap();
+    let ConfigurationValue::Text(encoded) = &expanded.expanded.gears[0].configuration[0].value
+    else {
+        panic!("norm finalization program");
+    };
+    let program = PortableExpressionProgram::from_canonical_hex(encoded).unwrap();
+    (
+        program.input_type.clone(),
+        PreparedPortableExpressionEvaluator::new(&program).unwrap(),
+    )
+}
+
+fn authored_norm_length(
+    squared: f32,
+    ty: &StructuredInfoType,
+    evaluator: &mut conduit_plot::PreparedPortableExpressionEvaluator,
+) -> f64 {
+    let field = StructuredFieldValue::new(
+        "squared",
+        StructuredInfoValue::leaf(
+            StructuredInfoType::leaf(kind_id(F64_INFO_ID)).unwrap(),
+            f64::from(squared).to_le_bytes().to_vec(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let input = StructuredInfoValue::record(ty.clone(), vec![field])
+        .unwrap()
+        .canonical_bytes()
+        .unwrap();
+    let outcome =
+        StructuredInfoValue::from_canonical_bytes(evaluator.evaluate(&input).unwrap()).unwrap();
+    let StructuredInfoValueShape::Variant {
+        tag: "length",
+        payload,
+    } = outcome.shape()
+    else {
+        panic!("nonzero finite source norm");
+    };
+    let StructuredInfoValueShape::Leaf(bytes) = payload.shape() else {
+        panic!("F64 length");
+    };
+    f64::from_le_bytes(bytes.try_into().unwrap())
+}
+
 #[test]
 fn selected_closing_flow_sqrt_stages_three_frames_and_refuses_domain_without_progress() {
     let plan = plan(FixedDspOperation::Sqrt1, true);
@@ -21,6 +94,7 @@ fn selected_closing_flow_sqrt_stages_three_frames_and_refuses_domain_without_pro
     let ty = fixed_numeric_type("NumericF32Vector1").unwrap();
     let mut codec = FixedF32VectorCodec::<1>::prepare(&ty).unwrap();
     let decoder = FixedF32VectorCodec::<1>::prepare(&ty).unwrap();
+    let (norm_type, mut source_norm) = source_norm_finish();
     for (i, value) in [4., 9., 16.].into_iter().enumerate() {
         let bytes = codec.encode(&[value]).unwrap();
         let inputs = StepInputBytes::test_frame([Some(bytes), None, None, None], None);
@@ -40,6 +114,10 @@ fn selected_closing_flow_sqrt_stages_three_frames_and_refuses_domain_without_pro
             )
             .unwrap();
         assert_eq!(output, [i as f32 + 2.]);
+        assert_eq!(
+            f64::from(output[0]),
+            authored_norm_length(value, &norm_type, &mut source_norm)
+        );
         <FixedDspBack<1, 1> as StepBack<4>>::step_committed(&mut back);
         assert_eq!(back.committed_frames(), i as u64 + 1);
     }

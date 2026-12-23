@@ -167,6 +167,11 @@ pub(super) fn evaluate_scoped<'a>(
         PreparedOperation::TextMaterial(operand) => {
             evaluate_scoped(operand, input, input_kind, locals)?
         }
+        PreparedOperation::FiniteFloat { call, operand } => {
+            let value = evaluate_scoped(operand, input, input_kind, locals)?;
+            let encoded = call.evaluate(value.as_slice()).ok_or(Refusal::Arithmetic)?;
+            PrimitiveValue::new(expected, &encoded)?
+        }
         PreparedOperation::Widen(operand) => {
             let operand = evaluate_scoped(operand, input, input_kind, locals)?;
             primitive::evaluate_widen(expected, &operand)?

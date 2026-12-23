@@ -114,7 +114,7 @@ pub(super) fn prepare_scoped(
         }
         PortableExpressionOperation::Binding { initializer, body } => {
             if locals.len() >= conduit_core::MAXIMUM_STRUCTURED_INFO_DEPTH
-                || !scalar_tape::supported(leaf_kind(&initializer.value_type)?)
+                || !primitive::supports_inline_local(leaf_kind(&initializer.value_type)?)
                 || body.value_type != node.value_type
             {
                 return Err(Refusal::InvalidProgram);
@@ -160,6 +160,24 @@ pub(super) fn prepare_scoped(
             if kind == "text/material" =>
         {
             text_material::prepare(node, arguments, input_type, prepared_input)?
+        }
+        PortableExpressionOperation::SemanticCall {
+            kind: call,
+            arguments,
+        } if crate::expression_float::FiniteFloatCall::from_name(call).is_some() => {
+            let call = crate::expression_float::FiniteFloatCall::from_name(call)
+                .ok_or(Refusal::InvalidProgram)?;
+            let [argument] = arguments.as_slice() else {
+                return Err(Refusal::InvalidProgram);
+            };
+            let operand = child(argument)?;
+            if kind != PrimitiveInfoKind::F64 || kind_name(operand.kind) != call.source_kind() {
+                return Err(Refusal::InvalidProgram);
+            }
+            PreparedOperation::FiniteFloat {
+                call,
+                operand: Box::new(operand),
+            }
         }
         PortableExpressionOperation::SemanticCall {
             kind: call,

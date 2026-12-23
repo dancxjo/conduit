@@ -105,9 +105,26 @@ impl Snapshot {
             .map(|r| (r.start, r.end))
             .ok_or(NativeBackingRefusal::InvalidLedger)
     }
+    /// Reconstruct the ledger from this process map under a locally selected
+    /// profile. A matching total does not establish span or pool identity.
+    pub fn verify_ledger(
+        &self,
+        profile: &str,
+        reported: &BackingLedger,
+    ) -> Result<(), NativeBackingRefusal> {
+        let observed = self.ledger(
+            profile,
+            reported.fixed_io_span,
+            reported.execution_stack_span,
+        )?;
+        if &observed != reported {
+            return Err(NativeBackingRefusal::InvalidLedger);
+        }
+        Ok(())
+    }
     pub fn ledger(
         &self,
-        layout: crate::native_model_backing::Layout,
+        profile: &str,
         io: BackingSpan,
         stack: BackingSpan,
     ) -> Result<BackingLedger, NativeBackingRefusal> {
@@ -209,7 +226,7 @@ impl Snapshot {
             pool_hash.update(p.end.to_le_bytes());
         }
         Ok(BackingLedger {
-            profile: layout.backing_profile().into(),
+            profile: profile.into(),
             private_bytes: private,
             immutable_file_bytes: immutable,
             image_mapping_bytes: image,
@@ -344,7 +361,11 @@ mod tests {
             ],
         };
         let ledger = snapshot
-            .ledger(crate::native_model_backing::Layout::Scalar, io, stack)
+            .ledger(
+                crate::native_model_backing::Layout::Scalar.backing_profile(),
+                io,
+                stack,
+            )
             .unwrap();
         assert_eq!(ledger.shared_pool.capacity_bytes, 4096);
         assert_eq!(ledger.immutable_file_bytes, 0x4000);
@@ -356,7 +377,11 @@ mod tests {
         assert_ne!(
             ledger.shared_pool.pool_identity,
             other_domain
-                .ledger(crate::native_model_backing::Layout::Scalar, io, stack)
+                .ledger(
+                    crate::native_model_backing::Layout::Scalar.backing_profile(),
+                    io,
+                    stack
+                )
                 .unwrap()
                 .shared_pool
                 .pool_identity

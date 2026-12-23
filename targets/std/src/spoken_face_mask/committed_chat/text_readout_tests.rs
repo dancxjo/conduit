@@ -105,3 +105,71 @@ fn fresh_mask_waits_for_the_admitted_turn_and_skips_retained_history() {
         );
     }
 }
+
+#[test]
+fn closed_reply_drains_only_after_its_exact_rows_and_never_retries_cancellation() {
+    use super::SpokenReplyProgress::*;
+    let mut chat = ChatFaceState::new(ChatFaceConfiguration {
+        title: "Chat".into(),
+        history_label: "History".into(),
+        input_label: "Message".into(),
+        submit_label: "Send".into(),
+        status_label: "Connection".into(),
+        maximum_history_items: 8,
+        maximum_message_bytes: 256,
+    })
+    .unwrap();
+    let id = "turn/current";
+    chat.receive_committed_human(id, b"Hello").unwrap();
+    let open = chat.face().unwrap();
+    let opening = available_mask_show(&open);
+    let mut reader = SpokenFaceSession::new(open.clone(), opening.clone()).unwrap();
+    assert_eq!(
+        reader.poll_body_reply_for_turn(&open, &opening, id),
+        Ok(Waiting)
+    );
+    for (index, text) in [(0, "One."), (1, "Two.")] {
+        chat.receive_reply_for_current_turn(
+            BodyChatReplySegment::new(index, text.into(), 1).unwrap(),
+        )
+        .unwrap();
+    }
+    chat.finish_body_reply_stream().unwrap();
+    let face = chat.face().unwrap();
+    let show = available_mask_show(&face);
+    reader.refresh_silently(face.clone(), show.clone()).unwrap();
+    assert!(reader
+        .poll_body_reply_for_turn(&open, &opening, id)
+        .is_err());
+    assert_eq!(
+        reader.poll_body_reply_for_turn(&face, &show, "turn/other"),
+        Ok(Waiting)
+    );
+    for index in 0..2 {
+        assert_eq!(
+            reader.poll_body_reply_for_turn(&face, &show, id),
+            Ok(Segment(ChatReplyPosition { turn: 1, index }))
+        );
+        assert_eq!(
+            reader.poll_body_reply_for_turn(&face, &show, id),
+            Err(SpokenFaceRefusal::SpeechPressure)
+        );
+        reader.take_text_readout().unwrap().unwrap();
+    }
+    assert_eq!(
+        reader.poll_body_reply_for_turn(&face, &show, id),
+        Ok(SourceClosed)
+    );
+    let mut cancelled = SpokenFaceSession::new(face.clone(), show.clone()).unwrap();
+    let first = ChatReplyPosition { turn: 1, index: 0 };
+    assert_eq!(
+        cancelled.poll_body_reply_for_turn(&face, &show, id),
+        Ok(Segment(first))
+    );
+    cancelled.next_segment().unwrap().unwrap();
+    cancelled.acknowledge(SpokenDelivery::Cancelled).unwrap();
+    assert_eq!(
+        cancelled.poll_body_reply_for_turn(&face, &show, id),
+        Ok(Interrupted(first))
+    );
+}

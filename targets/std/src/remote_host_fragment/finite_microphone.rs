@@ -1,12 +1,16 @@
 //! Prepared microphone provider state and one bounded poll per member turn.
 use super::*;
+use crate::hosted_microphone::{
+    FiniteCaptureSource, QualifiedRecognitionInterval, RecognitionInterval,
+};
 use crate::installed_std::finite_microphone_host::{FiniteMicrophoneHost, Pull, PullError};
 use conduit_core::PlannedGear;
 use conduit_kernel::{scheduler::HostCallCancellation, HostCallDisposition, HostCallOutcome};
-use sha2::{Digest, Sha256};
 
 pub(super) struct RemoteFiniteMicrophone {
     host: FiniteMicrophoneHost,
+    source: Option<FiniteCaptureSource>,
+    accepted_frames: u64,
     pending: Option<HostCallRequest>,
 }
 
@@ -57,23 +61,42 @@ impl StdHost {
         let Some(placement) = self.finite_microphone_placement(fragment)? else {
             return Ok(None);
         };
-        let mut clock = Sha256::new();
-        clock.update(b"conduit/finite-microphone-clock@1\0");
-        for identity in [
-            play.active_play_id.as_str(),
-            placement.placement_id.as_str(),
-        ] {
-            clock.update((identity.len() as u64).to_le_bytes());
-            clock.update(identity.as_bytes());
+        if play.plan_id != fragment.plan_id
+            || play.host_id != fragment.host_id
+            || play.boot_id != fragment.boot_id
+        {
+            return Err("finite microphone belongs to a different Plan, Host or Boot".into());
         }
-        let digest = clock.finalize();
-        let clock = u64::from_le_bytes(digest[..8].try_into().expect("eight clock bytes")).max(1);
+        let source = FiniteCaptureSource::bind(play, &placement.placement_id)
+            .ok_or("invalid finite microphone capture identity")?;
         let adapter = self.microphone.as_ref().unwrap();
-        let host = FiniteMicrophoneHost::prepare(adapter, clock).map_err(|e| e.to_string())?;
+        let host =
+            FiniteMicrophoneHost::prepare(adapter, source.clock()).map_err(|e| e.to_string())?;
         Ok(Some(Box::new(RemoteFiniteMicrophone {
             host,
+            source: Some(source),
+            accepted_frames: 0,
             pending: None,
         })))
+    }
+
+    /// Correlate a clip already bound by the capture branch with the selected
+    /// producer. Clock and extent checks alone do not authenticate samples
+    /// or authorize enrollment. A completed stream remains queryable until
+    /// retirement, but cancelled providers cannot qualify another result.
+    pub fn qualify_remote_microphone_interval(
+        &self,
+        fragment: &AdmittedRemoteFragment,
+        interval: RecognitionInterval,
+    ) -> Option<QualifiedRecognitionInterval> {
+        if !fragment.matches_current_host(self.advertisement()) {
+            return None;
+        }
+        let capture = fragment.finite_microphone.as_ref()?;
+        if !interval.ends_within(capture.accepted_frames) {
+            return None;
+        }
+        capture.source?.qualify(interval)
     }
 
     pub(super) fn stage_remote_finite_microphone(
@@ -122,6 +145,7 @@ impl StdHost {
             .ok_or("finite microphone adapter retired")?;
         let view = fragment.runtime.host_request_view(request)?;
         let maximum = view.maximum_output_bytes;
+        let mut accepted_frames = capture.accepted_frames;
         let output = match capture
             .host
             .poll(adapter, request.request, view.input, cancelled)
@@ -131,6 +155,16 @@ impl StdHost {
                 if bytes.len() > maximum as usize {
                     return Err("finite microphone block exceeds its admitted output".into());
                 }
+                let (header, _) = conduit_audio::PcmFrameHeader::decode_frame(bytes)
+                    .map_err(|_| "invalid microphone block")?;
+                if header.start_frame() != accepted_frames
+                    || capture.source.map(|source| source.clock()) != Some(header.clock_id())
+                {
+                    return Err("microphone block is not contiguous with its producer".into());
+                }
+                accepted_frames = accepted_frames
+                    .checked_add(u64::from(header.frame_count()))
+                    .ok_or("microphone frame count overflow")?;
                 Some(fragment.runtime.store_host_value(bytes)?)
             }
             Ok(Pull::Complete) => None,
@@ -138,6 +172,7 @@ impl StdHost {
                 return Err("finite microphone pull identity differs".into())
             }
             Err(PullError::Provider(error)) => {
+                capture.source = None;
                 capture.host.cancel();
                 fragment.runtime.complete_host_call(
                     request,
@@ -158,6 +193,7 @@ impl StdHost {
         if !capture.host.acknowledge(request.request) {
             return Err("finite microphone completion acknowledgement differs".into());
         }
+        capture.accepted_frames = accepted_frames;
         capture.pending = None;
         Ok(true)
     }
@@ -179,6 +215,7 @@ impl AdmittedRemoteFragment {
         {
             return Ok(false);
         }
+        capture.source = None;
         capture.host.cancel();
         self.runtime.complete_host_call(
             request,
@@ -194,6 +231,7 @@ impl AdmittedRemoteFragment {
 
     pub(crate) fn retire_finite_microphone(&mut self) {
         if let Some(capture) = &mut self.finite_microphone {
+            capture.source = None;
             capture.host.cancel();
             capture.pending = None;
         }

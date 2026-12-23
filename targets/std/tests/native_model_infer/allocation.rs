@@ -1,8 +1,5 @@
 //! Count only the calling thread's ordinary Play; all output storage exists beforehand.
-use conduit_core::ConnectionTrack;
-use conduit_std_host::{
-    ExternalForeDelivery, ExternalForeOutputAdapter, KernelTimingPhase, TimerAdapter,
-};
+use conduit_std_host::{KernelTimingPhase, TimerAdapter};
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     cell::Cell,
@@ -73,33 +70,9 @@ impl TimerAdapter for Probe {
 pub fn stop() {
     ENABLED.with(|v| v.set(false));
 }
-pub struct Sink {
-    pub bytes: Box<[u8]>,
-    pub length: usize,
-    pub calls: usize,
-}
-impl Sink {
-    pub fn new() -> Self {
-        Self {
-            bytes: vec![0; 262144].into_boxed_slice(),
-            length: 0,
-            calls: 0,
-        }
-    }
-}
-impl ExternalForeOutputAdapter for Sink {
-    fn deliver(&mut self, value: ExternalForeDelivery) -> Result<(), String> {
-        if value.track == ConnectionTrack::Payload {
-            if value.bytes.len() > self.bytes.len() {
-                return Err("admitted output exhausted".into());
-            }
-            self.bytes[..value.bytes.len()].copy_from_slice(&value.bytes);
-            self.length = value.bytes.len();
-            self.calls += 1;
-        }
-        Ok(())
-    }
-}
+#[path = "../common/model_sink.rs"]
+mod model_sink;
+pub use model_sink::Sink;
 
 pub fn measure<T>(operation: impl FnOnce() -> T) -> (T, usize, usize) {
     CALLS.with(|v| v.set(0));

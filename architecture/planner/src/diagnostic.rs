@@ -8,7 +8,7 @@ pub fn structured_planner_diagnostic(
     plot: &CheckedPlot,
     error: &PlannerError,
 ) -> Option<StructuredDiagnosticV1> {
-    let (code, summary) = classification(error)?;
+    let (code, summary, correction) = classification(error)?;
     Some(
         StructuredDiagnosticV1::new(
             code,
@@ -24,41 +24,52 @@ pub fn structured_planner_diagnostic(
             }],
             BTreeMap::new(),
             vec!["planner-detail".into()],
-            vec!["host-local planner detail is redacted from the public diagnostic".into()],
+            vec![
+                correction.into(),
+                "host-local planner detail is redacted from the public diagnostic".into(),
+            ],
         )
         .expect("one planning diagnostic is within the fixed schema bounds"),
     )
 }
 
-fn classification(error: &PlannerError) -> Option<(&'static str, &'static str)> {
+fn classification(error: &PlannerError) -> Option<(&'static str, &'static str, &'static str)> {
     match error {
         PlannerError::UnknownCapability(_) => Some((
             "CND-PLN-006",
             "no semantically eligible front-compatible realization is available",
+            "Check that an available Host offers a Back for the checked Kind, Fore and semantic contract.",
         )),
         PlannerError::WrongKindContractRevision(_) => Some((
             "CND-PLN-015",
             "selected realization has a different semantic contract",
+            "Select a Back that implements the checked Kind revision, semantic laws and configuration contract.",
         )),
         PlannerError::IncompatibleCheckedFront(_) => Some((
             "CND-PLN-012",
             "selected realization has a different canonical checked front",
+            "Compare the checked and offered Fore roles, Types, timing and value contracts.",
         )),
         PlannerError::HardRealizationRequirementUnsatisfied(_) => Some((
             "CND-PLN-013",
             "selected realization does not satisfy a hard planning requirement",
+            "Select a Back that satisfies every hard planning requirement.",
         )),
         PlannerError::CurrentResourceObservationUnavailable(_) => Some((
             "CND-PLN-014",
             "no realization is admissible under current resource observations",
+            "Provide a current observation that satisfies the resource requirement or select another resource.",
         )),
         PlannerError::IncompatiblePortContract(_) => Some((
             "CND-PLN-011",
             "selected realization has an incompatible port contract",
+            "Compare the connected ports' Types, timing and capacity requirements.",
         )),
-        PlannerError::InvalidPlotIdentity(_) => {
-            Some(("CND-PLN-001", "checked plot identity is invalid"))
-        }
+        PlannerError::InvalidPlotIdentity(_) => Some((
+            "CND-PLN-001",
+            "checked plot identity is invalid",
+            "Check and expand the current Source before planning.",
+        )),
         _ => None,
     }
 }
@@ -96,6 +107,7 @@ mod tests {
         let json = serde_json::to_string(&diagnostic).unwrap();
         assert_eq!(diagnostic.code, "CND-PLN-012");
         assert!(diagnostic.summary.contains("canonical checked front"));
+        assert!(diagnostic.notes[0].contains("Fore roles"));
         assert!(!json.contains("host-local secret"));
         assert!(!json.contains("gear secret"));
         assert_eq!(diagnostic.source_document_id, "source-1");
@@ -128,6 +140,7 @@ mod tests {
             diagnostic.summary,
             "selected realization has a different semantic contract"
         );
+        assert!(diagnostic.notes[0].contains("semantic laws"));
     }
 
     #[test]

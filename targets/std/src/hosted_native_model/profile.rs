@@ -5,29 +5,37 @@ use conduit_core::ComputeServiceGuarantee;
 use conduit_data::*;
 use conduit_plot::rust_binding::{BoundedBytes, BoundedSequence};
 
-pub(super) fn artifact(layout: Layout) -> &'static str {
+fn artifact(layout: Layout, retain: bool) -> &'static str {
     match layout {
+        Layout::Window => "adapter/std-ort-1.23.2-cpu-window-f32@1",
         Layout::Expand => "adapter/std-ort-1.23.2-cpu-expand-f32@1",
         Layout::Scalar => "adapter/std-ort-1.23.2-cpu-inline-scalar-f32@1",
         Layout::Pair => "adapter/std-ort-1.23.2-cpu-inline-pair-f32@1",
+        Layout::Duplicate => "adapter/std-ort-1.23.2-cpu-inline-duplicate-f32@1",
         Layout::Mixed => "adapter/std-ort-1.23.2-cpu-inline-mixed@1",
+        Layout::Sequence if retain => "adapter/std-ort-1.23.2-cpu-retained-i64@1",
         Layout::Sequence => "adapter/std-ort-1.23.2-cpu-bounded-i64@1",
     }
 }
-fn identity(layout: Layout) -> &'static str {
+fn identity(layout: Layout, retain: bool) -> &'static str {
     match layout {
+        Layout::Window => "std/ort-cpu-window-f32@1",
         Layout::Expand => "std/ort-cpu-expand-f32@1",
         Layout::Scalar => "std/ort-cpu-inline-scalar-f32@1",
         Layout::Pair => "std/ort-cpu-inline-pair-f32@1",
+        Layout::Duplicate => "std/ort-cpu-inline-duplicate-f32@1",
         Layout::Mixed => "std/ort-cpu-inline-mixed@1",
+        Layout::Sequence if retain => "std/ort-cpu-retained-i64@1",
         Layout::Sequence => "std/ort-cpu-bounded-i64@1",
     }
 }
 fn determinism(layout: Layout) -> &'static str {
     match layout {
+        Layout::Window => "cpu/f32-window@1",
         Layout::Expand => "deterministic/f32-expand@1",
         Layout::Scalar => "deterministic/ieee754-f32-identity@1",
         Layout::Pair => "deterministic/ieee754-f32-swap@1",
+        Layout::Duplicate => "deterministic/ieee754-f32-duplicate@1",
         Layout::Mixed => "deterministic/i64-f32-identity@1",
         Layout::Sequence => "deterministic/i64-sequence-identity@1",
     }
@@ -66,49 +74,18 @@ pub(super) fn validate_model(
             layout.outputs(),
         ),
     ] {
-        if ports.len() != layout.count() || bindings.len() != layout.count() {
+        if ports.len() != expected.len() || bindings.len() != expected.len() {
             return Err(ModelComputeRefusal::UnsupportedShape);
         }
         for (index, port) in ports.iter().enumerate() {
-            if bindings[index].semantic_port != layout.names()[index]
-                || bindings[index].graph_name.as_bytes() != expected[index].to_bytes()
-            {
-                return Err(ModelComputeRefusal::UnsupportedShape);
-            }
-            let ModelValueConstraint::Tensor(value) = &port.value else {
-                return Err(ModelComputeRefusal::UnsupportedShape);
-            };
-            let tensor = value.constraint();
-            let rank = if output {
-                layout.output_rank()
+            let bytes = super::port::Port::installed(layout, output, index)
+                .check(port, &bindings[index])?;
+            let region = if output {
+                layout.output_range(index, layout.output_width(*layout.widths().last().unwrap()))
             } else {
-                layout.rank()
+                layout.range(index)
             };
-            let extent = if output && layout == Layout::Expand {
-                layout.output_bytes()
-            } else {
-                layout.range(index).len()
-            };
-            if port.identity.get() != layout.names()[index]
-                || port.semantic_kind.get() != "data/tensor@1"
-                || port.presence != ModelPortPresence::Required
-                || tensor.elements.get().as_slice() != [layout.elements()[index]]
-                || tensor.axes.get().len() != rank
-                || tensor.axes.get().iter().any(|axis| {
-                    axis.role != TensorAxisRole::Feature
-                        || !match &axis.dimension {
-                            ModelDimensionConstraint::Fixed(v) => {
-                                layout == Layout::Expand && *v.value() == Layout::EXPANDED as u64
-                            }
-                            ModelDimensionConstraint::Bounded(v) => {
-                                layout == Layout::Sequence && *v.minimum() == 1 && *v.maximum() == 2
-                            }
-                        }
-                })
-                || (layout == Layout::Expand
-                    && tensor.numeric_policy != ModelTensorNumericPolicy::FiniteOnly)
-                || tensor.maximum_bytes != extent as u64
-            {
+            if bytes != region.len() as u64 {
                 return Err(ModelComputeRefusal::UnsupportedShape);
             }
         }
@@ -117,20 +94,24 @@ pub(super) fn validate_model(
 }
 pub(super) const CPU_PROVIDER: &str = "CPUExecutionProvider";
 
-pub(super) fn runtime(layout: Layout, digest: [u8; 32]) -> ModelComputeRuntimeIdentity {
+pub(super) fn runtime(
+    layout: Layout,
+    digest: [u8; 32],
+    retain: bool,
+) -> ModelComputeRuntimeIdentity {
     ModelComputeRuntimeIdentity {
         provider_name: CPU_PROVIDER.into(),
         runtime_name: "onnxruntime".into(),
         runtime_version: "1.23.2".into(),
         runtime_build_identity: digest.iter().map(|b| format!("{b:02x}")).collect(),
-        adapter_artifact_identity: artifact(layout).into(),
+        adapter_artifact_identity: artifact(layout, retain).into(),
         device_evidence: "linux-x86_64-glibc/cpu/sequential".into(),
         precision_profile: precision(layout).into(),
     }
 }
-pub(super) fn offer(layout: Layout, bytes: u64) -> ModelComputeOffer {
+pub(super) fn offer(layout: Layout, bytes: u64, retain: bool) -> ModelComputeOffer {
     ModelComputeOffer {
-        identity: identity(layout).into(),
+        identity: identity(layout, retain).into(),
         supported_operations: vec![ModelComputeOperation::Inference],
         accepted_formats: vec![ONNX_FORMAT_PROFILE.into()],
         supported_elements: elements(layout),
@@ -185,51 +166,95 @@ pub(super) fn requirement(layout: Layout, bytes: u64) -> ModelComputeRequirement
     }
 }
 pub(super) fn output_template(layout: Layout, width: usize) -> NamedTensorBundle {
-    let zeros = [0; crate::native_model_backing::MAX_PAYLOAD];
+    let zeros = vec![0; layout.output_bytes()];
+    let width = layout.output_width(width);
+    let axes = match layout {
+        Layout::Window => vec![
+            (1, TensorAxisRole::Batch),
+            (width as u64, TensorAxisRole::Feature),
+        ],
+        Layout::Sequence => vec![(width as u64, TensorAxisRole::Feature)],
+        _ => Vec::new(),
+    };
     NamedTensorBundle::from_values(
         layout
-            .names()
+            .output_names()
             .iter()
             .enumerate()
             .map(|(index, name)| {
-                let element = layout.elements()[index];
-                let payload = &zeros[..layout.active_range(index, width).len()];
+                let element = layout.output_elements()[index];
+                let payload = &zeros[..layout.output_range(index, width).len()];
                 NamedTensor {
                     name: (*name).into(),
                     value: TensorValue {
                         element,
-                        dimensions: BoundedSequence::try_from_iter(
-                            (layout.rank() == 1).then_some(width as u64),
-                        )
-                        .unwrap(),
-                        axes: BoundedSequence::try_from_iter((layout.rank() == 1).then_some(
+                        dimensions: BoundedSequence::try_from_iter(axes.iter().map(|(n, _)| *n))
+                            .unwrap(),
+                        axes: BoundedSequence::try_from_iter(axes.iter().map(|(_, role)| {
                             TensorAxis {
-                                role: TensorAxisRole::Feature,
+                                role: role.clone(),
                                 identity: None,
                                 unit: None,
-                            },
-                        ))
+                            }
+                        }))
                         .unwrap(),
                         content_digest: tensor_content_digest(payload),
                         backing: TensorBacking::Inline(
-                            BoundedBytes::new(payload).expect("fixed scalar"),
+                            BoundedBytes::new(payload).expect("fixed tensor"),
                         ),
                     },
                 }
             })
             .collect(),
     )
-    .expect("fixed scalar template")
+    .expect("fixed tensor template")
 }
 pub(super) fn exact(
     layout: Layout,
     model: &ImportedOnnxResource,
     runtime: &ModelComputeRuntimeIdentity,
+    offer: &ModelComputeOffer,
 ) -> ExactImportedBackProfile {
+    let opset = if layout == Layout::Window { 20 } else { 18 };
+    let operators: &[&str] = match layout {
+        Layout::Window => &[
+            "Add",
+            "Cast",
+            "Concat",
+            "Constant",
+            "ConstantOfShape",
+            "Conv",
+            "Div",
+            "Equal",
+            "GRU",
+            "Gather",
+            "Gemm",
+            "Identity",
+            "If",
+            "LayerNormalization",
+            "Mul",
+            "Pad",
+            "Pow",
+            "ReduceL2",
+            "ReduceMean",
+            "ReduceSum",
+            "Relu",
+            "Reshape",
+            "STFT",
+            "Shape",
+            "Slice",
+            "Sqrt",
+            "Squeeze",
+            "Transpose",
+            "Unsqueeze",
+        ],
+        Layout::Expand => &["Expand"],
+        _ => &["Identity"],
+    };
     ExactImportedBackProfile {
-        profile_identity: identity(layout).into(),
+        profile_identity: offer.identity.clone(),
         implementation_identity: crate::hosted_model_infer::MODEL_INFER_IMPLEMENTATION.into(),
-        adapter_artifact_identity: artifact(layout).into(),
+        adapter_artifact_identity: runtime.adapter_artifact_identity.clone(),
         runtime: runtime.clone(),
         execution_profile: crate::hosted_model_infer::MODEL_INFER_PROFILE.into(),
         checkpoint: ImportedCheckpointIdentity::from_resource(model),
@@ -237,18 +262,16 @@ pub(super) fn exact(
         maximum_ir: 9,
         opsets: vec![ImportedOpsetRange {
             domain: "".into(),
-            minimum: 18,
-            maximum: 18,
+            minimum: opset,
+            maximum: opset,
         }],
-        operators: vec![OnnxOperator {
-            domain: "".into(),
-            name: if layout == Layout::Expand {
-                "Expand"
-            } else {
-                "Identity"
-            }
-            .into(),
-        }],
+        operators: operators
+            .iter()
+            .map(|name| OnnxOperator {
+                domain: String::new(),
+                name: (*name).into(),
+            })
+            .collect(),
     }
 }
 
@@ -257,10 +280,10 @@ mod tests {
     use super::*;
     #[test]
     fn pair_requires_its_own_limits_and_refuses_accelerator_demand() {
-        let pair = offer(Layout::Pair, 4096);
+        let pair = offer(Layout::Pair, 4096, false);
         let mut demand = requirement(Layout::Pair, 4096);
         assert_eq!(pair.admits(&demand), Ok(()));
-        assert!(offer(Layout::Scalar, 4096).admits(&demand).is_err());
+        assert!(offer(Layout::Scalar, 4096, false).admits(&demand).is_err());
         assert!(pair.admits(&requirement(Layout::Scalar, 4096)).is_err());
         demand.compute_class = PortableComputeClass::Accelerator;
         assert_eq!(
@@ -274,7 +297,7 @@ mod tests {
     }
     #[test]
     fn native_offer_cannot_select_other_tensor_geometry_precision_or_unreserved_memory() {
-        let offer = offer(Layout::Scalar, 4096);
+        let offer = offer(Layout::Scalar, 4096, false);
         let exact = requirement(Layout::Scalar, 4096);
         assert_eq!(offer.admits(&exact), Ok(()));
         for case in 0..4 {

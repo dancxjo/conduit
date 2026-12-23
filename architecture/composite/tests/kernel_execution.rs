@@ -26,6 +26,9 @@ use std::collections::BTreeMap;
 mod allocation;
 use allocation::allocations_during;
 
+#[path = "kernel_execution/fold_bridge.rs"]
+mod fold_bridge;
+
 const ECHO_KIND: &str = "test/kernel-composite-echo";
 const VALUE_KIND: &str = "value/bytes";
 const IMPLEMENTATION: &str = "test/kernel-composite-echo-v1";

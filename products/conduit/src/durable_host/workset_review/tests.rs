@@ -155,3 +155,47 @@ fn historical_review_cannot_make_obsolete_equipment_current_or_use_unbound_bytes
     assert!(installation_read::retained_body_for_review(&root).is_err());
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn workset_snapshot_checks_each_plot_and_refuses_repeated_hosts() {
+    assert!(parse(&[
+        "--remove-checked-plot",
+        "old",
+        "--placement-snapshot",
+        "host.json"
+    ])
+    .is_err());
+    let root = std::env::temp_dir().join(crate::durable_host::fresh_identity(
+        "review-snapshot",
+        "test",
+    ));
+    std::fs::create_dir_all(&root).unwrap();
+    let path = root.join("host.json");
+    let paths = std::slice::from_ref(&path);
+    let mut host = conduit_std_host::StdHost::new().advertisement().clone();
+    let source = crate::plot_source::parse("plot first {\n show: face/text(\"First\")\n \"one\" >> show\n}\nplot second {\n show: face/text(\"Second\")\n \"two\" >> show\n}.").unwrap();
+    let plots =
+        ["first", "second"].map(|name| source.expand_named_for_authoring(name).unwrap().expanded);
+    std::fs::write(&path, serde_json::to_vec(&host).unwrap()).unwrap();
+    check_snapshots(paths, &plots).unwrap();
+    assert!(check_snapshots(&[path.clone(), path.clone()], &plots)
+        .unwrap_err()
+        .contains("duplicate Host"));
+    host.capabilities.clear();
+    std::fs::write(&path, serde_json::to_vec(&host).unwrap()).unwrap();
+    let error = check_snapshots(paths, &plots).unwrap_err();
+    assert!(
+        error.contains("first") && error.contains("second") && error.contains("UnknownCapability"),
+        "{error}"
+    );
+    std::fs::write(&path, b"{}").unwrap();
+    assert!(check_snapshots(paths, &plots)
+        .unwrap_err()
+        .contains("invalid placement snapshot"));
+    assert!(
+        check_snapshots(&vec![path; conduit_body::MAX_BODY_PARTS + 1], &plots)
+            .unwrap_err()
+            .contains("count")
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}

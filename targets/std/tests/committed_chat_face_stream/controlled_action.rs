@@ -17,7 +17,16 @@ pub(crate) fn controlled_turn(text: &str, sequence: u64) -> PreparedTurn {
 }
 
 pub(crate) fn controlled_samples(text: &str, sequence: u64, samples: &[i16]) -> PreparedTurn {
-    prepare(samples, sequence, |clip| {
+    controlled_on_clock(text, sequence, samples, 8)
+}
+
+pub(crate) fn controlled_on_clock(
+    text: &str,
+    sequence: u64,
+    samples: &[i16],
+    clock: u64,
+) -> PreparedTurn {
+    prepare_clock(samples, sequence * samples.len() as u64, clock, |clip| {
         let result = conduit_tongues::recognized_result(
             Sha256::digest(clip).into(),
             clip.len() as u32,
@@ -30,17 +39,9 @@ pub(crate) fn controlled_samples(text: &str, sequence: u64, samples: &[i16]) -> 
 }
 
 pub(crate) struct PreparedTurn {
-    evidence: PlaybackEchoEvidence,
-    clip: Vec<u8>,
+    pub(super) evidence: PlaybackEchoEvidence,
+    pub(super) clip: Vec<u8>,
     recognition: Vec<u8>,
-}
-
-pub(crate) fn prepare(
-    raw: &[i16],
-    sequence: u64,
-    recognize: impl FnOnce(&[u8]) -> Vec<u8>,
-) -> PreparedTurn {
-    prepare_at(raw, sequence * raw.len() as u64, recognize)
 }
 
 pub(crate) fn prepare_at(
@@ -48,11 +49,19 @@ pub(crate) fn prepare_at(
     first_frame: u64,
     recognize: impl FnOnce(&[u8]) -> Vec<u8>,
 ) -> PreparedTurn {
+    prepare_clock(raw, first_frame, 8, recognize)
+}
+fn prepare_clock(
+    raw: &[i16],
+    first_frame: u64,
+    clock: u64,
+    recognize: impl FnOnce(&[u8]) -> Vec<u8>,
+) -> PreparedTurn {
     let mut derived = vec![0_i16; raw.len()];
-    let mut evidence = PlaybackEchoEvidence::new(7, 8, first_frame).unwrap();
+    let mut evidence = PlaybackEchoEvidence::new(7, clock, first_frame).unwrap();
     let mut projection = PreparedPlaybackProjection::new(
         7,
-        8,
+        clock,
         PcmRenderAlignmentBounds {
             acoustic_delay_ns: 0,
             acoustic_uncertainty_ns: 0,
@@ -78,7 +87,7 @@ pub(crate) fn prepare_at(
         16_000,
         PcmChannelLayout::Mono,
         1,
-        8,
+        clock,
         first_frame,
         false,
     )
@@ -115,15 +124,30 @@ impl PreparedTurn {
         show: &MaskShow,
         sequence: u64,
     ) -> Result<SpokenChatAction, String> {
+        self.route(face, show, sequence, None)
+    }
+
+    pub(crate) fn route(
+        &self,
+        face: &Face,
+        show: &MaskShow,
+        sequence: u64,
+        encounter: Option<super::host::spoken_face_mask::SpokenEncounterTurn<'_>>,
+    ) -> Result<SpokenChatAction, String> {
         let turn = self.qualified_turn();
         let mut mask = SpokenFaceSession::new(face.clone(), show.clone())
             .map_err(|why| format!("prepare recognized input: {why:?}"))?;
-        let routed = mask
-            .route_recognized_interaction(face, show, &turn, None, sequence)
-            .map_err(|why| format!("route recognized input: {why:?}"))?;
-        let SpokenRecognitionInteraction::Chat(action) = routed else {
-            return Err("recognition did not yield a Chat action".into());
-        };
-        Ok(action)
+        let routed = match encounter {
+            Some(policy) => mask.route_encounter(face, show, &turn, policy, sequence),
+            None => mask.route_recognized_interaction(face, show, &turn, None, sequence),
+        }
+        .map_err(|why| format!("route recognized input: {why:?}"))?;
+        match routed {
+            SpokenRecognitionInteraction::Chat(action) => Ok(action),
+            SpokenRecognitionInteraction::Reading(_) => {
+                Err("recognized a Face reading command".into())
+            }
+            SpokenRecognitionInteraction::PerceptionOnly => Err("no qualified user event".into()),
+        }
     }
 }

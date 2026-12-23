@@ -132,9 +132,73 @@ pub const STEPS: &[Step] = &[
         ],
     ),
 ];
+
+// Keep external checkpoint custody separate from the bundled fixture suite.
+pub const WINDOW: &[Step] = &[
+    // The integration target makes Cargo build the matching package binary
+    // before the private planned-capture check uses it in the same profile.
+    Step::new(
+        "model.native-window",
+        "Run the selected CPU encoder through ordinary Play with synthetic windows",
+        "cargo",
+        &[
+            "test",
+            "--locked",
+            "-p",
+            "conduit-std-host",
+            "--features",
+            "native-model-backing",
+            "--test",
+            "model_infer_window",
+            "--",
+            "--include-ignored",
+            "--test-threads=1",
+        ],
+    ),
+    Step::new(
+        "model.native-planned-capture",
+        "Encode the selected synthetic microphone Cord in the sealed worker",
+        "cargo",
+        &[
+            "test",
+            "--locked",
+            "-p",
+            "conduit-std-host",
+            "--features",
+            "native-model-backing",
+            "--lib",
+            "--",
+            "selected_window_runs_in_the_sealed_worker",
+            "--ignored",
+            "--test-threads=1",
+        ],
+    ),
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn window_builds_the_worker_before_the_private_capture_check() {
+        let [play, capture] = WINDOW else {
+            panic!("expected both window checks")
+        };
+        assert!(play
+            .args
+            .windows(2)
+            .any(|v| v == ["--test", "model_infer_window"]));
+        assert!(play.args.contains(&"--include-ignored"));
+        assert!(capture
+            .args
+            .contains(&"selected_window_runs_in_the_sealed_worker"));
+        for step in WINDOW {
+            assert!(step
+                .args
+                .windows(2)
+                .any(|v| v == ["--features", "native-model-backing"]));
+        }
+    }
+
     #[test]
     fn native_suite_includes_worker_and_layout_checks_alongside_transport() {
         let args = STEPS

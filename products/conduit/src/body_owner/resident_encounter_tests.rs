@@ -5,6 +5,9 @@ use host::body_execution::spoken_encounter::OwnerEncounter;
 use host::body_execution::spoken_follow_up::PreparedSpokenFollowUp;
 use std::time::Instant;
 
+#[path = "familiarity_introduction_tests.rs"]
+mod familiarity_introduction;
+
 const FOLLOW: &str = include_str!("../../../../plots/live-conversation/follow-up.conduit");
 const ENCOUNTER: &str = include_str!("../../../../plots/live-conversation/encounter.conduit");
 
@@ -148,11 +151,11 @@ pub(super) fn read_property(
     face: &conduit_face::Face,
     show: &conduit_face::MaskShow,
     input: &super::PreparedTurn,
-    property: &str,
+    (property, output): (&str, Option<&super::room::Output>),
     sequence: u64,
     current: &mut OwnerEncounter<host::body_execution::spoken_follow_up::ActiveSpokenFollowUp>,
     owner: &Owner,
-) {
+) -> bool {
     use conduit_std_host::spoken_face_mask::{
         SpokenDelivery, SpokenFaceSession, SpokenTurnOutcome,
     };
@@ -197,15 +200,14 @@ pub(super) fn read_property(
         panic!("missing name")
     };
     assert_eq!(name, "Pete Oakesworth");
-    let names = encounter.addresses;
-    assert!(
-        matches!(
-            names.detect(&message.text).unwrap(),
-            conduit_text::AddressDetection::Addressed(_)
-        ),
-        "missing address in {:?}",
-        message.text
-    );
+    let addressed = encounter
+        .addresses
+        .detect_spoken_borrowed(&message.text)
+        .unwrap()
+        .is_some_and(|(_, request)| !request.trim().is_empty());
+    if sequence == 2 && output.is_some() {
+        assert!(encounter.current_follow_up && !addressed);
+    }
     let routed = current
         .route(
             &owner.session,
@@ -219,6 +221,19 @@ pub(super) fn read_property(
             },
         )
         .unwrap();
+    if sequence == 1 && output.is_some() && !addressed {
+        assert!(matches!(routed, OwnerSpokenRoute::PerceptionOnly));
+        assert!(reader.take_text_readout().unwrap().is_none());
+        assert!(
+            !current
+                .turn(&owner.session, Instant::now())
+                .unwrap()
+                .current_follow_up
+        );
+        eprintln!("Perception only before address: {:?}", message.text);
+        return false;
+    }
+    assert!(addressed || (sequence == 2 && output.is_some()));
     assert!(
         matches!(routed, OwnerSpokenRoute::Reading(_)),
         "expected reading for {:?}",
@@ -230,6 +245,49 @@ pub(super) fn read_property(
             .unwrap()
             .current_follow_up
     );
+    // A new reader for the same Show cannot replay an admitted reading.
+    // Its future timestamp must neither expire nor extend the encounter.
+    for replay in [sequence, sequence - 1] {
+        let mut refreshed = SpokenFaceSession::new(face.clone(), show.clone()).unwrap();
+        assert!(matches!(
+            current.route(
+                &owner.session,
+                &mut refreshed,
+                SpokenObservation {
+                    face,
+                    show,
+                    turn: &turn,
+                    sequence: replay,
+                    now: Instant::now() + std::time::Duration::from_secs(60),
+                }
+            ),
+            Err(host::body_execution::spoken_encounter::EncounterRefusal::StaleObservation)
+        ));
+        assert!(refreshed.take_text_readout().unwrap().is_none());
+    }
+    assert!(
+        current
+            .turn(&owner.session, Instant::now())
+            .unwrap()
+            .current_follow_up
+    );
+    if let Some(lab) = output {
+        let readout = reader.take_text_readout().unwrap().unwrap();
+        assert_eq!(readout.show_id, show.show_id.as_str());
+        assert_eq!(readout.face_revision, face.revision);
+        let [text] = readout.clauses.as_slice() else {
+            panic!("one property expected")
+        };
+        if property == conduit_face::BODY_CANONICAL_NAME_PROPERTY {
+            assert_eq!(text, "My name is Pete Oakesworth.");
+        } else {
+            assert_eq!(property, "local-time");
+            assert!(text.starts_with("It is "));
+        }
+        eprintln!("Resident {property} reading: {text:?}");
+        lab.send(sequence, 0, text);
+        return true;
+    }
     let packet = reader.next_segment().unwrap().unwrap();
     assert_eq!(packet.show_id, show.show_id.as_str());
     assert_eq!(packet.face_revision, face.revision);
@@ -247,6 +305,7 @@ pub(super) fn read_property(
         .unwrap()
         .unwrap();
     assert_eq!(receipt.outcome, SpokenTurnOutcome::Cancelled);
+    true
 }
 
 fn assert_unadmitted_stays_closed(
@@ -320,3 +379,8 @@ fn assert_unadmitted_stays_closed(
 
 #[path = "familiarity_display_tests.rs"]
 mod familiarity_display;
+
+#[path = "familiarity_query_tests.rs"]
+mod familiarity_query;
+#[path = "familiarity_sample_tests.rs"]
+mod familiarity_sample;
