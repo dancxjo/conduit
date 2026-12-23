@@ -54,6 +54,7 @@ pub struct BrowserAuthoring {
     pub source_path: String,
     pub palette: Vec<BrowserPaletteEntry>,
     pub configuration: Vec<BrowserGearConfiguration>,
+    pub available_frequency_inputs: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

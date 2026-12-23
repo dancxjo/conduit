@@ -88,6 +88,9 @@ pub fn admit_realization_recovery(
     planning: RecoveryPlanningOutcome,
     replacement_play: Option<ActivePlayIdentity>,
 ) -> Result<RealizationRecoveryOutcome, RealizationRecoveryRefusal> {
+    if !verify_plan(previous) || !previous_play.has_canonical_id() {
+        return Err(RealizationRecoveryRefusal::InvalidPreviousPlay);
+    }
     let old = previous
         .fragments
         .iter()
@@ -107,10 +110,13 @@ pub fn admit_realization_recovery(
     {
         return Err(RealizationRecoveryRefusal::InvalidationDoesNotMatchPlan);
     }
-    if invalidation.supporting_sign.host_id != previous_play.host_id
-        || invalidation.supporting_sign.boot_id != previous_play.boot_id
-        || invalidation.supporting_sign.active_play_id.as_ref()
-            != Some(&previous_play.active_play_id)
+    if invalidation.supporting_sign
+        != conduit_core::bind_sign(
+            &previous_play.host_id,
+            &previous_play.boot_id,
+            Some(&previous_play.active_play_id),
+            invalidation.supporting_sign.sequence,
+        )
     {
         return Err(RealizationRecoveryRefusal::InvalidInvalidationSign);
     }
@@ -139,13 +145,25 @@ pub fn admit_realization_recovery(
             {
                 return Err(RealizationRecoveryRefusal::ReplacementNotSemanticallySubstitutable);
             }
-            derive_planned_transformation_eligibility(replacement)
-                .map_err(RealizationRecoveryRefusal::Transformation)?
-                .require(WorkTransformation::Move)
-                .map_err(RealizationRecoveryRefusal::Transformation)?;
+            // A replacement cannot supply missing laws or erase a prior effect.
+            // Check each selected Back before comparing the two semantic contracts.
+            for placement in [old, replacement] {
+                derive_planned_transformation_eligibility(placement)
+                    .and_then(|facts| facts.require(WorkTransformation::Move))
+                    .map_err(RealizationRecoveryRefusal::Transformation)?;
+            }
+            if replacement.semantic_contract != old.semantic_contract
+                || replacement.configuration != old.configuration
+                || replacement.inputs != old.inputs
+                || replacement.outputs != old.outputs
+                || replacement.terminal_transductions != old.terminal_transductions
+            {
+                return Err(RealizationRecoveryRefusal::ReplacementNotSemanticallySubstitutable);
+            }
             let replacement_play =
                 replacement_play.ok_or(RealizationRecoveryRefusal::InvalidReplacementPlay)?;
-            if replacement_play.plan_id != plan.plan_id
+            if !replacement_play.has_canonical_id()
+                || replacement_play.plan_id != plan.plan_id
                 || replacement_play.host_id != replacement.host_id
                 || replacement_play.boot_id != replacement.boot_id
                 || replacement_play.active_play_id == previous_play.active_play_id

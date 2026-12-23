@@ -16,6 +16,17 @@ use support::{bounds, Capture};
 fn ordinary_plot_returns_actual_valid_and_invalid_source_reports_with_host_call_signs() {
     let (mut good, good_request) = support::owner(VALID, 7);
     let (mut bad, bad_request) = support::owner(INVALID, 8);
+    // Cross the token limit while remaining below the independent byte limit.
+    let source = "x ".repeat(MAXIMUM_PLOT_TOKENS / 2 + 1);
+    assert!(source.len() < MAXIMUM_PLOT_SOURCE_BYTES);
+    let (mut over_tokens, token_request) = support::owner(&source, 9);
+    let token_info = over_tokens.project(&token_request).unwrap();
+    assert_eq!(token_info.check, CheckOutcome::Rejected);
+    assert_eq!(token_info.diagnostics.len(), 1);
+    assert_eq!(token_info.diagnostics[0].code, "CND-FRM-015");
+    assert_eq!(token_info.candidate, CandidateIdentity::default());
+    assert_eq!(token_info.plan, RealizationPresence::Absent);
+    assert_eq!(token_info.play, RealizationPresence::Absent);
     let schema = SourceCheckNativeSchema::prepare().unwrap();
     let good_info = good.project(&good_request).unwrap();
     let bad_info = bad.project(&bad_request).unwrap();
@@ -32,6 +43,7 @@ fn ordinary_plot_returns_actual_valid_and_invalid_source_reports_with_host_call_
     let requests = [
         &good_request,
         &bad_request,
+        &token_request,
         &stale_request,
         &other_entry,
         &other_context,
@@ -44,6 +56,7 @@ fn ordinary_plot_returns_actual_valid_and_invalid_source_reports_with_host_call_
     let expected = [
         SourceCheckReply::Checked(&good_info),
         SourceCheckReply::Checked(&bad_info),
+        SourceCheckReply::Checked(&token_info),
         SourceCheckReply::Refused(SourceCheckRefusal::StaleSource),
         SourceCheckReply::NotPrepared,
         SourceCheckReply::Refused(SourceCheckRefusal::UnknownContext),
@@ -62,6 +75,10 @@ fn ordinary_plot_returns_actual_valid_and_invalid_source_reports_with_host_call_
             SourceCheckPreparation {
                 owner: &mut bad,
                 request: &bad_request,
+            },
+            SourceCheckPreparation {
+                owner: &mut over_tokens,
+                request: &token_request,
             },
         ],
         bounds(),

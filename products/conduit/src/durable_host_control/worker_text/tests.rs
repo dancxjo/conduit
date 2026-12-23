@@ -1,3 +1,4 @@
+mod delivery;
 use super::*;
 use conduit_core::{BootId, HostId, OfferGeneration, PlanFragment};
 use conduit_std_host::StdHostConfig;
@@ -210,6 +211,10 @@ fn retired_worker_cannot_publish_or_release_the_last_reusable_play() {
     let root = marker(&mut runtime);
     let a = runtime.remote_fragment.as_ref().unwrap().identity().clone();
     let old = result(&mut runtime);
+    use conduit_std_host::hosted_resource::ResourcePublicationRefusal as Refusal;
+    let mut first = delivery::publish(&a, &old, 1);
+    let stale = first.acquire(&delivery::reader()).unwrap();
+    let old: WorkerTextResult = serde_json::from_slice(first.read(stale).unwrap()).unwrap();
     let request = runtime.pending_worker_text.unwrap();
     let mut output = Vec::new();
     signal_remote_cancellation(&root, a.active_play_id.as_str()).unwrap();
@@ -220,6 +225,11 @@ fn retired_worker_cannot_publish_or_release_the_last_reusable_play() {
         "worker-text-cancelled"
     );
     assert!(output.is_empty());
+
+    first.release(stale).unwrap();
+    first.retire(&delivery::writer()).unwrap();
+    assert_eq!(first.resident_bytes(), 0);
+    drop(first);
 
     // Force the same placement, text and kernel-local request number.
     admit_pending(&mut runtime, &fragment);
@@ -234,6 +244,15 @@ fn retired_worker_cannot_publish_or_release_the_last_reusable_play() {
     let current = result(&mut runtime);
     assert_eq!(old.fragment().text, current.fragment().text);
     assert_ne!(old, current);
+
+    let mut second = delivery::publish(&b, &current, 2);
+    let live = second.acquire(&delivery::reader()).unwrap();
+    assert_eq!(second.read(stale), Err(Refusal::StaleLease));
+    assert_eq!(second.release(stale), Err(Refusal::StaleLease));
+    assert_eq!(
+        second.retire(&delivery::writer()),
+        Err(Refusal::ReadersPresent)
+    );
 
     let token = [7u8; 32];
     let release = |identity| Request::ReleaseRemote {
@@ -253,8 +272,10 @@ fn retired_worker_cannot_publish_or_release_the_last_reusable_play() {
     );
     assert!(output.is_empty());
     assert_eq!(result(&mut runtime), current);
+    let delivered: WorkerTextResult = serde_json::from_slice(second.read(live).unwrap()).unwrap();
+    assert_eq!(delivered, current);
     runtime
-        .complete_worker_text_to(&current, &mut output)
+        .complete_worker_text_to(&delivered, &mut output)
         .unwrap();
     assert_eq!(
         String::from_utf8(output)
@@ -267,6 +288,9 @@ fn retired_worker_cannot_publish_or_release_the_last_reusable_play() {
         handle(release(b), &token, &mut runtime),
         Response::RemoteReleased { .. }
     ));
+    second.release(live).unwrap();
+    second.retire(&delivery::writer()).unwrap();
+    assert_eq!(second.resident_bytes(), 0);
     assert!(runtime.remote_fragment.is_none() && runtime.pending_worker_text.is_none());
     for _ in 0..2 {
         assert_eq!(

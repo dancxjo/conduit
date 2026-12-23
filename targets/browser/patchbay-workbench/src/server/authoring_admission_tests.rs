@@ -179,3 +179,63 @@ fn refresh_preserves_navigation_and_refuses_an_equal_revision_foreign_owner() {
     assert_eq!(left.snapshot.face, before.face);
     assert_eq!(left.snapshot.navigation, before.navigation);
 }
+
+#[test]
+fn retained_frequency_requires_a_free_current_input_and_exact_units() {
+    let mut server = server();
+    let place = request(&server, "place-gear", "audio/continuous-tone");
+    server
+        .apply_interaction(&serde_json::to_vec(&place).unwrap())
+        .unwrap();
+    let inputs = &server
+        .snapshot
+        .authoring
+        .as_ref()
+        .unwrap()
+        .available_frequency_inputs;
+    assert_eq!(inputs.len(), 1);
+    let sink = inputs[0].clone();
+    let before = source(&server);
+    for invalid in ["40ms", "0Hz"] {
+        let mut bad = request(&server, "keep-frequency", &sink);
+        bad["edit"]["value"] = json!({"QuantitySource": invalid});
+        let response = server
+            .apply_interaction(&serde_json::to_vec(&bad).unwrap())
+            .unwrap();
+        let response: Value = serde_json::from_slice(&response).unwrap();
+        assert_eq!(
+            response["interaction"]["last_disposition"],
+            "Refused(InvalidConfiguration)"
+        );
+        assert_eq!(source(&server), before);
+    }
+    let mut keep = request(&server, "keep-frequency", &sink);
+    keep["edit"]["value"] = json!({"QuantitySource": "440.5Hz"});
+    let response = server
+        .apply_interaction(&serde_json::to_vec(&keep).unwrap())
+        .unwrap();
+    let response: Value = serde_json::from_slice(&response).unwrap();
+    assert_eq!(response["interaction"]["last_disposition"], "Succeeded");
+    let saved = source(&server);
+    assert_ne!(saved, before);
+    assert!(saved.contains("keep Frequency(440.5Hz) for this play"));
+    assert!(saved.contains("pitch.current >> continuous-tone.frequency"));
+    assert!(server
+        .snapshot
+        .authoring
+        .as_ref()
+        .unwrap()
+        .available_frequency_inputs
+        .is_empty());
+    let mut duplicate = request(&server, "keep-frequency", &sink);
+    duplicate["edit"]["value"] = json!({"QuantitySource": "220Hz"});
+    let response = server
+        .apply_interaction(&serde_json::to_vec(&duplicate).unwrap())
+        .unwrap();
+    let response: Value = serde_json::from_slice(&response).unwrap();
+    assert_eq!(
+        response["interaction"]["last_disposition"],
+        "Refused(IncompatiblePorts)"
+    );
+    assert_eq!(source(&server), saved);
+}
