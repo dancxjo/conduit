@@ -1,6 +1,7 @@
 //! Compact pointwise owners and shared finite-f32 transport helpers.
 //! Arithmetic and commit state stay in the canonical owners. Only a kernel-bound
 //! internal output uses raw lanes; every escaping output retains its exact codec.
+pub(crate) mod instruction;
 use crate::{
     fixed_numeric_codec::{FixedCodecRefusal, FixedF32VectorCodec},
     fixed_numeric_operations_back::FixedTanhBack,
@@ -36,6 +37,16 @@ impl<const W: usize> CompactVectorBuffer<W> {
             bytes: vec![0; W * 4],
             published: false,
         })
+    }
+    pub(crate) fn execute(
+        &mut self,
+        program: instruction::Instruction,
+        left: &[u8],
+        right: &[u8],
+    ) -> Result<(), u16> {
+        program(left, right, &mut self.bytes)?;
+        self.published = true;
+        Ok(())
     }
     pub(crate) fn reset(&mut self) {
         self.published = false;
@@ -123,7 +134,7 @@ pub(crate) fn send<const W: usize, const P: usize>(
 }
 
 enum Owner<const W: usize> {
-    Elementwise(FixedElementwiseBack<W>),
+    Elementwise(FixedElementwiseBack<W>, instruction::Instruction),
     Tanh(FixedTanhBack<W>),
 }
 /// Distinct owner with no canonical `output()` accessor. Native intermediate
@@ -136,8 +147,10 @@ pub struct CompactNumericBack<const W: usize> {
 }
 impl<const W: usize> CompactNumericBack<W> {
     pub fn from_elementwise(owner: FixedElementwiseBack<W>) -> Result<Self, FixedCodecRefusal> {
-        let shape = owner.compact_shape().ok_or(FixedCodecRefusal::Shape)?;
-        Self::prepare(Owner::Elementwise(owner), shape)
+        let (shape, program) = owner
+            .compact_instruction()
+            .ok_or(FixedCodecRefusal::Shape)?;
+        Self::prepare(Owner::Elementwise(owner, program), shape)
     }
     pub fn from_tanh(owner: FixedTanhBack<W>) -> Result<Self, FixedCodecRefusal> {
         let shape = owner.compact_shape().ok_or(FixedCodecRefusal::Shape)?;
@@ -183,7 +196,9 @@ impl<const W: usize, const P: usize> StepBack<P> for CompactNumericBack<W> {
     fn step(&mut self, io: &mut StepIo<P>, inputs: &StepInputBytes<'_, P>) -> StepOutcome {
         self.buffer.reset();
         match &mut self.owner {
-            Owner::Elementwise(back) => back.step_transport(io, inputs, Some(&mut self.buffer)),
+            Owner::Elementwise(back, program) => {
+                back.step_transport(io, inputs, Some((&mut self.buffer, *program, self.layout)))
+            }
             Owner::Tanh(back) => back.step_transport(io, inputs, Some(&mut self.buffer)),
         }
     }
@@ -192,7 +207,7 @@ impl<const W: usize, const P: usize> StepBack<P> for CompactNumericBack<W> {
             Some(&self.buffer.bytes)
         } else {
             match &self.owner {
-                Owner::Elementwise(back) => {
+                Owner::Elementwise(back, _) => {
                     <FixedElementwiseBack<W> as StepBack<P>>::prepared_output(back, port)
                 }
                 Owner::Tanh(back) => <FixedTanhBack<W> as StepBack<P>>::prepared_output(back, port),
@@ -201,7 +216,7 @@ impl<const W: usize, const P: usize> StepBack<P> for CompactNumericBack<W> {
     }
     fn step_committed(&mut self) {
         match &mut self.owner {
-            Owner::Elementwise(back) => {
+            Owner::Elementwise(back, _) => {
                 <FixedElementwiseBack<W> as StepBack<P>>::step_committed(back)
             }
             Owner::Tanh(back) => <FixedTanhBack<W> as StepBack<P>>::step_committed(back),
@@ -210,7 +225,7 @@ impl<const W: usize, const P: usize> StepBack<P> for CompactNumericBack<W> {
     fn cancel(&mut self) {
         self.buffer.published = false;
         match &mut self.owner {
-            Owner::Elementwise(back) => <FixedElementwiseBack<W> as StepBack<P>>::cancel(back),
+            Owner::Elementwise(back, _) => <FixedElementwiseBack<W> as StepBack<P>>::cancel(back),
             Owner::Tanh(back) => <FixedTanhBack<W> as StepBack<P>>::cancel(back),
         }
     }
@@ -219,7 +234,7 @@ impl<const W: usize, const P: usize> ReusableStepBack<P> for CompactNumericBack<
     type Next = ();
     fn preflight_next(&self, next: &(), storage: &dyn ValueStorage) -> bool {
         match &self.owner {
-            Owner::Elementwise(back) => {
+            Owner::Elementwise(back, _) => {
                 <FixedElementwiseBack<W> as ReusableStepBack<P>>::preflight_next(
                     back, next, storage,
                 )
@@ -232,7 +247,7 @@ impl<const W: usize, const P: usize> ReusableStepBack<P> for CompactNumericBack<
     fn begin_next(&mut self, next: ()) {
         self.buffer.published = false;
         match &mut self.owner {
-            Owner::Elementwise(back) => {
+            Owner::Elementwise(back, _) => {
                 <FixedElementwiseBack<W> as ReusableStepBack<P>>::begin_next(back, next)
             }
             Owner::Tanh(back) => <FixedTanhBack<W> as ReusableStepBack<P>>::begin_next(back, next),
