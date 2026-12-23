@@ -1,7 +1,10 @@
 //! Installed local execution for exact checked pure expressions.
 
 use super::back::{BackBudget, BackFactory, InstalledBack};
+use crate::numerical_host::expressions::native;
+use crate::numerical_host::expressions::{automatic_offer, CHECKED_PROFILE, OWNED};
 use conduit_core::{ConfigurationValue, PlannedGear, MAXIMUM_STRUCTURED_CANONICAL_BYTES};
+use conduit_plot::CheckedSyntaxDocument as Document;
 
 pub(super) static FACTORY: BackFactory = BackFactory {
     implementation_id: conduit_std_offers::PURE_EXPRESSION_STD_IMPLEMENTATION,
@@ -21,7 +24,8 @@ pub(super) static FILTER_FACTORY: BackFactory = BackFactory {
 
 pub(super) use conduit_semantic_catalog::PureExpressionBack;
 
-pub(super) struct PureExpressionHost {
+pub(super) struct PureExpressionHost<'a> {
+    guards: Option<native::Guards<'a>>,
     evaluator: conduit_plot::PreparedPortableExpressionEvaluator,
     filter_output: Option<PreparedFilterOutput>,
 }
@@ -31,20 +35,37 @@ enum PreparedFilterOutput {
     Value(conduit_core::PreparedOptionalInfoEncoder),
 }
 
-pub(super) fn prepare_hosts(
+pub(super) fn documents(
     fragment: &conduit_core::PlanFragment,
-) -> Result<Vec<Option<PureExpressionHost>>, String> {
+) -> Result<Vec<Option<Document>>, String> {
     fragment
         .placements
         .iter()
-        .map(|placement| {
+        .map(|p| {
+            if p.execution_profile_id.as_str() == native::PROFILE {
+                native::decode(&program_from_placement(p)?, &p.realization_properties).map(Some)
+            } else {
+                Ok(None)
+            }
+        })
+        .collect()
+}
+pub(super) fn prepare_hosts<'a>(
+    docs: &'a [Option<Document>],
+    fragment: &conduit_core::PlanFragment,
+) -> Result<Vec<Option<PureExpressionHost<'a>>>, String> {
+    fragment
+        .placements
+        .iter()
+        .enumerate()
+        .map(|(index, placement)| {
             if matches!(
                 placement.implementation_id.as_str(),
                 conduit_std_offers::PURE_EXPRESSION_STD_IMPLEMENTATION
                     | conduit_std_offers::PURE_SCALAR_TAPE_STD_IMPLEMENTATION
                     | conduit_std_offers::PURE_FILTER_STD_IMPLEMENTATION
             ) {
-                PureExpressionHost::from_placement(placement).map(Some)
+                PureExpressionHost::with_document(placement, docs[index].as_ref()).map(Some)
             } else {
                 Ok(None)
             }
@@ -52,10 +73,14 @@ pub(super) fn prepare_hosts(
         .collect()
 }
 
-impl PureExpressionHost {
+impl<'a> PureExpressionHost<'a> {
+    #[cfg(test)]
     fn from_placement(placement: &PlannedGear) -> Result<Self, String> {
+        Self::with_document(placement, None)
+    }
+    fn with_document(placement: &PlannedGear, doc: Option<&'a Document>) -> Result<Self, String> {
         let program = program_from_placement(placement)?;
-        validate_placement(placement, &program)?;
+        validate_placement(placement, &program, doc)?;
         let filter_output = if placement.kind_contract_revision.as_str()
             == conduit_plot::PURE_FILTER_REVISION
         {
@@ -75,7 +100,20 @@ impl PureExpressionHost {
             None
         };
         Ok(Self {
-            evaluator: if placement.implementation_id.as_str()
+            guards: if placement.execution_profile_id.as_str() == native::PROFILE {
+                Some(native::Guards::new(
+                    doc.ok_or("missing native expression document")?,
+                    &program,
+                )?)
+            } else {
+                None
+            },
+            evaluator: if matches!(
+                placement.execution_profile_id.as_str(),
+                CHECKED_PROFILE | native::PROFILE
+            ) {
+                conduit_plot::PreparedPortableExpressionEvaluator::new_checked_arithmetic(&program)
+            } else if placement.implementation_id.as_str()
                 == conduit_std_offers::PURE_SCALAR_TAPE_STD_IMPLEMENTATION
             {
                 conduit_plot::PreparedPortableExpressionEvaluator::new_scalar_tape(&program)
@@ -97,7 +135,15 @@ impl PureExpressionHost {
         &mut self,
         input: &[u8],
     ) -> Result<&[u8], conduit_plot::PortableExpressionEvaluationRefusal> {
-        self.evaluator.evaluate(input)
+        use conduit_plot::PortableExpressionEvaluationRefusal as Refusal;
+        if let Some(g) = &mut self.guards {
+            native::admit(&mut g.input, input).map_err(|_| Refusal::InvalidInput)?;
+        }
+        let result = self.evaluator.evaluate(input)?;
+        if let Some(g) = &mut self.guards {
+            native::admit(&mut g.output, result).map_err(|_| Refusal::InvalidProgram)?;
+        }
+        Ok(result)
     }
 
     pub(super) fn execute_filter(
@@ -145,13 +191,43 @@ pub(super) fn program_from_placement(
 fn validate_placement(
     placement: &PlannedGear,
     program: &conduit_plot::PortableExpressionProgram,
+    document: Option<&Document>,
 ) -> Result<(), String> {
     let temporal = placement
         .inputs
         .first()
         .map(|port| port.temporal)
         .ok_or("pure expression input is absent")?;
-    let offer = if placement.implementation_id.as_str()
+    let automatic = placement.capability_id.as_str().starts_with(OWNED);
+    let offer = if automatic {
+        let filter =
+            placement.kind_contract_revision.as_str() == conduit_plot::PURE_FILTER_REVISION;
+        let baseline = if filter {
+            conduit_std_offers::pure_filter_std_offer(program, temporal)
+        } else {
+            conduit_std_offers::pure_expression_std_offer(program, temporal)
+        }
+        .map_err(|why| format!("source expression contract: {why:?}"))?;
+        let selected = if placement.execution_profile_id.as_str() == native::PROFILE {
+            let decoded;
+            let doc = match document {
+                Some(doc) => doc,
+                None => {
+                    decoded = native::decode(program, &placement.realization_properties)?;
+                    &decoded
+                }
+            };
+            native::selected(program, baseline, doc)?
+        } else {
+            automatic_offer(program, baseline)?
+        };
+        if selected.capability_id != placement.capability_id
+            || selected.realization_properties != placement.realization_properties
+        {
+            return Err("source expression selection differs from the installed profile".into());
+        }
+        selected
+    } else if placement.implementation_id.as_str()
         == conduit_std_offers::PURE_SCALAR_TAPE_STD_IMPLEMENTATION
     {
         conduit_std_offers::pure_scalar_tape_std_offer(program, temporal)?
@@ -210,7 +286,7 @@ fn validate_placement(
 
 fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
     let program = program_from_placement(placement)?;
-    validate_placement(placement, &program)?;
+    validate_placement(placement, &program, None)?;
     Ok(BackBudget {
         value_items: 8,
         value_bytes: (MAXIMUM_STRUCTURED_CANONICAL_BYTES * 8) as u32,
@@ -322,3 +398,7 @@ mod scalar_tape_parity_tests;
 #[cfg(test)]
 #[path = "pure_expression_back/exact_quantity_tests.rs"]
 mod exact_quantity_tests;
+
+#[cfg(test)]
+#[path = "pure_expression_back/checked_integer_tests.rs"]
+mod checked_integer_tests;

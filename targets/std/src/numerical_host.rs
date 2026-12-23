@@ -5,7 +5,7 @@ use conduit_core::{
 };
 use conduit_plot::ExpandedCanonicalPlot;
 mod each;
-mod expressions;
+pub(crate) mod expressions;
 pub(crate) mod ieee_encoding;
 pub(crate) mod ieee_native;
 pub(crate) mod ieee_step;

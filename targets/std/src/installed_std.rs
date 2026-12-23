@@ -745,7 +745,9 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
         })
         .collect::<Result<Vec<_>, String>>()?;
     let mut structured_selector_hosts = structured_selector_back::prepare_hosts(fragment)?;
-    let mut pure_expression_hosts = pure_expression_back::prepare_hosts(fragment)?;
+    let expression_documents = pure_expression_back::documents(fragment)?;
+    let mut pure_expression_hosts =
+        pure_expression_back::prepare_hosts(&expression_documents, fragment)?;
     let mut image_text_hosts = image_text_back::prepare_hosts(fragment);
     let mut image_text_record_hosts = image_text_record_back::prepare_hosts(fragment);
     let mut vision_request_sequence = 0_u64;

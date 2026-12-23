@@ -3,18 +3,39 @@ use crate::{normalize_capability_offers, StdHost};
 use conduit_core::{CapabilityOffer, ConfigurationValue, OfferGeneration};
 use conduit_plot::{ExpandedCanonicalPlot, PortableExpressionProgram};
 
-const OWNED: &str = "std/source-expression/";
+pub(crate) const OWNED: &str = "std/source-expression/";
+pub(crate) const CHECKED_PROFILE: &str = "std/pure-expression-checked-integer@1";
+const CHECKED_ARTIFACT: &str = "conduit-plot/checked-integer-evaluator@1";
 const MAXIMUM_OFFERS: usize = 32;
 
 impl StdHost {
     /// Prepare at most 32 additional expression realizations from checked Source.
     /// The checked tape is offered where eligible; other supported programs use
-    /// the existing reference Back. Selection never changes during Play.
+    /// the reference Back with checked integers for unattested proof hints.
+    /// Selection never changes during Play.
     /// Custom offers survive replacement of this Host's previous source batch.
     /// Refusal leaves the advertisement, generation and resource ledger intact.
     pub fn prepare_expression_realizations(
         &mut self,
         plot: &ExpandedCanonicalPlot,
+    ) -> Result<(), String> {
+        self.prepare_expressions(plot, None)
+    }
+    /// Select checked arithmetic with independently replayed Native input and output declarations.
+    pub fn prepare_native_expression_realizations(
+        &mut self,
+        plot: &ExpandedCanonicalPlot,
+        witnesses: &[&conduit_plot::NativeLawWitness],
+    ) -> Result<(), String> {
+        if witnesses.len() > 64 {
+            return Err("native expression root capacity".into());
+        }
+        self.prepare_expressions(plot, Some(witnesses))
+    }
+    fn prepare_expressions(
+        &mut self,
+        plot: &ExpandedCanonicalPlot,
+        witnesses: Option<&[&conduit_plot::NativeLawWitness]>,
     ) -> Result<(), String> {
         plot.validate_expansion()
             .map_err(|why| format!("expression source identity: {why}"))?;
@@ -65,20 +86,25 @@ impl StdHost {
                 .iter()
                 .any(|offer| gear.accepts_realization(offer))
             {
+                if witnesses.is_some()
+                    && advertisement
+                        .capabilities
+                        .iter()
+                        .any(|o| gear.accepts_realization(o) && !owns(o))
+                {
+                    return Err(
+                        "custom expression offer shadows requested Native validation".into(),
+                    );
+                }
                 continue;
             }
             if additional == MAXIMUM_OFFERS {
                 return Err("std expression source preparation exceeds 32 offers".into());
             }
-            let mut offer = if !filter {
-                match conduit_std_offers::pure_scalar_tape_std_offer(&program, temporal) {
-                    Ok(tape) => tape,
-                    Err(why) => prepared_reference(&program, baseline, &why)?,
-                }
-            } else {
-                prepared_reference(&program, baseline, "scalar-tape/filter-contract@1")?
+            let offer = match witnesses {
+                Some(roots) => native::offer(&program, baseline, roots)?,
+                None => automatic_offer(&program, baseline)?,
             };
-            offer.capability_id = format!("{OWNED}{}", offer.kind_id.as_str()).into();
             advertisement.capabilities.push(offer);
             additional += 1;
         }
@@ -129,6 +155,18 @@ fn owns(offer: &CapabilityOffer) -> bool {
                 PURE_EXPRESSION_STD_ARTIFACT
             ) | (
                 PURE_EXPRESSION_STD_IMPLEMENTATION,
+                native::PROFILE,
+                native::ARTIFACT
+            ) | (
+                PURE_EXPRESSION_STD_IMPLEMENTATION,
+                CHECKED_PROFILE,
+                CHECKED_ARTIFACT
+            ) | (
+                PURE_FILTER_STD_IMPLEMENTATION,
+                CHECKED_PROFILE,
+                CHECKED_ARTIFACT
+            ) | (
+                PURE_EXPRESSION_STD_IMPLEMENTATION,
                 PURE_EXACT_QUANTITY_STD_PROFILE,
                 PURE_EXACT_QUANTITY_STD_ARTIFACT
             ) | (
@@ -143,15 +181,42 @@ fn owns(offer: &CapabilityOffer) -> bool {
         )
 }
 
+pub(crate) fn automatic_offer(
+    program: &PortableExpressionProgram,
+    baseline: CapabilityOffer,
+) -> Result<CapabilityOffer, String> {
+    let filter = baseline.kind_contract_revision.as_str() == conduit_plot::PURE_FILTER_REVISION;
+    let temporal = baseline
+        .inputs
+        .first()
+        .ok_or("expression input missing")?
+        .temporal;
+    let mut offer = if !filter {
+        match conduit_std_offers::pure_scalar_tape_std_offer(program, temporal) {
+            Ok(tape) => {
+                reference_validation::check(program)?;
+                tape
+            }
+            Err(why) => prepared_reference(program, baseline, &why)?,
+        }
+    } else {
+        prepared_reference(program, baseline, "scalar-tape/filter-contract@1")?
+    };
+    offer.capability_id = format!("{OWNED}{}", offer.kind_id.as_str()).into();
+    Ok(offer)
+}
+
 fn prepared_reference(
     program: &PortableExpressionProgram,
     mut offer: CapabilityOffer,
     tape_refusal: &str,
 ) -> Result<CapabilityOffer, String> {
-    // The reference format also lacks nominal-law and arithmetic proof
-    // witnesses. Do not advertise it as a fallback that validates those laws.
-    reference_validation::check(program)?;
-    if let Some(exact) = (offer.kind_contract_revision.as_str()
+    if reference_validation::check(program)? {
+        conduit_plot::PreparedPortableExpressionEvaluator::new_checked_arithmetic(program)
+            .map_err(|why| format!("checked integer evaluator refused: {why:?}"))?;
+        offer.implementation.execution_profile_id = CHECKED_PROFILE.into();
+        offer.implementation.artifact_id = CHECKED_ARTIFACT.into();
+    } else if let Some(exact) = (offer.kind_contract_revision.as_str()
         != conduit_plot::PURE_FILTER_REVISION)
         .then(|| {
             conduit_std_offers::pure_exact_quantity_std_offer(program, offer.inputs[0].temporal)
@@ -173,6 +238,7 @@ fn prepared_reference(
     Ok(offer)
 }
 
+pub(crate) mod native;
 #[cfg(test)]
 mod plan_evidence_tests;
 mod reference_validation;
