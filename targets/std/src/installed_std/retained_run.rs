@@ -95,15 +95,36 @@ pub(crate) fn run_fragment<W: Write, T: TimerAdapter>(
 }
 
 pub(super) fn finish(
-    report: StdRunReport,
+    mut report: StdRunReport,
     scheduler: Box<InstalledScheduler>,
     state_count: usize,
+    identity: conduit_plan_lowering::lowering::KernelIdentityMap,
 ) -> Result<RetainedStdRun, String> {
     let mut states = Vec::with_capacity(state_count);
-    if state_count != 0 {
+    use conduit_kernel::{SignQuery, SignSink};
+    let capture = scheduler.signs().routed_value_limit().is_some();
+    if state_count != 0 || capture {
         let retired = scheduler.try_retire().map_err(|_| {
-            "State execution is not terminal and drained; continuity unavailable".to_string()
+            if capture {
+                "routed observation requires a terminal drained execution".to_string()
+            } else {
+                "State execution is not terminal and drained; continuity unavailable".to_string()
+            }
         })?;
+        if capture {
+            let kernel = report
+                .kernel
+                .as_mut()
+                .ok_or("missing installed execution report")?;
+            kernel.routed_values = Some(crate::StdRoutedValues {
+                identity,
+                gap: retired.signs.retention_gap(),
+                history: retired
+                    .signs
+                    .into_routed_history()
+                    .ok_or("missing admitted route storage")?,
+            });
+        }
         for driver in retired.drivers.into_iter().take(retired.active_nodes) {
             if let InstalledBack::TypedState(operation) = driver {
                 let state = operation

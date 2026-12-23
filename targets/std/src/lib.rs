@@ -250,7 +250,9 @@ mod local_model_pool_member;
 pub mod local_model_proof;
 #[cfg(any(test, feature = "local-model-proof"))]
 pub mod local_model_stream_proof;
+mod routed_report;
 mod run_control;
+pub use routed_report::StdRoutedValues;
 #[cfg(feature = "local-model-proof")]
 pub mod spoken_birth_journey;
 pub mod state_value;
@@ -350,6 +352,8 @@ pub struct StdKernelExecutionReport {
     pub logical_invocations: u64,
     pub kernel_events: u16,
     pub kernel_sign: Vec<conduit_kernel::KernelEvent>,
+    /// Present only for an explicitly funded, retired installed execution.
+    pub routed_values: Option<StdRoutedValues>,
     pub debug_history: Option<conduit_kernel::debug_observation::HostedDebugHistory>,
     pub value_allocation_capacity_before: (usize, usize),
     pub value_allocation_capacity_after: (usize, usize),

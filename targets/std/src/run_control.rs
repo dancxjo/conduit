@@ -43,6 +43,7 @@ pub struct RejectedRunControlRequest {
 #[derive(Debug, Clone, Default)]
 pub struct RunControl {
     state: Arc<(Mutex<RunControlState>, Condvar)>,
+    pub(crate) routed_budget: Option<(conduit_core::PlanId, usize)>,
     pub(crate) debug_body: Option<conduit_body::BodyId>,
 }
 
@@ -55,6 +56,18 @@ struct RunControlState {
 }
 
 impl RunControl {
+    /// Retain canonical routed content for this installed Plan only. The
+    /// additional budget covers all payload slots and their metadata. The
+    /// caller must be authorized to observe every routed value of this Plan.
+    pub fn with_routed_value_budget(
+        mut self,
+        plan: conduit_core::PlanId,
+        maximum_bytes: usize,
+    ) -> Self {
+        self.routed_budget = Some((plan, maximum_bytes));
+        self
+    }
+
     /// Opt into bounded debugger metadata for this installed run.
     pub fn with_debug_body(mut self, body: conduit_body::BodyId) -> Self {
         self.debug_body = Some(body);

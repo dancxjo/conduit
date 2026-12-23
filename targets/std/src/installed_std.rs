@@ -563,7 +563,7 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
     sign_items = sign_items
         .checked_add(remote_sign_items)
         .ok_or_else(|| "external Fore Sign capacity overflow".to_string())?;
-    let mut sign = fore_sign_storage::prepare(sign_items, !lowered.fore_ports.is_empty())?;
+    let mut sign = fore_sign_storage::prepare_installed(sign_items, &lowered, control)?;
     if let Some(body) = &control.debug_body {
         use conduit_kernel::debug_observation::{
             DebugExecutionIdentity, DebugNodeBinding, DebugObservationBuffer,
@@ -3924,6 +3924,7 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
             logical_invocations: scheduler.logical_invocations(),
             kernel_events: scheduler.signs().len(),
             kernel_sign: scheduler.signs().events().collect(),
+            routed_values: None,
             debug_history: scheduler.signs().debug_history(),
             value_allocation_capacity_before: value_allocation_before,
             value_allocation_capacity_after: value_allocation_after,
@@ -3952,5 +3953,5 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                 })
         })
         .count();
-    retained_run::finish(report, scheduler, graceful_state_count)
+    retained_run::finish(report, scheduler, graceful_state_count, lowered.identity)
 }
