@@ -66,13 +66,21 @@ impl StdHost {
             None,
         )
     }
-    pub fn run_selected_image_body_plan_with_committed_startup_to<W: Write, T: TimerAdapter, F>(
+    /// Accept one local request for a selected, prepared Source checker.
+    /// Input bytes remain caller-owned. The IMAGE funds the feeder, kernel
+    /// values and acknowledged reply before publishing Start.
+    pub fn run_selected_image_body_plan_with_committed_startup_to<
+        'a,
+        W: Write,
+        T: TimerAdapter,
+        F,
+    >(
         &mut self,
         request: BodyRunRequest<'_>,
-        inputs: &[ExternalForeInput],
+        inputs: &'a [ExternalForeInput],
         output: &mut W,
         timer: &mut T,
-        fore: Option<&mut dyn BodyForeOutputAdapter>,
+        fore: Option<&'a mut dyn BodyForeOutputAdapter>,
         started: F,
     ) -> Result<ImageBodyRunReport, String>
     where
@@ -292,13 +300,13 @@ impl StdHost {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn run_selected_image_body_plan_with_ack_to<W: Write, T: TimerAdapter, F, A>(
+    fn run_selected_image_body_plan_with_ack_to<'a, W: Write, T: TimerAdapter, F, A>(
         &mut self,
         request: BodyRunRequest<'_>,
-        inputs: &[ExternalForeInput],
+        inputs: &'a [ExternalForeInput],
         output: &mut W,
         timer: &mut T,
-        fore: Option<&mut dyn BodyForeOutputAdapter>,
+        fore: Option<&'a mut dyn BodyForeOutputAdapter>,
         started: F,
         observer: Option<&mut dyn BodyFaceContributionObserver>,
     ) -> Result<ImageBodyRunReport, String>
@@ -306,8 +314,8 @@ impl StdHost {
         F: FnMut(&BodyPlayIdentity, &Wake) -> Result<A, String>,
         A: StartupAcknowledgmentValue,
     {
-        if !inputs.is_empty() {
-            return Err("selected IMAGE has no funded external input preparation".into());
+        if !inputs.is_empty() && fore.is_none() {
+            return Err("selected IMAGE input requires an acknowledged output".into());
         }
         if !self.kernel_resources.has_image_bounds() {
             return Err("selected IMAGE execution requires IMAGE-bound Host".into());
@@ -319,7 +327,7 @@ impl StdHost {
             timer,
             None,
             None,
-            fore.map(|adapter| (&[][..], false, adapter)),
+            fore.map(|adapter| (inputs, false, adapter)),
             None,
             None,
             None,
