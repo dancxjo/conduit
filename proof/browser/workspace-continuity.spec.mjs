@@ -125,3 +125,29 @@ test("a retained Body adopts the reviewed Lantern replacement before waking", as
   await expect(memoryEditor(page)).toHaveValue("In principio erat Verbum");
   await expect(memoryEditor(page)).toHaveAttribute("data-revision", "1");
 });
+
+test("typed edits survive a new Wake and a committed clear survives reload", async ({ page }) => {
+  test.setTimeout(30_000 + 3 * BROWSER_COLD_PREPARATION_MS);
+  await page.goto(new URL("workspace/", entrance.url).href);
+  await page.getByRole("button", { name: "Birth Body", exact: true }).click();
+  await page.getByRole("button", { name: "wake body", exact: true }).click();
+  await waitForWorkspacePreparation(page);
+  const editor = memoryEditor(page);
+  const message = "In principio erat Verbum";
+  await expect(editor).toBeEditable();
+  await editor.pressSequentially(message);
+  await expect(editor).toHaveAttribute("data-edit-disposition", "authoritative");
+  await expect(editor).toHaveValue(message);
+  const revision = await editor.getAttribute("data-revision");
+  await page.getByRole("button", { name: "lull body", exact: true }).click();
+  await expect(page.locator("[data-play-state]")).toHaveText("Lulled");
+  await page.getByRole("button", { name: "wake body", exact: true }).click();
+  await waitForWorkspacePreparation(page);
+  await expect(editor).toHaveValue(message);
+  await expect(editor).toHaveAttribute("data-revision", revision);
+  await enterMemoryText(page, "");
+  await page.reload();
+  await waitForWorkspacePreparation(page);
+  await expect(editor).toHaveValue("");
+  await expect(editor).toHaveAttribute("data-revision", String(BigInt(revision) + 1n));
+});

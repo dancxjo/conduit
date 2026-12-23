@@ -10,7 +10,11 @@ interpreter is [`PreparedKeymap`](../semantics/human/src/keymap_layout.rs).
 
 [Memory Lantern](../plots/memory-lantern/main.conduit) joins at committed text
 edits. Its `face/editor("Message")` consumes authoritative `text/document@1`
-and returns `text/edit@1` to `text/edit-document`. The browser Back uses a real
+and returns `text/edit@1` to `keep/body-document`. The browser Back recovers
+the Body’s committed revision before announcing its first document. Later
+documents acknowledge successful storage transactions. The [Play-lived
+variant](../plots/memory-lantern/play.conduit) uses `text/edit-document`.
+The browser Back uses a real
 textarea, including browser selection and operating-system text input. It does
 not translate ordinary typing through the authored physical keymap.
 
@@ -27,7 +31,10 @@ forms add an eight-byte document revision or a sixteen-byte edit header.
 The DOM holds provisional composition only. A committed edit crosses the exact
 planned Host Call, then the DOM returns to the last authoritative snapshot while
 awaiting the next document. An acknowledgment restores the selection if the
-accepted text agrees. Focus loss cancels unfinished composition. Cancellation
+accepted text and successor revision agree. While the textarea is read-only,
+ordinary printable keys and Enter can form one bounded provisional insertion.
+The editor submits it against that exact successor only. A different result
+or focus loss discards the insertion. Focus loss cancels unfinished composition. Cancellation
 removes listeners and the control. Stale, malformed and over-capacity proposals
 refuse without changing authoritative text; runtime refusal currently terminates
 the Play with an explicit failure rather than silently retrying an edit.
