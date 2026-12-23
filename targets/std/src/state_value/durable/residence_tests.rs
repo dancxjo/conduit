@@ -84,16 +84,23 @@ fn child(mode: &str, root: &Path) {
                 .unwrap();
         }
         "torn" => {
+            #[cfg(target_os = "linux")]
+            let _publication = residence.publication().unwrap();
             residence
                 .synchronize_candidate_without_publication(2, b"unpublished candidate")
                 .unwrap();
+            // Process loss must occur before the publication guard can drop.
+            abort_at_checkpoint(mode);
         }
         "replace" => {
             residence.commit(2, b"").unwrap();
         }
         _ => panic!("unknown child mode"),
     }
+    abort_at_checkpoint(mode);
+}
 
+fn abort_at_checkpoint(mode: &str) -> ! {
     // A panic or launch failure cannot satisfy the abrupt-loss observation.
     use std::io::Write;
     let mut stdout = std::io::stdout().lock();
@@ -112,6 +119,11 @@ fn run_child(root: &Path, mode: &str, abrupt: bool) {
         .current_dir(root)
         .output()
         .unwrap();
+    #[cfg(target_os = "linux")]
+    if abrupt {
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(output.status.signal(), Some(libc::SIGABRT));
+    }
     assert_eq!(
         output.status.success(),
         !abrupt,
