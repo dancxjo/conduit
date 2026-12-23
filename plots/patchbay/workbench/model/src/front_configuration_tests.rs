@@ -466,3 +466,40 @@ fn physical_unit_control_keeps_typed_source_when_edited() {
         matches!(&control.value, ConfigurationValue::Unit(value) if value.value() == conduit_core::Unit::resolve("kHz").unwrap())
     );
 }
+
+#[test]
+fn scalar_amplitude_edit_rechecks_the_active_authoring_profile() {
+    let mut editor = editor("plot controls {\n    level: scalar/literal(value = 0)\n}\n");
+    let before = editor
+        .expand_plot_for_authoring("controls")
+        .unwrap()
+        .expanded;
+    editor
+        .set_gear_configuration(
+            0,
+            &before.expanded_plot_id,
+            "level",
+            "value",
+            ConfigurationValue::I64(500_000),
+        )
+        .unwrap();
+    assert!(editor
+        .view()
+        .source
+        .contains("scalar/literal(value = 500000)"));
+    let after = editor
+        .expand_plot_for_authoring("controls")
+        .unwrap()
+        .expanded;
+    assert_ne!(before.expanded_plot_id, after.expanded_plot_id);
+    assert_eq!(
+        editor.set_gear_configuration(
+            1,
+            &before.expanded_plot_id,
+            "level",
+            "value",
+            ConfigurationValue::I64(0)
+        ),
+        Err(PlotEditorError::StaleGraphBasis)
+    );
+}
