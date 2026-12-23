@@ -14,7 +14,8 @@ pub(crate) struct CheckedPhysicalCatalogueData {
     pub units: BTreeMap<String, UnitDefinition>,
     /// Accepted source spellings map to immutable canonical capsule spellings.
     pub aliases: BTreeMap<String, String>,
-    pub unit_spans: BTreeMap<String, Span>,
+    /// Index in the checked declaration sequence, including synthesized spellings.
+    pub unit_declarations: BTreeMap<String, usize>,
     pub coherent: BTreeMap<String, super::CoherentUnitWitness>,
 }
 
