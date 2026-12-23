@@ -468,3 +468,6 @@ mod canonical_publication;
 
 #[path = "structured_configuration_tests.rs"]
 mod structured_configuration;
+
+#[path = "todo_layout_tests.rs"]
+mod todo_layout;
