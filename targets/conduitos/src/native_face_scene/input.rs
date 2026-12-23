@@ -46,6 +46,7 @@ mod command_draft;
 impl NativeFaceScene {
     pub(crate) fn disable_local_input(&mut self) {
         self.cancel_pointer_gesture();
+        self.focus = None;
         self.local_input_available = false;
         self.interaction_admitted = false;
     }

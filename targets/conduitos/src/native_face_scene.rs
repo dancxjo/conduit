@@ -281,11 +281,8 @@ impl NativeFaceScene {
                 .position(|row| row.control == Some(focus))
         });
         let mut controls = self.rows().iter().enumerate().filter_map(|(index, row)| {
-            let control = row.control?;
-            self.face.actions[control.action]
-                .availability
-                .is_available()
-                .then_some((index, control, row.page))
+            let (control, page) = self.eligible(row)?;
+            Some((index, control, page))
         });
         let selected = if forward {
             controls
@@ -353,6 +350,10 @@ impl NativeFaceScene {
     ) -> Result<FaceInteraction, FaceSceneError> {
         if !self.interaction_admitted {
             return Err(FaceSceneError::InputUnavailable);
+        }
+        // Direct construction must respect the same consumed Show as key and pointer input.
+        if self.input.submitted {
+            return Err(FaceSceneError::StaleFace);
         }
         let (action, _) = self.resolve(face_id, revision, control)?;
         FaceInteraction::new(
