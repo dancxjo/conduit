@@ -125,7 +125,9 @@ impl NativeFaceScene {
         let geometry = recipe
             .geometry_for_width(width)
             .map_err(|_| FaceSceneError::InvalidExtent)?;
-        let mut scene = Self::prepare_with_input(face, width, height, interaction_admitted)?;
+        // Only the selected metrics determine feasibility. A generic reader
+        // would build a second document and keep both sets of rows alive.
+        let mut scene = Self::empty_reader(face, width, height, interaction_admitted)?;
         let (mut primary, mut details) =
             document::prepare_for_viewer(&scene.face, interaction_admitted, metrics.temperature)?;
         scene.quantity_series =
