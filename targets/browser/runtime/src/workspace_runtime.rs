@@ -13,6 +13,7 @@ mod refusal;
 use refusal::Refusal;
 mod browser_spore;
 mod requests;
+mod patchbay_draft;
 pub(crate) mod stem_provision;
 use requests::Request;
 #[path = "workspace_home_planning.rs"]
@@ -202,6 +203,7 @@ fn dispatch(request: Request) -> Result<Vec<u8>, Refusal> {
         let mut candidate = current.clone();
         match request {
             Request::Current => return snapshot(current),
+            Request::PatchbayDraft { draft } => return patchbay_draft::project(current, *draft),
             Request::ReleaseStemAfterAdmission {host_id,boot_id,reservation_id} => return stem_provision::release_after_admission(current,&host_id,&boot_id,reservation_id),
             Request::BeginStemDelivery {host_id,boot_id,reservation_id,now_millis} => return stem_provision::begin_delivery(current,&host_id,&boot_id,reservation_id,now_millis),
             Request::StageStemRelease { stage } => return stem_provision::stage(current, stage),

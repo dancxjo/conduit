@@ -7,6 +7,7 @@ extern crate alloc;
 mod prelude {
     pub use alloc::{borrow::ToOwned, string::String, vec::Vec};
 }
+pub mod authoring;
 mod construction;
 mod cord_source;
 mod front_controls;

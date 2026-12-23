@@ -392,27 +392,4 @@ fn configuration_from_proposal(
     }
 }
 
-pub(crate) fn configuration_spelling(
-    rule: &KindConfigurationRule,
-    value: &ConfigurationValue,
-) -> String {
-    match (rule, value) {
-        (KindConfigurationRule::DurationMillis { .. }, ConfigurationValue::U64(value)) => {
-            format!("{value}ms")
-        }
-        (_, ConfigurationValue::Bool(value)) => value.to_string(),
-        (_, ConfigurationValue::U64(value)) => value.to_string(),
-        (_, ConfigurationValue::I64(value)) => value.to_string(),
-        (_, ConfigurationValue::Text(value)) => {
-            format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
-        }
-        (_, ConfigurationValue::Structured(value)) => format!(
-            "<structured:{}:{}-bytes>",
-            value.profile().as_str(),
-            value.canonical_value().len()
-        ),
-        (_, ConfigurationValue::Quantity(value)) => value.source().to_string(),
-        (_, ConfigurationValue::Unit(value)) => value.source().to_string(),
-        (_, ConfigurationValue::TemperatureDifference(value)) => value.source().to_string(),
-    }
-}
+pub(crate) use patchbay_graph::authoring::configuration_spelling;

@@ -107,7 +107,7 @@ function compositionIndex(view, subjects, fact, selected) {
     index.get(source).add(subjects.get(target));
   }
   const children = (id,role) => [...(contents.get(id) ?? [])].filter(s => s.role === role);
-  for (const cord of view.subjects.filter(s => s.role === 'Cord')) {
+  for (const cord of [...subjects.values()].filter(s => s.role === 'Cord')) {
     const endpoint = key => {
       const id = fact(cord,key);
       const matches = [...(links.get(cord.identity) ?? [])]
@@ -196,7 +196,11 @@ export async function presentCanvas(context) {
     status.textContent = 'The graph does not match the current Face.';
     return;
   }
-  const {subjects, body, residents, selected, children, edges, fact} = graph;
+  const {body, residents, selected} = graph;
+  const draft = session.draft && draftComposition(session.draft);
+  const {subjects, children, edges, fact} = draft || graph;
+  board.onkeydown = null;
+  board.removeAttribute('data-wiring');
   if (session.request) {
     if (selected?.identity === session.request) session.path = [session.request];
     else status.textContent = 'The requested Plot is no longer selected.';
@@ -212,12 +216,12 @@ export async function presentCanvas(context) {
   component.hidden = !session.linear;
   if (session.linear) return;
   if (!body) { element('p', board, 'Body facts unavailable.'); return; }
-  const path = [body, ...session.path.map(id => subjects.get(id))];
+  const path = draft ? [body, draft.owner] : [body, ...session.path.map(id => subjects.get(id))];
   const owner = path.at(-1);
   const home = owner === body;
   const cards = home ? residents : children(owner.identity, 'Gear');
   const boundary = owner.ports ? [] : children(owner.identity, 'Port');
-  const key = JSON.stringify(session.path);
+  const key = draft ? 'draft/making' : JSON.stringify(session.path);
   let layout = session.layouts.find(item => item?.key === key);
   if (!layout || ![layout.x, layout.y, layout.scale].every(Number.isFinite) || !Array.isArray(layout.positions)) {
     layout = { key, x: 24, y: 24, scale: 1, positions: [] };
@@ -229,7 +233,12 @@ export async function presentCanvas(context) {
       .catch(() => { status.textContent = 'Layout could not be saved.'; });
   }
   for (const [index, subject] of path.entries()) {
-    const crumb = button(toolbar, title(subject), () => {
+    const crumb = button(toolbar, draft && index === 1 ? 'Draft · making' : title(subject), () => {
+      if (draft && index === 0) {
+        session.working = session.draft;
+        session.draft = null;
+        status.textContent = '';
+      }
       session.path = session.path.slice(0, index);
       redraw();
     });
@@ -246,6 +255,9 @@ export async function presentCanvas(context) {
   const wires = document.createElementNS(svg, 'svg');
   scene.append(wires);
   const inspector = element('aside', board, '', 'pb-inspector');
+  const editor = context.author && (home || draft)
+    ? draftControls({context, session, board, toolbar, area, redraw, inspector}) : null;
+  if (draft) toggle.remove();
   const nodes = new Map();
   const ports = new Map();
   const cords = [];
@@ -257,8 +269,13 @@ export async function presentCanvas(context) {
     element('strong', inspector, s.role + ' · ' + title(s));
     element('code', inspector, s.identity);
     for (const value of s.properties) element('div', inspector, value);
-    element('div', inspector, 'Body Plan · ' + context.observation.body_plan_id);
-    element('div', inspector, 'Play · ' + context.observation.active_play_id);
+    if (draft) {
+      element('div', inspector, 'Checked draft · not installed');
+      if (s.role === 'Cord') button(inspector, 'Remove Cord', () => editor.remove(fact(s,'semantic-id')));
+    } else {
+      element('div', inspector, 'Body Plan · ' + context.observation.body_plan_id);
+      element('div', inspector, 'Play · ' + context.observation.active_play_id);
+    }
     if (s.role === 'Plot' && !children(s.identity, 'Port').length)
       element('p', inspector, 'No boundary Ports exposed in this Face.');
     if (s.role === 'Gear' && !children(s.identity, 'Gear').length)
@@ -348,6 +365,7 @@ export async function presentCanvas(context) {
       port.title = p.name;
       port.dataset.subject = p.identity;
       port.className = 'pb-port ' + fact(p,'direction');
+      if (editor && draft) editor.bind(port, fact(p,'semantic-id'));
       ports.set(p.identity, port);
     }
     if (s !== owner && (home || children(s.identity,'Gear').length || fact(s,'checked-back-id'))) {
@@ -385,7 +403,7 @@ export async function presentCanvas(context) {
   }
   const unresolved = edges.filter(({source,sink}) => !source || !sink).length;
   if (unresolved) element(tools, 'span', unresolved + ' Cords lack exact endpoints');
-  if (!visible.length) element('p', scene, 'No ' + (home ? 'resident Plots' : 'internal Gears') + ' exposed. Creation unavailable here.');
+  if (!visible.length) element('p', scene, draft ? 'Add a Gear to start this Plot.' : 'No ' + (home ? 'resident Plots' : 'internal Gears') + ' exposed. Creation unavailable here.');
   if (layout.selected && !scene.querySelector('[data-subject="' + CSS.escape(layout.selected) + '"]')) delete layout.selected;
   inspector.hidden = true;
   transform(); connect();
@@ -419,4 +437,179 @@ export async function presentCanvas(context) {
     else { layout.x -= delta[0]; layout.y -= delta[1]; transform(); }
     save();
   };
+}
+
+// A draft is checked Source in Workspace storage. Its graph is always reprojected
+// by the runtime, never patched optimistically or attached to the current Play.
+function draftComposition(draft) {
+  const subjects = new Map(draft.subjects.map(s => [s.identity, {...s, properties:[], text:[]}]));
+  const facts = new Map();
+  for (const {subject, name, value} of draft.properties) {
+    if (!facts.has(subject)) facts.set(subject, new Map());
+    const scalar = Object.values(value)[0];
+    facts.get(subject).set(name, scalar);
+    subjects.get(subject)?.properties.push(name + ': ' + scalar);
+  }
+  const fact = (s, key) => facts.get(s?.identity)?.get(key);
+  const owner = subjects.get('plot/' + draft.checked_plot_id);
+  return {subjects, fact, owner, ...compositionIndex(draft,subjects,fact,owner)};
+}
+
+function draftControls({context, session, board, toolbar, area, redraw, inspector}) {
+  const {author, view, storage, status, signal} = context;
+  const key = 'patchbay-draft/' + view.body_id;
+  const draft = session.draft;
+  const current = () => !signal.aborted && board.isConnected && session.draft === draft && area.isConnected;
+  const refuse = error => { status.textContent = (error.code ?? 'Draft refused') + ' · ' + error.message; };
+  const check = (source, edit) => {
+    const next = author({body_id:view.body_id, source, edit});
+    if (next.schema !== 'conduit.workspace/checked-draft@1') throw new Error('Unknown draft projection');
+    return next;
+  };
+  if (!draft) {
+    button(toolbar, session.working ? 'Resume draft' : 'Make a Plot', async () => {
+      if (session.working) { session.draft = session.working; session.working = null; redraw(); return; }
+      try {
+        const saved = await storage.readJson(key);
+        if (!current()) return;
+        const checked = check(saved?.source ?? 'plot making {\n}\n');
+        if (saved && saved.checked_plot_id !== checked.checked_plot_id) throw new Error('Saved Source identity mismatch');
+        session.draft = checked;
+        session.undo = []; session.redo = [];
+        session.saved = saved?.source;
+        session.path = [];
+        status.textContent = '';
+        redraw();
+      } catch (error) { refuse(error); }
+    });
+    return;
+  }
+  function apply(operation, history) {
+    if (!current()) return;
+    try {
+      const next = history ? check(session[history].at(-1)) : check(draft.source, {
+        checked_plot_id:draft.checked_plot_id, expanded_plot_id:draft.expanded_plot_id, operation,
+      });
+      if (history) session[history].pop();
+      else session.redo = [];
+      const stack = history === 'undo' ? session.redo : session.undo;
+      stack.push(draft.source);
+      if (stack.length > 24) stack.shift();
+      session.draft = next;
+      status.textContent = '';
+      redraw();
+    } catch (error) { refuse(error); }
+  }
+  function panel(label) {
+    inspector.hidden = false;
+    inspector.replaceChildren();
+    button(inspector,'Close', () => { inspector.hidden = true; area.focus(); });
+    element('strong',inspector,label);
+  }
+  button(toolbar, 'Add Gear', () => {
+    panel('Gear palette');
+    const search = element('input',inspector);
+    search.type = 'search';
+    search.placeholder = 'Find a Gear';
+    search.setAttribute('aria-label','Find a Gear');
+    const choices = element('div',inspector,'','pb-choices');
+    const filter = () => {
+      choices.replaceChildren();
+      const query = search.value.toLowerCase().trim();
+      for (const entry of draft.palette.filter(e => [e.id,e.name,e.summary].join(' ').toLowerCase().includes(query))) {
+        const place = button(choices,entry.name, () => apply({kind:'Place', kind_id:entry.id}));
+        place.dataset.kind = entry.id;
+        place.title = entry.summary;
+        element('small',place,entry.id);
+      }
+      if (!choices.childElementCount) element('p',choices,'No matching Gear');
+    };
+    search.oninput = filter;
+    filter(); search.focus();
+  });
+  button(toolbar,'Undo', () => apply(null,'undo')).disabled = !session.undo.length;
+  button(toolbar,'Redo', () => apply(null,'redo')).disabled = !session.redo.length;
+  button(toolbar,'Source', () => {
+    panel('Checked Source');
+    element('code',inspector,draft.checked_plot_id);
+    element('pre',inspector,draft.source);
+  });
+  const save = button(toolbar,'Save draft', async () => {
+    save.disabled = true;
+    try {
+      await storage.writeJson(key,{source:draft.source,checked_plot_id:draft.checked_plot_id});
+      session.saved = draft.source;
+      if (current()) status.textContent = 'Draft saved in this Workspace.';
+    } catch (error) { save.disabled = false; refuse(error); }
+  });
+  save.disabled = session.saved === draft.source;
+  let pending;
+  function cancel() {
+    pending?.classList.remove('pb-origin');
+    pending = null;
+    board.removeAttribute('data-wiring');
+  }
+  function choose(port) {
+    if (!pending) {
+      if (!port.classList.contains('outgoing')) {
+        status.textContent = 'Start a Cord at an output Port.'; return;
+      }
+      pending = port;
+      port.classList.add('pb-origin');
+      board.dataset.wiring = '';
+      status.textContent = 'Choose an input Port. Escape cancels.';
+      return;
+    }
+    const source = pending.dataset.port;
+    cancel();
+    if (!port.classList.contains('receiving')) {
+      status.textContent = 'A Cord must end at an input Port.'; return;
+    }
+    apply({kind:'Connect',source,sink:port.dataset.port});
+  }
+  board.onkeydown = event => {
+    if (event.key === 'Escape') {
+      cancel(); inspector.hidden = true; status.textContent = ''; area.focus();
+    }
+  };
+  function bind(port,identity) {
+    port.dataset.port = identity;
+    port.onclick = () => choose(port);
+    if (!port.classList.contains('outgoing')) return;
+    port.onpointerdown = event => {
+      if (!event.isPrimary || event.button) return;
+      port.setPointerCapture(event.pointerId);
+      const ghost = document.createElementNS(svg,'svg');
+      ghost.classList.add('pb-preview');
+      const line = document.createElementNS(svg,'path');
+      ghost.append(line); board.append(ghost);
+      let hover;
+      const clear = () => {
+        hover?.classList.remove('pb-target');
+        ghost.remove();
+        port.onpointermove = port.onpointerup = port.onlostpointercapture = null;
+      };
+      port.onlostpointercapture = clear;
+      port.onpointermove = e => {
+        const box = board.getBoundingClientRect();
+        const x = event.clientX-box.left, y = event.clientY-box.top;
+        const u = e.clientX-box.left, v = e.clientY-box.top;
+        line.setAttribute('d',`M${x} ${y} C${x+64} ${y} ${u-64} ${v} ${u} ${v}`);
+        hover?.classList.remove('pb-target');
+        hover = document.elementFromPoint(e.clientX,e.clientY)?.closest('[data-port]');
+        hover?.classList.add('pb-target');
+      };
+      port.onpointerup = e => {
+        const target = document.elementFromPoint(e.clientX,e.clientY)?.closest('[data-port]');
+        clear();
+        if (target && target !== port && area.contains(target)) {
+          cancel(); choose(port); choose(target);
+          // Pointer capture directs the synthesized click back to the origin.
+          port.onclick = click => { if (click.detail === 0) choose(port); };
+          port.addEventListener('pointerdown', () => { port.onclick = () => choose(port); }, {once:true,capture:true});
+        }
+      };
+    };
+  }
+  return {bind, remove:cord => apply({kind:'Disconnect',cord})};
 }

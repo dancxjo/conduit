@@ -271,7 +271,7 @@ html:root[data-workspace-look]{background:var(--paper)}
   .body-controls,.activity-switcher,.truth-strip {padding:4px;margin:0;gap:4px;flex-wrap:nowrap;overflow:auto;justify-content:start;flex-shrink:0}
   button {font-size:13px;padding:6px 10px}
   .pb-tools button,.pb-rail button,.activity-switcher button {white-space:nowrap}
-  [data-patchbay-status]:empty {display:none}
+  [data-patchbay-status]:empty {visibility:hidden}
 }
 .pb-board {display:flex;flex-direction:column;position:relative;min-height:0;flex:1;isolation:isolate}
 .pb-board {font:14px/1.45 var(--conduit-font-body);white-space:normal;text-align:left}
@@ -310,3 +310,17 @@ output:has(conduit-owner-face:not([hidden])) .pb-board {flex:none;order:-1}
     .pb-inspector {top:100px;max-height:calc(100% - 180px)}
   }
 }
+.pb-inspector input {min-width:0;padding:10px;background:var(--field);color:var(--ink);border:1px solid var(--line)}
+.pb-inspector pre {white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
+.pb-choices {display:grid;gap:6px;grid-template-columns:minmax(0,1fr)}
+.pb-inspector .pb-choices button {justify-self:stretch;text-align:left;white-space:normal}
+.pb-choices small {display:block;color:var(--muted);margin-top:4px}
+.pb-preview {position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.pb-preview path {stroke:var(--amber);stroke-width:3;stroke-dasharray:6 5;fill:none}
+.pb-origin,.pb-target,.pb-board[data-wiring] .receiving:hover {outline:3px solid var(--amber)}
+.pb-board .pb-port {touch-action:none}
+.pb-board .pb-port.outgoing {cursor:crosshair}
+.pb-board .pb-port.outgoing::after {content:' ◉'}
+.pb-board .pb-port.receiving::before {content:'▷ '}
+output:has(.pb-board) [data-patchbay-status] {flex:none;margin:0;height:2.4rem;padding:4px 10px;overflow:auto;font:14px/1.4 var(--conduit-font-body);white-space:normal}
+.workspace-shell output:has(.pb-board) [data-patchbay-status]:empty {display:block}

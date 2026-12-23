@@ -350,7 +350,7 @@
       "role": "workspace-style",
       "kind": "style",
       "path": "workspace.css",
-      "maximum_bytes": 32768,
+      "maximum_bytes": 40960,
       "dependencies": []
     },
     {
@@ -398,7 +398,7 @@
       "role": "workspace-play-owner",
       "kind": "module",
       "path": "workspace-play-owner.mjs",
-      "maximum_bytes": 24576,
+      "maximum_bytes": 36864,
       "dependencies": [
         {
           "role": "browser-sdk-face-actions",

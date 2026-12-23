@@ -31,6 +31,7 @@ mod entrance;
 mod entrance_equivalence;
 mod face_layout;
 pub mod graph_face;
+pub use patchbay_graph::authoring;
 mod interaction_contract;
 mod interaction_outcome;
 pub use interaction_outcome::patchbay_interaction_outcome;

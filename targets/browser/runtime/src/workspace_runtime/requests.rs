@@ -5,6 +5,9 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 #[serde(tag = "action", deny_unknown_fields)]
 pub(super) enum Request {
+    PatchbayDraft {
+        draft: Box<patchbay_draft::Draft>,
+    },
     Arrive {
         advertisement: HostAdvertisement,
     },

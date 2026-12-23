@@ -48,7 +48,7 @@ export function openWorkspacePlay({ host, session, storage, source, planningLine
           inputTarget, outputRoot, foregroundPlot, faceRootFor, onApplicationEvent, onPatchbayOwnerRequest,
           onPatchbayPublication: request => {
             if (!patchbay || patchbay.state !== 'playing') throw new Error('Patchbay Play is unavailable');
-            return onPatchbayPublication({ ...request, play: patchbay, present: presentCanvas, storage });
+            return onPatchbayPublication({ ...request, play: patchbay, present: context => presentCanvas({ ...context, author: session.checkDraft }), storage });
           },
           onTutorialPresenterRequest, stemProvider, storage,
           externallyManagedPlanIds: external ? [external.planId] : [] });

@@ -190,3 +190,79 @@ test("resident canonical Patchbay inspects a typed subject and retains an unhand
   expect(await camera()).toBe(home);
   expect(await card.evaluate(node => node.style.top)).toBe(moved);
 });
+
+test('author a checked Plot from the resident Patchbay canvas', async ({ page }, testInfo) => {
+  test.setTimeout(40_000 + BROWSER_COLD_PREPARATION_MS);
+  await page.goto(entrance.url);
+  const control = name => page.getByRole('button',{name,exact:true});
+  await page.getByRole('checkbox',{name:'Startup Chime',exact:true}).uncheck();
+  await page.getByRole('checkbox',{name:'Patchbay',exact:true}).check();
+  await control('Birth Body').click();
+  await control('wake body').click();
+  await expect(page.locator('[data-play-state]')).toHaveText('Playing');
+  const born = await current(page);
+  await page.getByRole('navigation',{name:'Your plots'}).getByRole('button',{name:'Patchbay',exact:true}).click();
+  const board = visiblePlotOutput(page).getByRole('region',{name:'Patchbay workbench'});
+  const press = name => board.getByRole('button',{name,exact:true}).click({timeout:5000});
+  await press('Make a Plot');
+  await expect(board).toContainText('Add a Gear to start');
+  const add = async id => {
+    await press('Add Gear');
+    await board.getByRole('searchbox').fill(id);
+    await board.locator(`[data-kind="${id}"]`).click({timeout:3000});
+    await expect(board.locator('article').filter({hasText:id})).toHaveCount(1);
+  };
+  for (const id of ['audio/continuous-tone','audio/dsp/low-pass','audio/apply-gain','audio/continuous-play','scalar/literal']) await add(id);
+  const port = id => board.locator(`[data-port="port/making/${id}"]`);
+  const cords = board.locator('path[data-subject]');
+  const message = visiblePlotOutput(page).locator('[data-patchbay-status]');
+  await press('Fit all');
+  await page.screenshot({path:testInfo.outputPath("before-wire.png")});
+  await port('literal/output/value').dragTo(port('low-pass/input/source-audio'),{timeout:4000});
+  await expect(message).toContainText('Incompatible');
+  await expect(cords).toHaveCount(0);
+  const connections = [
+    ['continuous-tone/output/audio','low-pass/input/source-audio'],
+    ['low-pass/output/audio','apply-gain/input/source-audio'],
+    ['apply-gain/output/audio','continuous-play/input/audio'],
+    ['literal/output/value','apply-gain/input/amplitude'],
+  ];
+  for (const [i,[start,end]] of connections.entries()) {
+    if (i === 0) await port(start).dragTo(port(end),{timeout:4000});
+    else {
+      await port(start).press('Enter');
+      await port(end).press('Enter');
+    }
+    await expect(cords).toHaveCount(i+1);
+  }
+  await cords.first().press('Enter');
+  await press('Remove Cord');
+  await expect(cords).toHaveCount(3);
+  await press('Undo');
+  await expect(cords).toHaveCount(4);
+  await press('Redo');
+  await expect(cords).toHaveCount(3);
+  await press('Undo');
+  await press('Source');
+  const source = await board.locator('pre').innerText();
+  expect(source).toContain('continuous-tone.audio >> low-pass.source-audio');
+  expect(source).toContain('low-pass.audio >> apply-gain.source-audio');
+  expect(source).toContain('apply-gain.audio >> continuous-play.audio');
+  expect(source).toContain('literal.value >> apply-gain.amplitude');
+  expect(source).not.toContain('literal.value >> low-pass');
+  await press('Close');
+  await press('Save draft');
+  await expect(message).toHaveText('Draft saved in this Workspace.');
+  expect((await current(page)).active_play_id).toBe(born.active_play_id);
+  await page.screenshot({path:testInfo.outputPath('draft.png')});
+  await control('lull body').click();
+  await expect(control('wake body')).toBeEnabled();
+  await page.reload();
+  await control('wake body').click();
+  await expect(page.locator('[data-play-state]')).toHaveText('Playing');
+  await page.getByRole('navigation',{name:'Your plots'}).getByRole('button',{name:'Patchbay',exact:true}).click();
+  await press('Make a Plot');
+  await expect(cords).toHaveCount(4);
+  await press('Source');
+  expect(await board.locator('pre').innerText()).toEqual(source);
+});
