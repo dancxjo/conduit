@@ -1,0 +1,56 @@
+name: Diagnostic x86 Patchbay journey
+on:
+  push:
+    branches: [codex/7177-x86-revised-proof]
+permissions:
+  contents: read
+jobs:
+  x86:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CHECKED_SOURCE: 8d31390e64ea91f453155ab2e52bb09fd2370353
+      CHECKED_TREE: e0a5c46c9ca1e69e4ae6a6d733c56699480cc333
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: 8d31390e64ea91f453155ab2e52bb09fd2370353
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.98.1
+        with:
+          components: rust-src
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: 22
+      - name: Verify the exact PR preview
+        run: |
+          test "$(git rev-parse HEAD)" = "$CHECKED_SOURCE"
+          test "$(git rev-parse HEAD^{tree})" = "$CHECKED_TREE"
+      - name: Acquire the native proof tools
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: cargo xtask ci pipeline setup conduitos-x86_64
+      - name: Build and boot the exact image
+        run: |
+          cargo xtask make host build targets/conduitos/profiles/conduitos-native.host.conduit --output target/7177-image --locked
+          cargo xtask make host verify target/7177-image --boot --locked
+      - name: Run the full graphical journey
+        env:
+          CONDUIT_CONDUITOS_TARGET_ROOT: target/7177-journey
+        run: cargo xtask make host verify target/7177-image --journey --locked
+      - name: Retain diagnostic proof and exact image
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: diagnostic-x86-patchbay-e6f1c226
+          path: |
+            target/7177-image/build-manifest.json
+            target/7177-image/resolved-image.json
+            target/7177-image/conduitos-x86_64.iso
+            target/7177-image/conduitos-kernel.elf
+            target/7177-journey/**/*.json
+            target/7177-journey/**/*.log
+            target/7177-journey/**/*.png
+            target/acquisition/conduitos-x86_64.json
+          if-no-files-found: warn
+          retention-days: 14
