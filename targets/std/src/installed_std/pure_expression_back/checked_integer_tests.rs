@@ -59,3 +59,56 @@ fn installed_checked_profile_never_wraps_even_with_a_matching_forged_program() {
         assert!(PureExpressionHost::from_placement(&placement).is_err());
     }
 }
+
+#[test]
+fn installed_native_profile_rechecks_declarations_and_both_value_boundaries() {
+    use conduit_core::{
+        StructuredFieldValue as Field, StructuredInfoTypeShape, StructuredInfoValue as Value,
+    };
+    use conduit_plot::{check_syntax_document, parse_syntax_document, StartupCatalog};
+    let source="type Positive = {\n number: U64\n where .number > 0\n}\nplot repeat (\n >> value: Positive\n result: Positive >>\n) = (.)\n";
+    let doc =
+        check_syntax_document(&parse_syntax_document(source), &StartupCatalog::new()).unwrap();
+    let (_, plan, program) = prepare_with_offer(source, "repeat", |program, temporal| {
+        let baseline = conduit_std_offers::pure_expression_std_offer(program, temporal).unwrap();
+        native::offer(
+            program,
+            baseline,
+            &[doc.native_law_witness("Positive").unwrap()],
+        )
+        .unwrap()
+    });
+    let fragment = &plan.fragments[0];
+    let docs = documents(fragment).unwrap();
+    let mut hosts = prepare_hosts(&docs, fragment).unwrap();
+    let host = hosts[0].as_mut().unwrap();
+    let bytes = |number: u64| {
+        let StructuredInfoTypeShape::Record { fields, .. } = program.input_type.shape() else {
+            panic!("record")
+        };
+        let field = Field::new(
+            "number",
+            Value::leaf(
+                fields[0].value_type().clone(),
+                number.to_le_bytes().to_vec(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        Value::record(program.input_type.clone(), vec![field])
+            .unwrap()
+            .canonical_bytes()
+            .unwrap()
+    };
+    let good = bytes(1);
+    assert_eq!(host.execute(&good).unwrap(), good);
+    let invalid = bytes(0);
+    assert!(matches!(host.execute(&invalid), Err(Refusal::InvalidInput)));
+    assert!(native::admit(&mut host.guards.as_mut().unwrap().output, &invalid).is_err());
+    let mut placement = fragment.placements[0].clone();
+    placement.realization_properties.clear();
+    assert!(budget(&placement).is_err());
+    let mut placement = fragment.placements[0].clone();
+    placement.execution_profile_id = CHECKED_PROFILE.into();
+    assert!(budget(&placement).is_err());
+}

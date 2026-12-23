@@ -7,8 +7,18 @@ use conduit_plot::{
 };
 
 pub(super) fn check(program: &PortableExpressionProgram) -> Result<bool, String> {
-    ty(&program.input_type)?;
-    ty(&program.output_type)?;
+    validate(program, None)
+}
+pub(super) fn with_roots(
+    program: &PortableExpressionProgram,
+    doc: &conduit_plot::CheckedSyntaxDocument,
+) -> Result<bool, String> {
+    validate(program, Some(doc))
+}
+type Owners<'a> = Option<&'a conduit_plot::CheckedSyntaxDocument>;
+fn validate(program: &PortableExpressionProgram, owners: Owners<'_>) -> Result<bool, String> {
+    ty(&program.input_type, owners)?;
+    ty(&program.output_type, owners)?;
     let mut checked = matches!(
         program.output_type.shape(),
         Shape::Record { .. }
@@ -16,10 +26,13 @@ pub(super) fn check(program: &PortableExpressionProgram) -> Result<bool, String>
             | Shape::Collection { .. }
             | Shape::Sequence { .. }
     );
-    node(&program.root, &mut checked)?;
+    node(&program.root, &mut checked, owners)?;
     Ok(checked)
 }
-fn ty(value: &StructuredInfoType) -> Result<(), String> {
+fn ty(value: &StructuredInfoType, owners: Owners<'_>) -> Result<(), String> {
+    if owners.is_some_and(|doc| doc.native_types.iter().any(|t| &t.value_type == value)) {
+        return Ok(());
+    }
     if conduit_plot::native_record_requires_witness(value) {
         return Err("std/source-expression/native-law-witness-unavailable@1".into());
     }
@@ -28,21 +41,30 @@ fn ty(value: &StructuredInfoType) -> Result<(), String> {
         Shape::Nominal { .. } => {
             Err("std/source-expression/native-law-witness-unavailable@1".into())
         }
-        Shape::Record { fields, .. } => fields.iter().try_for_each(|field| ty(field.value_type())),
-        Shape::Variant { cases, .. } => cases.iter().try_for_each(|case| ty(case.payload_type())),
-        Shape::Collection { element, .. } | Shape::Sequence { element, .. } => ty(element),
+        Shape::Record { fields, .. } => fields
+            .iter()
+            .try_for_each(|field| ty(field.value_type(), owners)),
+        Shape::Variant { cases, .. } => cases
+            .iter()
+            .try_for_each(|case| ty(case.payload_type(), owners)),
+        Shape::Collection { element, .. } | Shape::Sequence { element, .. } => ty(element, owners),
     }
 }
-fn node(value: &PortableExpressionNode, checked: &mut bool) -> Result<(), String> {
-    ty(&value.value_type)?;
+fn node(
+    value: &PortableExpressionNode,
+    checked: &mut bool,
+    owners: Owners<'_>,
+) -> Result<(), String> {
+    ty(&value.value_type, owners)?;
     match &value.operation {
         Op::Match { scrutinee, arms } => {
-            node(scrutinee, checked)?;
-            arms.iter().try_for_each(|(_, body)| node(body, checked))
+            node(scrutinee, checked, owners)?;
+            arms.iter()
+                .try_for_each(|(_, body)| node(body, checked, owners))
         }
         Op::Binding { initializer, body } => {
-            node(initializer, checked)?;
-            node(body, checked)
+            node(initializer, checked, owners)?;
+            node(body, checked, owners)
         }
         Op::Input | Op::Local(_) | Op::Literal(_) | Op::CanonicalLiteral(_) | Op::Constant(_) => {
             Ok(())
@@ -53,7 +75,7 @@ fn node(value: &PortableExpressionNode, checked: &mut bool) -> Result<(), String
         Op::ValueContract { value, .. }
         | Op::Projection { value, .. }
         | Op::Unary { operand: value, .. }
-        | Op::Variant { payload: value, .. } => node(value, checked),
+        | Op::Variant { payload: value, .. } => node(value, checked, owners),
         Op::Binary {
             proven,
             left,
@@ -61,25 +83,25 @@ fn node(value: &PortableExpressionNode, checked: &mut bool) -> Result<(), String
             ..
         } => {
             *checked |= *proven;
-            node(left, checked)?;
-            node(right, checked)
+            node(left, checked, owners)?;
+            node(right, checked, owners)
         }
         Op::Conditional {
             condition,
             when_true,
             when_false,
         } => {
-            node(condition, checked)?;
-            node(when_true, checked)?;
-            node(when_false, checked)
+            node(condition, checked, owners)?;
+            node(when_true, checked, owners)?;
+            node(when_false, checked, owners)
         }
         Op::Tuple(values)
         | Op::Collection(values)
         | Op::SemanticCall {
             arguments: values, ..
-        } => values.iter().try_for_each(|v| node(v, checked)),
+        } => values.iter().try_for_each(|v| node(v, checked, owners)),
         Op::Record(fields) => fields
             .iter()
-            .try_for_each(|(_, value)| node(value, checked)),
+            .try_for_each(|(_, value)| node(value, checked, owners)),
     }
 }

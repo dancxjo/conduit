@@ -19,6 +19,24 @@ impl StdHost {
         &mut self,
         plot: &ExpandedCanonicalPlot,
     ) -> Result<(), String> {
+        self.prepare_expressions(plot, None)
+    }
+    /// Select checked arithmetic with independently replayed Native input and output declarations.
+    pub fn prepare_native_expression_realizations(
+        &mut self,
+        plot: &ExpandedCanonicalPlot,
+        witnesses: &[&conduit_plot::NativeLawWitness],
+    ) -> Result<(), String> {
+        if witnesses.len() > 64 {
+            return Err("native expression root capacity".into());
+        }
+        self.prepare_expressions(plot, Some(witnesses))
+    }
+    fn prepare_expressions(
+        &mut self,
+        plot: &ExpandedCanonicalPlot,
+        witnesses: Option<&[&conduit_plot::NativeLawWitness]>,
+    ) -> Result<(), String> {
         plot.validate_expansion()
             .map_err(|why| format!("expression source identity: {why}"))?;
         if !plot
@@ -68,12 +86,25 @@ impl StdHost {
                 .iter()
                 .any(|offer| gear.accepts_realization(offer))
             {
+                if witnesses.is_some()
+                    && advertisement
+                        .capabilities
+                        .iter()
+                        .any(|o| gear.accepts_realization(o) && !owns(o))
+                {
+                    return Err(
+                        "custom expression offer shadows requested Native validation".into(),
+                    );
+                }
                 continue;
             }
             if additional == MAXIMUM_OFFERS {
                 return Err("std expression source preparation exceeds 32 offers".into());
             }
-            let offer = automatic_offer(&program, baseline)?;
+            let offer = match witnesses {
+                Some(roots) => native::offer(&program, baseline, roots)?,
+                None => automatic_offer(&program, baseline)?,
+            };
             advertisement.capabilities.push(offer);
             additional += 1;
         }
@@ -122,6 +153,10 @@ fn owns(offer: &CapabilityOffer) -> bool {
                 PURE_EXPRESSION_STD_IMPLEMENTATION,
                 PURE_EXPRESSION_STD_PROFILE,
                 PURE_EXPRESSION_STD_ARTIFACT
+            ) | (
+                PURE_EXPRESSION_STD_IMPLEMENTATION,
+                native::PROFILE,
+                native::ARTIFACT
             ) | (
                 PURE_EXPRESSION_STD_IMPLEMENTATION,
                 CHECKED_PROFILE,
@@ -203,6 +238,7 @@ fn prepared_reference(
     Ok(offer)
 }
 
+pub(crate) mod native;
 #[cfg(test)]
 mod plan_evidence_tests;
 mod reference_validation;

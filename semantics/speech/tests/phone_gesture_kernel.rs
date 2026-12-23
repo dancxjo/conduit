@@ -1,4 +1,4 @@
-//! Replay actual Native-admitted G2 owner requests through explicit ordinary Std offers.
+//! Replay actual Native-admitted G2 owner requests through automatic law-bearing Std offers.
 //! This approved caller-owned profile does not admit arbitrary untrusted Source frames.
 #![cfg(all(feature = "semantic-bindings", feature = "kernel"))]
 #[path = "common/phone_gestures/admission.rs"]
@@ -101,8 +101,6 @@ fn actual_owner_receipts_replay_all_four_gesture_source_programs_through_std_ker
             StdHostComposition::minimal(),
         );
         // Automatic arbitrary-Source admission retains its independent guard.
-        // The approved G2 profile instead carries the opaque owner's generated
-        // Native input admission and selects the existing explicit Host offer.
         if operation == "phases" {
             let before = host.advertisement().clone();
             assert!(host
@@ -116,21 +114,33 @@ fn actual_owner_receipts_replay_all_four_gesture_source_programs_through_std_ker
             admission::prepare(&checked, &startup, input, &program.input_type);
         let mut output_admission =
             admission::prepare(&checked, &startup, output_type, &program.output_type);
-        let offer =
-            conduit_std_offers::pure_expression_std_offer(&program, gear.inputs[0].temporal)
-                .unwrap();
-        assert!(gear.accepts_realization(&offer));
-        let mut advertisement = host.advertisement().clone();
-        let selected_offer = offer.capability_id.clone();
-        advertisement.capabilities.push(offer);
-        advertisement
-            .capabilities
-            .sort_by(|a, b| a.capability_id.cmp(&b.capability_id));
-        host = StdHost::from_advertisement(advertisement).unwrap();
+        let root = |name: &str| {
+            checked
+                .native_law_witness(name)
+                .or_else(|| startup.native_law_witness(name))
+                .unwrap()
+        };
+        let roots = [root(input), root(output_type)];
         let before = host.advertisement().clone();
-        // The public preparation API deliberately preserves matching explicit
-        // offers. This does not confer arbitrary Native-law validation on them.
-        host.prepare_expression_realizations(&authored.expanded)
+        assert!(host
+            .prepare_native_expression_realizations(&authored.expanded, &roots[..1])
+            .is_err());
+        assert_eq!(host.advertisement(), &before);
+        host.prepare_native_expression_realizations(&authored.expanded, &roots)
+            .unwrap();
+        let offer = host
+            .advertisement()
+            .capabilities
+            .iter()
+            .find(|o| gear.accepts_realization(o))
+            .unwrap();
+        assert_eq!(
+            offer.implementation.execution_profile_id.as_str(),
+            "std/pure-expression-native-checked-integer@1"
+        );
+        let selected_offer = offer.capability_id.clone();
+        let before = host.advertisement().clone();
+        host.prepare_native_expression_realizations(&authored.expanded, &roots)
             .unwrap();
         assert_eq!(host.advertisement(), &before);
         let hosts = [host.advertisement().clone()];
