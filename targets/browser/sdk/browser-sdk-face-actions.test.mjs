@@ -150,3 +150,15 @@ test('resident Patchbay arguments preserve exact Unicode as canonical ABI bytes'
     [{ name: 'subject', value_kind: 'value/text', value: [103, 101, 97, 114, 47, 99, 97, 102, 195, 169, 47, 206, 187] }]);
   assert.deepEqual(supplied, [{ name: 'subject', value, value_kind: 'forged/kind' }]);
 });
+
+test('choice identities use exact UTF-8 values within consistent byte bounds', () => {
+  const choose = (minimum_bytes, value) => checkedOwnerFaceArguments({ actions: [{ ...action,
+    arguments: [{ name: 'value', value_kind: 'value/text', minimum_bytes, maximum_bytes: 3,
+      choices: ['é', 'e\u0301'] }] }] }, action.identity, action.target, [{ name: 'value', value }]);
+  for (const minimum of [-1, 1.5, 4, '2']) {
+    assert.throws(() => choose(minimum, 'é'), { code: 'InvalidFace' });
+  }
+  for (const value of ['é', 'e\u0301']) {
+    assert.deepEqual(choose(2, value), [{ name: 'value', value }]);
+  }
+});

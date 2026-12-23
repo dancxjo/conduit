@@ -129,22 +129,18 @@ pub(super) fn prepare(
         .canonical_bytes()
         .map_err(|_| Refusal::InvalidProgram)?;
     // The enclosing evaluator validates the complete exact canonical input.
-    // Fixed-width primitive selections retain offsets and any variant guards.
+    // Fixed-width selections retain offsets and any variant guards.
     // Other layouts and constructed sources retain the ordinary member path.
-    let fixed = if primitive {
-        match prepared_input {
-            PreparedInput::Structured(prefix, ..) => {
-                fixed_projection::prepare(input, node, prefix.len())
-                    .map(|(start, length)| FixedSelection::Plain(start, length))
-                    .or_else(|| {
-                        GuardedProjection::prepare(input, node, prefix.len())
-                            .map(|projection| FixedSelection::Guarded(Box::new(projection)))
-                    })
-            }
-            _ => None,
+    let fixed = match prepared_input {
+        PreparedInput::Structured(schema, ..) => {
+            fixed_projection::prepare(input, node, schema.type_bytes().len())
+                .map(|(start, length)| FixedSelection::Plain(start, length))
+                .or_else(|| {
+                    GuardedProjection::prepare(input, node, schema.type_bytes().len())
+                        .map(|projection| FixedSelection::Guarded(Box::new(projection)))
+                })
         }
-    } else {
-        None
+        _ => None,
     };
     if fixed.is_some() {
         steps.clear();
@@ -153,7 +149,7 @@ pub(super) fn prepare(
     Ok(PreparedMemberSelection {
         source,
         steps,
-        output_type: if fixed.is_some() {
+        output_type: if primitive && fixed.is_some() {
             Vec::new()
         } else {
             output_type
@@ -162,19 +158,25 @@ pub(super) fn prepare(
         fixed,
     })
 }
+impl FixedSelection {
+    fn node<'a>(&self, input: &'a [u8]) -> Result<&'a [u8], Refusal> {
+        match self {
+            Self::Plain(start, length) => input
+                .get(*start as usize..)
+                .and_then(|tail| tail.get(..*length as usize)),
+            Self::Guarded(projection) => projection.value_node(input),
+        }
+        .ok_or(Refusal::InvalidInput)
+    }
+}
+
 impl PreparedMemberSelection {
     pub(super) fn evaluate<'a>(&'a mut self, input: &'a [u8]) -> Result<&'a [u8], Refusal> {
         if !self.primitive {
             return Err(Refusal::InvalidProgram);
         }
         if let Some(fixed) = &self.fixed {
-            let node = match fixed {
-                FixedSelection::Plain(start, length) => {
-                    input.get(*start as usize..*start as usize + *length as usize)
-                }
-                FixedSelection::Guarded(projection) => projection.value_node(input),
-            }
-            .ok_or(Refusal::InvalidInput)?;
+            let node = fixed.node(input)?;
             let [0, a, b, c, d, bytes @ ..] = node else {
                 return Err(Refusal::InvalidInput);
             };
@@ -197,6 +199,11 @@ impl PreparedMemberSelection {
             // Opaque semantic leaves also use the structural evaluator. Keep
             // their raw-leaf framing without allocating a selection scratch.
             return super::structured::append(output, self.evaluate(input)?);
+        }
+        if let Some(fixed) = &self.fixed {
+            let node = fixed.node(input)?;
+            super::structured::append(output, &self.output_type)?;
+            return super::structured::append(output, node);
         }
         let value = select(&mut self.source, &self.steps, input)?;
         append_selected(value, &self.output_type, output)

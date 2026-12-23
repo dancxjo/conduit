@@ -203,7 +203,7 @@ export class OwnerFacePresentation {
       const argumentCount = Array.isArray(action.arguments) ? action.arguments.length : 0;
       const argumentNames = new Set();
       let supported = Array.isArray(action.arguments) && argumentCount <= 64
-        && action.arguments.every(argument => {
+        && Array.from(action.arguments).every(argument => {
           if (typeof argument?.name !== 'string' || !argument.name.trim() || argumentNames.has(argument.name)
             || typeof argument.value_name !== 'string' || !argument.value_name.trim()) return false;
           argumentNames.add(argument.name);
@@ -220,8 +220,9 @@ export class OwnerFacePresentation {
         const label = faceNode('label', argument.value_name);
         let input;
         if (Array.isArray(argument.choices) && argument.choices.length) {
-          if (argument.choices.length > 64 || argument.choices.some(choice =>
-            typeof choice !== 'string' || choice === '' || !choice.isWellFormed() || encoder.encode(choice).length > argument.maximum_bytes)) {
+          if (argument.choices.length > 64 || new Set(argument.choices).size !== argument.choices.length
+            || Array.from(argument.choices).some(choice => typeof choice !== 'string' || choice === ''
+              || argumentValidity(choice, argument.maximum_bytes, argument.minimum_bytes ?? 0))) {
             supported = false;
             continue;
           }

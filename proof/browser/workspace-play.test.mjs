@@ -227,3 +227,32 @@ test("unbalanced local input retires the exact local Play and leaves the externa
   assert.equal(states.at(-1).state, "Lulled");
   assert.deepEqual(events, ["local-close", "external-close", "local-close", "lull/body-play"]);
 });
+
+test('Workspace rejects ambiguous or incomplete choice tables before owner submission', async () => {
+  let renderer;
+  const f = patchbayFixture({ onPatchbayPublication: request => { renderer = request.play; } });
+  await f.play.wake(); await settle();
+  const observation = f.observation();
+  const initial = observation.publication.view;
+  const submit = (choices, args) => {
+    const argument = { name: 'subject', value_kind: 'value/text', minimum_bytes: 3, maximum_bytes: 8, choices };
+    const action = { ...initial.actions[0], intent: 'patchbay/edit-subject@1', arguments: [argument] };
+    const view = { ...initial, actions: [action], show_state: 'available', interactions_admitted: true };
+    f.setObservation({ ...observation, publication: { ...observation.publication, view } });
+    return renderer.submitPatchbayFaceAction({ view, actionId: action.identity, target: action.target,
+      arguments: args, sequence: 1 });
+  };
+  const valid = [{ name: 'subject', value: '茶' }];
+  for (const choices of [['茶', '茶'], ['茶', , 'two'], ['茶', 'é'], ['two'], Array(65).fill('茶')]) {
+    await assert.rejects(submit(choices, valid), { code: 'ViolatedConstraint' });
+  }
+  await assert.rejects(submit(['茶'], Array(1)), { code: 'MissingArgument' });
+  await assert.rejects(submit([], [{ name: 'subject', value: 'é' }]), { code: 'ViolatedConstraint' });
+  assert.equal(f.interactions.length, 0);
+  await submit(['two', '茶'], valid);
+  assert.equal(f.interactions.length, 1);
+  assert.deepEqual(f.interactions[0].arguments, [
+    { name: 'subject', value_kind: 'value/text', value: [0xe8, 0x8c, 0xb6] },
+  ]);
+  f.play.close();
+});

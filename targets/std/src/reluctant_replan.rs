@@ -1,5 +1,6 @@
 //! Explicit reluctant replacement at the ordinary installed execution boundary.
 //! A cost recommendation is historical evidence, never execution authority.
+mod explanation;
 use crate::{ExternalForeInput, ExternalForeOutputAdapter, StdHost, StdRunReport, TimerAdapter};
 use conduit_core::{
     ConnectionTrack, ExactNumericWork, ObservationKind, Plan, PlannedGear, PortDirection,

@@ -247,3 +247,20 @@ fn regional_terminal_frame_keeps_owner_coordinates_in_inspection() {
         .iter()
         .any(|row| row.text.contains("Viewer time zone")));
 }
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn kelvin_terminal_frame_retains_the_original_inspection_coordinate() {
+    let original = control_face();
+    let regional =
+        crate::hosted_region::RegionalPreferences::observe(Some(TemperatureDisplayUnit::Kelvin));
+    let mask =
+        TerminalFaceMask::prepare_for_viewer(original.clone(), 80, 24, true, Some(&regional))
+            .unwrap();
+    assert!(document::frame(&mask).contains("295.65 K"));
+    assert!(mask
+        .inspect_document
+        .iter()
+        .any(|row| row.text.contains("22.5 °C")));
+    assert_eq!(mask.face(), &original);
+}

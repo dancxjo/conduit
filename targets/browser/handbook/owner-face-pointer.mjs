@@ -5,6 +5,12 @@ export function ownerFacePointerReachable(control, { allowDeferred = false } = {
   let target = control, depth = 0;
   for (let node = control; node; node = parent(node)) {
     if (++depth > 64) return false;
+    // Hit testing still succeeds through fully transparent CSS masks and
+    // filters. The checked renderer needs neither effect on its control path.
+    // Check before deferring to a disclosure summary or scrolling ancestor.
+    const style = getComputedStyle(node);
+    if (style.filter !== 'none' || style.maskImage !== 'none'
+      || style.contentVisibility === 'hidden') return false;
     if (node instanceof HTMLDetailsElement && !node.open && node !== target) {
       const summary = node.querySelector(':scope > summary');
       if (!summary?.contains(target)) {
