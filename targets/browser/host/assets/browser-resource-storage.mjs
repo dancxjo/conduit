@@ -58,13 +58,57 @@ async function digest(bytes) {
   return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
 }
 
-export function prepareStateSlot(storage, placement, checkedPlot) {
-  if (storage?.implementationId !== "browser/indexeddb@1" || storage.state !== "Initialized"
+// One runtime owns one active Boot. A replacement Play claims its cell
+// with a fresh writer token. No volatile value is sent to IndexedDB.
+const residences = new WeakMap();
+function volatileWriter({ api, hostId, bootId, wakeId }, duration, plot, gear) {
+  if (!api || !["boot", "wake"].includes(duration)
+      || ![hostId, bootId, wakeId].every(id => typeof id === "string" && id.length && id.length <= 256)) {
+    refuse("InvalidResourceEffect", "missing KEEP scope");
+  }
+  const writer = {};
+  return (body, sequence, limit, value) => {
+    let residence = residences.get(api);
+    if (sequence === 0) {
+      if (!residence || residence.hostId !== hostId || residence.bootId !== bootId) {
+        residence = { hostId, bootId, cells: new Map() };
+        residences.set(api, residence);
+      }
+      for (const [key, cell] of residence.cells) {
+        if (cell.body === body && cell.wake && cell.wake !== wakeId) residence.cells.delete(key);
+      }
+    }
+    const key = JSON.stringify([body, duration, plot, gear, limit]);
+    const cells = residence.cells;
+    let cell = cells.get(key);
+    if (sequence === 0) {
+      if (!cell) {
+        if (cells.size >= 4) refuse("QuotaExhausted", "volatile KEEP slots exhausted");
+        cell = { body, wake: duration === "wake" ? wakeId : null, bytes: new Uint8Array(limit) };
+        cells.set(key, cell);
+      } else {
+        value = cell.bytes.slice(0, cell.length);
+      }
+      cell.writer = writer;
+    } else if (cell?.writer !== writer) {
+      refuse("StaleGeneration", "retired KEEP writer");
+    }
+    cell.bytes.set(value);
+    cell.length = value.length;
+    return value;
+  };
+}
+
+export function prepareStateSlot(storage, placement, checkedPlot, scope) {
+  const volatile = placement.implementation_id === "browser/volatile-state@1";
+  const duration = placement.configuration?.find(entry => entry.key === "retained-duration")?.value?.Text;
+  if ((!volatile && (storage?.implementationId !== "browser/indexeddb@1" || storage.state !== "Initialized"
       || typeof storage.readBytes !== "function" || typeof storage.compareExchangeBytes !== "function"
-      || placement.implementation_id !== "browser/indexeddb-body-state@1"
+      || placement.implementation_id !== "browser/indexeddb-body-state@1" || (duration && duration !== "body")))
       || placement.kind_id !== "state/value" || placement.host_calls?.length !== 1
       || placement.host_calls[0].contract_id !== "conduit.host/browser-body-state@1"
-      || !checkedPlot || !placement.gear_id) refuse("InvalidResourceEffect", "Body State requires its admitted durable Back");
+      || !checkedPlot || !placement.gear_id) refuse("InvalidResourceEffect", "KEEP requires its admitted Back");
+  const write = volatile ? volatileWriter(scope ?? {}, duration, checkedPlot, placement.gear_id) : null;
   let expected = null;
   let sequence = 0;
   let key, slot, owner, capacity;
@@ -81,6 +125,14 @@ export function prepareStateSlot(storage, placement, checkedPlot) {
       refuse("InvalidResourceEffect", "invalid KEEP value");
     }
     let value = Uint8Array.from(hex.match(/../g) ?? [], pair => Number.parseInt(pair, 16));
+    if (write) {
+      signal.throwIfAborted();
+      const result = write(body, sequence, limit, value);
+      owner = body;
+      capacity = limit;
+      sequence++;
+      return result;
+    }
     // Reserve the entire application-accounted envelope before first Current.
     // The browser may still evict the database or deny physical storage.
     const header = 52;

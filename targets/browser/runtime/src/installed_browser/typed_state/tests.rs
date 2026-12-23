@@ -23,40 +23,25 @@ fn expanded(cells: &str) -> conduit_plot::ExpandedCanonicalPlot {
 }
 
 #[test]
-fn unsupported_keep_lifetimes_refuse_before_browser_realization_selection() {
-    for duration in ["", " for this step", " for this wake", " for this boot"] {
-        let expanded = expanded(&format!("cell: keep Boolean(true){duration}"));
-        let state = &expanded.gears[0];
-        assert_eq!(state.kind_id.as_str(), STATE_VALUE_KIND);
-        let error = offer_for_expanded(state).unwrap_err();
-        assert!(error.contains("requires this Play"), "{duration}: {error}");
-        assert!(super::super::catalogs::offers_for_expanded_pure_expressions(&expanded).is_err());
+fn checked_keep_selects_exact_lifetime_even_with_identical_initializers() {
+    for (suffix, expected) in [
+        ("", StateLifetime::Step),
+        (" for this step", StateLifetime::Step),
+        (" for this play", StateLifetime::Play),
+        (" for this wake", StateLifetime::Wake),
+        (" for this boot", StateLifetime::Boot),
+        (" for this body", StateLifetime::Body),
+    ] {
+        let plot = expanded(&format!("cell: keep Boolean(true){suffix}"));
+        let offer = offer_for_expanded(&plot.gears[0]).unwrap().unwrap();
+        assert_eq!(offer.state_retention.unwrap().maximum_lifetime, expected);
     }
-    // An admitted Play cell with the same initializer must not accidentally
-    // supply a realization for an unsupported Step cell in the same source.
-    let admitted = expanded("play: keep Frequency(440Hz) for this play");
-    let installed = offer_for_expanded(&admitted.gears[0]).unwrap().unwrap();
-    let mixed = expanded(
+    let plot = expanded(
         "play: keep Frequency(440Hz) for this play\nstep: keep Frequency(440Hz) for this step",
     );
-    let step = mixed
-        .gears
-        .iter()
-        .find(|gear| {
-            gear.configuration.iter().any(|entry| {
-                entry.key == "retained-duration"
-                    && entry.value == ConfigurationValue::Text("step".into())
-            })
-        })
-        .unwrap();
-    assert_eq!(
-        offer(&initial(&step.configuration).unwrap(), false)
-            .unwrap()
-            .capability_id,
-        installed.capability_id,
-        "the initializer alone would collide with an existing Play offer"
-    );
-    assert!(super::super::catalogs::offers_for_expanded_pure_expressions(&mixed).is_err());
+    let offers = super::super::catalogs::offers_for_expanded_pure_expressions(&plot).unwrap();
+    assert_eq!(offers.len(), 2);
+    assert_ne!(offers[0].capability_id, offers[1].capability_id);
 }
 
 #[test]

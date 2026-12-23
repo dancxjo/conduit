@@ -163,8 +163,8 @@ test("typed edits survive a new Wake and a committed clear survives reload", asy
   await expect(editor).toHaveAttribute("data-revision", String(BigInt(revision) + 1n));
 });
 
-test("Notebook keeps a journal and a transient draft in the same Body", async ({ page }) => {
-  test.setTimeout(20_000 + 2 * BROWSER_COLD_PREPARATION_MS);
+async function openNotebook(page, journalLifetime, draftLifetime) {
+  test.setTimeout(30_000 + 3 * BROWSER_COLD_PREPARATION_MS);
   const product = join(root, "notebook");
   await cp(resolve("target/workspace-product"), product, { recursive: true });
   const initial = join(product, "plots/initial-body.conduit");
@@ -172,7 +172,8 @@ test("Notebook keeps a journal and a transient draft in the same Body", async ({
   const bundle = JSON.parse(await readFile(initial, "utf8"));
   const library = JSON.parse(await readFile(catalog, "utf8"));
   const notebook = { slug: "notebook", title: "Notebook", entry: "notebook", face_profile: 0,
-    source: await readFile("proof/browser/notebook.conduit", "utf8") };
+    source: (await readFile("proof/browser/notebook.conduit", "utf8"))
+      .replace("for life", journalLifetime).replace("for this play", draftLifetime) };
   bundle.plots = [notebook, bundle.plots.find(plot => plot.entry === "tour")];
   const source = JSON.stringify(bundle);
   const { instance } = await WebAssembly.instantiate(await readFile(join(product, "runtime.wasm")), {});
@@ -198,10 +199,47 @@ test("Notebook keeps a journal and a transient draft in the same Body", async ({
     await expect(editor).toHaveValue(text);
   }
   await page.evaluate(() => globalThis.__conduitWorkspace.settled());
+  return { journal, draft };
+}
+
+test("Notebook keeps a journal and a transient draft in the same Body", async ({ page }) => {
+  const { journal, draft } = await openNotebook(page, "for life", "for this play");
   await page.reload();
   await waitForWorkspacePreparation(page);
   await expect(journal).toHaveValue("Keep this");
   await expect(journal).toHaveAttribute("data-revision", "1");
   await expect(draft).toHaveValue("");
   await expect(draft).toHaveAttribute("data-revision", "0");
+});
+
+test("Notebook distinguishes a new Wake from a fresh browser Boot", async ({ page }) => {
+  const { journal, draft } = await openNotebook(page, "for this boot", "for this wake");
+  const current = () => page.evaluate(() => globalThis.__conduitWorkspace.current());
+  const first = await current();
+  await page.getByRole("button", { name: "lull body", exact: true }).click();
+  await expect(page.locator("[data-play-state]")).toHaveText("Lulled");
+  await page.getByRole("button", { name: "wake body", exact: true }).click();
+  await waitForWorkspacePreparation(page);
+  const second = await current();
+  expect(second.boot_id).toBe(first.boot_id);
+  expect(second.wake_id).toBeTruthy();
+  expect(second.wake_id).not.toBe(first.wake_id);
+  await expect(journal).toHaveValue("Keep this");
+  await expect(journal).toHaveAttribute("data-revision", "1");
+  await expect(draft).toHaveValue("");
+  await expect(draft).toHaveAttribute("data-revision", "0");
+  await page.reload();
+  await waitForWorkspacePreparation(page);
+  const third = await current();
+  expect(third.body_id).toBe(first.body_id);
+  expect(third.boot_id).not.toBe(first.boot_id);
+  await expect(journal).toHaveValue("");
+  await expect(journal).toHaveAttribute("data-revision", "0");
+});
+
+test("Notebook accepts omitted and explicit Step duration", async ({ page }) => {
+  const { journal, draft } = await openNotebook(page, "", "for this step");
+  await page.reload();
+  await waitForWorkspacePreparation(page);
+  for (const editor of [journal, draft]) await expect(editor).toHaveValue("");
 });

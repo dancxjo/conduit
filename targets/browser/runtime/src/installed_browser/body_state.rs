@@ -11,9 +11,17 @@ use conduit_kernel::HostedValueStore;
 pub(crate) const HOST_CALL: &str = "conduit.host/browser-body-state@1";
 pub(crate) const RESOURCE_CLASS: &str = "conduit.resource/body-state-slot@1";
 pub(crate) const IMPLEMENTATION: &str = "browser/indexeddb-body-state@1";
+pub(crate) const VOLATILE: &str = "browser/volatile-state@1";
 pub(crate) const MAXIMUM: usize = super::MAXIMUM_BROWSER_VALUE_BYTES;
 pub(super) static INSTALLATION: BrowserInstallation = BrowserInstallation {
     implementation_id: IMPLEMENTATION,
+    offer: super::typed_state::unreachable_offer,
+    prepare,
+    perform: None,
+};
+
+pub(super) static VOLATILE_INSTALLATION: BrowserInstallation = BrowserInstallation {
+    implementation_id: VOLATILE,
     offer: super::typed_state::unreachable_offer,
     prepare,
     perform: None,
@@ -37,7 +45,10 @@ pub(crate) struct Cell {
 
 impl Cell {
     pub(crate) fn for_placement(placement: &PlannedGear) -> Result<Option<Box<Self>>, String> {
-        if placement.implementation_id.as_str() != IMPLEMENTATION {
+        if !matches!(
+            placement.implementation_id.as_str(),
+            IMPLEMENTATION | VOLATILE
+        ) {
             return Ok(None);
         }
         let maximum = placement

@@ -110,3 +110,19 @@ fn fresh_fragment_sets_refuse_retained_and_cross_play_lifetimes_even_with_owned_
         );
     }
 }
+
+#[test]
+fn volatile_residence_is_explicit_and_does_not_admit_body_state() {
+    let profile = FIXED_KERNEL_STORAGE_PROFILE
+        .with_state_storage(2, 1)
+        .unwrap()
+        .with_wake_boot_state_residence();
+    let wake = plan("wake", StateLifetime::Wake);
+    let boot = plan("boot", StateLifetime::Boot);
+    lower_local_fragment_set_from_plans(&[&wake, &boot], profile, bounds()).unwrap();
+    let body = plan("body", StateLifetime::Body);
+    assert_eq!(
+        lower_local_fragment_set_from_plans(&[&body], profile, bounds()).unwrap_err(),
+        FragmentSetError::StateUnsupported
+    );
+}

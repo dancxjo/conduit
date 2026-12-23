@@ -263,7 +263,7 @@ export function acquireBrowserBodyHost({ api, hostId, bootId, proposal: supplied
       if (resource.class_id === KEEP_STATE) {
         const id = placement.placement_id;
         if (stateSlots.has(id) || resource.units !== 1) throw new Error("invalid State allocation");
-        stateSlots.set(id, prepareStateSlot(storage, placement, placementPlots.get(id)));
+        stateSlots.set(id, prepareStateSlot(storage, placement, placementPlots.get(id), { api, hostId, bootId, wakeId: proposal.wake.wake_id }));
       }
       if (resource.class_id === WALLPAPER) {
         const call = placement.host_calls?.[0];

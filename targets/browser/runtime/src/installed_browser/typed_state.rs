@@ -30,7 +30,7 @@ pub(super) fn initial(configuration: &[ConfigurationEntry]) -> Result<Structured
     StructuredInfoValue::from_canonical_bytes(value.canonical_value())
         .map_err(|error| format!("typed State initialization: {error:?}"))
 }
-fn offer(value: &StructuredInfoValue, durable: bool) -> Result<CapabilityOffer, String> {
+fn offer(value: &StructuredInfoValue, lifetime: StateLifetime) -> Result<CapabilityOffer, String> {
     let mut contract = conduit_semantic_catalog::state_value::state_value_semantic_contract(
         "",
         value.value_type(),
@@ -54,11 +54,20 @@ fn offer(value: &StructuredInfoValue, durable: bool) -> Result<CapabilityOffer, 
         resource_requirements: vec![],
         authority_requirements: vec![],
     };
-    if durable {
+    if lifetime == StateLifetime::Step {
+        back.capability_id = format!("browser/typed-state/step/{identity}").into();
+    }
+    if lifetime > StateLifetime::Play {
         use super::body_state;
-        back.capability_id = format!("browser/typed-state/body/{identity}").into();
-        back.execution_profile_id = body_state::IMPLEMENTATION.into();
-        back.implementation_id = body_state::IMPLEMENTATION.into();
+        let (duration, implementation) = match lifetime {
+            StateLifetime::Wake => ("wake", body_state::VOLATILE),
+            StateLifetime::Boot => ("boot", body_state::VOLATILE),
+            StateLifetime::Body => ("body", body_state::IMPLEMENTATION),
+            _ => unreachable!(),
+        };
+        back.capability_id = format!("browser/typed-state/{duration}/{identity}").into();
+        back.execution_profile_id = implementation.into();
+        back.implementation_id = implementation.into();
         back.artifact_id = "conduit-browser-runtime/body-state@1".into();
         back.host_calls.push(HostCallRequirement {
             contract_id: body_state::HOST_CALL.into(),
@@ -73,27 +82,33 @@ fn offer(value: &StructuredInfoValue, durable: bool) -> Result<CapabilityOffer, 
     BackOfferBuilder::new(contract, back)
         .build()
         .with_state_retention(StateRetentionSupport {
-            maximum_lifetime: if durable {
-                StateLifetime::Body
-            } else {
-                StateLifetime::Play
-            },
+            maximum_lifetime: lifetime,
         })
         .map_err(|error| format!("typed State retention: {error:?}"))
 }
-// A maximum retention horizon does not describe every installed lifecycle.
-// Reject unsupported authored durations before offering either Back,
-// including when a different Play cell shares the same initializer identity.
-fn body_lifetime(configuration: &[ConfigurationEntry]) -> Result<bool, String> {
+fn lifetime(configuration: &[ConfigurationEntry]) -> Result<StateLifetime, String> {
     let mut durations = configuration
         .iter()
         .filter(|entry| entry.key == "retained-duration");
     match (durations.next(), durations.next()) {
-        (None, None) => Ok(false), // Plain State construction defaults to Play.
-        (Some(entry), None)
-            if matches!(&entry.value, ConfigurationValue::Text(value) if value == "play") => Ok(false),
-        (Some(entry), None) if matches!(&entry.value, ConfigurationValue::Text(value) if value=="body") => Ok(true),
-        _ => Err("browser typed State requires this Play or Body; authored Step, Wake and Boot lifetimes have no installed realization".into()),
+        // Plain State construction has no KEEP duration. Omitted KEEP
+        // duration has already been canonicalized to Step by the checker.
+        (None, None) => Ok(StateLifetime::Play),
+        (
+            Some(ConfigurationEntry {
+                value: ConfigurationValue::Text(value),
+                ..
+            }),
+            None,
+        ) => match value.as_str() {
+            "step" => Ok(StateLifetime::Step),
+            "play" => Ok(StateLifetime::Play),
+            "wake" => Ok(StateLifetime::Wake),
+            "boot" => Ok(StateLifetime::Boot),
+            "body" => Ok(StateLifetime::Body),
+            _ => Err("unknown State lifetime".into()),
+        },
+        _ => Err("invalid State lifetime".into()),
     }
 }
 
@@ -105,7 +120,7 @@ pub(crate) fn offer_for_expanded(
     }
     offer(
         &initial(&gear.configuration)?,
-        body_lifetime(&gear.configuration)?,
+        lifetime(&gear.configuration)?,
     )
     .map(Some)
 }
@@ -115,6 +130,7 @@ pub(super) enum Validator {
 }
 struct TypedState {
     back: StateBack<MAXIMUM>,
+    step_local: bool,
     validator: Validator,
 }
 impl Validator {
@@ -150,7 +166,8 @@ fn prepare(
     _: &mut conduit_kernel::HostedValueStore,
 ) -> Result<BrowserBack, String> {
     let value = initial(&placement.configuration)?;
-    let exact = offer(&value, false)?;
+    let duration = lifetime(&placement.configuration)?;
+    let exact = offer(&value, duration)?;
     validate_placement(placement, &exact)?;
     if placement.semantic_contract != exact.semantic_contract
         || !placement.resources.is_empty()
@@ -159,7 +176,7 @@ fn prepare(
     {
         return Err("typed State differs from the installed Play contract".into());
     }
-    if body_lifetime(&placement.configuration)? {
+    if duration > StateLifetime::Play {
         return Err("Play State cannot retain Body values".into());
     }
     let maximum = placement
@@ -187,7 +204,11 @@ fn prepare(
         .map_err(|error| format!("typed State storage: {error:?}"))?;
     let back = StateBack::new_prepared(state, PortId(0), PortId(0))
         .map_err(|error| format!("typed State Back: {error:?}"))?;
-    Ok(BrowserBack::installed_step(TypedState { back, validator }))
+    Ok(BrowserBack::installed_step(TypedState {
+        back,
+        validator,
+        step_local: duration == StateLifetime::Step,
+    }))
 }
 impl<const PORTS: usize> StepBack<PORTS> for TypedState {
     fn step(&mut self, io: &mut StepIo<PORTS>, bytes: &StepInputBytes<'_, PORTS>) -> StepOutcome {
@@ -205,7 +226,11 @@ impl<const PORTS: usize> StepBack<PORTS> for TypedState {
         self.back.step(io, bytes)
     }
     fn step_committed(&mut self) {
-        <StateBack<MAXIMUM> as StepBack<PORTS>>::step_committed(&mut self.back);
+        if self.step_local {
+            self.back.finish_step_local();
+        } else {
+            <StateBack<MAXIMUM> as StepBack<PORTS>>::step_committed(&mut self.back);
+        }
     }
     fn prepared_output(&self, port: PortId) -> Option<&[u8]> {
         <StateBack<MAXIMUM> as StepBack<PORTS>>::prepared_output(&self.back, port)
@@ -218,12 +243,13 @@ pub(super) fn unreachable_offer() -> CapabilityOffer {
     panic!("typed State offers require checked source")
 }
 
-/// Explicit fresh Play cell storage; retained cells across Plays remain refused.
+/// Fresh kernel cells plus separately scoped browser residences.
 pub(crate) fn storage_profile() -> conduit_plan_lowering::lowering::KernelStorageProfile {
     conduit_plan_lowering::lowering::FIXED_KERNEL_STORAGE_PROFILE
         .with_state_storage(super::MAXIMUM_BROWSER_GEARS as u16, MAXIMUM as u32)
         .expect("nonzero bounded browser State storage")
         .with_body_state_residence()
+        .with_wake_boot_state_residence()
 }
 
 pub(crate) fn offer_for_placement(gear: &PlannedGear) -> Result<Option<CapabilityOffer>, String> {
@@ -232,12 +258,12 @@ pub(crate) fn offer_for_placement(gear: &PlannedGear) -> Result<Option<Capabilit
     }
     offer(
         &initial(&gear.configuration)?,
-        body_lifetime(&gear.configuration)?,
+        lifetime(&gear.configuration)?,
     )
     .map(Some)
 }
 
-/// Consume every planned cell through the selected exact Play-lived State Back.
+/// Require the exact checked duration and corresponding residence.
 pub(crate) fn validate_partition(
     fragment: &PlanFragment,
     lowered: &conduit_plan_lowering::lowering::LoweredPlanFragment,
@@ -269,9 +295,14 @@ pub(crate) fn validate_partition(
         if gear.kind_id.as_str() != STATE_VALUE_KIND
             || !matches!(
                 (gear.implementation_id.as_str(), state.lifetime),
-                (IMPLEMENTATION, StateLifetime::Play)
+                (IMPLEMENTATION, StateLifetime::Step | StateLifetime::Play)
+                    | (
+                        super::body_state::VOLATILE,
+                        StateLifetime::Wake | StateLifetime::Boot
+                    )
                     | (super::body_state::IMPLEMENTATION, StateLifetime::Body)
             )
+            || state.lifetime != lifetime(&gear.configuration)?
             || state.state_id.as_str() != gear.gear_id.as_str()
             || state.retained.is_some()
             || state.continuation != StateContinuation::ExternallyBounded
@@ -302,7 +333,7 @@ pub(crate) fn validate_partition(
     for gear in fragment.placements.iter().filter(|gear| {
         matches!(
             gear.implementation_id.as_str(),
-            IMPLEMENTATION | super::body_state::IMPLEMENTATION
+            IMPLEMENTATION | super::body_state::IMPLEMENTATION | super::body_state::VOLATILE
         )
     }) {
         if fragment

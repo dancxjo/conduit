@@ -7,6 +7,9 @@ pub(crate) fn factory(
     if implementation_id.as_str() == super::super::stem::IMPLEMENTATION {
         return Some(&super::super::stem::INSTALLATION);
     }
+    if implementation_id.as_str() == super::super::body_state::VOLATILE {
+        return Some(&super::super::body_state::VOLATILE_INSTALLATION);
+    }
     if implementation_id.as_str() == super::super::body_state::IMPLEMENTATION {
         return Some(&super::super::body_state::INSTALLATION);
     }
