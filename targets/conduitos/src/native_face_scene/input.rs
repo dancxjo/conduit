@@ -101,8 +101,8 @@ impl NativeFaceScene {
 
     /// Pointer coordinates use the exact currently displayed page. Clicking a
     /// field focuses it; clicking an argument-free action submits it. Dirty
-    /// field replacement commits before changing focus. Command-argument drafts
-    /// cancel on leaving their action; they require explicit submission.
+    /// free text commits before changing focus. Finite choices and command
+    /// arguments require explicit submission and cancel on leaving the action.
     pub fn pointer(
         &mut self,
         x: i16,

@@ -47,13 +47,11 @@ function visiblePath(node, transparentNativeInput = false) {
 }
 export function assertOwnerFaceReachability(element, view) {
   const disabled = view.show_state !== 'available' || view.interactions_admitted !== true;
-  const certifiedControl = (control, argumentName) => {
-    // Stable argument captions may name native inputs explicitly. They cannot
-    // override checked meaning or replace the visible native label below.
-    const expected = normalizedName(argumentName);
-    const sourceLabel = control.matches('input:not([type=radio]),select,textarea') && expected
-      && normalizedName(control.getAttribute('aria-label')) === expected;
-    return (!control.hasAttribute('aria-label') || sourceLabel)
+  const certifiedControl = (control, sourceName) => {
+    const expected = normalizedName(sourceName);
+    const label = control.getAttribute('aria-label');
+    return (label === null || (expected && normalizedName(label) === expected))
+      && control.tabIndex === 0 && !control.hasAttribute('role')
       && !control.hasAttribute('aria-labelledby') && control.getAttribute('aria-disabled') !== 'true'
       && control.matches(':disabled') === disabled;
   };
@@ -67,21 +65,27 @@ export function assertOwnerFaceReachability(element, view) {
     const reachable = regions.some(region => {
       const controls = [...region.querySelectorAll('button,input,select,textarea')];
       const activator = controls.find(control => control.matches('button,input[type=radio]'));
-      if (!activator || !certifiedControl(activator) || activator.dataset.unavailable === 'true' || activator.tabIndex < 0) return false;
+      if (!activator) return false;
       const subject = view.subjects.find(subject => subject.identity === action.target);
-      const expectedName = activator.matches('button')
-        ? (region.closest('.owner-face-items') && subject ? `${action.name} ${subject.name}` : action.name)
-        : subject ? `${subject.name}${action.explanation ?? ''}` : undefined;
-      const actualName = activator.matches('button') ? activator.textContent : nativeLabelName(activator);
-      const named = normalizedName(expectedName) && normalizedName(actualName) === normalizedName(expectedName);
-      const role = activator.getAttribute('role');
-      if (role && role !== (activator.matches('button') ? 'button' : 'radio')) return false;
-      if (!named || !visibleControl(activator)) return false;
+      const button = activator.matches('button');
+      // A collection button shows the verb beside the item. Its accessible
+      // name must include both, while each visible caption matches its source.
+      let itemLabel;
+      if (button && region.closest('.owner-face-items')) {
+        const item = region.closest('li')?.querySelector(':scope > .owner-face-item-name');
+        if (subject?.role !== 'Item' || !normalizedName(subject.name) || !item || !visiblePath(item)
+          || normalizedName(item.textContent) !== normalizedName(subject.name)
+          || !activator.hasAttribute('aria-label')) return false;
+        itemLabel = `${action.name} ${subject.name}`;
+      }
+      const expectedName = button ? action.name : subject ? `${subject.name}${action.explanation ?? ''}` : undefined;
+      const actualName = button ? activator.textContent : nativeLabelName(activator);
+      if (!normalizedName(expectedName) || normalizedName(actualName) !== normalizedName(expectedName)) return false;
       const inputs = controls.filter(control => control !== activator);
       if (inputs.length !== action.arguments.length) return false;
-      return controls.every(control => certifiedControl(control, control === activator ? undefined
+      return controls.every(control => certifiedControl(control, control === activator ? itemLabel
         : action.arguments[inputs.indexOf(control)]?.value_name) && control.dataset.unavailable !== 'true'
-        && control.tabIndex >= 0 && visibleControl(control)
+        && visibleControl(control)
         && (control === activator || (control.labels.length > 0
           && [...control.labels].every(label => visiblePath(label))
           && normalizedName(nativeLabelName(control)) === normalizedName(action.arguments[inputs.indexOf(control)]?.value_name))));

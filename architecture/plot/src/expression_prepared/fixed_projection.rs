@@ -24,8 +24,13 @@ pub(super) fn prepare(input: &Type, node: &Node, prefix_bytes: usize) -> Option<
 /// Each variable variant step retains the expected tag at a checked offset.
 /// The whole input must already be canonical and have the prepared Type.
 pub(super) struct GuardedProjection {
-    start: u32,
+    location: GuardedStart,
     length: u32,
+}
+
+/// A checked path can locate a header even when its payload has variable width.
+pub(super) struct GuardedStart {
+    start: u32,
     guards: Vec<(usize, String)>,
 }
 
@@ -41,13 +46,30 @@ impl GuardedProjection {
             return None;
         }
         Some(Self {
-            start: u32::try_from(start).ok()?,
+            location: GuardedStart {
+                start: u32::try_from(start).ok()?,
+                guards: guards?,
+            },
             length: u32::try_from(length).ok()?,
-            guards: guards?,
         })
     }
 
     pub(super) fn value_node<'a>(&self, input: &'a [u8]) -> Option<&'a [u8]> {
+        self.location.suffix(input)?.get(..self.length as usize)
+    }
+}
+
+impl GuardedStart {
+    pub(super) fn prepare(input: &Type, node: &Node, prefix_bytes: usize) -> Option<Self> {
+        let mut guards = Some(Vec::new());
+        let (start, _) = locate(input, node, prefix_bytes, 0, &mut guards)?;
+        Some(Self {
+            start: u32::try_from(start).ok()?,
+            guards: guards?,
+        })
+    }
+
+    pub(super) fn suffix<'a>(&self, input: &'a [u8]) -> Option<&'a [u8]> {
         for (offset, tag) in &self.guards {
             let [3, a, b, c, d, payload @ ..] = input.get(*offset..)? else {
                 return None;
@@ -58,7 +80,7 @@ impl GuardedProjection {
                 return None;
             }
         }
-        input.get(self.start as usize..self.start as usize + self.length as usize)
+        input.get(self.start as usize..)
     }
 }
 

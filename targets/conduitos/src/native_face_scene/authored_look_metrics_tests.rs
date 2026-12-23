@@ -277,3 +277,79 @@ fn selected_metrics_apply_to_checked_recipe_and_mechanical_layout() {
         }
     }
 }
+
+std::thread_local! {
+    pub(super) static READER_PASSES: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+}
+
+#[test]
+fn configured_looks_prepare_one_document_and_keep_exact_source_controls() {
+    use conduit_face::*;
+    for (source, component, face) in [
+        (
+            CRECHE_LAYOUT_MASK_SOURCE,
+            "creche-component-columns",
+            naming_acceptance_tests::actual_face(),
+        ),
+        (
+            TODO_LAYOUT_MASK_SOURCE,
+            "todo-component-grouped",
+            structured_source_tests::todo(),
+        ),
+    ] {
+        let structure = structured_source_tests::structure(source, component, &face);
+        let mut reference = None;
+        for look in [
+            metric_proposal_with_insets(18, 16, 150, 4, 8, 4),
+            metric_proposal_with_insets(20, 18, 160, 10, 16, 12),
+        ] {
+            let admitted = admit_visual_look(
+                &look,
+                VisualUserConstraints {
+                    forced_colors: false,
+                    reduced_motion: true,
+                    minimum_text_scale_percent: 100,
+                    maximum_supported_text_scale_percent: 200,
+                },
+            )
+            .unwrap();
+            READER_PASSES.with(|passes| passes.set(0));
+            let mut scene = NativeFaceScene::prepare_configured_look(
+                face.clone(),
+                1280,
+                800,
+                true,
+                structure.recipe(),
+                &admitted,
+            )
+            .unwrap();
+            assert_eq!(READER_PASSES.with(|passes| passes.get()), 1);
+            assert_eq!(scene.face(), &face);
+            let mut controls = Vec::new();
+            let mut geometry = Vec::new();
+            for page in 0..scene.pages() {
+                scene.page = page;
+                let frame = scene.frame().unwrap();
+                assert!(frame.scene.commands().len() <= MAX_GRAPHICS_COMMANDS);
+                for hit in &frame.hits {
+                    let x = hit.bounds.x + (hit.bounds.width / 2) as i16;
+                    let y = hit.bounds.y + (hit.bounds.height / 2) as i16;
+                    let resolved = frame.hit_test(x, y).unwrap();
+                    assert_eq!(resolved.control, hit.control);
+                    assert_eq!(resolved.action, &face.actions[hit.control.action]);
+                    controls.push(hit.control);
+                    geometry.push(hit.bounds);
+                }
+            }
+            assert!(!controls.is_empty());
+            // Pagination can change the traversal of independent columns.
+            // Compare every action and argument, including multiplicity.
+            controls.sort_by_key(|control| (control.action, control.argument));
+            if let Some((previous, bounds)) = &reference {
+                assert_eq!(&controls, previous);
+                assert_ne!(&geometry, bounds);
+            }
+            reference = Some((controls, geometry));
+        }
+    }
+}

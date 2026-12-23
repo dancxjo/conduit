@@ -16,6 +16,11 @@ pub struct PreparedStructuredValueValidator {
 }
 
 impl PreparedStructuredValueValidator {
+    /// Exact canonical Type prefix checked by this validator.
+    pub fn type_bytes(&self) -> &[u8] {
+        &self.prefix
+    }
+
     /// Owned schema and prefix capacities; excludes inline Self and allocator overhead.
     pub fn retained_backing_bytes(&self) -> Option<usize> {
         self.value_type
