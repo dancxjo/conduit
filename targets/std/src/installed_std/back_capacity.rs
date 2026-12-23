@@ -26,6 +26,7 @@ impl InstalledBack {
             Self::LocalExpression(back) => back.output_capacity(),
             Self::Numerical(back) => back.retained_capacity_bytes(),
             Self::QuantityCoordinate(back) => back.retained_capacity_bytes(),
+            Self::MathematicalEnclosure(back) => back.retained_capacity_bytes(),
             Self::NearQuantity(back) => back.retained_capacity_bytes(),
             Self::IeeeBinary64(back) => back.retained_capacity_bytes(),
             Self::TextApplyEdit(back) => back.allocation_capacity(),

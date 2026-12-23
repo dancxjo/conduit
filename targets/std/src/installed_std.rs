@@ -28,6 +28,8 @@ mod catalog;
 mod committed_chat_face_back;
 pub(super) mod contract;
 mod coordinate_back;
+mod enclosure_back;
+pub(crate) use enclosure_back::{offer as enclosure_offer, owns_offer as owns_enclosure_offer};
 mod count_backs;
 mod creche_back;
 mod deadline_host;

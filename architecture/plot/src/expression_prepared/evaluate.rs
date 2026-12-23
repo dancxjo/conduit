@@ -39,6 +39,15 @@ pub(super) fn evaluate_scoped<'a>(
 ) -> Result<PrimitiveValue<'a>, Refusal> {
     let expected = node.kind;
     let value = match &mut node.operation {
+        PreparedOperation::SquareRoot {
+            argument,
+            writer,
+            output,
+        } => {
+            let value = evaluate_scoped(argument, input, input_kind, locals)?;
+            let n = writer.encode(value.as_slice(), output)?;
+            PrimitiveValue::borrowed(expected, &output[..n])?
+        }
         PreparedOperation::InverseTrigonometry {
             function,
             left,
@@ -95,7 +104,8 @@ pub(super) fn evaluate_scoped<'a>(
             )?;
             PrimitiveValue::borrowed(expected, &output[..length])?
         }
-        PreparedOperation::RationalBinary {
+        PreparedOperation::MathematicalBinary {
+            writer,
             operator,
             left,
             right,
@@ -103,12 +113,7 @@ pub(super) fn evaluate_scoped<'a>(
         } => {
             let left = evaluate_scoped(left, input, input_kind, locals)?;
             let right = evaluate_scoped(right, input, input_kind, locals)?;
-            let length = crate::mathematical_value::arithmetic(
-                *operator,
-                left.as_slice(),
-                right.as_slice(),
-                output,
-            )?;
+            let length = writer.encode(*operator, left.as_slice(), right.as_slice(), output)?;
             PrimitiveValue::borrowed(expected, &output[..length])?
         }
         PreparedOperation::Equality(equality) => equality.evaluate(input)?,
