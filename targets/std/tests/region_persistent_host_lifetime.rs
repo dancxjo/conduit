@@ -188,6 +188,7 @@ mod fixture {
     pub struct Counts {
         pub dropped: AtomicUsize,
         pub consumed: AtomicUsize,
+        pub timing: Option<super::overlap::Timing>,
     }
     struct Back {
         byte: u8,
@@ -210,7 +211,11 @@ mod fixture {
                 if self.sent {
                     return StepOutcome::Complete;
                 }
-                io.send_canonical(PortId(0), CanonicalValue::new(&[self.byte]).unwrap())
+                let value = match &self.counts.timing {
+                    Some(timing) => timing.compute(self.byte),
+                    None => self.byte,
+                };
+                io.send_canonical(PortId(0), CanonicalValue::new(&[value]).unwrap())
                     .unwrap();
             } else if let Some(bytes) = input.input(PortId(0)) {
                 assert_eq!(bytes, &[self.byte]);
@@ -333,3 +338,6 @@ mod fixture {
 
 #[path = "region_persistent_host_lifetime/checked.rs"]
 mod checked;
+
+#[path = "region_persistent_host_lifetime/overlap.rs"]
+mod overlap;

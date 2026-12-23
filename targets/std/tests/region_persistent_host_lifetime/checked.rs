@@ -23,6 +23,20 @@ fn limits() -> CapabilityLimits {
 }
 
 fn checked(effect: bool) -> CheckedPlot {
+    from_source(SOURCE, effect)
+}
+
+pub(super) fn for_timing(aligned: bool) -> CheckedPlot {
+    // The local kernel visits dense nodes in order. Keep the original
+    // asymmetric graph and also exercise two sink-first local sequences.
+    if aligned {
+        from_source(&SOURCE.replace("second", "another"), false)
+    } else {
+        checked(false)
+    }
+}
+
+fn from_source(source: &str, effect: bool) -> CheckedPlot {
     let mut startup = StartupCatalog::new();
     let mut profile = ProfileCatalog::new();
     for (name, direction) in [
@@ -74,10 +88,10 @@ fn checked(effect: bool) -> CheckedPlot {
             })
             .unwrap();
     }
-    conduit_plot::parse_with_startup(SOURCE, &startup, &profile).unwrap()
+    conduit_plot::parse_with_startup(source, &startup, &profile).unwrap()
 }
 
-fn initialized(
+pub(super) fn initialized(
     plot: &CheckedPlot,
     counts: &Arc<fixture::Counts>,
 ) -> (StdHost, KernelOperationRegistry) {
@@ -99,11 +113,20 @@ fn initialized(
             inputs: gear.inputs.clone(), outputs: gear.outputs.clone(), host_calls: vec![], resource_requirements: vec![], authority_requirements: vec![], limits: limits(),
         });
     }
+    let (host_id, boot_id) = if counts.timing.is_some() {
+        let read = |path| std::fs::read_to_string(path).unwrap().trim().to_owned();
+        (
+            read("/proc/sys/kernel/hostname"),
+            read("/proc/sys/kernel/random/boot_id"),
+        )
+    } else {
+        ("test/linux".to_owned(), "test/boot".to_owned())
+    };
     let host = StdHost::from_advertisement(HostAdvertisement {
         declared_name: None,
         protocol_version: PROTOCOL_VERSION,
-        host_id: "test/linux".into(),
-        boot_id: "test/boot".into(),
+        host_id: host_id.into(),
+        boot_id: boot_id.into(),
         offer_generation: OfferGeneration(1),
         profile: "test/checked-regions".into(),
         bases: vec![],
@@ -209,7 +232,7 @@ fn checked_transfers_reserve_and_retire_one_two_four_linux_workers() {
     }
 }
 
-fn draft(plot: &CheckedPlot, service: &InitializedRegionService<'_>) -> Plan {
+pub(super) fn draft(plot: &CheckedPlot, service: &InitializedRegionService<'_>) -> Plan {
     let hosts = std::slice::from_ref(service.advertisement().unwrap());
     let placements = conduit_planner::default_placements(plot, hosts).unwrap();
     conduit_planner::plan_with_connection_limits(
