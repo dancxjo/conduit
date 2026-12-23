@@ -248,5 +248,7 @@ for the Play. The test retains a schedule and two seconds of digital PCM
 before the browser's safety gain. The schedule measures AudioBufferSource
 start times on the browser audio clock. Renderer task time covers the page,
 including observation overhead. Neither measurement diagnoses physical
-device underruns. The harness exercises the Workspace lifecycle separately
-from the maker UI. Attended speaker acceptance remains open.
+device underruns. In the maker, open the saved instrument and select **Play saved audio**.
+**Stop audio** ends the Play and Lulls the temporary Body. Editing the Plot
+also stops playback. Inspect **Views and diagnostics → Last audio preview**
+for the Plan, Play and terminal outcome. Attended speaker acceptance remains open.

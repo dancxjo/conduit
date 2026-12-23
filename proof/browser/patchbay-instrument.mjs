@@ -1,105 +1,68 @@
+// Observe the installed maker controls and real Web Audio sources.
+// The proof never starts a separate Body or issues a grant itself.
 import { writeFile } from "node:fs/promises";
-// Playback proof for the exact saved maker export. The harness owns only
-// the document and observations. Real Wasm and browser Host own the Play.
 import { expect } from "@playwright/test";
 
-export async function playSavedInstrument(page, info, source) {
-  const wasm = process.env.CONDUIT_BROWSER_RUNTIME_WASM ??
-    "target/wasm32-unknown-unknown/release/conduit_browser_runtime.wasm";
-  await page.route("http://localhost/**", async route => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === "/") return route.fulfill({ contentType: "text/html",
-      body: "<button>Enable test playback</button><main></main>" });
-    if (path === "/runtime.wasm") return route.fulfill({ contentType: "application/wasm", path: wasm });
-    if (!/^\/[a-z0-9-]+\.mjs$/.test(path)) return route.abort();
-    return route.fulfill({ contentType: "text/javascript", path: "targets/browser/host/assets" + path });
-  });
-  await page.goto("http://localhost/");
+export async function playSavedInstrument(page, info, basis) {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Performance.enable");
   const taskSeconds = async () => (await cdp.send("Performance.getMetrics")).metrics
     .find(metric => metric.name === "TaskDuration").value;
-  await page.evaluate(async source => {
-    const { initializeBrowserHost } = await import("/browser-host-membership.mjs");
-    const { bindBrowserRuntimeBridge } = await import("/browser-runtime-bridge.mjs");
-    const { acquireBrowserBodyHost } = await import("/browser-body-host.mjs");
-    const bytes = new Uint8Array(await (await fetch("/runtime.wasm")).arrayBuffer());
-    const { runtime: api, hostId: host, bootId: boot, membership } =
-      await initializeBrowserHost(bytes, { durable: false });
-    const bridge = bindBrowserRuntimeBridge(api, { context: "Patchbay instrument proof" });
-    const check = ({ status, outputJson }) => {
-      if (status < 0) throw new Error(outputJson?.message ?? `Runtime refusal ${status}`);
-      return outputJson;
-    };
-    const inventory = check(bridge.crecheReviewedInventory(source));
-    if (inventory.plots.length !== 1) throw new Error("Expected one saved instrument");
-    const { source_document_id, checked_plot_id } = inventory.plots[0];
-    check(bridge.crecheAdmitSourceInteraction(source, 1n));
-    check(bridge.crecheBirth({ host, boot, friendlyName: "Studio", initialPlots: [], source, sequence: 2n }));
-    const encoder = new TextEncoder();
-    check(bridge.crecheAttachHere(encoder.encode(host), encoder.encode(boot), 3n));
-    const request = (action, fields) => check(bridge.workspaceRequest({ action, ...fields }));
-    const here = { host_id: host, boot_id: boot };
-    request("Arrive", { advertisement: membership.advertisement() });
-    request("ChangeWorkset", { ...here, edit: "Install", plot: { source_document_id, checked_plot_id },
-      source, expected_revision: 0 });
-    const run = async () => {
-      const begin = performance.now();
-      const proposal = request("Propose", { ...here, source, joined_lines: [], browser_audio_authority: true });
-      const root = document.querySelector("main");
-      const adapter = acquireBrowserBodyHost({ api, hostId: host, bootId: boot, proposal,
-        inputTarget: root, outputRoot: root });
-      const original = AudioBufferSourceNode.prototype.start;
-      const blocks = [];
-      // Retain a two-second pre-gain digital excerpt, never a microphone recording.
-      const excerpt = [];
-      const connected = new Set();
-      let highWater = 0, complete;
-      const observed = new Promise(resolve => { complete = resolve; });
-      AudioBufferSourceNode.prototype.start = function(when) {
-        const buffer = this.buffer;
-        const sample = buffer.getChannelData(0);
-        if (blocks.length < 48) excerpt.push(Array.from(sample));
-        let peak = 0;
-        for (const value of sample) peak = Math.max(peak, Math.abs(value));
-        const entry = { when, scheduledAt: this.context.currentTime, frames: buffer.length,
-          channels: buffer.numberOfChannels, rate: buffer.sampleRate, peak, elapsed: performance.now() - begin };
-        const result = original.call(this, when);
-        // Observe the same disconnect that retires a source on completion
-        // or cancellation. An ended notification may arrive after retirement.
-        const disconnect = this.disconnect;
-        this.disconnect = function(...args) {
-          const result = disconnect.apply(this, args);
-          if (!args.length) connected.delete(this);
-          return result;
-        };
-        connected.add(this);
-        highWater = Math.max(highWater, connected.size);
-        blocks.push(entry);
-        if (blocks.length === 1443) complete();
+  await expect(page.getByRole("button", { name: "Play saved audio", exact: true })).toBeEnabled();
+  await page.evaluate(() => {
+    let begin;
+    document.querySelector('[data-maker-action="preview"]').addEventListener("click", () => { begin = performance.now(); }, { once: true, capture: true });
+    const original = AudioBufferSourceNode.prototype.start;
+    const blocks = [];
+    // Retain a two-second pre-gain digital excerpt, never a microphone recording.
+    const excerpt = [];
+    const connected = new Set();
+    let highWater = 0, complete;
+    const observed = new Promise(resolve => { complete = resolve; });
+    AudioBufferSourceNode.prototype.start = function(when) {
+      const buffer = this.buffer;
+      const sample = buffer.getChannelData(0);
+      if (blocks.length < 48) excerpt.push(Array.from(sample));
+      let peak = 0;
+      for (const value of sample) peak = Math.max(peak, Math.abs(value));
+      const entry = { when, scheduledAt: this.context.currentTime, frames: buffer.length,
+        channels: buffer.numberOfChannels, rate: buffer.sampleRate, peak, elapsed: performance.now() - begin };
+      const result = original.call(this, when);
+      // Observe the same disconnect that retires a source on completion
+      // or cancellation. An ended notification may arrive after retirement.
+      const disconnect = this.disconnect;
+      this.disconnect = function(...args) {
+        const result = disconnect.apply(this, args);
+        if (!args.length) connected.delete(this);
         return result;
       };
-      try {
-        const started = adapter.start(1);
-        request("Started", { ...here, play: started.play, wake_at_start: started.wake_at_start });
-        const running = adapter.run();
-        await Promise.race([observed, running]);
-        const { receipt } = adapter.close();
-        await running;
-        request("Lull", { ...here, terminated_play: started.play });
-        return { blocks, excerpt, highWater, connectedAfterStop: connected.size, source_document_id, checked_plot_id, play: started.play,
-          terminal: receipt.disposition, placements: proposal.plan.plots[0].plan.fragments.flatMap(
-            fragment => fragment.placements.map(({ placement_id, implementation_id }) => ({ placement_id, implementation_id }))) };
-      } finally {
-        adapter.close();
-        AudioBufferSourceNode.prototype.start = original;
-      }
+      connected.add(this);
+      highWater = Math.max(highWater, connected.size);
+      if (blocks.length < 1443) blocks.push(entry);
+      if (blocks.length === 1443) complete();
+      return result;
     };
-    document.querySelector("button").onclick = () => { window.instrumentRun = run(); };
-  }, source);
+    window.previewMinute = {
+      observed,
+      read() {
+        AudioBufferSourceNode.prototype.start = original;
+        return { blocks, excerpt, highWater, connectedAfterStop: connected.size };
+      },
+    };
+  });
   const before = await taskSeconds();
-  await page.getByRole("button", { name: "Enable test playback" }).click();
-  const result = await page.evaluate(() => window.instrumentRun);
+  await page.getByRole("button", { name: "Play saved audio", exact: true }).click();
+  await expect(page.locator("#maker-status")).toContainText("Playing saved audio", { timeout: 15000 });
+  await page.evaluate(() => window.previewMinute.observed);
+  await page.getByRole("button", { name: "Stop audio", exact: true }).click();
+  const result = await page.evaluate(() => ({
+    ...window.previewMinute.read(),
+    ...JSON.parse(document.querySelector("#audio-preview-evidence").textContent),
+  }));
+  expect(result.source_document_id).toBe(basis.source_document_id);
+  expect(result.checked_plot_id).toBe(basis.checked_plot_id);
+  expect(result.expanded_plot_id).toBe(basis.expanded_plot_id);
+  expect(result.terminal_sign_id).toBeTruthy();
   result.rendererTaskSeconds = (await taskSeconds()) - before;
   await cdp.detach();
   const { blocks } = result;
