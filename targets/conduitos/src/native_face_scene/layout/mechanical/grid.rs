@@ -10,41 +10,22 @@ pub(super) fn intrinsic(
     count: u8,
     demands: &[Demand; 32],
 ) -> Result<[Demand; 4], FaceSceneError> {
-    let mut minimum = [0u32; 4];
-    let mut preferred = [0u32; 4];
-    for span in 1..=2 {
-        for child in group
-            .children
-            .iter()
-            .filter(|child| *child.inline_span() == span)
-        {
-            let demand = demands[usize::from(*child.node())];
-            contribute(
-                &mut minimum,
-                usize::from(*child.inline_track()),
-                usize::from(span),
-                u32::from(demand.minimum),
-                u32::from(group.gap),
-            );
-        }
-    }
-    preferred.copy_from_slice(&minimum);
-    for span in 1..=2 {
-        for child in group
-            .children
-            .iter()
-            .filter(|child| *child.inline_span() == span)
-        {
-            let demand = demands[usize::from(*child.node())];
-            contribute(
-                &mut preferred,
-                usize::from(*child.inline_track()),
-                usize::from(span),
-                u32::from(demand.preferred),
-                u32::from(group.gap),
-            );
-        }
-    }
+    let measure = |base, extent: fn(&Demand) -> u16| {
+        size_tracks(
+            base,
+            group.gap,
+            group.children.iter().map(|child| {
+                let demand = &demands[usize::from(*child.node())];
+                (
+                    usize::from(*child.inline_track()),
+                    usize::from(*child.inline_span()),
+                    extent(demand),
+                )
+            }),
+        )
+    };
+    let minimum = measure([0; 4], |d| d.minimum);
+    let preferred = measure(minimum, |d| d.preferred);
     let mut tracks = [Demand::default(); 4];
     for track in 0..usize::from(count) {
         tracks[track].minimum =
@@ -63,15 +44,32 @@ pub(super) fn intrinsic(
     Ok(tracks)
 }
 
-fn contribute(tracks: &mut [u32; 4], start: usize, span: usize, required: u32, gap: u32) {
-    let current = tracks[start..start + span].iter().sum::<u32>() + gap * (span - 1) as u32;
-    let deficit = required.saturating_sub(current);
-    let each = deficit / span as u32;
-    let remainder = deficit % span as u32;
-    for (offset, track) in tracks[start..start + span].iter_mut().enumerate() {
-        *track += each + u32::from((offset as u32) < remainder);
+// Different rows can constrain the same inline span, and vice versa.
+// Coalesce before sharing deficits so child traversal cannot change geometry.
+// At most four singles and three pairs, in physical track order on each axis.
+fn size_tracks(
+    mut tracks: [u32; 4],
+    gap: u16,
+    cells: impl Iterator<Item = (usize, usize, u16)>,
+) -> [u32; 4] {
+    let mut pairs = [0u16; 3];
+    for (start, span, extent) in cells {
+        if span == 1 {
+            tracks[start] = tracks[start].max(u32::from(extent));
+        } else {
+            debug_assert_eq!(span, 2);
+            pairs[start] = pairs[start].max(extent);
+        }
     }
+    for (start, required) in pairs.into_iter().enumerate() {
+        let current = tracks[start] + tracks[start + 1] + u32::from(gap);
+        let deficit = u32::from(required).saturating_sub(current);
+        tracks[start] += deficit.div_ceil(2);
+        tracks[start + 1] += deficit / 2;
+    }
+    tracks
 }
+
 struct Cell {
     start: usize,
     span: usize,
@@ -102,7 +100,6 @@ pub(super) fn arrange(
         origins[track] = add(origins[track - 1], add(widths[track - 1], group.gap)?)?;
     }
     let mut cells = Vec::new();
-    let mut block_tracks = [0u32; 4];
     let mut boundary = [true; 5];
     for child in group.children {
         let start = usize::from(*child.inline_track());
@@ -145,17 +142,13 @@ pub(super) fn arrange(
             });
         }
     }
-    for span in 1..=2 {
-        for cell in cells.iter().filter(|cell| cell.span == span) {
-            contribute(
-                &mut block_tracks,
-                cell.start,
-                span,
-                u32::from(cell.fragment.height),
-                u32::from(group.gap),
-            );
-        }
-    }
+    let block_tracks = size_tracks(
+        [0; 4],
+        group.gap,
+        cells
+            .iter()
+            .map(|cell| (cell.start, cell.span, cell.fragment.height)),
+    );
     let mut pages = Vec::new();
     let mut current = Fragment::empty();
     let mut start = 0;
@@ -254,4 +247,26 @@ pub(super) fn arrange(
         pages.push(current);
     }
     Ok(pages)
+}
+
+#[cfg(test)]
+mod span_tests {
+    use super::size_tracks;
+
+    #[test]
+    fn overlapping_tracks_ignore_cell_order_and_keep_odd_remainders() {
+        let mut cells = [(1, 2, 74), (0, 2, 42), (0, 2, 83), (0, 1, 11)];
+        // With a three-unit gap the first pair needs another 69 units,
+        // then the second needs 37. A weaker duplicate cannot affect rounding.
+        let expected = [46, 53, 18, 0];
+        for _ in 0..cells.len() {
+            assert_eq!(size_tracks([0; 4], 3, cells.into_iter()), expected);
+            assert_eq!(size_tracks([0; 4], 3, cells.into_iter().rev()), expected);
+            cells.rotate_left(1);
+        }
+        assert_eq!(
+            size_tracks(expected, 3, [(1, 2, 75)].into_iter()),
+            [46, 54, 18, 0]
+        );
+    }
 }

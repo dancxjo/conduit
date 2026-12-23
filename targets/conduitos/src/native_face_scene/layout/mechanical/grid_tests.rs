@@ -161,6 +161,38 @@ fn track_contributions_support_zero_single_and_spanning_demands_without_empty_mi
             .sum::<u32>(),
         301
     );
+
+    // An 80-wide pair above a 60-wide pair offset by one column.
+    // Visiting the lower row first used to inflate the minimum to 110.
+    demands[0] = Demand {
+        minimum: 80,
+        preferred: 80,
+        inline_grow: 0,
+    };
+    demands[1] = Demand {
+        minimum: 60,
+        preferred: 60,
+        inline_grow: 0,
+    };
+    for reversed in [false, true] {
+        let mut children = vec![
+            ComponentLayoutChild::new(1, 0, 2, 0, 0).unwrap(),
+            ComponentLayoutChild::new(1, 1, 2, 1, 1).unwrap(),
+        ];
+        if reversed {
+            children.reverse();
+        }
+        let node = ComponentLayoutNode::grid(2, group(children), 3).unwrap();
+        let Node::Grid(g, count, _) = structure::node(&context, &node).unwrap() else {
+            panic!()
+        };
+        let tracks = grid::intrinsic(&g, count, &demands).unwrap();
+        assert_eq!(
+            &structure::allocate(&tracks[..3], 100, 0).unwrap()[..3],
+            &[40, 50, 10]
+        );
+        assert!(structure::allocate(&tracks[..3], 99, 0).is_err());
+    }
 }
 #[test]
 fn grid_conflicts_and_oversized_cells_refuse_without_losing_fallback_identity() {
