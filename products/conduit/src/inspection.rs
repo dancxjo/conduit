@@ -4,6 +4,7 @@ use conduit_observatory::{build_report, render_text_report};
 use std::{fmt::Write as _, path::Path};
 
 mod arithmetic;
+mod projection;
 
 const MAX_ARTIFACT_BYTES: usize = 8 * 1024 * 1024;
 const BODY_BIOGRAPHY_SCHEMA: &str = "conduit.body/biography-evidence@2";
@@ -12,10 +13,35 @@ pub(crate) fn inspect(path: &Path) -> Result<String, String> {
     if path.extension().and_then(std::ffi::OsStr::to_str) == Some("conduit") {
         return inspect_plot(path);
     }
-    let bytes = std::fs::read(path)
-        .map_err(|error| format!("read inspection artifact {}: {error}", path.display()))?;
-    if bytes.len() > MAX_ARTIFACT_BYTES {
-        return Err("inspection artifact exceeds the 8 MiB product bound".into());
+    use std::io::Read;
+    let read_error = |error| format!("read inspection artifact {}: {error}", path.display());
+    let mut file = std::fs::File::open(path).map_err(read_error)?;
+    let mut bytes = Vec::new();
+    file.by_ref()
+        .take(3)
+        .read_to_end(&mut bytes)
+        .map_err(read_error)?;
+    let evidence = bytes == b"CPE";
+    let bound = if evidence {
+        conduit_core::projection::MAX_PROJECTION_EVIDENCE_BYTES
+    } else {
+        MAX_ARTIFACT_BYTES
+    };
+    // A single excess byte distinguishes oversize from a valid prefix. Do
+    // not rely on metadata or buffer an unbounded file before admission.
+    file.take((bound + 1 - bytes.len()) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(read_error)?;
+    if bytes.len() > bound {
+        return Err(if evidence {
+            "projection evidence exceeds the 1 MiB framing bound"
+        } else {
+            "inspection artifact exceeds the 8 MiB product bound"
+        }
+        .into());
+    }
+    if evidence {
+        return projection::render(&bytes);
     }
     inspect_json(path, &bytes)
 }
