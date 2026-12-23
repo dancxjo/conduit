@@ -9,7 +9,12 @@ pub const MATHEMATICAL_NEAR_EVIDENCE_MAX_BYTES: usize = 131_072;
 /// Shared with its producer; generic report work metadata cannot be reconstructed
 /// from the reader's remaining envelope-validation budget.
 pub const MATHEMATICAL_NEAR_PROJECTION_WORK: u64 = 200_000_000;
-pub const MATHEMATICAL_NEAR_VALIDATION_WORK: u64 = 32 * crate::MATHEMATICAL_VALUE_VALIDATION_WORK;
+// At most four mathematical leaves (including an exact representation).
+// Full validation visits all four. Nine record_field walks can revisit them
+// at most 9 + 8 + 7 + 6 times, and all-form dispatch reads source-wire once
+// more. Bound even an adversarial ordering of the admitted fields.
+pub const MATHEMATICAL_NEAR_VALIDATION_WORK: u64 =
+    (4 + 9 + 8 + 7 + 6 + 4) * crate::MATHEMATICAL_VALUE_VALIDATION_WORK;
 pub struct PreparedMathematicalNearQuantityVerifier {
     schema: Vec<u8>,
     projection: PreparedMathematicalQuantityBinary32,
@@ -143,11 +148,7 @@ impl PreparedMathematicalNearQuantityVerifier {
         // validation before invoking that independently bounded parser.
         work.charge(MATHEMATICAL_NEAR_VALIDATION_WORK)
             .map_err(numeric_error)?;
-        let value = validate_canonical_structured_value(encoded).map_err(|_| Refusal::Malformed)?;
-        if value.type_bytes() != self.schema {
-            return Err(Refusal::Schema);
-        }
-        Ok(value)
+        validate_pinned_frame(&self.schema, encoded)
     }
     fn check<'a>(
         &mut self,

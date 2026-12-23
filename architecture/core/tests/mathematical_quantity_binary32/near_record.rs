@@ -127,6 +127,8 @@ fn near(
 }
 #[test]
 fn near_reader_retains_original_policy_and_projection_work_in_full_report() {
+    const READER_WORK: u64 =
+        MATHEMATICAL_NEAR_VALIDATION_WORK + MATHEMATICAL_NEAR_PROJECTION_WORK + 60_000_000;
     let requested = Quantity::parse_plot_literal("0.000001rad").unwrap();
     let original = RationalQuantity::from_quantity(requested, &mut work()).unwrap();
     let policy = MathematicalQuantityBinary32Policy {
@@ -171,7 +173,7 @@ fn near_reader_retains_original_policy_and_projection_work_in_full_report() {
             requirements(),
             policy.rounding,
             limit,
-            900_000_000,
+            READER_WORK,
         )
         .unwrap();
         let (_, allocations) = observe(|| {
@@ -179,7 +181,7 @@ fn near_reader_retains_original_policy_and_projection_work_in_full_report() {
                 &encoded,
                 ANGLE_INFO_ID,
                 None,
-                &mut ExactNumericWork::new(900_000_000),
+                &mut ExactNumericWork::new(READER_WORK),
             );
             if consumer == ExactRational::ZERO {
                 assert!(matches!(
@@ -207,7 +209,7 @@ fn near_reader_retains_original_policy_and_projection_work_in_full_report() {
                         &bad_requested,
                         ANGLE_INFO_ID,
                         None,
-                        &mut ExactNumericWork::new(900_000_000)
+                        &mut ExactNumericWork::new(READER_WORK)
                     )
                     .is_err());
                 assert!(matches!(
@@ -227,7 +229,7 @@ fn near_reader_retains_original_policy_and_projection_work_in_full_report() {
                         &encoded,
                         ANGLE_INFO_ID,
                         None,
-                        &mut ExactNumericWork::new(900_000_000),
+                        &mut ExactNumericWork::new(READER_WORK),
                     )
                     .unwrap();
             }

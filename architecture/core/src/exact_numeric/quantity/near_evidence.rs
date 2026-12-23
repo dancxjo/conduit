@@ -121,10 +121,7 @@ impl PreparedNearQuantityVerifier {
         if encoded.len() > NEAR_QUANTITY_EVIDENCE_MAX_BYTES {
             return Err(Refusal::Extent);
         }
-        let value = validate_canonical_structured_value(encoded).map_err(|_| Refusal::Malformed)?;
-        if value.type_bytes() != schema {
-            return Err(Refusal::Schema);
-        }
+        let value = validate_pinned_frame(schema, encoded)?;
         Self::verify_validated(
             value,
             quantity_kind,
@@ -274,6 +271,15 @@ impl PreparedNearQuantityVerifier {
             source_wire_digest: digest,
         })
     }
+}
+// The admitted numerical work assumes the fixed Near leaf inventory. Reject
+// unrelated self-describing types before their primitive validators can run.
+// Canonical schemas are self-delimiting and were checked during preparation.
+fn validate_pinned_frame<'a>(schema: &[u8], encoded: &'a [u8]) -> Result<Value<'a>, Refusal> {
+    if !encoded.starts_with(schema) {
+        return Err(Refusal::Schema);
+    }
+    validate_canonical_structured_value(encoded).map_err(|_| Refusal::Malformed)
 }
 fn effective_limit(
     limit: RationalQuantity,
