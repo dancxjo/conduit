@@ -172,6 +172,7 @@ where
             compact_f32_bindings: None,
             last_host_request: [None; NODES],
             cancelled: false,
+            commit_faulted: false,
             debug_control: debug_control,
             #[cfg(test)]
             scan_counts: scan_counts,

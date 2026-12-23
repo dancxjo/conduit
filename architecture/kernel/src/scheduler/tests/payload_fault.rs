@@ -209,3 +209,46 @@ fn failure_after_each_payload_push_cannot_leave_unowned_references() {
         }
     }
 }
+
+#[cfg(feature = "alloc")]
+mod rearm {
+    use super::*;
+    use crate::scheduler::prepared_session::{
+        PreparedKernelSession, ReusableStepBack, SessionRefusal,
+    };
+    use alloc::boxed::Box;
+
+    impl SignQuery for Signs<'_> {
+        fn contains_kind(&self, kind: KernelEventKind) -> bool {
+            self.log.contains_kind(kind)
+        }
+        fn remote_identity(&self, seq: u32) -> Option<RemoteLifecycleIdentity> {
+            self.log.remote_identity(seq)
+        }
+    }
+    impl ReusableStepBack<PORTS> for Back {
+        type Next = ();
+        fn preflight_next(&self, _: &(), _: &dyn ValueStorage) -> bool {
+            true
+        }
+        fn begin_next(&mut self, _: ()) {
+            panic!("faulted invocation cannot rearm")
+        }
+    }
+    #[test]
+    fn publication_fault_rejects_rearm_even_with_fresh_evidence() {
+        let routed = Cell::new(0);
+        let mut session = PreparedKernelSession::new(Box::new(fixture(&routed, 2, 4)))
+            .unwrap_or_else(|_| panic!("fresh kernel"));
+        assert_eq!(
+            session.step(),
+            Err(SchedulerError::Sign(SignError::SequenceOverflow))
+        );
+        session.cancel().unwrap();
+        let next = fixture(&routed, 4, 4).signs;
+        let refusal = session.begin_next([(); 4], next).err().unwrap();
+        assert_eq!(refusal.reason, SessionRefusal::NotNormallyDrained);
+        assert!(refusal.signs.is_empty());
+        assert_eq!(session.kernel().values().used_items(), 0);
+    }
+}
