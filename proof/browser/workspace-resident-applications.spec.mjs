@@ -176,4 +176,17 @@ test("resident canonical Patchbay inspects a typed subject and retains an unhand
   await page.screenshot({ path: testInfo.outputPath('resident-patchbay-exact-edit.png'), fullPage: true });
   expect((await current(page)).body_id).toBe(born.body_id);
   expect((await current(page)).active_play_id).toBe(born.active_play_id);
+
+  await board.getByRole('button', { name: 'Canvas', exact: true }).click();
+  await page.getByRole('button', { name: 'lull body', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'wake body', exact: true })).toBeEnabled();
+  await page.reload();
+  await page.getByRole('button', { name: 'wake body', exact: true }).click();
+  await expect(page.locator('[data-play-state]')).toHaveText('Playing');
+  await page.getByRole('navigation', { name: 'Your plots' })
+    .getByRole('button', { name: 'Patchbay', exact: true }).click();
+  await expect(card).toBeVisible();
+  expect((await current(page)).body_id).toBe(born.body_id);
+  expect(await camera()).toBe(home);
+  expect(await card.evaluate(node => node.style.top)).toBe(moved);
 });
