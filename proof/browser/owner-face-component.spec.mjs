@@ -1226,7 +1226,7 @@ test('owner refresh does not restore keyboard focus into a transparent encounter
   expect(await page.evaluate(() => globalThis.calls)).toEqual([]);
 });
 
-for (const unavailable of ['disabled', 'inert', 'hidden', 'transparent']) {
+for (const unavailable of ['disabled', 'inert', 'hidden', 'transparent', 'filtered-label', 'masked-input', 'hidden-content']) {
   test(`owner forms refuse unavailable argument controls (${unavailable})`, async ({ page }) => {
     await page.goto('/proof/browser/signal-dom-host.test.html');
     const inputView = { ...view, actions: [{ ...view.actions[0], arguments: [{ name: 'text', value_name: 'Text',
@@ -1241,6 +1241,9 @@ for (const unavailable of ['disabled', 'inert', 'hidden', 'transparent']) {
       if (unavailable === 'inert') input.inert = true;
       if (unavailable === 'hidden') input.hidden = true;
       if (unavailable === 'transparent') input.style.opacity = '0';
+      if (unavailable === 'filtered-label') input.labels[0].style.filter = 'opacity(0)';
+      if (unavailable === 'masked-input') input.style.maskImage = 'linear-gradient(transparent, transparent)';
+      if (unavailable === 'hidden-content') input.labels[0].style.contentVisibility = 'hidden';
       // Adversarial submission cannot admit an argument the user cannot edit.
       element.shadowRoot.querySelector('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     }, { view: inputView, unavailable });
@@ -1249,6 +1252,7 @@ for (const unavailable of ['disabled', 'inert', 'hidden', 'transparent']) {
     await element.evaluate(node => {
       const input = node.shadowRoot.querySelector('input');
       input.disabled = false; input.inert = false; input.hidden = false; input.style.opacity = '';
+      input.labels[0].style.filter = ''; input.style.maskImage = ''; input.labels[0].style.contentVisibility = '';
     });
     const input = element.getByRole('textbox', { name: 'Text', exact: true });
     await input.fill('visible argument');

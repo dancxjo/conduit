@@ -53,6 +53,27 @@ for (const attack of ['none','available','misleading-input-aria','empty-input-ar
   });
 }
 
+for (const [property, value] of [['filter', 'opacity(0)'], ['maskImage', 'linear-gradient(transparent, transparent)']]) {
+  test(`owner preparation refuses concealed controls through a shadow host ancestor (${property})`, async ({ page }) => {
+    await page.goto('/proof/browser/signal-dom-host.test.html');
+    const result = await page.evaluate(async ({ view, property, value }) => {
+      await import('/targets/browser/handbook/owner-face-component.mjs');
+      const { assertOwnerFaceReachability } = await import('/targets/browser/handbook/owner-face-reachability.mjs');
+      const element = document.createElement('conduit-owner-face');
+      const wrapper = document.createElement('section');
+      document.body.replaceChildren(wrapper);
+      wrapper.append(element);
+      element.show(view, { invoke: async () => { throw new Error('preparation cannot invoke'); } });
+      assertOwnerFaceReachability(element, view);
+      wrapper.style[property] = value;
+      try { assertOwnerFaceReachability(element, view); }
+      catch (error) { return error.code; }
+      return 'admitted';
+    }, { view, property, value });
+    expect(result).toBe('RendererActionInaccessible');
+  });
+}
+
 for (const attack of ['none','source-explanation','misleading-radio','hidden-label','hidden-input','aria-label']) {
   test(`production CSS native radio keeps a certified visible named label (${attack})`, async ({page}) => {
     await page.goto('/proof/browser/signal-dom-host.test.html');
