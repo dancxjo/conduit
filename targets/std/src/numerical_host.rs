@@ -12,6 +12,7 @@ pub(crate) mod ieee_step;
 pub(crate) mod near_encoding;
 pub(crate) mod near_step;
 pub(crate) mod preparation_cache;
+pub(crate) mod qualified;
 impl StdHost {
     /// Initialize the finite numerical strategies supported by this std Host.
     /// This changes its advertised generation; plans must use the resulting

@@ -370,3 +370,4 @@ fn domain_faults_and_exhausted_shared_work_are_charged_and_remain_distinct() {
 }
 
 mod evidence_tests;
+mod installed_tests;

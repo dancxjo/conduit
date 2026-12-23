@@ -1,5 +1,6 @@
 //! Borrowed evidence of an actual kernel egress offer, never an effect grant.
 use super::InstalledScheduler;
+use crate::numerical_host::qualified;
 use conduit_core::{ActivePlayIdentity, PlanFragment, PlannedForePort, PortDirection};
 use conduit_kernel::{scheduler::RemoteValueOffer, CordEndpoint};
 use conduit_plan_lowering::lowering::{LoweredForePort, LoweredPlanFragment};
@@ -61,6 +62,7 @@ struct Slot<'a> {
     fore: &'a PlannedForePort,
     lowered: &'a LoweredForePort,
     next_sequence: Option<u64>,
+    computation: Option<Box<qualified::Prepared>>,
 }
 pub(super) struct PreparedCommittedFore<'a> {
     fragment: &'a PlanFragment,
@@ -139,7 +141,18 @@ impl<'a> PreparedCommittedFore<'a> {
                 {
                     return Err("committed Fore Cord does not belong to the sealed producer edge");
                 }
+                let computation = if gear.execution_profile_id.as_str() == qualified::PROFILE {
+                    let program = super::pure_expression_back::program_from_placement(gear)
+                        .map_err(|_| "qualified Fore program is malformed")?;
+                    Some(Box::new(
+                        qualified::Prepared::for_output(&program, fore)
+                            .map_err(|_| "qualified Fore has no matching replay contract")?,
+                    ))
+                } else {
+                    None
+                };
                 Ok(Slot {
+                    computation,
                     fore,
                     lowered: port,
                     next_sequence: Some(0),
@@ -177,9 +190,17 @@ impl<'a> PreparedCommittedFore<'a> {
         let bytes = scheduler
             .host_value(offer.value)
             .map_err(|error| format!("read committed Fore output: {error:?}"))?;
-        port.validate_value(bytes).map_err(|error| {
-            format!("committed Fore value violates its sealed contract: {error:?}")
-        })?;
+        if let Some(verifier) = slot.computation.as_mut() {
+            // Preparation pinned the exact contract and proved the output
+            // extent fits this Cord. Ordinary Near has no computation witness.
+            verifier
+                .verify_output(bytes)
+                .map_err(|error| format!("committed qualified Fore replay failed: {error:?}"))?;
+        } else {
+            port.validate_value(bytes).map_err(|error| {
+                format!("committed Fore value violates its sealed contract: {error:?}")
+            })?;
+        }
         slot.next_sequence = offer.sequence.checked_add(1);
         Ok(Some((
             offer,

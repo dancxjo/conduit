@@ -115,3 +115,8 @@ fn check_schema(ty: &StructuredInfoType, enclosed: bool, reported: bool) -> bool
     }
     true
 }
+
+pub(super) fn has_computation(ty: &StructuredInfoType) -> bool {
+    matches!(type_field(ty,"representation").map(StructuredInfoType::shape),
+        Some(Shape::Variant{cases,..}) if cases.iter().any(|c|c.tag()=="binary64_computation"))
+}
