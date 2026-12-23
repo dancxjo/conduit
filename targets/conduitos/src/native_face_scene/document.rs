@@ -67,6 +67,8 @@ pub(super) fn prepare_reader(
     preferred: Option<conduit_core::Unit>,
     cover_property: Option<usize>,
 ) -> Result<(Vec<Item>, Vec<Item>), FaceSceneError> {
+    #[cfg(test)]
+    super::authored_look_metrics_tests::READER_PASSES.with(|passes| passes.set(passes.get() + 1));
     let plan = plan_face_utterances(face).map_err(|_| FaceSceneError::DocumentBound)?;
     let covered_subjects = primary::covered_subjects(face, cover_property);
     let mut primary = Vec::new();
