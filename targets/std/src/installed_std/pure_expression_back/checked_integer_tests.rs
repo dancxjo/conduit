@@ -104,7 +104,11 @@ fn installed_native_profile_rechecks_declarations_and_both_value_boundaries() {
     assert_eq!(host.execute(&good).unwrap(), good);
     let invalid = bytes(0);
     assert!(matches!(host.execute(&invalid), Err(Refusal::InvalidInput)));
-    assert!(native::admit(&mut host.guards.as_mut().unwrap().output, &invalid).is_err());
+    assert!(native::admit(
+        host.guards.as_mut().unwrap().output.as_mut().unwrap(),
+        &invalid
+    )
+    .is_err());
     let mut placement = fragment.placements[0].clone();
     placement.realization_properties.clear();
     assert!(budget(&placement).is_err());
