@@ -29,6 +29,8 @@ pub enum NearQuantityEvidenceRefusal {
 }
 type Refusal = NearQuantityEvidenceRefusal;
 pub const NEAR_QUANTITY_EVIDENCE_MAX_BYTES: usize = 16_384;
+mod mathematical;
+pub use mathematical::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VerifiedNearRepresentation {
     ExactRational,
@@ -76,7 +78,7 @@ impl PreparedNearQuantityVerifier {
     /// The caller supplies the exact declared evidence schema. Validation covers
     /// the numerical protocol, not unrelated nominal laws of a custom schema.
     pub fn new(schema: &StructuredInfoType) -> Result<Self, Refusal> {
-        if !protocol_schema(schema) {
+        if !protocol_schema(schema, false) {
             return Err(Refusal::Schema);
         }
         Ok(Self {
@@ -123,6 +125,23 @@ impl PreparedNearQuantityVerifier {
         if value.type_bytes() != schema {
             return Err(Refusal::Schema);
         }
+        Self::verify_validated(
+            value,
+            quantity_kind,
+            consumer_limit,
+            expected_source_wire_digest,
+            work,
+        )
+    }
+    // The caller must first validate the complete canonical frame and pin its
+    // schema. Shared by the explicit prepared all-form consumer dispatch.
+    fn verify_validated(
+        value: Value<'_>,
+        quantity_kind: &str,
+        consumer_limit: RationalQuantity,
+        expected_source_wire_digest: Option<[u8; 32]>,
+        work: &mut ExactNumericWork,
+    ) -> Result<VerifiedNearQuantity, Refusal> {
         let wire = leaf(field(value, "source-wire")?)?;
         let view = crate::QuantityValueProfile::Exact
             .decode(quantity_kind, wire, work)
@@ -364,7 +383,7 @@ fn empty_cases(ty: &StructuredInfoType, tags: &[&str]) -> bool {
             .iter()
             .all(|c| tags.contains(&c.tag()) && leaf_type(c.payload_type(), crate::EMPTY_INFO_ID))
 }
-fn protocol_schema(ty: &StructuredInfoType) -> bool {
+fn protocol_schema(ty: &StructuredInfoType, enclosed: bool) -> bool {
     let Shape::Record { fields, .. } = ty.shape() else {
         return false;
     };
@@ -395,13 +414,15 @@ fn protocol_schema(ty: &StructuredInfoType) -> bool {
     let Shape::Variant { cases, .. } = rep.shape() else {
         return false;
     };
-    if cases.len() != 2 {
+    if cases.len() != 2 + usize::from(enclosed)
+        || cases.iter().any(|c| c.tag() == "enclosed_binary32") != enclosed
+    {
         return false;
     }
     for c in cases {
         match c.tag() {
             "exact_rational" if leaf_type(c.payload_type(), crate::MATHEMATICAL_VALUE_ID) => (),
-            "binary32" => {
+            "binary32" | "enclosed_binary32" => {
                 let Shape::Record { fields, .. } = c.payload_type().shape() else {
                     return false;
                 };
