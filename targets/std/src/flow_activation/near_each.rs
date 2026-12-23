@@ -13,14 +13,20 @@ pub fn near_each_offer(
     output: &CheckedValueContract,
     maximum_items: u16,
 ) -> Result<CapabilityOffer, String> {
+    let enclosed = &output.value_kind
+        == conduit_semantic_catalog::enclosed_near_quantity_type()
+            .profile()
+            .map_err(|e| format!("{e:?}"))?
+            .value_kind();
     if maximum_items == 0
         || maximum_items > MAXIMUM_ITEMS
         || input.value_kind.as_str() != QUANTITY_INFO_ID
-        || &output.value_kind
-            != conduit_semantic_catalog::near_quantity_type()
-                .profile()
-                .map_err(|e| format!("Near output Type: {e:?}"))?
-                .value_kind()
+        || !enclosed
+            && &output.value_kind
+                != conduit_semantic_catalog::near_quantity_type()
+                    .profile()
+                    .map_err(|e| format!("Near output Type: {e:?}"))?
+                    .value_kind()
     {
         return Err("Near Each requires finite Quantity-to-NearQuantity Values".into());
     }
@@ -40,7 +46,7 @@ pub fn near_each_offer(
     )
     .laws;
     let identity = compute_checked_front_fingerprint(&kind.checked_front());
-    Ok(BackOfferBuilder::new(
+    let mut offer = BackOfferBuilder::new(
         kind,
         Back {
             capability_id: format!("std/near-each/{identity}/{maximum_items}").into(),
@@ -52,7 +58,19 @@ pub fn near_each_offer(
             authority_requirements: vec![],
         },
     )
-    .build())
+    .build();
+    if enclosed {
+        offer.realization_properties.push(
+            QuantityWireContract::new(
+                vec![(port_id("value"), QuantityValueProfile::Mathematical)],
+                vec![],
+            )
+            .map_err(|e| format!("{e:?}"))?
+            .to_property()
+            .map_err(|e| format!("{e:?}"))?,
+        );
+    }
+    Ok(offer)
 }
 
 pub(crate) fn validate_near_each(plan: &Plan, planned: &PlannedActivation) -> Result<(), String> {
@@ -122,7 +140,7 @@ pub(crate) fn validate_near_each(plan: &Plan, planned: &PlannedActivation) -> Re
         || !owner.resources.is_empty()
         || !owner.authority.is_empty()
         || !owner.pool_references.is_empty()
-        || !owner.realization_properties.is_empty()
+        || owner.realization_properties != expected.realization_properties
         || !owner.realization_characteristics.is_empty()
         || !owner.terminal_transductions.is_empty()
     {

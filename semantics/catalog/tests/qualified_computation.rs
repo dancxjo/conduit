@@ -192,3 +192,52 @@ fn same_temperature_dimension_does_not_erase_point_and_delta_roles() {
         assert!(compile_typed(source, "Temperature near 1K", ".").is_err());
     }
 }
+
+#[test]
+fn a_carrier_cannot_invent_unary_quantity_negation_rejected_by_source() {
+    let near = "Frequency near 0.001Hz";
+    assert!(compile(near, "-(.)").is_err());
+    let scaled = compile(near, ". * (-(2))").unwrap();
+    let ConfigurationValue::Text(encoded) = &scaled.gears[0].configuration[0].value else {
+        panic!("retained scaling")
+    };
+    let scaled = PortableExpressionProgram::from_canonical_hex(encoded).unwrap();
+    assert_eq!(
+        PortableExpressionProgram::from_canonical_bytes(&scaled.canonical_bytes().unwrap())
+            .unwrap(),
+        scaled
+    );
+    let expanded = compile(near, ". + 1Hz").unwrap();
+    let ConfigurationValue::Text(encoded) = &expanded.gears[0].configuration[0].value else {
+        panic!("retained computation")
+    };
+    let mut program = PortableExpressionProgram::from_canonical_hex(encoded).unwrap();
+    let mut wire = program.canonical_bytes().unwrap();
+    let PortableExpressionOperation::QualifiedQuantity { value, .. } = &mut program.root.operation
+    else {
+        panic!("qualified computation")
+    };
+    let PortableExpressionOperation::Binary { left, .. } = &value.operation else {
+        panic!("addition")
+    };
+    // Keep the carrier and physical result Type intact. Replace the addition
+    // with unary negation of its input, independently of the checked writer.
+    let ty = left.value_type.canonical_bytes().unwrap();
+    let mut input = (ty.len() as u64).to_le_bytes().to_vec();
+    input.extend_from_slice(&ty);
+    input.push(0);
+    let pos = wire
+        .windows(input.len())
+        .rposition(|bytes| bytes == input)
+        .unwrap();
+    assert_eq!(&wire[pos - 3..pos - 1], &[4, 3]); // binary, add
+    wire.truncate(pos - 3);
+    wire.extend_from_slice(&[3, 1]); // unary, negate
+    wire.extend_from_slice(&input);
+    assert!(PortableExpressionProgram::from_canonical_bytes(&wire).is_err());
+    value.operation = PortableExpressionOperation::Unary {
+        operator: UnaryOperator::Negate,
+        operand: left.clone(),
+    };
+    assert!(program.canonical_bytes().is_err());
+}

@@ -1,20 +1,48 @@
 //! One absolute physical numerical allowance, separate from exact Quantity.
 use super::*;
 pub const NUMERICAL_NEAR_KIND: &str = "math/near";
+pub const ENCLOSED_NEAR_KIND: &str = "math/near-enclosed";
 pub const NUMERICAL_NEAR_REVISION: &str = "numeric/quantity-near@1";
 pub const NUMERICAL_NEAR_MAX_BYTES: u32 = NEAR_QUANTITY_EVIDENCE_MAX_BYTES as u32;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NearQuantityAlgorithm {
     ExactRational,
     Binary32,
+    EnclosedBinary32,
+}
+pub fn enclosed_near_quantity_type() -> StructuredInfoType {
+    super::named("EnclosedNearQuantity")
 }
 pub fn near_quantity_type() -> StructuredInfoType {
     super::named("NearQuantity")
 }
 pub fn near_quantity_semantic_contract() -> Kind {
+    near_contract(false)
+}
+pub fn enclosed_near_semantic_contract() -> Kind {
+    near_contract(true)
+}
+fn near_contract(enclosed: bool) -> Kind {
+    let (name, revision, ty, input, output) = if enclosed {
+        (
+            ENCLOSED_NEAR_KIND,
+            "numeric/quantity-near-enclosed@1",
+            enclosed_near_quantity_type(),
+            MATHEMATICAL_QUANTITY_MAX_ENCODED_BYTES as u32,
+            MATHEMATICAL_NEAR_EVIDENCE_MAX_BYTES as u32,
+        )
+    } else {
+        (
+            NUMERICAL_NEAR_KIND,
+            NUMERICAL_NEAR_REVISION,
+            near_quantity_type(),
+            QUANTITY_VALUE_MAX_ENCODED_BYTES as u32,
+            NUMERICAL_NEAR_MAX_BYTES,
+        )
+    };
     Kind {
-        kind_id: kind_id(NUMERICAL_NEAR_KIND),
-        kind_contract_revision: NUMERICAL_NEAR_REVISION.into(),
+        kind_id: kind_id(name),
+        kind_contract_revision: revision.into(),
         startup_parameters: vec![FrontStartupParameter {
             name: "limit".into(),
             value_type: kind_id(QUANTITY_INFO_ID),
@@ -30,7 +58,7 @@ pub fn near_quantity_semantic_contract() -> Kind {
         }],
         outputs: vec![PortDescriptor {
             port_id: port_id("result"),
-            value_kind: near_quantity_type().profile().unwrap().value_kind().clone(),
+            value_kind: ty.profile().unwrap().value_kind().clone(),
             direction: PortDirection::Output,
             temporal: PortTemporal::Value,
             abnormal_kind: None,
@@ -53,18 +81,14 @@ pub fn near_quantity_semantic_contract() -> Kind {
             KindSemanticLaw::ValueContracts(vec![
                 FrontValueContract {
                     location: FrontValueLocation::Input(port_id("value")),
-                    contract: CheckedValueContract::new(
-                        kind_id(QUANTITY_INFO_ID),
-                        QUANTITY_VALUE_MAX_ENCODED_BYTES as u32,
-                        vec![],
-                    )
-                    .unwrap(),
+                    contract: CheckedValueContract::new(kind_id(QUANTITY_INFO_ID), input, vec![])
+                        .unwrap(),
                 },
                 FrontValueContract {
                     location: FrontValueLocation::Output(port_id("result")),
                     contract: CheckedValueContract::new(
-                        near_quantity_type().profile().unwrap().value_kind().clone(),
-                        NUMERICAL_NEAR_MAX_BYTES,
+                        ty.profile().unwrap().value_kind().clone(),
+                        output,
                         vec![],
                     )
                     .unwrap(),
@@ -74,7 +98,7 @@ pub fn near_quantity_semantic_contract() -> Kind {
         limits: CapabilityLimits {
             max_active_instances: 32,
             max_queue_items: 1,
-            max_queue_bytes: NUMERICAL_NEAR_MAX_BYTES,
+            max_queue_bytes: output,
         },
     }
 }
@@ -102,24 +126,46 @@ pub(super) fn install(
     startup: &mut StartupCatalog,
     profile: &mut ProfileCatalog,
 ) -> Result<(), String> {
-    let kind = near_quantity_semantic_contract();
-    startup
-        .insert(conduit_plot::KindSignature {
-            kind: NUMERICAL_NEAR_KIND.into(),
-            startup_parameters: vec![conduit_plot::StartupParameterSignature {
-                name: "limit".into(),
-                value_type: "Quantity".into(),
-                default: None,
-            }],
-        })
-        .map_err(|why| format!("near signature: {why:?}"))?;
-    startup
-        .insert_fore(NUMERICAL_NEAR_KIND, kind.checked_front())
-        .map_err(|why| format!("near Fore: {why:?}"))?;
-    profile
-        .insert_kind(kind)
-        .map_err(|why| format!("near Kind: {why:?}"))?;
+    for kind in [
+        near_quantity_semantic_contract(),
+        enclosed_near_semantic_contract(),
+    ] {
+        let name = kind.kind_id.as_str();
+        startup
+            .insert(conduit_plot::KindSignature {
+                kind: name.into(),
+                startup_parameters: vec![conduit_plot::StartupParameterSignature {
+                    name: "limit".into(),
+                    value_type: "Quantity".into(),
+                    default: None,
+                }],
+            })
+            .map_err(|why| format!("near signature: {why:?}"))?;
+        startup
+            .insert_fore(name, kind.checked_front())
+            .map_err(|why| format!("near Fore: {why:?}"))?;
+        profile
+            .insert_kind(kind)
+            .map_err(|why| format!("near Kind: {why:?}"))?;
+    }
     Ok(())
+}
+
+/// Independently selected report-bearing schema. This does not change the
+/// installed math/near Fore or admit a binary64 computation consumer.
+pub const QUALIFIED_NEAR_REVISION: &str = "numeric/quantity-near@5";
+pub const QUALIFIED_NEAR_SOURCE: &str = include_str!("../../numerical/near-v5.conduit");
+pub fn qualified_near_quantity_type() -> StructuredInfoType {
+    conduit_plot::check_syntax_document(
+        &conduit_plot::parse_syntax_document(QUALIFIED_NEAR_SOURCE),
+        &StartupCatalog::new(),
+    )
+    .expect("checked qualified Near definitions")
+    .native_types
+    .into_iter()
+    .find(|ty| ty.name == "NearQuantity")
+    .expect("qualified Near root")
+    .value_type
 }
 
 #[cfg(test)]

@@ -3,6 +3,7 @@ mod host_dispatch;
 #[cfg(test)]
 use host_dispatch::{dispatch_matches, outstanding_host_call_index};
 mod parent_play;
+pub use parent_play::child_play_id;
 mod preparation;
 mod reusable_value;
 mod sign_storage;
