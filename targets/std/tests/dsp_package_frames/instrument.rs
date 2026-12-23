@@ -4,6 +4,16 @@ use super::*;
 // Wide independent arithmetic for the exact 160-frame specimen, including
 // its release and the declared silent tail.
 fn reference_block(period: i64, samples: &mut [(i16, i32)]) {
+    reference_window(period, samples, 160, 8, 16);
+}
+
+fn reference_window(
+    period: i64,
+    samples: &mut [(i16, i32)],
+    total: i64,
+    attack: i64,
+    release: i64,
+) {
     let open = (period * 3 / 4 / 256) * 256;
     let cubic = |x: i64| {
         if x > 0 && x < 256 {
@@ -13,7 +23,7 @@ fn reference_block(period: i64, samples: &mut [(i16, i32)]) {
         }
     };
     let mut history = [0, 0];
-    for (frame, (sample, filtered_output)) in samples.iter_mut().take(160).enumerate() {
+    for (frame, (sample, filtered_output)) in samples.iter_mut().take(total as usize).enumerate() {
         let frame = frame as i64;
         let phase = frame * 256 % period;
         let excitation = cubic(phase * 256 / open)
@@ -25,8 +35,8 @@ fn reference_block(period: i64, samples: &mut [(i16, i32)]) {
         let filtered = ((excitation * 16384 + history[0] * 4096 - history[1] * 2048) / 16384)
             .clamp(-32767, 32767);
         let level = match frame {
-            0..8 => frame * 32,
-            145..160 => (160 - frame) * 16,
+            _ if frame < attack => frame * 256 / attack,
+            _ if frame > total - release => (total - frame) * 256 / release,
             _ => 256,
         };
         *sample = (filtered * level / 256) as i16;
@@ -141,7 +151,7 @@ fn periodic_instrument_uses_checked_pitch_and_nonzero_resonator_feedback() {
         assert_eq!(partitioned, block);
 
         let mut staging = [0_i16; conduit_semantic_catalog::MAXIMUM_DSP_BLOCK_FRAMES];
-        for block_frames in [128, 240, 256] {
+        for block_frames in [32, 64, 128, 240, 256] {
             let demand_block = &mut staging[..block_frames];
             let start = std::time::Instant::now();
             let (result, allocation) =
@@ -154,8 +164,8 @@ fn periodic_instrument_uses_checked_pitch_and_nonzero_resonator_feedback() {
                 .zip(&reference)
                 .all(|(actual, (expected, _))| actual == expected));
             eprintln!(
-                "offline prepared DSP {frequency} Hz: {block_frames} frames in {elapsed:?} ({:.0} frames/s)",
-                block_frames as f64 / elapsed.as_secs_f64(),
+                "offline prepared DSP {frequency} Hz: {block_frames} frames ({} active) in {elapsed:?} ({:.0} frames/s)",
+                block_frames.min(160), block_frames as f64 / elapsed.as_secs_f64(),
             );
         }
         let native_start = std::time::Instant::now();
@@ -180,3 +190,58 @@ fn periodic_instrument_uses_checked_pitch_and_nonzero_resonator_feedback() {
 
 #[path = "instrument/pcm.rs"]
 mod pcm;
+
+#[test]
+#[ignore = "full offline render through cargo xtask check dsp-instrument-timing"]
+fn installed_window_matches_every_stereo_frame() {
+    use conduit_audio::{AudioRenderDemand, PcmFrameHeader};
+    use conduit_semantic_catalog::{
+        PreparedDspPcmBlock, AUDIO_RENDER_BLOCK_FRAMES, AUDIO_RENDER_CLOCK_ID,
+        AUDIO_RENDER_MAXIMUM_BLOCKS, DSP_DEMAND_MAXIMUM_FRAMES,
+    };
+    use std::time::{Duration, Instant};
+
+    let package = conduit_semantic_catalog::prepare_dsp_source_package().unwrap();
+    let mut renderer = PreparedDspPcmBlock::prepare_installed(&package).unwrap();
+    const N: usize = DSP_DEMAND_MAXIMUM_FRAMES as usize;
+    assert_eq!(N, 61_440);
+    let mut reference = vec![(0, 0); N];
+    reference_window(48_000 * 256 / 440, &mut reference, N as i64, 384, 768);
+    let mut pcm = vec![0_u8; 4 * N];
+    let mut times = [Duration::ZERO; AUDIO_RENDER_MAXIMUM_BLOCKS as usize];
+    let frames = AUDIO_RENDER_BLOCK_FRAMES;
+    let (elapsed, allocation) = allocation_probe::observe(|| {
+        let start = Instant::now();
+        for (sequence, (time, output)) in times
+            .iter_mut()
+            .zip(pcm.chunks_exact_mut(4 * usize::from(frames)))
+            .enumerate()
+        {
+            let now = Instant::now();
+            let demand = AudioRenderDemand::new(
+                AUDIO_RENDER_CLOCK_ID,
+                sequence as u64 * u64::from(frames),
+                frames,
+                sequence as u32,
+            )
+            .unwrap();
+            let bytes = renderer.stage(demand, &[]).unwrap();
+            let (_, payload) = PcmFrameHeader::decode_frame(bytes).unwrap();
+            output.copy_from_slice(payload);
+            assert!(renderer.commit());
+            *time = now.elapsed();
+        }
+        start.elapsed()
+    });
+    assert_eq!((allocation.allocations, allocation.reallocations), (0, 0));
+    for (frame, (actual, (expected, _))) in pcm.chunks_exact(4).zip(reference).enumerate() {
+        let [lo, hi] = expected.to_le_bytes();
+        assert_eq!(actual, [lo, hi, lo, hi], "frame {frame}");
+    }
+    times.sort_unstable();
+    let misses = times
+        .iter()
+        .filter(|&&t| t > Duration::from_millis(5))
+        .count();
+    eprintln!("offline prepared stereo PCM: {N} frames in {elapsed:?}, {:.0} frames/s, median {:?}, max {:?}, {misses}/{} over 5 ms", N as f64 / elapsed.as_secs_f64(), times[times.len()/2], times.last().unwrap(), times.len());
+}

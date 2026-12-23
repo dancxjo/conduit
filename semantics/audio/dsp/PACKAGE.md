@@ -190,7 +190,13 @@ to the start of the block and applies before that sample. Offsets must be
 strictly increasing and inside the block. The caller can discard a staged
 block and retain its committed state if evaluation refuses.
 `cargo xtask check dsp-instrument-timing` compares release-mode sealed Play
-with the prepared block candidate at 128, 240 and 256 frames.
+with the prepared block candidate at 32, 64, 128, 240 and 256 frames.
+The short reference note lasts 160 frames. Larger blocks include its silent
+tail. A separate offline run carries the installed seed through 256 consecutive
+240-frame stereo demands and compares all 61,440 frames with independent
+arithmetic. Its timer covers demand construction, staging, PCM decode, copy
+and commit. It excludes preparation, reference comparison, scheduling and
+device delivery. The 5 ms counts measure offline block cost only.
 
 The demand transaction accepts contiguous `AudioRenderDemand` intervals
 on one clock, with a finite admitted frame budget. It stages PCM16 at 48 kHz
