@@ -133,11 +133,11 @@ pub(super) fn prepare(
     // Other layouts and constructed sources retain the ordinary member path.
     let fixed = if primitive {
         match prepared_input {
-            PreparedInput::Structured(prefix, ..) => {
-                fixed_projection::prepare(input, node, prefix.len())
+            PreparedInput::Structured(schema, ..) => {
+                fixed_projection::prepare(input, node, schema.type_bytes().len())
                     .map(|(start, length)| FixedSelection::Plain(start, length))
                     .or_else(|| {
-                        GuardedProjection::prepare(input, node, prefix.len())
+                        GuardedProjection::prepare(input, node, schema.type_bytes().len())
                             .map(|projection| FixedSelection::Guarded(Box::new(projection)))
                     })
             }

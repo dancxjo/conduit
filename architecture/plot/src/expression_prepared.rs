@@ -91,7 +91,7 @@ enum PreparedInput {
         maximum_bytes: Option<u32>,
         arithmetic: IntegerArithmetic,
     },
-    Structured(SharedBytes, Option<u32>, IntegerArithmetic),
+    Structured(shared_input::SharedSchema, Option<u32>, IntegerArithmetic),
     ResourceReference(Option<u32>, IntegerArithmetic),
 }
 
@@ -132,10 +132,12 @@ impl PreparedInput {
                 }
             }
             _ => PreparedInput::Structured(
-                value_type
-                    .canonical_bytes()
-                    .map_err(|_| Refusal::InvalidProgram)?
-                    .into(),
+                conduit_core::PreparedStructuredValueValidator::new(
+                    value_type,
+                    conduit_core::MAXIMUM_STRUCTURED_CANONICAL_BYTES,
+                )
+                .map_err(|_| Refusal::InvalidProgram)?
+                .into(),
                 maximum_bytes,
                 arithmetic,
             ),

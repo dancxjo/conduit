@@ -352,3 +352,54 @@ fn fixed_variant_payload_projection_checks_the_exact_tag() {
     );
     parity(&mut prepared, &program, &encode("left"));
 }
+
+#[test]
+fn prepared_schema_matches_canonical_validation_even_for_unread_fields() {
+    let octet = leaf("value/u8");
+    let boolean = leaf("value/bool");
+    let flags = Type::bounded_sequence(boolean.clone(), 1, 4).unwrap();
+    let ty = record(
+        "test/schema-input",
+        vec![("selected", octet.clone()), ("unread", flags.clone())],
+    );
+    let p = program(&ty, vec![("answer", field(input(&ty), "selected", &octet))]);
+    let mut prepared = Evaluator::new(&p).unwrap();
+    let prefix = ty.canonical_bytes().unwrap();
+    let mut encoded = values(
+        &ty,
+        vec![
+            ("selected", Value::leaf(octet, vec![42]).unwrap()),
+            (
+                "unread",
+                Value::sequence(
+                    flags,
+                    vec![
+                        Value::leaf(boolean.clone(), vec![1]).unwrap(),
+                        Value::leaf(boolean, vec![0]).unwrap(),
+                    ],
+                )
+                .unwrap(),
+            ),
+        ],
+    );
+    parity(&mut prepared, &p, &encoded);
+    for index in 0..encoded.len() {
+        for bit in 0..8 {
+            encoded[index] ^= 1 << bit;
+            let valid = validate_canonical_structured_value(&encoded)
+                .is_ok_and(|value| value.type_bytes() == prefix);
+            assert_eq!(
+                allocation::allocations(|| {
+                    assert_eq!(
+                        prepared.evaluate(&encoded).is_ok(),
+                        valid,
+                        "byte {index}, bit {bit}"
+                    );
+                }),
+                0
+            );
+            encoded[index] ^= 1 << bit;
+        }
+    }
+    parity(&mut prepared, &p, &encoded);
+}
