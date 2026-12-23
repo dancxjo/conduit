@@ -84,3 +84,26 @@ fn full_mono_block_matches_wide_reference_across_a_non_aligned_split() {
         }
     }
 }
+
+#[test]
+fn low_pass_enforces_pcm_profile_before_advancing_history() {
+    let package = prepare_dsp_source_package().unwrap();
+    let mut filter = PreparedPcmLowPass::prepare(&package, 0).unwrap();
+    let input = block(7, 0, false, &[16384, -32767]);
+    let (mut header, payload) = PcmFrameHeader::decode_frame(&input).unwrap();
+    header.sample_rate_hz = 44_100;
+    let wrong_rate = [header.encode().as_slice(), payload].concat();
+    for bad in [
+        &wrong_rate[..],
+        &input[..input.len() - 1],
+        &block(7, 0, false, &[0; 2001]),
+    ] {
+        assert_eq!(filter.stage(bad), Err(InvalidProfile));
+    }
+    assert_eq!(filter.stage(&input).unwrap(), input);
+    let mut slow = PreparedPcmLowPass::prepare(&package, 16_383).unwrap();
+    assert_eq!(
+        slow.stage(&block(7, 0, false, &[16384])).unwrap(),
+        block(7, 0, false, &[1])
+    );
+}

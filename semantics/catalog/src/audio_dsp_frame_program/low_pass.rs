@@ -130,8 +130,8 @@ impl PreparedPcmLowPass {
             .checked_add(u64::from(header.frame_count))
             .ok_or(WrongInterval)?;
         self.output[..PCM_FRAME_HEADER_ENCODED_LEN].copy_from_slice(&header.encode());
-        for (index, sample) in payload.chunks_exact(2).enumerate() {
-            let raw = i16::from_le_bytes([sample[0], sample[1]]);
+        for (index, sample) in payload.as_chunks::<2>().0.iter().enumerate() {
+            let raw = i16::from_le_bytes(*sample);
             let (low, next_history) = self.step(
                 i32::from(raw),
                 history,

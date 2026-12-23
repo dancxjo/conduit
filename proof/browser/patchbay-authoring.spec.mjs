@@ -533,10 +533,11 @@ test("actual browser entrance authors, saves, plans, and plays one canonical Plo
   }
 });
 
-for (const { suffix, gain, pitch } of [
+for (const { suffix, gain, pitch, filter = false } of [
   { suffix: "", gain: false, pitch: false },
   { suffix: " with adjustable gain", gain: true, pitch: false },
   { suffix: " with retained pitch", gain: true, pitch: true },
+  { suffix: " with two low-pass filters", gain: true, pitch: true, filter: true },
 ]) {
 test(`Patchbay authors and reopens a DSP playback graph${suffix}`, async ({ page }, info) => {
   test.setTimeout(90_000);
@@ -552,6 +553,7 @@ test(`Patchbay authors and reopens a DSP playback graph${suffix}`, async ({ page
     const names = gain
       ? ["Recurring interval ticks", "Generate continuous tone blocks", "Apply bounded PCM gain", "Scalar literal", "Play continuous audio"]
       : ["Request bounded audio intervals", "Render periodic instrument", "Play audio"];
+    if (filter) names.push("One-pole low-pass filter", "One-pole low-pass filter");
     for (const name of names) {
       await search.fill(name);
       await clickEdit(page, page.getByRole("button", { name: `Place ${name} Gear`, exact: true }));
@@ -569,13 +571,21 @@ test(`Patchbay authors and reopens a DSP playback graph${suffix}`, async ({ page
       await page.getByRole("textbox", { name: "Configure value" }).fill("500000");
       await clickEdit(page, page.locator("#authoring-actions").getByRole("button", { name: "Apply" }));
     }
+    if (filter) {
+      await selectRole(page, "Gear", "making/low-pass Gear");
+      const retention = page.getByRole("textbox", { name: "Configure retention-q14", exact: true });
+      await expect(retention).toHaveValue("8192");
+      await retention.fill("12345");
+      await clickEdit(page, page.locator("#authoring-actions").getByRole("button", { name: "Apply" }));
+    }
     const { face } = await current(page);
     const property = (subject, name) => {
       const value = face.properties.find(item => item.subject === subject && item.name === name)?.value;
       return value?.Identity ?? value?.Text;
     };
     const port = (kind, direction, id) => {
-      const gear = face.subjects.find(subject => subject.role === "Gear" && property(subject.identity, "kind-id") === kind);
+      const gear = face.subjects.find(subject => subject.role === "Gear" &&
+        (kind.startsWith("gear/") ? property(subject.identity, "semantic-id") : property(subject.identity, "kind-id")) === kind);
       expect(gear, kind).toBeDefined();
       const binding = face.relationships.find(relation =>
         relation.kind === "Contains" && relation.source === gear.identity
@@ -586,7 +596,11 @@ test(`Patchbay authors and reopens a DSP playback graph${suffix}`, async ({ page
     };
     const wires = gain ? [
       ["time/every", "audio/continuous-tone", "cadence"],
-      ["audio/continuous-tone", "audio/apply-gain", "source-audio"],
+      ...(filter ? [
+        ["audio/continuous-tone", "gear/making/low-pass", "source-audio"],
+        ["gear/making/low-pass", "gear/making/low-pass-2", "source-audio"],
+        ["gear/making/low-pass-2", "audio/apply-gain", "source-audio"],
+      ] : [["audio/continuous-tone", "audio/apply-gain", "source-audio"]]),
       ["scalar/literal", "audio/apply-gain", "amplitude"],
       ["audio/apply-gain", "audio/continuous-play"],
     ] : [
@@ -619,6 +633,13 @@ test(`Patchbay authors and reopens a DSP playback graph${suffix}`, async ({ page
       if (pitch) {
         expect(source).toContain("keep Frequency(440Hz) for this play");
         expect(source).toContain("pitch.current >> continuous-tone.frequency");
+      }
+      if (filter) {
+        expect(source).toContain("low-pass: audio/dsp/low-pass(12345)");
+        expect(source).toContain("low-pass-2: audio/dsp/low-pass(8192)");
+        expect(source).toContain("continuous-tone.audio >> low-pass.source-audio");
+        expect(source).toContain("low-pass.audio >> low-pass-2.source-audio");
+        expect(source).toContain("low-pass-2.audio >> apply-gain.source-audio");
       }
       expect(source).toContain("time/every(40ms)");
       expect(source).toContain("every.tick >> continuous-tone.cadence");

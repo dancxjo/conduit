@@ -14,7 +14,7 @@ pub fn pcm_low_pass_contract() -> StandardKindContract {
     StandardKindContract {
         kind_id: kind_id(PCM_LOW_PASS_KIND),
         plain_name: "One-pole low-pass filter".into(),
-        summary: "Filter 48 kHz mono signed PCM16 blocks of up to 2000 frames. Retention is the previous sample weight in Q14 (0 to 16383). Preserve the input clock and frame intervals.".into(),
+        summary: "Filter 48 kHz mono signed PCM16 blocks of up to 2000 frames. Retention is the previous filtered sample weight in Q14 (0 to 16383). Preserve the input clock and frame intervals.".into(),
         inputs: vec![stream("source-audio", PortDirection::Input)],
         outputs: vec![stream("audio", PortDirection::Output)],
         configuration: vec![u64_configuration(PCM_LOW_PASS_RETENTION, 8192, 0, PCM_LOW_PASS_MAX_RETENTION)],
