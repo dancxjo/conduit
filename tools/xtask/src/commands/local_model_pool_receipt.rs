@@ -95,7 +95,7 @@ impl LiveLocalModelPoolReceipt {
             return Err("live local-model receipt requires two to sixteen realizations".into());
         }
         let first = &self.realization_envelope[0];
-        let mut hosts = BTreeSet::new();
+        let mut host_boots = BTreeSet::new();
         for realization in &self.realization_envelope {
             if realization.member_capacity == 0 || realization.resources.is_empty() {
                 return Err("live realization lacks finite member/resource capacity".into());
@@ -105,18 +105,17 @@ impl LiveLocalModelPoolReceipt {
             {
                 return Err("live realizations do not expose the same exact model back".into());
             }
-            if !hosts.insert((realization.host_id.clone(), realization.boot_id.clone())) {
+            validate_identity("Host", realization.host_id.as_str())?;
+            validate_identity("Boot", realization.boot_id.as_str())?;
+            if !host_boots.insert((&realization.host_id, &realization.boot_id)) {
                 return Err("live realization envelope repeats a host/Boot".into());
             }
-        }
-        if hosts.len() < 2 {
-            return Err("live receipt does not contain two exact hosts".into());
         }
         if !(2..=MAXIMUM_OPERATIONS).contains(&self.operations.len()) {
             return Err("live receipt requires two to sixteen completed operations".into());
         }
         let mut operation_ids = BTreeSet::new();
-        let mut selected_realizations = BTreeSet::new();
+        let mut selected_hosts = BTreeSet::new();
         for operation in &self.operations {
             validate_identity("operation", &operation.operation_id)?;
             validate_identity("selection Sign", &operation.selection_sign_id)?;
@@ -157,10 +156,11 @@ impl LiveLocalModelPoolReceipt {
             if operation.result_bytes == 0 || operation.disposition != "Completed" {
                 return Err("live operation did not retain an exact successful terminal".into());
             }
-            selected_realizations.insert(operation.realization);
+            // A second Boot or an unused alternate cannot establish a second Host.
+            selected_hosts.insert(&realization.host_id);
         }
-        if selected_realizations.len() < 2 {
-            return Err("live operations do not prove work on two selected realizations".into());
+        if selected_hosts.len() < 2 {
+            return Err("live operations do not prove work on two selected Hosts".into());
         }
         if !self
             .operations
@@ -270,6 +270,23 @@ mod tests {
             "operations": [operation(0), operation(1)],
             "prompt_content_retained": false, "physical_evidence": false
         })
+    }
+
+    #[test]
+    fn two_boots_of_one_selected_host_do_not_prove_two_host_dispatch() {
+        let mut value = receipt();
+        // Leave a second eligible Host in the envelope, but send it no work.
+        let mut unused = value["realization_envelope"][1].clone();
+        unused["boot_id"] = serde_json::json!("boot/unused");
+        unused["capability_id"] = serde_json::json!("capability/unused");
+        value["realization_envelope"]
+            .as_array_mut()
+            .unwrap()
+            .push(unused);
+        value["realization_envelope"][1]["host_id"] = serde_json::json!("host/0");
+        value["operations"][1]["host_id"] = serde_json::json!("host/0");
+        let one: LiveLocalModelPoolReceipt = serde_json::from_value(value).unwrap();
+        assert!(one.validate().unwrap_err().contains("two selected"));
     }
 
     #[test]
