@@ -17,30 +17,28 @@ impl TourSession {
             engine::BrowserHostEffect::AudioCue => Ok(TourHostEffect::AudioCue(Box::new(
                 super::audio::describe(self, placement, pending.request.request.0),
             ))),
-            engine::BrowserHostEffect::BodyDocument => {
-                let document = self.scheduler.documents[usize::from(pending.request.node.0)]
+            engine::BrowserHostEffect::BodyState => {
+                let document = self.scheduler.body_states[usize::from(pending.request.node.0)]
                     .as_ref()
                     .ok_or("missing prepared document")?;
-                Ok(TourHostEffect::BodyDocument(Box::new(
-                    protocol::DocumentEffect {
-                        schema: "conduit.browser/body-document-effect@1",
-                        effect_kind: "body-document",
-                        source_document_id: fragment.source_document_id.as_str().into(),
-                        checked_plot_id: fragment.checked_plot_id.as_str().into(),
-                        expanded_plot_id: fragment.expanded_plot_id.as_str().into(),
-                        plan_id: fragment.plan_id.as_str().into(),
-                        fragment_id: fragment.fragment_id.as_str().into(),
-                        active_play_id: self.active_play_id.as_str().into(),
-                        placement_id: placement.placement_id.as_str().into(),
-                        host_id: self.host_id.as_str().into(),
-                        boot_id: self.boot_id.as_str().into(),
-                        request_sequence: pending.request.request.0,
-                        gear_id: placement.gear_id.as_str().into(),
-                        maximum_output_bytes: document.maximum + 8,
-                        candidate_hex: document.proposal().map(hex_bytes),
-                        source_interaction: self.source_interaction.clone(),
-                    },
-                )))
+                Ok(TourHostEffect::BodyState(Box::new(protocol::StateEffect {
+                    schema: "conduit.browser/body-state-effect@1",
+                    effect_kind: "body-state",
+                    source_document_id: fragment.source_document_id.as_str().into(),
+                    checked_plot_id: fragment.checked_plot_id.as_str().into(),
+                    expanded_plot_id: fragment.expanded_plot_id.as_str().into(),
+                    plan_id: fragment.plan_id.as_str().into(),
+                    fragment_id: fragment.fragment_id.as_str().into(),
+                    active_play_id: self.active_play_id.as_str().into(),
+                    placement_id: placement.placement_id.as_str().into(),
+                    host_id: self.host_id.as_str().into(),
+                    boot_id: self.boot_id.as_str().into(),
+                    request_sequence: pending.request.request.0,
+                    gear_id: placement.gear_id.as_str().into(),
+                    maximum_output_bytes: document.maximum,
+                    candidate_hex: hex_bytes(document.value()),
+                    source_interaction: self.source_interaction.clone(),
+                })))
             }
             engine::BrowserHostEffect::AudioCapture => Ok(TourHostEffect::AudioIo(Box::new(
                 protocol::TourAudioIoEffect {
@@ -249,11 +247,7 @@ impl TourSession {
             )),
             engine::BrowserHostEffect::TextEditor(document) => Ok(
                 TourHostEffect::ApplicationEvent(Box::new(TourKeyEventEffect {
-                    editor: Some(crate::installed_browser::text_editor::EditorDocument {
-                        revision: document.revision.clone(),
-                        text: document.text.clone(),
-                        label: document.label.clone(),
-                    }),
+                    editor: Some(document.clone()),
                     schema: "conduit.browser/text-editor-effect@1",
                     effect_kind: "text-editor",
                     source_document_id: fragment.source_document_id.as_str().into(),

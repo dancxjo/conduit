@@ -774,19 +774,19 @@ test("retained bytes admit one successor across connections and reject stale gen
     outcome: "Committed", stale: "StaleGeneration", recovered: [3] });
 });
 
-test("Body document recovery fences a previous Play and isolates Body and Gear slots", async ({ page }) => {
+test("Body State recovery fences a previous Play and isolates Body and Gear slots", async ({ page }) => {
   const result = await page.evaluate(async () => {
     const { openBrowserApplicationStorage } = await import("/targets/browser/host/assets/browser-application-storage.mjs");
-    const { prepareDocumentSlot } = await import("/targets/browser/host/assets/browser-resource-storage.mjs");
+    const { prepareStateSlot } = await import("/targets/browser/host/assets/browser-resource-storage.mjs");
     const storage = await openBrowserApplicationStorage("proof/document", 1, `sha256:${"a".repeat(64)}`,
       { implementationRegistry: ["browser/indexeddb@1"] });
     const signal = new AbortController().signal;
     const open = (body, gear = "note") => {
-      const placement = { placement_id: crypto.randomUUID(), gear_id: gear, kind_id: "keep/body-document",
-        implementation_id: "browser/indexeddb-body-document@1", host_calls: [{ contract_id: "conduit.host/browser-body-document@1" }] };
-      const perform = prepareDocumentSlot(storage, placement, "checked");
-      return (request_sequence, candidate_hex = null) => perform({
-        schema: "conduit.browser/body-document-effect@1", checked_plot_id: "checked", gear_id: gear,
+      const placement = { placement_id: crypto.randomUUID(), gear_id: gear, kind_id: "state/value",
+        implementation_id: "browser/indexeddb-body-state@1", host_calls: [{ contract_id: "conduit.host/browser-body-state@1" }] };
+      const perform = prepareStateSlot(storage, placement, "checked");
+      return (request_sequence, candidate_hex = "0000000000000000") => perform({
+        schema: "conduit.browser/body-state-effect@1", checked_plot_id: "checked", gear_id: gear,
         placement_id: placement.placement_id, maximum_output_bytes: 264, request_sequence, candidate_hex,
       }, body, signal);
     };
@@ -806,20 +806,20 @@ test("Body document recovery fences a previous Play and isolates Body and Gear s
   expect(result).toEqual({ stale: "StaleGeneration", exact: true, isolated: true });
 });
 
-test("a refused document publication preserves the commit and corrupt recovery never resets it", async ({ page }) => {
+test("KEEP reserves its maximum before Current and refuses corrupt recovery", async ({ page }) => {
   const result = await page.evaluate(async () => {
     const { openBrowserApplicationStorage } = await import("/targets/browser/host/assets/browser-application-storage.mjs");
-    const { prepareDocumentSlot } = await import("/targets/browser/host/assets/browser-resource-storage.mjs");
+    const { prepareStateSlot } = await import("/targets/browser/host/assets/browser-resource-storage.mjs");
     const storage = await openBrowserApplicationStorage("proof/document-failure", 1, `sha256:${"b".repeat(64)}`,
       { implementationRegistry: ["browser/indexeddb@1"] });
-    const placement = { placement_id: "writer", gear_id: "note", kind_id: "keep/body-document",
-      implementation_id: "browser/indexeddb-body-document@1", host_calls: [{ contract_id: "conduit.host/browser-body-document@1" }] };
+    const placement = { placement_id: "writer", gear_id: "note", kind_id: "state/value",
+      implementation_id: "browser/indexeddb-body-state@1", host_calls: [{ contract_id: "conduit.host/browser-body-state@1" }] };
     const signal = new AbortController().signal;
     let key;
     const open = () => {
-      const perform = prepareDocumentSlot({ ...storage, readBytes(id) { key = id; return storage.readBytes(id); } }, placement, "checked");
-      return (request_sequence, candidate_hex = null) => perform({
-        schema: "conduit.browser/body-document-effect@1", checked_plot_id: "checked", gear_id: "note",
+      const perform = prepareStateSlot({ ...storage, readBytes(id) { key = id; return storage.readBytes(id); } }, placement, "checked");
+      return (request_sequence, candidate_hex = "0000000000000000") => perform({
+        schema: "conduit.browser/body-state-effect@1", checked_plot_id: "checked", gear_id: "note",
         placement_id: "writer", maximum_output_bytes: 264, request_sequence, candidate_hex,
       }, "body", signal);
     };
@@ -834,7 +834,13 @@ test("a refused document publication preserves the commit and corrupt recovery n
       await storage.writeBytes("filler/" + i, new Uint8Array(size));
       remaining -= size;
     }
-    const failure = await writer(2, "02000000000000006162").catch(error => error.code);
+    const failure = await openOther().catch(error => error.code);
+    function openOther() {
+      const other = prepareStateSlot(storage, placement, "other");
+      return other({ schema: "conduit.browser/body-state-effect@1", checked_plot_id: "other", gear_id: "note",
+        placement_id: "writer", maximum_output_bytes: 264, request_sequence: 0, candidate_hex: "00" }, "body", signal);
+    }
+    await writer(2, "0200000000000000" + "62".repeat(256));
     const recovered = Array.from(await open()(0));
     const damaged = await storage.readBytes(key);
     damaged[damaged.length - 1] ^= 1;
@@ -844,6 +850,69 @@ test("a refused document publication preserves the commit and corrupt recovery n
     storage.close();
     return { failure, recovered, corrupt, unchanged: damaged.every((byte, i) => byte === after[i]) };
   });
-  expect(result).toEqual({ failure: "ApplicationCapacityExhausted", recovered: [1, 0, 0, 0, 0, 0, 0, 0, 97],
+  expect(result).toEqual({ failure: "ApplicationCapacityExhausted", recovered: [2, 0, 0, 0, 0, 0, 0, 0, ...Array(256).fill(98)],
     corrupt: "CorruptRecord", unchanged: true });
+});
+
+test("KEEP cancellation before dispatch prevents a write and cancellation during commit reports its outcome", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { openBrowserApplicationStorage } = await import("/targets/browser/host/assets/browser-application-storage.mjs");
+    const { prepareStateSlot } = await import("/targets/browser/host/assets/browser-resource-storage.mjs");
+    const storage = await openBrowserApplicationStorage("proof/cancel", 1, `sha256:${"c".repeat(64)}`,
+      { implementationRegistry: ["browser/indexeddb@1"] });
+    const placement = { placement_id: "writer", gear_id: "flag", kind_id: "state/value",
+      implementation_id: "browser/indexeddb-body-state@1", host_calls: [{ contract_id: "conduit.host/browser-body-state@1" }] };
+    const request = (sequence, value) => ({
+      schema: "conduit.browser/body-state-effect@1", checked_plot_id: "flags", gear_id: "flag",
+      placement_id: "writer", maximum_output_bytes: 1, request_sequence: sequence, candidate_hex: value,
+    });
+    const current = new AbortController();
+    const late = new AbortController();
+    let dispatched = 0;
+    const writer = prepareStateSlot({ ...storage, compareExchangeBytes(...args) {
+      const transaction = storage.compareExchangeBytes(...args);
+      if (++dispatched === 2) late.abort();
+      return transaction;
+    } }, placement, "flags");
+    await writer(request(0, "00"), "body", current.signal);
+    current.abort();
+    const early = await writer(request(1, "01"), "body", current.signal).catch(error => error.name);
+    const committed = await writer(request(1, "01"), "body", late.signal);
+    const next = prepareStateSlot(storage, placement, "flags");
+    const recovered = await next(request(0, "00"), "body", new AbortController().signal);
+    storage.close();
+    return { early, dispatched, committed: [...committed], recovered: [...recovered] };
+  });
+  expect(result).toEqual({ early: "AbortError", dispatched: 2, committed: [1], recovered: [1] });
+});
+
+test("KEEP recovers after the page disappears between publication and acknowledgement", async ({ page }) => {
+  async function run(write) {
+    return page.evaluate(async publish => {
+      const { openBrowserApplicationStorage } = await import("/targets/browser/host/assets/browser-application-storage.mjs");
+      const { prepareStateSlot } = await import("/targets/browser/host/assets/browser-resource-storage.mjs");
+      const storage = await openBrowserApplicationStorage("proof/interrupted", 1, `sha256:${"d".repeat(64)}`,
+        { implementationRegistry: ["browser/indexeddb@1"] });
+      const placement = { placement_id: "writer", gear_id: "flag", kind_id: "state/value",
+        implementation_id: "browser/indexeddb-body-state@1", host_calls: [{ contract_id: "conduit.host/browser-body-state@1" }] };
+      let calls = 0;
+      const perform = prepareStateSlot({ ...storage, async compareExchangeBytes(...args) {
+        await storage.compareExchangeBytes(...args);
+        if (++calls === 2) {
+          location.reload();
+          await new Promise(() => {});
+        }
+      } }, placement, "flags");
+      const request = sequence => perform({
+        schema: "conduit.browser/body-state-effect@1", checked_plot_id: "flags", gear_id: "flag",
+        placement_id: "writer", maximum_output_bytes: 1, request_sequence: sequence, candidate_hex: sequence ? "01" : "00",
+      }, "body", new AbortController().signal);
+      const recovered = await request(0);
+      if (publish) await request(1);
+      storage.close();
+      return [...recovered];
+    }, write);
+  }
+  await Promise.all([page.waitForEvent("load"), expect(run(true)).rejects.toThrow(/context was destroyed/i)]);
+  expect(await run(false)).toEqual([1]);
 });

@@ -28,8 +28,7 @@ globalThis.__editorProof = {
    async perform(effect,signal) {
     // This standalone editor fixture acknowledges the proposed bytes. The
     // installed Workspace continuity proof exercises durable publication.
-    if (effect.effect_kind === "body-document") {
-      if (effect.request_sequence === 0 && effect.candidate_hex === null) return new Uint8Array(8);
+    if (effect.effect_kind === "body-state") {
       return Uint8Array.from(effect.candidate_hex.match(/../g), pair => Number.parseInt(pair, 16));
     }
     if (effect.effect_kind !== "text-editor") throw new Error(`unexpected ${effect.effect_kind}`);

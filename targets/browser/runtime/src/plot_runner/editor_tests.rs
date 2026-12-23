@@ -161,3 +161,56 @@ fn oversized_editor_completions_preserve_storage_and_pending_request() {
     assert_eq!(document.editor.as_ref().unwrap().text, "café");
     assert_eq!(snapshot(&session), (1, "café".as_bytes().to_vec()));
 }
+
+#[test]
+fn checked_keep_controls_the_editor_lifetime() {
+    let source = include_str!("../../../../../plots/memory-lantern/main.conduit");
+    for duration in ["for life", "for this play"] {
+        let (mut session, effect) = TourSession::prepare(
+            "browser/keep",
+            "boot/keep",
+            &source.replace("for life", duration),
+            1,
+        )
+        .unwrap();
+        if duration == "for life" {
+            let TourHostEffect::BodyState(load) = effect else {
+                panic!("expected recovery")
+            };
+            let value = load
+                .candidate_hex
+                .as_bytes()
+                .chunks_exact(2)
+                .map(|pair| u8::from_str_radix(core::str::from_utf8(pair).unwrap(), 16).unwrap())
+                .collect::<Vec<_>>();
+            session
+                .complete_effect(
+                    &load.active_play_id,
+                    &load.placement_id,
+                    load.request_sequence,
+                    Some(&value),
+                )
+                .unwrap();
+        } else {
+            assert!(matches!(effect, TourHostEffect::ApplicationEvent(_)));
+        }
+        let editor = next(&mut session);
+        assert_eq!(editor.editor.unwrap().text, "");
+    }
+}
+
+#[test]
+fn independent_notebook_combines_two_keep_lifetimes() {
+    let source = r#"plot notebook {
+    archive: keep TextDocument({ revision: 0, text: "" }) <= 512B for life
+    scratch: keep TextDocument({ revision: 0, text: "" }) <= 512B for this play
+    journal: face/edit-document("Journal")
+    draft: face/edit-document("Draft")
+    archive.current >> journal.document
+    journal.next >> archive.next
+    scratch.current >> draft.document
+    draft.next >> scratch.next
+}"#;
+    let (_session, _) =
+        TourSession::prepare("browser/notebook", "boot/notebook", source, 1).unwrap();
+}

@@ -42,6 +42,7 @@ pub(crate) fn default_placements_unvalidated(
         });
         candidates.sort_by_key(|(host_index, _, offer)| {
             (
+                crate::functional_compatibility::retention_rank(gear, offer),
                 *host_index,
                 offer.kind_id != gear.kind_id,
                 offer.capability_id.clone(),
@@ -63,4 +64,28 @@ pub(crate) fn default_placements_unvalidated(
         );
     }
     Ok(PlacementChoices { by_gear })
+}
+
+// Prefer the exact horizon when several Backs implement the same State.
+// Keep an unsupported last choice for the precise retention diagnostic.
+fn retention_rank(gear: &CheckedGear, offer: &conduit_core::CapabilityOffer) -> (bool, bool) {
+    let Some(entry) = gear
+        .configuration
+        .iter()
+        .find(|entry| entry.key == "retained-duration")
+    else {
+        return (false, false);
+    };
+    let conduit_core::ConfigurationValue::Text(duration) = &entry.value else {
+        return (true, true);
+    };
+    let Ok(required) = crate::state_lifetime(duration, &gear.gear_id) else {
+        return (true, true);
+    };
+    offer.state_retention.map_or((true, true), |support| {
+        (
+            !support.supports(required),
+            support.maximum_lifetime != required,
+        )
+    })
 }

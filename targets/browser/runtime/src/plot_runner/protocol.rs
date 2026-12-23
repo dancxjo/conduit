@@ -110,7 +110,7 @@ pub(super) struct TourButtonTransitionEffect {
 }
 
 mod host_effect;
-pub(super) use host_effect::{DocumentEffect, TourAudioIoEffect, TourHostEffect};
+pub(super) use host_effect::{StateEffect, TourAudioIoEffect, TourHostEffect};
 
 #[derive(Clone, Debug, Serialize)]
 pub(super) struct TourGearEvidence {

@@ -9,11 +9,20 @@ interpreter is [`PreparedKeymap`](../semantics/human/src/keymap_layout.rs).
 ## Ordinary text editing
 
 [Memory Lantern](../plots/memory-lantern/main.conduit) joins at committed text
-edits. Its `face/editor("Message")` consumes authoritative `text/document@1`
-and returns `text/edit@1` to `keep/body-document`. The browser Back recovers
-the Body’s committed revision before announcing its first document. Later
-documents acknowledge successful storage transactions. The [Play-lived
-variant](../plots/memory-lantern/play.conduit) uses `text/edit-document`.
+edits. Its `face/edit-document("Message")` consumes a `TextDocument` and
+proposes the next revision. Ordinary `keep TextDocument(…) <= 512B for life`
+owns the value. Changing the duration to `for this play` selects transient
+State without changing the editor. The [predecessor](../plots/memory-lantern/play.conduit)
+uses the separate `face/editor` and `text/edit-document` contracts.
+
+The browser reserves a logical slot at admission. Before the first Current,
+recovery claims the fully padded record in IndexedDB. This checks available
+space at activation and cannot guarantee future browser quota or prevent
+eviction. A stale writer or failed transaction cannot announce a new Current.
+Cancellation before dispatch prevents publication. After dispatch the transaction
+determines the outcome, even if the caller retires. A new Boot recovers the
+last committed value when an acknowledgement is lost.
+
 The browser Back uses a real
 textarea, including browser selection and operating-system text input. It does
 not translate ordinary typing through the authored physical keymap.
@@ -230,7 +239,7 @@ GUI Compose or hexadecimal Unicode-entry mode. The explicit historical
 
 ## Editor insertion point
 
-The physical keyboard laboratory opts into `face/text("Message", insertion-caret = true)`. The default Memory Lantern uses `face/editor`, whose browser Back delegates caret and selection to the textarea.
+The physical keyboard laboratory opts into `face/text("Message", insertion-caret = true)`. The default Memory Lantern uses `face/edit-document`, whose browser Back delegates caret and selection to the textarea.
 `face/text` semantic revision `conduit.std/face-text@2` includes this Boolean as a semantic declaration that insertion occurs at the end of the
 current text. The editor emits its initial empty Current before any key input,
 so the insertion point can be presented immediately. The bounded `text/edit` operation appends text and removes the last

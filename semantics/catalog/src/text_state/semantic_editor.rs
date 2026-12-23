@@ -4,8 +4,8 @@ use conduit_core::{KindSemanticLaw, KindTerminalBehavior};
 
 pub const TEXT_EDIT_DOCUMENT_KIND: &str = "text/edit-document";
 pub const TEXT_EDIT_DOCUMENT_REVISION: &str = "conduit.text/edit-document@1";
-pub const KEEP_BODY_DOCUMENT_KIND: &str = "keep/body-document";
-pub const KEEP_BODY_DOCUMENT_REVISION: &str = "conduit.keep/body-document@1";
+pub const FACE_EDIT_DOCUMENT_KIND: &str = "face/edit-document";
+pub const FACE_EDIT_DOCUMENT_REVISION: &str = "conduit.face/edit-document@1";
 pub const FACE_EDITOR_KIND: &str = "face/editor";
 pub const FACE_EDITOR_REVISION: &str = "conduit.face/editor@1";
 
@@ -51,13 +51,34 @@ pub fn text_edit_document_semantic_contract() -> Kind {
     contract
 }
 
-/// The initialized value is used only when this Body has no committed generation.
-/// Each Current acknowledges a durable replacement, including its exact revision.
-/// Distinct Kind identity excludes Play-only editor Backs from this contract.
-pub fn keep_body_document_semantic_contract() -> Kind {
-    let mut contract = text_edit_document_semantic_contract();
-    contract.kind_id = kind_id(KEEP_BODY_DOCUMENT_KIND);
-    contract.kind_contract_revision = KEEP_BODY_DOCUMENT_REVISION.into();
+/// Portable revision and UTF-8 content, independent of the State lifetime.
+pub fn document_type() -> conduit_core::StructuredInfoType {
+    use conduit_core::{StructuredFieldType, StructuredInfoType};
+    let field = |name, kind| {
+        StructuredFieldType::new(name, StructuredInfoType::leaf(kind_id(kind)).unwrap()).unwrap()
+    };
+    StructuredInfoType::record(
+        kind_id("text/document-record@1"),
+        vec![
+            field("revision", conduit_core::COUNT_INFO_ID),
+            field("text", conduit_core::TEXT_INFO_ID),
+        ],
+    )
+    .unwrap()
+}
+
+/// One edit of a supplied document. All storage belongs to the caller.
+pub fn face_edit_document_semantic_contract() -> Kind {
+    let mut contract = face_editor_semantic_contract();
+    contract.kind_id = kind_id(FACE_EDIT_DOCUMENT_KIND);
+    contract.kind_contract_revision = FACE_EDIT_DOCUMENT_REVISION.into();
+    let kind = document_type().profile().unwrap().value_kind().clone();
+    contract.inputs[0].value_kind = kind.clone();
+    contract.inputs[0].temporal = PortTemporal::Current;
+    contract.outputs[0].value_kind = kind;
+    contract.outputs[0].port_id = port_id("next");
+    contract.outputs[0].temporal = PortTemporal::Value;
+    contract.limits.max_queue_bytes = 512;
     contract
 }
 
@@ -92,23 +113,26 @@ pub(super) fn install(
     profile: &mut conduit_plot::ProfileCatalog,
 ) -> Result<(), alloc::string::String> {
     use conduit_plot::{KindSignature, StartupParameterSignature};
-    for kind in [TEXT_EDIT_DOCUMENT_KIND, KEEP_BODY_DOCUMENT_KIND] {
-        startup.insert(KindSignature {
-            kind: kind.into(),
-            startup_parameters: vec![StartupParameterSignature {
-                name: "maximum-bytes".into(),
-                value_type: "Count".into(),
-                default: Some("256".into()),
-            }],
-        })?;
-    }
+    startup.insert_structured_type("TextDocument", document_type())?;
+    startup.insert(KindSignature {
+        kind: TEXT_EDIT_DOCUMENT_KIND.into(),
+        startup_parameters: vec![StartupParameterSignature {
+            name: "maximum-bytes".into(),
+            value_type: "Count".into(),
+            default: Some("256".into()),
+        }],
+    })?;
+    startup.insert(KindSignature {
+        kind: FACE_EDIT_DOCUMENT_KIND.into(),
+        startup_parameters: crate::data_label_startup_signature(),
+    })?;
     startup.insert(KindSignature {
         kind: FACE_EDITOR_KIND.into(),
         startup_parameters: crate::data_label_startup_signature(),
     })?;
     for contract in [
         text_edit_document_semantic_contract(),
-        keep_body_document_semantic_contract(),
+        face_edit_document_semantic_contract(),
         face_editor_semantic_contract(),
     ] {
         profile

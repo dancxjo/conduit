@@ -24,13 +24,7 @@ fn expanded(cells: &str) -> conduit_plot::ExpandedCanonicalPlot {
 
 #[test]
 fn unsupported_keep_lifetimes_refuse_before_browser_realization_selection() {
-    for duration in [
-        "",
-        " for this step",
-        " for this wake",
-        " for this boot",
-        " for this body",
-    ] {
+    for duration in ["", " for this step", " for this wake", " for this boot"] {
         let expanded = expanded(&format!("cell: keep Boolean(true){duration}"));
         let state = &expanded.gears[0];
         assert_eq!(state.kind_id.as_str(), STATE_VALUE_KIND);
@@ -56,7 +50,7 @@ fn unsupported_keep_lifetimes_refuse_before_browser_realization_selection() {
         })
         .unwrap();
     assert_eq!(
-        offer(&initial(&step.configuration).unwrap())
+        offer(&initial(&step.configuration).unwrap(), false)
             .unwrap()
             .capability_id,
         installed.capability_id,

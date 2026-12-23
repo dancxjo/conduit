@@ -67,6 +67,27 @@ fn starts_from_admitted_host_input(placement: &PlannedGear) -> bool {
 fn delay_inputs(placements: &[PlannedGear]) -> Result<BTreeMap<PlacementId, PortId>, PlannerError> {
     let mut delayed = BTreeMap::new();
     for placement in placements {
+        // An initialized KEEP supplies Current before the first next value.
+        // Use the same checked cell as Plan emission. A bare State name, an
+        // uninitialized cell or a differently shaped Fore cannot cut a cycle.
+        if let Some(cell) = crate::planned_keep_state(placement)? {
+            if let (Some(initial), [input], [output]) = (
+                &cell.initial_value,
+                placement.inputs.as_slice(),
+                placement.outputs.as_slice(),
+            ) {
+                if placement.kind_id.as_str() == conduit_core::STATE_VALUE_KIND
+                    && placement.kind_contract_revision.as_str()
+                        == conduit_core::STATE_VALUE_REVISION
+                    && input.port_id.as_str() == "next"
+                    && input.temporal == conduit_core::PortTemporal::Value
+                    && output.port_id.as_str() == "current"
+                    && initial.len() <= cell.maximum_value_bytes as usize
+                {
+                    delayed.insert(placement.placement_id.clone(), input.port_id.clone());
+                }
+            }
+        }
         if let Some(law) = conduit_core::initialized_state_boundary(
             &placement.inputs,
             &placement.outputs,

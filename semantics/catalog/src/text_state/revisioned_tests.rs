@@ -153,23 +153,30 @@ fn semantic_editor_loop_checks_with_exact_ports_and_required_label() {
     let expanded = conduit_plot::expand_canonical_plot(&checked, "editor", &profile).unwrap();
     assert_eq!(expanded.gears.len(), 2);
     assert_eq!(expanded.connections.len(), 2);
-    let durable_source = source.replace(TEXT_EDIT_DOCUMENT_KIND, KEEP_BODY_DOCUMENT_KIND);
-    let durable = conduit_plot::check_syntax_document(
-        &conduit_plot::parse_syntax_document(&durable_source),
-        &startup,
-    )
-    .unwrap();
-    let durable = conduit_plot::expand_canonical_plot(&durable, "editor", &profile).unwrap();
-    assert_eq!(durable.connections.len(), 2);
-    assert!(durable
-        .gears
-        .iter()
-        .any(|gear| gear.kind_id.as_str() == KEEP_BODY_DOCUMENT_KIND));
-    assert!(!durable
-        .gears
-        .iter()
-        .any(|gear| gear.kind_id.as_str() == TEXT_EDIT_DOCUMENT_KIND));
-
+    startup
+        .insert(conduit_plot::KindSignature {
+            kind: "state/latest".into(),
+            startup_parameters: vec![],
+        })
+        .unwrap();
+    let source_keep = include_str!("../../../../plots/memory-lantern/main.conduit");
+    for (suffix, duration) in [("for life", "body"), ("for this play", "play")] {
+        let syntax = conduit_plot::parse_syntax_document(&source_keep.replace("for life", suffix));
+        assert!(syntax.diagnostics.is_empty(), "{:?}", syntax.diagnostics);
+        let checked = conduit_plot::check_syntax_document(&syntax, &startup).unwrap();
+        let expanded =
+            conduit_plot::expand_canonical_plot(&checked, "memory_lantern", &profile).unwrap();
+        let state = expanded
+            .gears
+            .iter()
+            .find(|g| g.kind_id.as_str() == conduit_core::STATE_VALUE_KIND)
+            .unwrap();
+        assert!(state
+            .configuration
+            .iter()
+            .any(|entry| entry.key == "retained-duration"
+                && entry.value == ConfigurationValue::Text(duration.into())));
+    }
     assert!(conduit_plot::check_syntax_document(
         &conduit_plot::parse_syntax_document(
             &source.replace("face/editor(\"Message\")", "face/editor")

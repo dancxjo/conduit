@@ -464,7 +464,7 @@ pub extern "C" fn conduit_browser_remote_drive() -> i32 {
                     BrowserHostEffect::ButtonTransition => {
                         object.insert("effect_kind".into(), "button-transition".into());
                     }
-                    BrowserHostEffect::BodyDocument => {
+                    BrowserHostEffect::BodyState => {
                         return Err("document storage requires the local Body owner".into())
                     }
                     BrowserHostEffect::TextEditor(document) => {
