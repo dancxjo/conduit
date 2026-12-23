@@ -13,6 +13,21 @@ pub(crate) fn inspect(path: &Path) -> Result<String, String> {
     if path.extension().and_then(std::ffi::OsStr::to_str) == Some("conduit") {
         return inspect_plot(path);
     }
+    let bytes = read_bounded(path)?;
+    if bytes.starts_with(b"CPE") {
+        return projection::render(&bytes);
+    }
+    inspect_json(path, &bytes)
+}
+
+pub(crate) fn replay(path: &Path, inputs: &Path, index: u16) -> Result<String, String> {
+    let bytes = read_bounded(path)?;
+    let verified = crate::numerical_run::inputs::replay(&read_bounded(inputs)?, index, &bytes)?;
+    let rendered = projection::render_verified(&bytes)?;
+    Ok(format!("{verified}\n{rendered}"))
+}
+
+fn read_bounded(path: &Path) -> Result<Vec<u8>, String> {
     use std::io::Read;
     let read_error = |error| format!("read inspection artifact {}: {error}", path.display());
     let mut file = std::fs::File::open(path).map_err(read_error)?;
@@ -40,10 +55,7 @@ pub(crate) fn inspect(path: &Path) -> Result<String, String> {
         }
         .into());
     }
-    if evidence {
-        return projection::render(&bytes);
-    }
-    inspect_json(path, &bytes)
+    Ok(bytes)
 }
 
 fn inspect_plot(path: &Path) -> Result<String, String> {

@@ -32,3 +32,20 @@ the sealed Body Plan, parent and child Play identities, order, physical limit
 and numerical receipts. A later rejected line can leave an accepted prefix.
 Use the terminal report to determine how the Play ended. Keep the directory
 private if the Source or input values are sensitive.
+
+Each accepted pair also has a reconstructed projection report. To compare
+the first report with its retained input, output, and sealed numerical policy,
+run the following command.
+
+```sh
+conduit inspect new-directory/projection-0.cpe --inputs new-directory/inputs.json --invocation 0
+```
+
+The writer repeats the selected computation after Play and requires an exact
+byte match with the delivered NearQuantity before publishing a frame. The
+inspector checks the input inventory and independently reconstructs the whole
+frame. It uses the original producer allowance for each reconstruction and a
+separate 32 KiB staging buffer. The comparison checks mathematical content.
+Equal inputs under the same policy can have identical frames across Plays.
+The inventory carries the Play identities. A standalone `conduit inspect` of
+a CPE file checks framing only.

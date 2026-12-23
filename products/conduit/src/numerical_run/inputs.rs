@@ -2,6 +2,7 @@
 //! evidence for the retained prefix, never proof of execution or completion.
 use conduit_body::{BodyPlan, BodyPlayIdentity};
 use conduit_core::*;
+use conduit_std_host::numerical_fore::NumericalProjectionReplay;
 use conduit_std_host::{body_execution::BodyRunReport, numerical_fore::NumericalVerifier};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write;
@@ -44,11 +45,16 @@ fn digest(play: &BodyPlayIdentity, pairs: &[Pair]) -> [u8; 32] {
     semantic_digest(SCHEMA, &fields)
 }
 
+pub(super) struct Artifacts {
+    pub inputs: Vec<u8>,
+    pub frames: Vec<Vec<u8>>,
+}
+
 pub(super) fn encode(
     body: &BodyPlan,
     report: &BodyRunReport,
     pairs: Vec<(Vec<u8>, Vec<u8>)>,
-) -> Result<Vec<u8>, String> {
+) -> Result<Artifacts, String> {
     let children = report
         .each_child_signs
         .as_ref()
@@ -87,8 +93,20 @@ pub(super) fn encode(
     if bytes.len() > crate::inspection::MAX_ARTIFACT_BYTES {
         return Err("accepted input inventory exceeds inspection bound".into());
     }
-    inspect(&bytes)?;
-    Ok(bytes)
+    let (checked, _) = validate(&bytes)?;
+    let mut replay = NumericalProjectionReplay::prepare(&checked.body.plots[0].plan)?;
+    let mut staging = vec![0; NumericalProjectionReplay::MAX_BYTES];
+    let mut frames = Vec::with_capacity(checked.pairs.len());
+    for pair in &checked.pairs {
+        let frame = replay
+            .reconstruct(&pair.input, &pair.output, &mut staging)
+            .map_err(|e| e.name())?;
+        frames.push(frame.to_vec());
+    }
+    Ok(Artifacts {
+        inputs: bytes,
+        frames,
+    })
 }
 
 fn activation(body: &BodyPlan) -> Result<&PlannedActivation, String> {
@@ -102,6 +120,30 @@ fn activation(body: &BodyPlan) -> Result<&PlannedActivation, String> {
 }
 
 pub(crate) fn inspect(bytes: &[u8]) -> Result<String, String> {
+    validate(bytes).map(|(_, text)| text)
+}
+
+pub(crate) fn replay(bytes: &[u8], index: u16, frame: &[u8]) -> Result<String, String> {
+    let (inventory, _) = validate(bytes)?;
+    let pair = inventory
+        .pairs
+        .get(usize::from(index))
+        .ok_or("numerical invocation absent")?;
+    let mut replay = NumericalProjectionReplay::prepare(&inventory.body.plots[0].plan)?;
+    let mut staging = vec![0; NumericalProjectionReplay::MAX_BYTES];
+    let expected = replay
+        .reconstruct(&pair.input, &pair.output, &mut staging)
+        .map_err(|e| e.name())?;
+    if expected != frame {
+        return Err("projection differs from the complete reconstructed report".into());
+    }
+    Ok(format!(
+        "Verified Near reconstruction for invocation {index} child {}",
+        pair.child.as_str()
+    ))
+}
+
+fn validate(bytes: &[u8]) -> Result<(Inventory, String), String> {
     let inventory: Inventory = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
     let body = &inventory.body;
     body.verify_seal()
@@ -163,5 +205,5 @@ pub(crate) fn inspect(bytes: &[u8]) -> Result<String, String> {
     if inventory.digest != digest(&inventory.play, &inventory.pairs) {
         return Err("numerical input inventory digest mismatch".into());
     }
-    Ok(result)
+    Ok((inventory, result))
 }

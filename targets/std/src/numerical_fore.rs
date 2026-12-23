@@ -1,5 +1,6 @@
 //! Ordinary numerical Fore ownership over one sealed Body Play.
 //! The queue is a producer boundary; scheduling and numeric work stay in the kernel.
+pub use crate::numerical_host::near_step::{NearRefusal, NumericalProjectionReplay};
 use crate::{
     body_execution::{BodyForeOutputAdapter, BodyRunReport, BodyRunRequest},
     BodyLiveForeAdmission, BodyLiveForeQueue, ExternalForeDelivery, RunControl,

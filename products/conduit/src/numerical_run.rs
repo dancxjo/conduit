@@ -120,7 +120,12 @@ pub(crate) fn run(
                 accepted.take().ok_or("missing input inventory")?,
             )?;
             std::fs::create_dir(directory).map_err(|e| e.to_string())?;
-            std::fs::write(directory.join("inputs.json"), inputs).map_err(|e| e.to_string())?;
+            std::fs::write(directory.join("inputs.json"), inputs.inputs)
+                .map_err(|e| e.to_string())?;
+            for (index, frame) in inputs.frames.iter().enumerate() {
+                std::fs::write(directory.join(format!("projection-{index}.cpe")), frame)
+                    .map_err(|e| e.to_string())?;
+            }
             std::fs::write(directory.join("source.conduit"), &source.source)
                 .map_err(|e| e.to_string())?;
             for (name, value) in [

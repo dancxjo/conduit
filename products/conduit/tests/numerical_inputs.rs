@@ -56,9 +56,45 @@ fn inspect(path: &Path, success: bool) -> String {
     }
     String::from_utf8(result.stdout).unwrap()
 }
+fn verify(dir: &Path, file: &str, index: u16, success: bool) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_conduit"))
+        .arg("inspect")
+        .arg(dir.join(file))
+        .arg("--inputs")
+        .arg(dir.join("inputs.json"))
+        .arg("--invocation")
+        .arg(index.to_string())
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.success(),
+        success,
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    if !success {
+        assert!(out.stdout.is_empty());
+    }
+    String::from_utf8(out.stdout).unwrap()
+}
 #[test]
 fn accepted_pairs_are_ordered_and_rechecked_against_their_child_play() {
     let dir = run("0.3m\n1.7m\n", "two", true);
+    let frame = "projection-0.cpe";
+    assert!(inspect(&dir.join(frame), true).contains("remain unverified"));
+    let replay = verify(&dir, frame, 0, true);
+    assert!(replay.contains("Verified Near reconstruction"));
+    assert!(replay.contains("numeric/near-fore-reconstruction@1"));
+    verify(&dir, frame, 1, false);
+    verify(&dir, frame, 2, false);
+    let bytes = fs::read(dir.join(frame)).unwrap();
+    for mut bad in [bytes.clone(), bytes[..bytes.len() - 1].to_vec(), Vec::new()] {
+        if bad.len() == bytes.len() {
+            bad[10] ^= 1;
+        }
+        fs::write(dir.join("bad.cpe"), bad).unwrap();
+        verify(&dir, "bad.cpe", 0, false);
+    }
     let file = dir.join("inputs.json");
     let text = inspect(&file, true);
     assert!(text.contains("accepted pairs 2"));

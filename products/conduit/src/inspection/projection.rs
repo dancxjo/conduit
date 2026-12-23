@@ -25,9 +25,20 @@ fn section<T: std::fmt::Debug>(
 }
 
 pub(super) fn render(bytes: &[u8]) -> Result<String, String> {
+    render_inventory(
+        bytes,
+        "Framing checked. Policy, domain and execution claims remain unverified.",
+    )
+}
+
+pub(super) fn render_verified(bytes: &[u8]) -> Result<String, String> {
+    render_inventory(bytes,"Reconstructed report and policy match the supplied pair. Execution provenance is unauthenticated.")
+}
+
+fn render_inventory(bytes: &[u8], status: &str) -> Result<String, String> {
     let v = inspect_projection_evidence(bytes)
         .map_err(|e| format!("projection evidence framing: {e:?}"))?;
-    let mut out=String::from("Projection evidence (CPE v1)\nFraming checked. Policy, domain and execution claims remain unverified.\n");
+    let mut out = format!("Projection evidence (CPE v1)\n{status}\n");
     for (label, value) in [
         ("codec", v.codec),
         ("report", v.report),
