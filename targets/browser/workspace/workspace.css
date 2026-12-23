@@ -259,3 +259,54 @@ html:root[data-workspace-look]{background:var(--paper)}
 .room-display [data-ambient-home-wallpaper] { min-block-size:0; }
 .room-display output[data-home-context="room"] [data-ambient-home-clock] time { display:block; }
 .room-display output[data-home-context="room"] [data-home-clock-details] { display:none; }
+
+/* The resident canvas occupies the surface while its placement is foreground. */
+.workspace-shell:has(.plot-surface:not([hidden]) output:not([hidden]) .pb-board) {
+  position:fixed;inset:0;width:100%;height:100dvh;display:flex;flex-direction:column;
+  .body-header,.body-tutorial,.surface-invitation,.surface-guidance,#surface-title {display:none}
+  main,.plot-surface,.surface-content,#plot-input,.signal-manifestation,output:not([hidden]):has(.pb-board) {
+    display:flex;flex-direction:column;flex:1;min-height:0;max-height:none;width:100%;max-width:none;
+    padding:0;margin:0;border:none;align-items:stretch;justify-content:start;cursor:default;overflow:auto;scrollbar-gutter:auto;
+  }
+  .body-controls,.activity-switcher,.truth-strip {padding:4px;margin:0;gap:4px;flex-wrap:nowrap;overflow:auto;justify-content:start;flex-shrink:0}
+  button {font-size:13px;padding:6px 10px}
+  .pb-tools button,.pb-rail button,.activity-switcher button {white-space:nowrap}
+  [data-patchbay-status]:empty {display:none}
+}
+.pb-board {display:flex;flex-direction:column;position:relative;min-height:0;flex:1;isolation:isolate}
+.pb-board {font:14px/1.45 var(--conduit-font-body);white-space:normal;text-align:left}
+output:has(conduit-owner-face:not([hidden])) .pb-board {flex:none;order:-1}
+.pb-tools,.pb-rail {display:flex;align-items:center;gap:6px;padding:8px;overflow:auto;flex:none;white-space:nowrap;color:var(--muted);font-size:13px}
+.pb-tools .pb-crumb {font-weight:600;border:none;color:var(--amber)}
+.pb-tools button:last-child {margin-left:auto}
+.pb-area {position:relative;flex:1;overflow:clip;touch-action:none;user-select:none;cursor:grab;background:radial-gradient(circle,var(--line) 1px,transparent 1.3px) 0 0/20px 20px,var(--paper)}
+.pb-scene {position:absolute;transform-origin:0 0;inset:0}
+.pb-scene svg {position:absolute;left:0;top:0;overflow:visible;pointer-events:none;width:1px;height:1px}
+.pb-scene path {fill:none;stroke:var(--amber);stroke-width:4;pointer-events:stroke;cursor:pointer}
+.pb-scene path:is(:hover,:focus,.pb-selected) {stroke:var(--ink);stroke-width:6}
+.pb-scene article,.pb-inspector {position:absolute;border:1px solid var(--line);border-radius:12px;background:var(--panel);box-shadow:0 4px 14px #14273812;padding:14px;width:230px;display:grid;gap:6px}
+.pb-scene article {border-top:3px solid var(--amber)}
+.pb-scene small {font:12px/1.5 ui-monospace,monospace;color:var(--muted)}
+.pb-scene .pb-selected {outline:2px solid var(--amber)}
+.pb-board .pb-scene button {white-space:normal;overflow-wrap:anywhere}
+.pb-scene button.pb-name {font-size:16px;font-weight:600;text-align:left;background:none;border:none;padding:0}
+.pb-scene .pb-port {font:12px/1.4 ui-monospace,monospace;text-align:left;margin-left:-15px;border-left:5px solid var(--amber)}
+.pb-scene .outgoing {text-align:right;margin:0 -15px 0 0;border-left:1px solid var(--line);border-right:5px solid var(--amber)}
+.pb-inspector {right:10px;top:64px;max-height:calc(100% - 110px);overflow:auto;width:min(320px,90%);font-size:13px;overflow-wrap:anywhere}
+.pb-inspector button {justify-self:end}
+.pb-board .pb-scene article {grid-template-columns:minmax(0,1fr);text-align:left;overflow-wrap:anywhere}
+.pb-board .pb-scene article button {white-space:normal;min-width:0}
+.pb-board .pb-scene svg {max-width:none;max-height:none}
+.pb-tools .pb-crumb + .pb-crumb::before {content:'';border-left:1px solid var(--line);padding-right:12px}
+.pb-tools .pb-crumb[aria-current] {color:var(--ink)}
+.pb-rail span {min-width:4ch}
+.pb-tools>*,.pb-rail>*,.workspace-shell:has(.pb-board) .truth-strip>* {flex-shrink:0}
+@media (max-width:600px) {
+  .workspace-shell:has(.plot-surface:not([hidden]) output:not([hidden]) .pb-board) {
+    .pb-tools,.pb-rail {flex-wrap:wrap;gap:2px;padding:4px}
+    .pb-tools button,.pb-rail button {padding:4px 6px;font-size:12px}
+    .pb-tools .pb-crumb {max-width:100%;overflow:hidden;text-overflow:ellipsis}
+    .truth-strip button {white-space:nowrap}
+    .pb-inspector {top:100px;max-height:calc(100% - 180px)}
+  }
+}

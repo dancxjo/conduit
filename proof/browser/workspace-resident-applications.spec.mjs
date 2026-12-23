@@ -52,6 +52,7 @@ test("resident canonical Patchbay inspects a typed subject and retains an unhand
   await page.goto(entrance.url);
   await page.getByRole("checkbox", { name: "Startup Chime", exact: true }).uncheck();
   await page.getByRole("checkbox", { name: "Patchbay", exact: true }).check();
+  await page.getByRole("checkbox", { name: "Desk Telegraph", exact: true }).check();
   await page.getByRole("button", { name: "Birth Body", exact: true }).click();
   await page.getByRole("button", { name: "wake body", exact: true }).click();
   await expect(page.locator("[data-play-state]")).toHaveText("Playing");
@@ -62,6 +63,72 @@ test("resident canonical Patchbay inspects a typed subject and retains an unhand
   const component = patchbay.locator('conduit-owner-face');
   await expect(component).toHaveAttribute('aria-busy', 'false');
   const menu = component.locator('details[data-body-menu]');
+  const board = patchbay.getByRole('region', { name: 'Patchbay workbench' });
+  await expect(board).toBeVisible();
+  const openPlot = name => board.getByRole('button', { name: 'Open ' + name, exact: true });
+  const scene = board.locator('.pb-scene');
+  const camera = () => scene.evaluate(node => node.style.transform);
+  const capture = async name => {
+    expect(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight
+      && document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath(name + '.png') });
+  };
+  const desk = page.getByRole('navigation', { name: 'Your plots' })
+    .getByRole('button', { name: 'Desk Telegraph', exact: true });
+  const deskId = await desk.getAttribute('data-checked-plot-id');
+  const card = board.locator(`article[data-subject="plot/${deskId}"]`);
+  await expect(card).toContainText('Desk Telegraph');
+  await expect(board.locator('article')).toHaveCount(born.initial_plots.length);
+  await expect(board.locator('path')).toHaveCount(0);
+  await capture('body');
+  await board.getByRole('button', { name: 'Zoom out' }).click();
+  await board.locator('.pb-area').press('ArrowRight');
+  const home = await camera();
+  const heading = card.getByRole('button', { name: 'Desk Telegraph', exact: true });
+  await heading.press('Shift+ArrowDown');
+  const moved = await card.evaluate(node => node.style.top);
+  await openPlot('Desk Telegraph').press('Enter');
+  await expect(board.locator('[aria-current]')).toHaveText('Desk Telegraph');
+  const publication = (await patchbayObservation(page)).publication;
+  expect(publication.view.subjects.find(s => s.identity === 'plot/' + deskId).flags)
+    .toContainEqual({ name: 'patchbay-selected', value: true });
+  await board.getByRole('button', { name: 'Fit all' }).click();
+  const parent = await camera();
+  await capture('desk-telegraph');
+  await openPlot('encode').click();
+  await expect(board.locator('[aria-current]')).toHaveText('encode');
+  const wrap = board.locator('article');
+  await expect(wrap).toHaveCount(1);
+  const gearId = await wrap.getAttribute('data-subject');
+  expect(publication.observation.face.properties).toContainEqual({
+    subject: gearId, name: 'plot-path', value: { Text: 'desk_telegraph / encode' },
+  });
+  await wrap.locator('.pb-name').click();
+  const inspector = board.getByRole('complementary');
+  await expect(inspector).toContainText('kind-id: record/text-to-typed');
+  await inspector.getByRole('button', { name: 'Close' }).click();
+  await wrap.locator('.pb-port.receiving').press('Enter');
+  await expect(inspector).toContainText('value-kind: value/text');
+  await inspector.getByRole('button', { name: 'Close' }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await capture('encode-narrow');
+  await page.setViewportSize({ width: 1280, height: 1000 });
+  await board.getByRole('button', {name:'Desk Telegraph', exact:true}).click();
+  expect(await camera()).toBe(parent);
+  await expect(board.locator('article.pb-selected')).toContainText('encode');
+  await board.locator('.pb-crumb').first().click();
+  expect(await camera()).toBe(home);
+  expect(await card.evaluate(node => node.style.top)).toBe(moved);
+  await expect(card).toHaveClass(/pb-selected/);
+  await board.getByRole('button', { name:'Memory Lantern', exact:true }).dblclick();
+  await expect(board.locator('[aria-current]')).toHaveText('Memory Lantern');
+  await expect(board.locator('path')).toHaveCount(2);
+  await capture('memory-lantern');
+  const cord = board.getByRole('button', { name: /^Cord current/ });
+  await cord.press('Enter');
+  await expect(inspector).toContainText('source-port: port/memory_lantern/message/output/current');
+  await expect(inspector).toContainText('sink-port: port/memory_lantern/surface/input/document');
+  await board.getByRole('button', {name:'Linear view'}).click();
   await menu.locator(':scope > summary').click();
   const lantern = page.getByRole('navigation', { name: 'Your plots' })
     .getByRole('button', { name: 'Memory Lantern', exact: true });

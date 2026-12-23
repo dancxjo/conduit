@@ -1,6 +1,6 @@
 import { prepareBrowserBodyHost } from "../../../targets/browser/host/assets/browser-body-host.mjs";
 import { renderPatchbayPublication } from "../sdk/browser-sdk-patchbay.mjs";
-import { bindWorkspacePatchbay, checkedWorkspaceTerminal, cleanupWorkspacePlay } from "./workspace-play-owner.mjs";
+import { presentCanvas, bindWorkspacePatchbay, checkedWorkspaceTerminal, cleanupWorkspacePlay } from "./workspace-play-owner.mjs";
 
 export function openWorkspacePlay({ host, session, storage, source, planningLines, inputTarget, outputRoot, foregroundPlot, onState,
   faceRootFor, onApplicationEvent, onPatchbayOwnerRequest,
@@ -48,7 +48,7 @@ export function openWorkspacePlay({ host, session, storage, source, planningLine
           inputTarget, outputRoot, foregroundPlot, faceRootFor, onApplicationEvent, onPatchbayOwnerRequest,
           onPatchbayPublication: request => {
             if (!patchbay || patchbay.state !== 'playing') throw new Error('Patchbay Play is unavailable');
-            return onPatchbayPublication({ ...request, play: patchbay });
+            return onPatchbayPublication({ ...request, play: patchbay, present: presentCanvas, storage });
           },
           onTutorialPresenterRequest, stemProvider, storage,
           externallyManagedPlanIds: external ? [external.planId] : [] });

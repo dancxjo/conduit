@@ -136,15 +136,15 @@ function decodeJson(bytes, label) {
   catch (error) { throw new Error(`${label} is not valid JSON: ${error instanceof Error ? error.message : String(error)}`); }
 }
 
-function maybeReadPlotOutputJson(api, minimum = 0) {
+function maybeReadPlotOutputJson(api, minimum = 0, maximum = PLOT_OUTPUT_MAX) {
   const length = readLength(api, "conduit_browser_plot_output_len", "browser Body output");
-  if (length < minimum || length > PLOT_OUTPUT_MAX) throw new Error("browser Body output exceeds its bound");
+  if (length < minimum || length > maximum) throw new Error("browser Body output exceeds its bound");
   if (length === 0) return null;
   return readJson(api, {
     pointerExport: "conduit_browser_plot_output_ptr",
     lengthExport: "conduit_browser_plot_output_len",
     minimum,
-    maximum: PLOT_OUTPUT_MAX,
+    maximum,
     label: "browser Body output",
   });
 }
@@ -206,7 +206,7 @@ export function bindBrowserRuntimeBridge(api, { context }) {
   const patchbayRequest = (name, message, maximumBytes = 4096) => {
     const invoke = length => {
       const status = message === undefined ? call(name) : call(name, length);
-      const output = maybeReadPlotOutputJson(api, 1);
+      const output = maybeReadPlotOutputJson(api, 1, 4 * PLOT_OUTPUT_MAX);
       if (status < 0) throw Object.assign(new Error(output?.message ?? 'Patchbay request refused'), {
         code: output?.code ?? 'PatchbayObservationRefused', evidence: output,
       });
