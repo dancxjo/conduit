@@ -54,6 +54,7 @@ fn number(value: ExactRational) -> StructuredInfoValue {
 fn near(
     receipt: &BorrowedMathematicalQuantityBinary32<'_>,
     requested: Quantity,
+    evidence: Option<&[u8]>,
 ) -> StructuredInfoValue {
     let rounding = cases(
         "test/rounding",
@@ -92,38 +93,39 @@ fn near(
     .unwrap();
     let role = cases("test/role", &["linear", "point", "delta"]);
     let claim = cases("test/claim", &["exact_distance", "certified_bound"]);
-    record(
-        "test/near",
-        vec![
-            (
-                "source",
-                leaf(
-                    MATHEMATICAL_VALUE_ID,
-                    receipt.source().coordinate().encoded(),
-                ),
+    let mut fields = vec![
+        (
+            "source",
+            leaf(
+                MATHEMATICAL_VALUE_ID,
+                receipt.source().coordinate().encoded(),
             ),
-            (
-                "source-wire",
-                leaf(BYTES_INFO_ID, receipt.source().encoded()),
-            ),
-            (
-                "requested-limit",
-                leaf(QUANTITY_INFO_ID, &requested.encode()),
-            ),
-            (
-                "unit",
-                leaf(UNIT_INFO_ID, &receipt.source().unit().encode()),
-            ),
-            ("role", tag(&role, "linear")),
-            ("maximum-error", number(receipt.error().maximum())),
-            ("limit", number(receipt.maximum_error().coordinate())),
-            ("claim", tag(&claim, "certified_bound")),
-            (
-                "representation",
-                StructuredInfoValue::variant(rep, "enclosed_binary32", float).unwrap(),
-            ),
-        ],
-    )
+        ),
+        (
+            "source-wire",
+            leaf(BYTES_INFO_ID, receipt.source().encoded()),
+        ),
+        (
+            "requested-limit",
+            leaf(QUANTITY_INFO_ID, &requested.encode()),
+        ),
+        (
+            "unit",
+            leaf(UNIT_INFO_ID, &receipt.source().unit().encode()),
+        ),
+        ("role", tag(&role, "linear")),
+        ("maximum-error", number(receipt.error().maximum())),
+        ("limit", number(receipt.maximum_error().coordinate())),
+        ("claim", tag(&claim, "certified_bound")),
+        (
+            "representation",
+            StructuredInfoValue::variant(rep, "enclosed_binary32", float).unwrap(),
+        ),
+    ];
+    if let Some(bytes) = evidence {
+        fields.push(("projection-evidence", leaf(BYTES_INFO_ID, bytes)));
+    }
+    record("test/near", fields)
 }
 #[test]
 fn near_reader_retains_original_policy_and_projection_work_in_full_report() {
@@ -150,13 +152,13 @@ fn near_reader_retains_original_policy_and_projection_work_in_full_report() {
             &mut ExactNumericWork::new(MATHEMATICAL_NEAR_PROJECTION_WORK),
         )
         .unwrap();
-    let value = near(&sent, requested);
+    let value = near(&sent, requested, None);
     assert!(matches!(
         PreparedNearQuantityVerifier::new(value.value_type()),
         Err(NearQuantityEvidenceRefusal::Schema)
     ));
     let encoded = value.canonical_bytes().unwrap();
-    let bad_requested = near(&sent, Quantity::parse_plot_literal("0rad").unwrap())
+    let bad_requested = near(&sent, Quantity::parse_plot_literal("0rad").unwrap(), None)
         .canonical_bytes()
         .unwrap();
     let mut evidence = vec![0; super::evidence::LIMITS.total_bytes];
@@ -236,4 +238,76 @@ fn near_reader_retains_original_policy_and_projection_work_in_full_report() {
         });
         assert_eq!(allocations, 0);
     }
+}
+
+#[test]
+fn inline_enclosure_requires_the_original_report() {
+    let requested = Quantity::parse_plot_literal("0.000001rad").unwrap();
+    let limit = RationalQuantity::from_quantity(requested, &mut work()).unwrap();
+    let rounding = Binary32Rounding::NearestTiesEven;
+    let wire = frame(true, Unit::Radian, QuantityRole::Linear);
+    let mut producer = PreparedMathematicalQuantityBinary32::new(
+        requirements(),
+        rounding,
+        limit,
+        MATHEMATICAL_NEAR_PROJECTION_WORK,
+    )
+    .unwrap();
+    let sent = producer
+        .execute(
+            &wire,
+            &mut ExactNumericWork::new(MATHEMATICAL_NEAR_PROJECTION_WORK),
+        )
+        .unwrap();
+    let physical =
+        RationalQuantity::new(ExactRational::ZERO, Unit::Radian, QuantityRole::Linear).unwrap();
+    let ids = NearProjectionContentIds::new(&wire, physical, requested, Some(sent.midpoint()));
+    let domain = MathematicalQuantityBinary32Domain::new();
+    let policy = MathematicalQuantityBinary32Policy {
+        maximum_error: limit,
+        rounding,
+    };
+    let facts = sent.facts();
+    let target = sent.target();
+    let report =
+        ProjectionReport::new(&domain, &policy, ids.input(&domain, &sent, &target, &facts))
+            .unwrap();
+    let mut evidence = vec![0; MATHEMATICAL_NEAR_PROJECTION_EVIDENCE_MAX_BYTES];
+    let n = encode_projection_evidence(
+        &report,
+        &MathematicalQuantityBinary32EvidenceCodec::new(policy),
+        MATHEMATICAL_NEAR_PROJECTION_EVIDENCE_LIMITS,
+        &mut evidence,
+    )
+    .unwrap();
+    let value = near(&sent, requested, Some(&evidence[..n]));
+    let mut verifier = PreparedMathematicalNearQuantityVerifier::new_reported(
+        value.value_type(),
+        requirements(),
+        rounding,
+        limit,
+        2_000_000_000,
+    )
+    .unwrap();
+    verifier
+        .verify_admitted(
+            &value.canonical_bytes().unwrap(),
+            ANGLE_INFO_ID,
+            None,
+            &mut ExactNumericWork::new(2_000_000_000),
+        )
+        .unwrap();
+    evidence[n - 1] ^= 1;
+    let bad = near(&sent, requested, Some(&evidence[..n]))
+        .canonical_bytes()
+        .unwrap();
+    assert!(matches!(
+        verifier.verify_admitted(
+            &bad,
+            ANGLE_INFO_ID,
+            None,
+            &mut ExactNumericWork::new(2_000_000_000)
+        ),
+        Err(NearQuantityEvidenceRefusal::ProjectionEvidence(_))
+    ));
 }

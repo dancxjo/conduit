@@ -26,9 +26,15 @@ pub enum NearQuantityEvidenceRefusal {
     WorkLimit,
     InsufficientTolerance,
     ExactnessRequired,
+    ProjectionEvidence(crate::projection::ProjectionEvidenceRefusal),
 }
 type Refusal = NearQuantityEvidenceRefusal;
 pub const NEAR_QUANTITY_EVIDENCE_MAX_BYTES: usize = 16_384;
+mod rational_report;
+mod reported;
+pub use reported::*;
+mod identities;
+pub use identities::*;
 mod mathematical;
 pub use mathematical::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -375,93 +381,7 @@ fn projection_error(why: QuantityBinary32ProjectionRefusal) -> Refusal {
         _ => Refusal::InvalidClaim,
     }
 }
-fn type_field<'a>(ty: &'a StructuredInfoType, name: &str) -> Option<&'a StructuredInfoType> {
-    let Shape::Record { fields, .. } = ty.shape() else {
-        return None;
-    };
-    fields
-        .iter()
-        .find(|f| f.name() == name)
-        .map(|f| f.value_type())
-}
-fn leaf_type(ty: &StructuredInfoType, id: &str) -> bool {
-    matches!(ty.shape(),Shape::Leaf(kind) if kind.as_str()==id)
-}
-fn empty_cases(ty: &StructuredInfoType, tags: &[&str]) -> bool {
-    let Shape::Variant { cases, .. } = ty.shape() else {
-        return false;
-    };
-    cases.len() == tags.len()
-        && cases
-            .iter()
-            .all(|c| tags.contains(&c.tag()) && leaf_type(c.payload_type(), crate::EMPTY_INFO_ID))
-}
-fn protocol_schema(ty: &StructuredInfoType, enclosed: bool) -> bool {
-    let Shape::Record { fields, .. } = ty.shape() else {
-        return false;
-    };
-    if fields.len() != 9 {
-        return false;
-    }
-    for (name, id) in [
-        ("source", crate::MATHEMATICAL_VALUE_ID),
-        ("source-wire", crate::BYTES_INFO_ID),
-        ("unit", crate::UNIT_INFO_ID),
-        ("requested-limit", crate::QUANTITY_INFO_ID),
-        ("limit", crate::MATHEMATICAL_VALUE_ID),
-        ("maximum-error", crate::MATHEMATICAL_VALUE_ID),
-    ] {
-        if !type_field(ty, name).is_some_and(|t| leaf_type(t, id)) {
-            return false;
-        }
-    }
-    if !type_field(ty, "role").is_some_and(|t| empty_cases(t, &["linear", "point", "delta"]))
-        || !type_field(ty, "claim")
-            .is_some_and(|t| empty_cases(t, &["exact_distance", "certified_bound"]))
-    {
-        return false;
-    }
-    let Some(rep) = type_field(ty, "representation") else {
-        return false;
-    };
-    let Shape::Variant { cases, .. } = rep.shape() else {
-        return false;
-    };
-    if cases.len() != 2 + usize::from(enclosed)
-        || cases.iter().any(|c| c.tag() == "enclosed_binary32") != enclosed
-    {
-        return false;
-    }
-    for c in cases {
-        match c.tag() {
-            "exact_rational" if leaf_type(c.payload_type(), crate::MATHEMATICAL_VALUE_ID) => (),
-            "binary32" | "enclosed_binary32" => {
-                let Shape::Record { fields, .. } = c.payload_type().shape() else {
-                    return false;
-                };
-                if fields.len() != 2
-                    || !type_field(c.payload_type(), "target")
-                        .is_some_and(|t| leaf_type(t, crate::F32_INFO_ID))
-                    || !type_field(c.payload_type(), "rounding").is_some_and(|t| {
-                        empty_cases(
-                            t,
-                            &[
-                                "nearest_ties_even",
-                                "toward_zero",
-                                "toward_positive",
-                                "toward_negative",
-                            ],
-                        )
-                    })
-                {
-                    return false;
-                }
-            }
-            _ => return false,
-        }
-    }
-    true
-}
-
+mod schema;
+use schema::protocol_schema;
 #[cfg(test)]
 mod tests;

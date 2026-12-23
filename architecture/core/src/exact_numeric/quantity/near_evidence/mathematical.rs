@@ -17,6 +17,7 @@ pub const MATHEMATICAL_NEAR_VALIDATION_WORK: u64 =
     (4 + 9 + 8 + 7 + 6 + 4) * crate::MATHEMATICAL_VALUE_VALIDATION_WORK;
 pub struct PreparedMathematicalNearQuantityVerifier {
     schema: Vec<u8>,
+    reported: bool,
     projection: PreparedMathematicalQuantityBinary32,
     consumer_limit: RationalQuantity,
     rounding: Binary32Rounding,
@@ -71,6 +72,43 @@ impl PreparedMathematicalNearQuantityVerifier {
         if !protocol_schema(schema, true) {
             return Err(Refusal::Schema);
         }
+        Self::prepare(
+            schema,
+            requirements,
+            rounding,
+            consumer_limit,
+            maximum_work,
+            false,
+        )
+    }
+    /// Inline-report schemas require an independent CPE comparison on every path.
+    pub fn new_reported(
+        schema: &StructuredInfoType,
+        requirements: MathematicalEnclosureRequirements,
+        rounding: Binary32Rounding,
+        consumer_limit: RationalQuantity,
+        maximum_work: u64,
+    ) -> Result<Self, Refusal> {
+        if !schema::reported_schema(schema) {
+            return Err(Refusal::Schema);
+        }
+        Self::prepare(
+            schema,
+            requirements,
+            rounding,
+            consumer_limit,
+            maximum_work,
+            true,
+        )
+    }
+    fn prepare(
+        schema: &StructuredInfoType,
+        requirements: MathematicalEnclosureRequirements,
+        rounding: Binary32Rounding,
+        consumer_limit: RationalQuantity,
+        maximum_work: u64,
+        reported: bool,
+    ) -> Result<Self, Refusal> {
         let schema = schema.canonical_bytes().map_err(|_| Refusal::Schema)?;
         if schema.len() > 8192 {
             return Err(Refusal::Schema);
@@ -84,6 +122,7 @@ impl PreparedMathematicalNearQuantityVerifier {
         .map_err(|_| Refusal::InvalidLimit)?;
         Ok(Self {
             schema,
+            reported,
             projection,
             consumer_limit,
             rounding,
@@ -129,6 +168,14 @@ impl PreparedMathematicalNearQuantityVerifier {
                 Some(3) => self
                     .check_mathematical(value, wire, quantity_kind, expected, &mut local)
                     .map(|_| ()),
+                Some(1 | 2) if self.reported => PreparedReportedNearVerifier::verify_validated(
+                    value,
+                    quantity_kind,
+                    self.consumer_limit,
+                    expected,
+                    &mut local,
+                )
+                .map(|_| ()),
                 Some(1 | 2) => PreparedNearQuantityVerifier::verify_validated(
                     value,
                     quantity_kind,
@@ -153,8 +200,12 @@ impl PreparedMathematicalNearQuantityVerifier {
         }
         // Reserve a finite bound for all generic structured mathematical-leaf
         // validation before invoking that independently bounded parser.
-        work.charge(MATHEMATICAL_NEAR_VALIDATION_WORK)
-            .map_err(numeric_error)?;
+        work.charge(if self.reported {
+            reported::REPORTED_VALIDATION_WORK
+        } else {
+            MATHEMATICAL_NEAR_VALIDATION_WORK
+        })
+        .map_err(numeric_error)?;
         validate_pinned_frame(&self.schema, encoded)
     }
     fn check<'a>(
@@ -266,6 +317,39 @@ impl PreparedMathematicalNearQuantityVerifier {
             claimed,
             work,
         )?;
+        if self.reported {
+            let ids = NearProjectionContentIds::new(
+                wire,
+                physical,
+                requested_limit,
+                Some(receipt.midpoint()),
+            );
+            let domain = crate::MathematicalQuantityBinary32Domain::new();
+            let policy = crate::MathematicalQuantityBinary32Policy {
+                maximum_error: limit,
+                rounding: self.rounding,
+            };
+            let facts = receipt.facts();
+            let target = receipt.target();
+            let report = crate::projection::ProjectionReport::new(
+                &domain,
+                &policy,
+                ids.input(&domain, &receipt, &target, &facts),
+            )
+            .map_err(|_| Refusal::InvalidClaim)?;
+            use crate::projection::ProjectionPolicy;
+            report
+                .require_bound_policy(policy.identity(), policy.configuration_digest().unwrap())
+                .map_err(|_| Refusal::InsufficientTolerance)?;
+            let evidence = field(value, "projection-evidence")?;
+            crate::projection::verify_projection_evidence(
+                &report,
+                &crate::MathematicalQuantityBinary32EvidenceCodec::new(policy),
+                MATHEMATICAL_NEAR_PROJECTION_EVIDENCE_LIMITS,
+                leaf(evidence)?,
+            )
+            .map_err(Refusal::ProjectionEvidence)?;
+        }
         Ok(VerifiedMathematicalNearQuantity {
             projection: receipt,
             requested_limit,
@@ -330,3 +414,14 @@ fn wire_refusal(why: crate::MathematicalQuantityRefusal) -> Refusal {
         _ => Refusal::InvalidSource,
     }
 }
+/// Upper bound for the fixed Near report inventory, including complete domain
+/// fields, three facts, exact content identities and the twelve loss counters.
+pub const MATHEMATICAL_NEAR_PROJECTION_EVIDENCE_MAX_BYTES: usize = 54_650;
+pub const MATHEMATICAL_NEAR_PROJECTION_EVIDENCE_LIMITS:
+    crate::projection::ProjectionEvidenceLimits = crate::projection::ProjectionEvidenceLimits {
+    source_bytes: crate::MATHEMATICAL_BINARY32_EVIDENCE_SOURCE_MAX_BYTES,
+    target_bytes: crate::MATHEMATICAL_BINARY32_EVIDENCE_TARGET_MAX_BYTES,
+    detail_bytes: crate::MATHEMATICAL_BINARY32_EVIDENCE_DETAIL_MAX_BYTES,
+    policy_bytes: crate::MATHEMATICAL_BINARY32_EVIDENCE_POLICY_MAX_BYTES,
+    total_bytes: MATHEMATICAL_NEAR_PROJECTION_EVIDENCE_MAX_BYTES,
+};
