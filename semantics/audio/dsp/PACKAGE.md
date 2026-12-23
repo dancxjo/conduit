@@ -151,3 +151,34 @@ callers also have catalog-level checking/expansion regressions. These compiler
 and product boundaries are included in `cargo xtask check dsp-shared-compositions`
 alongside the independent numerical and Kernel-fixture proofs. They do not
 establish a Patchbay palette, default physical audio provider or device playback.
+
+The `audio/dsp/periodic-instrument-start` initializer supplies the existing
+periodic, resonator, envelope and gain frame composition with an exact
+48 kHz pitch basis. Its whole-Hz range is 100 through 6,000 Hz. It truncates
+`48000 × 256 / frequency_hz` to the Q8 period, and starts the phase and
+filter history at zero with a 160-frame budget. The input also supplies
+the seed and two Q14 filter coefficients. This finite render profile
+does not retune a running oscillator or qualify physical output.
+
+`audio/block-pcm16` accepts ordered I32 sample codes on a closing Flow and
+groups them into bounded 48 kHz mono blocks. Startup parameters name the
+clock, first frame, maximum frame count and frames per block. The Gear
+checks each code before narrowing, yields under output pressure, emits a
+partial tail on normal close, and discards pending samples on cancellation.
+It consumes an already paced sample stream and owns no device or scheduler.
+The hosted instrument fixture supplies individual samples to this Gear and
+checks the exact PCM bytes and contiguous positions through sealed Play.
+
+The [periodic instrument PCM Plot](instrument-pcm.conduit) composes the
+package's existing frame DSP, an initialized Scan and the block Gear.
+The checked default is the same 440 Hz, nonzero-feedback state produced by
+`periodic-instrument-start`. Each `PeriodicInstrumentFrameControl` clocks
+one frame. `keep` retains the current coefficients. `feedback` replaces
+the two Q14 coefficients before that frame, with the filter history and
+oscillator phase carried forward. This surface applies explicit frame-level
+changes without smoothing.
+Initialization, the 64-frame Scan ceiling, mono 48 kHz profile and block
+boundaries are visible in the authored graph. The hosted proof runs the
+entire chain in one sealed Play and checks two full blocks and a short
+tail against reference samples, with coefficient changes at frames 12
+and 30. This is offline digital execution.

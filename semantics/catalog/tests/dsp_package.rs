@@ -28,7 +28,7 @@ fn profiles(package: &DspSourcePackage) -> ProfileCatalog {
 #[test]
 fn owned_source_package_checks_all_public_component_bodies_and_exact_fronts() {
     let package = prepare_dsp_source_package().unwrap();
-    assert_eq!(package.bundle.members.len(), 11);
+    assert_eq!(package.bundle.members.len(), 12);
     let profiles = profiles(&package);
     for leaf in [
         "experimental-independent-excitation",
@@ -45,6 +45,8 @@ fn owned_source_package_checks_all_public_component_bodies_and_exact_fronts() {
         "mix-two",
         "mix-four",
         "one-pole",
+        "one-pole-value",
+        "periodic-instrument-pcm",
         "noise-gain-example",
     ] {
         let export = package
@@ -155,6 +157,7 @@ fn declared_value_profiles_preserve_the_exact_owned_flow_programs() {
         ("dsp/noise-step-candidate", "dsp/noise-step-value"),
         ("dsp/envelope", "dsp/envelope-value"),
         ("dsp/gain", "dsp/gain-value"),
+        ("dsp/one-pole", "dsp/one-pole-value"),
         ("dsp/mix-two", "dsp/mix-two-value"),
     ] {
         let owner =
@@ -385,4 +388,55 @@ fn carried_profiles_preserve_owned_numeric_tokens_and_explicit_context() {
             "{owner}"
         );
     }
+}
+
+#[test]
+fn authored_one_pole_stream_owns_its_initial_state_and_finite_fore() {
+    use conduit_core::CheckedValueContract;
+    use conduit_plot::{prepare_source_types, StartupCatalog};
+
+    let owner = include_str!("../../audio/dsp/one-pole.conduit");
+    let stream = include_str!("../../audio/dsp/one-pole-stream.conduit");
+    let (types, equation) = owner.split_once("plot dsp/one-pole (").unwrap();
+    let state_types = format!(
+        "{types}{}",
+        stream.split_once("plot pole/inputs").unwrap().0
+    );
+    let mut startup = StartupCatalog::new();
+    let infos = prepare_source_types(&parse_syntax_document(&state_types), &startup).unwrap();
+    let state = infos.named_type("PoleMessage").unwrap();
+    let state_contract =
+        CheckedValueContract::new(state.profile().unwrap().value_kind().clone(), 32768, vec![])
+            .unwrap();
+    let mut profiles = ProfileCatalog::new();
+    conduit_semantic_catalog::install_value_pair_kind(
+        &state_contract,
+        state,
+        &state_contract,
+        state,
+        &mut startup,
+        &mut profiles,
+    )
+    .unwrap();
+    let equation = equation.replace("...|", "");
+    let source = format!(
+        "with data/pair/paired as PolePair\n{types}\n{stream}\nplot pole/equation ({equation}"
+    );
+    let checked = check_syntax_document(&parse_syntax_document(&source), &startup).unwrap();
+    let expanded =
+        expand_canonical_plot_for_authoring(&checked, "dsp/one-pole-stream", &profiles).unwrap();
+    assert!(expanded.front.startup_parameters().is_empty());
+    let [input] = expanded.front.inputs() else {
+        panic!("one checked signal and control Fore");
+    };
+    let [output] = expanded.front.outputs() else {
+        panic!("one checked signal outcome Fore");
+    };
+    assert_eq!(input.temporal, PortTemporal::Flow { closes: true });
+    assert_eq!(output.temporal, input.temporal);
+    let [scan] = expanded.expanded.activations.as_slice() else {
+        panic!("one initialized filter Scan");
+    };
+    assert_eq!(scan.mode.maximum_items(), Some(64));
+    assert!(scan.initial_accumulator_bytes.is_some());
 }
