@@ -78,3 +78,21 @@ fn explicit_play_and_plain_state_default_keep_their_browser_offer() {
         offer.capability_id
     );
 }
+
+#[test]
+fn boolean_keep_for_life_offers_bounded_body_storage_without_an_editor() {
+    let plot = expanded("flag: keep Boolean(true) for life");
+    let offers = super::super::catalogs::offers_for_expanded_pure_expressions(&plot).unwrap();
+    assert_eq!(offers.len(), 1);
+    let offer = &offers[0];
+    assert_eq!(offer.kind_id.as_str(), STATE_VALUE_KIND);
+    assert_eq!(
+        offer.implementation.implementation_id.as_str(),
+        super::super::body_state::IMPLEMENTATION
+    );
+    assert_eq!(
+        offer.state_retention.unwrap().maximum_lifetime,
+        StateLifetime::Body
+    );
+    assert_eq!(offer.resource_requirements.len(), 1);
+}
