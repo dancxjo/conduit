@@ -1,6 +1,6 @@
 //! Ordered sound contract inventory.
 use super::*;
-pub fn sound_contracts_with_revisions() -> [(StandardKindContract, &'static str); 17] {
+pub fn sound_contracts_with_revisions() -> [(StandardKindContract, &'static str); 18] {
     [
         (
             crate::audio_clip_frames_contract(),
@@ -35,6 +35,7 @@ pub fn sound_contracts_with_revisions() -> [(StandardKindContract, &'static str)
             AUDIO_CONTINUOUS_TONE_REVISION,
         ),
         (audio_gain_contract(), AUDIO_GAIN_REVISION),
+        (pcm_low_pass_contract(), PCM_LOW_PASS_REVISION),
         (
             audio_capture_push_to_talk_contract(),
             AUDIO_CAPTURE_PUSH_TO_TALK_REVISION,

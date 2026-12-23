@@ -62,6 +62,10 @@ pub(crate) fn palette_semantics() -> Vec<(StandardKindContract, Kind)> {
     entries.extend([
         (dsp_demand_contract(), dsp_demand_semantic_contract()),
         (
+            pcm_low_pass_contract(),
+            pcm_low_pass_contract().into_semantic_contract(PCM_LOW_PASS_REVISION),
+        ),
+        (
             audio_continuous_tone_contract(),
             audio_continuous_tone_semantic_contract(),
         ),
