@@ -12,6 +12,8 @@ pub const STEPS:&[Step]=&[Step::new(
         "--test","mathematical_enclosure","--test","mathematical_trigonometry",
         "--test","inverse_angle","--test","mathematical_angle_transport",
         "--test","angle_trigonometry","--test","mathematical_value_transport",
+        "--test","mathematical_value","--test","symbolic_prepared_builder",
+        "--test","exact_scalar_denotation",
     ],
 ).with_environment(&[
     ("CARGO_PROFILE_TEST_OPT_LEVEL","1"),("CARGO_PROFILE_TEST_DEBUG","0"),
