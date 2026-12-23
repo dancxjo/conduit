@@ -211,6 +211,16 @@ time. A slow run is useful timing evidence even when its PCM is exact.
 Neither file output nor a simulated sink establishes physical delivery or
 device underruns.
 
+The same timing suite also exercises `periodic-instrument-cycle` offline.
+One renderer accepts 12,288 contiguous demands (61.44 seconds of stereo PCM).
+The checked Plot restarts the oscillator, filter and envelope after each
+valid note, preserving live pitch and feedback. The short test splits a
+240-frame block three frames before the join and compares the final state
+and samples at two pitches. The long run checks every sample, discards
+and retries the first renewed block, then checks budget exhaustion.
+Block timing includes sample comparison. Total time includes the retry.
+The installed clock and sink still have their original finite limits.
+
 The demand transaction accepts contiguous `AudioRenderDemand` intervals
 on one clock, with a finite admitted frame budget. It stages PCM16 at 48 kHz
 and retains the committed cursor until the consumer accepts the block.
