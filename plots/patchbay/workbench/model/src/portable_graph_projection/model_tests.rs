@@ -183,3 +183,6 @@ fn linear_mask_renders_correspondence_only_in_plan() {
         .iter()
         .any(|line| line.contains("inference-")));
 }
+
+#[path = "executed_model_tests.rs"]
+mod executed;

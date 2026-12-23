@@ -157,7 +157,9 @@ model signature exactly. An absent optional input is omitted from the existing
 named bundle; present values retain the same tensor checks. Owned and borrowed
 symbol tables bind only actual values in the current invocation, and output
 names remain mandatory. Nested optional types and optional outputs refuse.
-Execution requires explicit values for required inputs. Preparation can materialize graph defaults as described below. External tensor data remains unsupported.
+Execution requires explicit values for required inputs. Preparation can
+materialize graph defaults as described below. External references must first
+pass the separate external initializer preparation and standalone admission.
 
 All possible input maxima still participate in preparation admission. A zero-byte
 actual inference invocation is allowed after that admission; other compute
@@ -312,6 +314,20 @@ and the remaining cumulative budget. The completed bundle passes ordinary
 input validation, including shared symbols across supplied and defaulted
 values. A missing required input without a default still refuses. The
 execution signature, normal validation and Host Call remain unchanged.
+
+### Inspecting an executed default in Patchbay
+
+`cargo xtask check model-inference` includes a non-speech Add/Sub checkpoint.
+The fixture admits the external tensor for graph input `y`, then independently
+admits the standalone graph. Its caller supplies `left = 2` and budgets four
+bytes to fill `right = 3`. Changed weight bytes, a different standalone digest
+and a three-byte default budget must all fail before creating the provider.
+
+The ordinary Std Play must deliver `upper = 5` and `lower = -1`. Patchbay
+receives the expansion and Plan used for that Play. The linear Plan view
+must identify the graph, descriptor, sidecar, signature, admission and all
+four bounded port mappings. This CPU fixture uses a reviewed Add/Sub Back.
+Installed ORT execution has a separate proof.
 
 ## Native output larger than inline storage (#5220)
 

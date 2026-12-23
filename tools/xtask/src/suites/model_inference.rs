@@ -18,4 +18,9 @@ pub const STEPS: &[Step] = &[Step::new(
         "--test", "model_infer_allocation", "--test", "model_infer_variable_inputs",
         "--", "--nocapture",
     ],
+), Step::new(
+    "model.executed-plan",
+    "Inspect the executed external-initializer checkpoint through the Patchbay Plan projection",
+    "cargo",
+    &["test", "--locked", "-p", "conduit-patchbay-workbench", "--lib", "portable_graph_projection::model::tests"],
 )];
