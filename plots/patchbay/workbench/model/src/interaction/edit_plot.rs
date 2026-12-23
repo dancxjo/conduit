@@ -60,6 +60,7 @@ fn edit_configuration() -> Vec<KindConfigurationField> {
                     "remove-cord".into(),
                     "connect-ports".into(),
                     "reroute-cord".into(),
+                    "keep-frequency".into(),
                     "configure-gear".into(),
                 ],
             },
@@ -233,6 +234,11 @@ fn edit_request_source(request_id: &PatchbayInteractionRequestId, edit: &Patchba
             endpoint_identity,
             ..
         } => (cord_identity.as_str(), endpoint_identity.as_str(), "", None),
+        PatchbayEdit::KeepFrequency {
+            sink_identity,
+            frequency,
+            ..
+        } => (sink_identity.as_str(), frequency.source(), "", None),
         PatchbayEdit::ConfigureGear {
             subject_identity,
             key,
@@ -335,6 +341,12 @@ pub(super) fn edit_from_configuration(
             basis,
             cord_identity: primary,
             endpoint_identity: secondary,
+        },
+        "keep-frequency" => PatchbayEdit::KeepFrequency {
+            basis,
+            sink_identity: primary,
+            frequency: conduit_core::QuantityConfigurationValue::parse(&secondary)
+                .map_err(|_| InteractionError::MalformedValue)?,
         },
         "configure-gear" => {
             let configured = match text("value-type")?.as_str() {

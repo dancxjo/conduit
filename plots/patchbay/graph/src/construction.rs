@@ -34,6 +34,7 @@ impl PatchbayGraph {
             plot.validate_expansion()
                 .map_err(|_| PatchbayGraphError::InvalidSourceProvenance)?;
         }
+        let palette = crate::front_controls::control_palette()?;
         let gears = plot
             .gears
             .iter()
@@ -81,7 +82,7 @@ impl PatchbayGraph {
                             )
                         })
                         .collect(),
-                    controls: crate::front_controls::project_controls(gear)?,
+                    controls: crate::front_controls::project_with_palette(gear, &palette)?,
                     activation: plot
                         .activations
                         .iter()

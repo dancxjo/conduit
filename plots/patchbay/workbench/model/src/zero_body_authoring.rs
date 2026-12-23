@@ -140,6 +140,13 @@ impl ZeroBodyFrontDoor {
                 cord_identity,
                 endpoint_identity,
             ),
+            PatchbayEdit::KeepFrequency {
+                sink_identity,
+                frequency,
+                ..
+            } => plot
+                .editor
+                .keep_frequency(revision, expanded, sink_identity, frequency),
             PatchbayEdit::ConfigureGear {
                 subject_identity,
                 key,

@@ -243,3 +243,22 @@ plot instrument {
     voice.audio >> speakers.audio
 }
 ```
+
+### Filtering a mono stream
+
+In Patchbay, place a **One-pole low-pass filter** between the continuous
+tone and gain. Connect the tone's `audio` to the filter's `source-audio`,
+then its `audio` to gain's `source-audio`. Each filter has independent
+history. The previous filtered sample has weight `retention-q14 / 16384`.
+The default is 8192 (half). Zero passes the current sample through.
+
+The prepared PCM adapter evaluates `dsp/one-pole-value` for each sample
+of a 48 kHz mono signed little-endian PCM16 block (1–2000 frames).
+The equation excludes −32768. A refused block advances no history.
+Commit only after output acceptance. Under pressure retain the staged
+bytes, or discard and retry from the committed cursor. A discontinuity
+on the same clock resets history. An unmarked gap or clock change fails.
+
+Run `cargo xtask check dsp-shared-compositions` for the equation and block
+checks. Authoring the Fore and evaluating blocks offline establish no
+installed playback Back or physical output.

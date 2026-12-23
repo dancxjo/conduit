@@ -10,9 +10,11 @@ use conduit_plot::{
 };
 
 mod controls;
+mod low_pass;
 mod pcm_block;
 pub use controls::DspBlockControl;
 use controls::PreparedDspControl;
+pub use low_pass::{LowPassRefusal, PreparedPcmLowPass};
 pub use pcm_block::{DspPcmBlockRefusal, PreparedDspPcmBlock};
 
 const MAXIMUM_FRAME_EXPRESSIONS: usize = 32;

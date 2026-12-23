@@ -257,6 +257,12 @@ function renderAuthoringActions(subject){
     addButton("Remove Cord",()=>authoringEdit("remove-cord",semantic));addButton("Reroute one endpoint",()=>{state.rerouteCord=semantic;displaySelection(subject.identity);});
   }
   present();
+  if(subject.role==="Port" && !state.cordSource && authoring.available_frequency_inputs?.includes(semantic)){
+    renderConfigurationFields(document.querySelector("#authoring-actions"),
+      [{key:"frequency",value:{Quantity:{source:""}},rule:"Positive frequency"}],
+      async (_,value)=>authoringEdit("keep-frequency",semantic,{value}),
+      {label:"Initial frequency",help:"Enter a positive frequency, such as 440Hz. The value lasts for this Play.",buttonText:"Keep frequency"});
+  }
   if(subject.role==="Gear"){
     const kind=property(subject.identity,"kind-id")?.value?.Identity,entry=authoring.palette.find(item=>item.kind_id===kind);
     const fields=(entry?.configuration??[]).map(field=>({...field,value:authoring.configuration.find(current=>current.gear_identity===semantic&&current.key===field.key)?.value??field.default_value}));

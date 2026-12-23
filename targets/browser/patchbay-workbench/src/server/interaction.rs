@@ -118,11 +118,10 @@ impl PatchbayHtmlServer {
             ),
             "edit" => {
                 let edit = input.edit.ok_or(ServerError::InvalidRequest)?;
-                let catalog = if let Some(session) = self
-                    .zero_body_front_door
-                    .as_ref()
-                    .filter(|_| edit.operation == "configure-gear")
-                {
+                let catalog = if let Some(session) =
+                    self.zero_body_front_door.as_ref().filter(|_| {
+                        matches!(edit.operation.as_str(), "configure-gear" | "keep-frequency")
+                    }) {
                     session
                         .lock()
                         .map_err(|_| ServerError::InvalidRequest)?
@@ -442,6 +441,21 @@ fn parse_html_edit(
             cord_identity: input.primary,
             endpoint_identity: input.secondary.ok_or(ServerError::InvalidRequest)?,
         }),
+        "keep-frequency" => {
+            let conduit_core::ConfigurationValue::Quantity(frequency) = input
+                .value
+                .ok_or(ServerError::InvalidRequest)?
+                .checked_with_catalog(catalog)
+                .map_err(|_| ServerError::InvalidRequest)?
+            else {
+                return Err(ServerError::InvalidRequest);
+            };
+            Ok(PatchbayEdit::KeepFrequency {
+                basis,
+                sink_identity: input.primary,
+                frequency,
+            })
+        }
         "configure-gear" => Ok(PatchbayEdit::ConfigureGear {
             basis,
             subject_identity: input.primary,

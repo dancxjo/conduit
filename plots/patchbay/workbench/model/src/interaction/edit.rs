@@ -57,6 +57,11 @@ pub enum PatchbayEdit {
         cord_identity: String,
         endpoint_identity: String,
     },
+    KeepFrequency {
+        basis: PatchbayEditBasis,
+        sink_identity: String,
+        frequency: conduit_core::QuantityConfigurationValue,
+    },
     ConfigureGear {
         basis: PatchbayEditBasis,
         subject_identity: String,
@@ -74,6 +79,7 @@ impl PatchbayEdit {
             | Self::RemoveCord { basis, .. }
             | Self::ConnectPorts { basis, .. }
             | Self::RerouteCord { basis, .. }
+            | Self::KeepFrequency { basis, .. }
             | Self::ConfigureGear { basis, .. } => basis,
         }
     }
@@ -86,6 +92,7 @@ impl PatchbayEdit {
             Self::RemoveCord { .. } => "remove-cord",
             Self::ConnectPorts { .. } => "connect-ports",
             Self::RerouteCord { .. } => "reroute-cord",
+            Self::KeepFrequency { .. } => "keep-frequency",
             Self::ConfigureGear { .. } => "configure-gear",
         }
     }
@@ -132,6 +139,14 @@ impl PatchbayEdit {
             } => {
                 validate_field(cord_identity)?;
                 validate_field(endpoint_identity)
+            }
+            Self::KeepFrequency {
+                sink_identity,
+                frequency,
+                ..
+            } => {
+                validate_field(sink_identity)?;
+                validate_field(frequency.source())
             }
             Self::ConfigureGear {
                 subject_identity,

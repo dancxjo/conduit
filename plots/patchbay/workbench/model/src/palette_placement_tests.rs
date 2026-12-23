@@ -223,3 +223,110 @@ fn ordinary_palette_places_and_wires_the_dsp_playback_chain() {
     assert_eq!(graph.gears.len(), 3);
     assert_eq!(graph.cords.len(), 2);
 }
+
+#[test]
+fn gain_distinguishes_pcm_from_scalar_before_source_edits() {
+    use conduit_semantic_catalog::{
+        AUDIO_CONTINUOUS_TONE_KIND, AUDIO_GAIN_KIND, DSP_DEMAND_KIND, SCALAR_LITERAL_KIND,
+    };
+
+    let mut editor = editor();
+    for (revision, kind) in [
+        DSP_DEMAND_KIND,
+        AUDIO_GAIN_KIND,
+        SCALAR_LITERAL_KIND,
+        AUDIO_CONTINUOUS_TONE_KIND,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        editor
+            .place_palette_kind(revision as u64, &kind_id(kind))
+            .unwrap();
+    }
+    let graph = editor.patchbay_graph_for_authoring("named").unwrap();
+    let gear = |kind| {
+        graph
+            .gears
+            .iter()
+            .find(|gear| gear.kind_id == kind_id(kind))
+            .unwrap()
+    };
+    let gain = gear(AUDIO_GAIN_KIND);
+    assert_eq!(gain.inputs.len(), 2);
+    for (kind, target) in [
+        (DSP_DEMAND_KIND, None),
+        (AUDIO_CONTINUOUS_TONE_KIND, Some("source-audio")),
+        (SCALAR_LITERAL_KIND, Some("amplitude")),
+    ] {
+        let output = &gear(kind).outputs[0].identity;
+        let candidates = editor
+            .authoring_connections(4, &graph.expanded_plot_id, output)
+            .unwrap();
+        for input in &gain.inputs {
+            let candidate = candidates
+                .iter()
+                .find(|item| item.sink_identity == input.identity)
+                .unwrap();
+            let compatible = Some(input.descriptor.port_id.as_str()) == target;
+            assert_eq!(
+                candidate.compatible, compatible,
+                "{kind} {input:?} {candidate:?}"
+            );
+            if !compatible {
+                assert!(candidate.diagnostic.is_some());
+                let before = editor.view();
+                assert!(editor
+                    .connect_ports(4, &graph.expanded_plot_id, output, &input.identity)
+                    .is_err());
+                assert_eq!(editor.view(), before);
+            }
+        }
+    }
+}
+
+#[test]
+fn current_pitch_and_recurring_cadence_connect_to_distinct_tone_inputs() {
+    use conduit_semantic_catalog::AUDIO_CONTINUOUS_TONE_KIND;
+    let mut editor = PlotEditor::from_source(
+        PathBuf::from("instrument.conduit"),
+        "plot instrument {\n    pitch: keep Frequency(440Hz) for this play\n}\n".into(),
+    )
+    .unwrap();
+    assert!(
+        editor.view().checked.diagnostics.is_empty(),
+        "{:?}",
+        editor.view().checked.diagnostics
+    );
+    editor
+        .place_palette_kind(0, &kind_id("time/every"))
+        .unwrap();
+    editor
+        .place_palette_kind(1, &kind_id(AUDIO_CONTINUOUS_TONE_KIND))
+        .unwrap();
+    for (revision, source, sink) in [
+        (2, conduit_core::STATE_VALUE_KIND, "frequency"),
+        (3, "time/every", "cadence"),
+    ] {
+        let graph = editor.patchbay_graph_for_authoring("instrument").unwrap();
+        let gear = |kind| {
+            graph
+                .gears
+                .iter()
+                .find(|g| g.kind_id == kind_id(kind))
+                .unwrap()
+        };
+        let output = &gear(source).outputs[0].identity;
+        let input = &gear(AUDIO_CONTINUOUS_TONE_KIND)
+            .inputs
+            .iter()
+            .find(|p| p.descriptor.port_id.as_str() == sink)
+            .unwrap()
+            .identity;
+        editor
+            .connect_ports(revision, &graph.expanded_plot_id, output, input)
+            .unwrap();
+    }
+    let expanded = editor.expand_plot("instrument").unwrap();
+    assert_eq!(expanded.connections.len(), 2);
+}
