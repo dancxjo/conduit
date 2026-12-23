@@ -27,6 +27,14 @@ fn prepared() -> (StdHost, Plan) {
     prepared_for("cm", "0.01cm", false)
 }
 fn prepared_for(target: &str, limit: &str, symbolic: bool) -> (StdHost, Plan) {
+    prepared_with_declaration("", target, limit, symbolic)
+}
+fn prepared_with_declaration(
+    declaration: &str,
+    target: &str,
+    limit: &str,
+    symbolic: bool,
+) -> (StdHost, Plan) {
     let source = "plot chain (\n >> value: Quantity <= 33829B\n coordinate-evidence: QuantityCoordinateEvidence <= 131500B >>\n refusal: conduit/terminal-info@1 <= 34B >>\n numeric-evidence: NearQuantity <= 131072B >>\n) {\n coordinates: math/coordinates(request={unit:cm})\n numeric: math/near(limit=0.01cm)\n value >> coordinates.value\n coordinates.result >> numeric.value\n coordinates.evidence >> coordinate-evidence\n coordinates.evidence! >> refusal\n numeric.result >> numeric-evidence\n}\n";
     let source = if symbolic {
         source
@@ -44,7 +52,7 @@ fn prepared_for(target: &str, limit: &str, symbolic: bool) -> (StdHost, Plan) {
     let mut startup = StartupCatalog::new();
     let mut profile = ProfileCatalog::new();
     install_numerical_catalogs(&mut startup, &mut profile).unwrap();
-    let syntax = parse_syntax_document(&source);
+    let syntax = parse_syntax_document(&format!("{declaration}\n{source}"));
     let checked = check_syntax_document(&syntax, &startup).unwrap();
     let authored = expand_canonical_plot_for_authoring(&checked, "chain", &profile).unwrap();
     assert!(authored.abnormal_export.is_none());

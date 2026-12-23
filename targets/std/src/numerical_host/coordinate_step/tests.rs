@@ -154,3 +154,25 @@ fn original_input_target_and_complete_frame_replay_without_allocations() {
     assert_eq!(guard.finish(), 0);
     assert_eq!(back.retained_capacity_bytes(), retained);
 }
+
+#[test]
+fn exact_only_fore_refuses_an_implicit_symbolic_upgrade() {
+    let bytes = Quantity::new(1, Unit::Turn).encode();
+    let mut back =
+        QuantityCoordinateBack::for_profile(Unit::Radian, QuantityValueProfile::Exact).unwrap();
+    let mut io = frame(&bytes, true, true, 8);
+    let outcome = back.step(
+        &mut io,
+        &StepInputBytes::test_frame([Some(bytes.as_slice()), None], None),
+    );
+    assert!(matches!(
+        outcome,
+        StepOutcome::Abnormal {
+            port: PortId(0),
+            ..
+        }
+    ));
+    assert!(io.test_consumed(PortId(0)));
+    assert!(prepared(&back, 0).is_none());
+    assert!(prepared(&back, 1).is_none());
+}

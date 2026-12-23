@@ -1,7 +1,18 @@
 //! Symbolic and affine actual input through two separately checked projections.
 use super::*;
-fn execute(source: &[u8], unit: &str, limit: &str) -> (StructuredInfoValue, StructuredInfoValue) {
-    let (mut host, plan) = prepared_for(unit, limit, source[0] == 3);
+fn execute(
+    source: &[u8],
+    unit: &str,
+    limit: &str,
+    symbolic: bool,
+) -> (StructuredInfoValue, StructuredInfoValue) {
+    run_prepared(source, prepared_for(unit, limit, symbolic), symbolic)
+}
+fn run_prepared(
+    source: &[u8],
+    (mut host, plan): (StdHost, Plan),
+    symbolic: bool,
+) -> (StructuredInfoValue, StructuredInfoValue) {
     let mut output = Outputs(Vec::with_capacity(2));
     let run = host
         .run_external_plot_to(
@@ -36,7 +47,7 @@ fn execute(source: &[u8], unit: &str, limit: &str) -> (StructuredInfoValue, Stru
     let numeric = records.pop().unwrap();
     assert_eq!(
         numeric.value_type(),
-        &if source[0] == 3 {
+        &if symbolic {
             enclosed_near_quantity_type()
         } else {
             near_quantity_type()
@@ -104,7 +115,7 @@ fn installed_symbolic_coordinates_remain_exact_until_the_consuming_near_back() {
         )
         .is_err());
     assert!(outputs.0.is_empty());
-    let (coordinate, numeric) = execute(&source, "cm", "0.01cm");
+    let (coordinate, numeric) = execute(&source, "cm", "0.01cm", true);
     let target = field(&numeric, "source-wire");
     let converted = MathematicalQuantityView::decode(target, &mut work()).unwrap();
     assert_eq!(converted.unit(), Unit::Centimeter);
@@ -158,7 +169,7 @@ fn installed_affine_point_and_delta_keep_separate_exact_offsets_and_numeric_evid
         let source = Quantity::from_decimal_role(1, 0, Unit::Fahrenheit, role)
             .unwrap()
             .encode();
-        let (coordinate, numeric) = execute(&source, "K", "TemperatureDelta(0.001,K)");
+        let (coordinate, numeric) = execute(&source, "K", "TemperatureDelta(0.001,K)", false);
         let target = field(&numeric, "source-wire");
         let converted = QuantityValueView::decode(target, &mut work()).unwrap();
         assert_eq!(
@@ -195,3 +206,6 @@ fn installed_affine_point_and_delta_keep_separate_exact_offsets_and_numeric_evid
         assert_eq!(guard.finish(), 0);
     }
 }
+
+#[path = "angles.rs"]
+mod angles;

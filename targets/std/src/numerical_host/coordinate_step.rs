@@ -7,7 +7,7 @@ use conduit_kernel::{
 };
 pub const COORDINATE_WORK: u64 = 200_000_000;
 pub const COORDINATE_TOTAL_WORK: u64 =
-    COORDINATE_WORK + 32 * MATHEMATICAL_VALUE_VALIDATION_WORK + 8 * 131072;
+    COORDINATE_WORK + 33 * MATHEMATICAL_VALUE_VALIDATION_WORK + 8 * 131072;
 pub struct QuantityCoordinateBack {
     state: Box<State>,
     staged: bool,
@@ -80,6 +80,27 @@ impl QuantityCoordinateBack {
             return Err(1);
         }
         let mut work = ExactNumericWork::new(COORDINATE_WORK);
+        // The exact v1/v2 Fore cannot publish a symbolic Pi factor. Keep
+        // this a physical refusal, even if a short v3 result would fit.
+        if state.profile == QuantityValueProfile::Exact
+            && state.target.family() == Unit::Turn.family()
+        {
+            let source = state
+                .profile
+                .decode(
+                    QUANTITY_INFO_ID,
+                    bytes,
+                    &mut ExactNumericWork::new(MATHEMATICAL_VALUE_VALIDATION_WORK),
+                )
+                .map_err(|why| {
+                    refusal::conversion(QuantityCoordinateConversionRefusal::Input(why))
+                })?;
+            if source.family() == Unit::Turn.family()
+                && source.unit().reference_anchor() != state.target.reference_anchor()
+            {
+                return Err(2);
+            }
+        }
         let receipt = state
             .converter
             .execute(bytes, state.target, &mut state.output, &mut work)
