@@ -157,3 +157,59 @@ pub(super) fn validate_interaction(
     }
     Ok(())
 }
+
+/// The selected compiler has one precomputed reply per request. Keep all
+/// other non-resident input shapes closed until their work is accounted for.
+pub(super) fn validate_source_check(
+    request: &BodyRunRequest<'_>,
+    inputs: &[ExternalForeInput],
+    interaction: &[&BodyLiveForeQueue],
+) -> Result<(), String> {
+    let refuse = || "funded Source check requires one local request and reply".to_string();
+    let [plot] = request.plan.plots.as_slice() else {
+        return Err(refuse());
+    };
+    let [fragment] = plot.plan.fragments.as_slice() else {
+        return Err(refuse());
+    };
+    let [gear] = fragment.placements.as_slice() else {
+        return Err(refuse());
+    };
+    let [input] = inputs else {
+        return Err(refuse());
+    };
+    if !interaction.is_empty()
+        || gear.implementation_id.as_str() != conduit_std_offers::SOURCE_CHECK_IMPLEMENTATION
+        || fragment.fore_ports.len() != 2
+        || !fragment.fore_ports.iter().all(|port| {
+            port.placement_id == gear.placement_id
+                && port.selected_line.is_none()
+                && port.item_capacity == 1
+                && port.track == conduit_core::ConnectionTrack::Payload
+                && match port.direction {
+                    PortDirection::Input => {
+                        port.front_port_id == input.front_port_id
+                            && port.track == input.track
+                            && input.bytes.len() <= port.byte_capacity as usize
+                    }
+                    PortDirection::Output => true,
+                }
+        })
+        || fragment
+            .fore_ports
+            .iter()
+            .filter(|p| p.direction == PortDirection::Input)
+            .count()
+            != 1
+    {
+        return Err(refuse());
+    }
+    Ok(())
+}
+
+pub(super) fn add_single_input_backing(bytes: &mut usize) -> Result<(), String> {
+    use super::super::super::external_fore_feeder::PreparedForeInputs;
+    let backing = PreparedForeInputs::finite_preparation_backing_bound(1, 1)
+        .ok_or("Source check input backing overflow")?;
+    add(bytes, backing)
+}

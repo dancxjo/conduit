@@ -118,9 +118,7 @@ impl StdHost {
                 || checkpoint.is_some()
                 || terminal.is_some()
                 || creche.is_some()
-                || fore.as_ref().is_some_and(|(inputs, sequential, _)| {
-                    *sequential || (!inputs.is_empty() && residence.is_none())
-                })
+                || fore.as_ref().is_some_and(|(_, sequential, _)| *sequential)
             {
                 return Err("funded IMAGE supports direct Tick with bounded output only".into());
             }
