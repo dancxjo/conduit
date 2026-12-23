@@ -74,7 +74,7 @@ pub const INSTRUMENT_TIMING: &[Step] = &[
     ),
     Step::new(
         "dsp.instrument-installed-timing",
-        "Measure the complete installed Play with a simulated clock and sink",
+        "Measure installed Play with a simulated sink and retain a clocked WAV",
         "cargo",
         &[
             "test",
@@ -83,9 +83,9 @@ pub const INSTRUMENT_TIMING: &[Step] = &[
             "-p",
             "conduit-std-host",
             "--lib",
-            "installed_std_tests::instrument_conformance::installed_instrument_commits_the_complete_reference_window",
+            "installed_std_tests::instrument_conformance::",
             "--",
-            "--exact",
+            "--test-threads=1",
             "--ignored",
             "--nocapture",
         ],

@@ -264,7 +264,9 @@ fn ordinary_plot_runs_authored_dsp_blocks_into_admitted_playback() {
     assert_eq!(kernel.playback[0].metrics.underruns, 0);
 }
 
-fn authored_fragment(host: &StdHost) -> conduit_core::PlanFragment {
+mod wall_clock;
+
+fn authored_instrument() -> conduit_plot::ExpandedCanonicalPlot {
     let source =
         "plot instrument {\n render: audio/render-demand\n instrument: audio/dsp/render-periodic\n output: audio/play\n render.demand >> instrument.render\n instrument.audio >> output.audio\n}\n";
     let mut startup = conduit_plot::StartupCatalog::new();
@@ -276,7 +278,11 @@ fn authored_fragment(host: &StdHost) -> conduit_core::PlanFragment {
         &profiles,
     )
     .unwrap();
-    let expanded = conduit_plot::expand_canonical_plot(&checked, "instrument", &profiles).unwrap();
+    conduit_plot::expand_canonical_plot(&checked, "instrument", &profiles).unwrap()
+}
+
+fn authored_fragment(host: &StdHost) -> conduit_core::PlanFragment {
+    let expanded = authored_instrument();
     let authorization =
         crate::hosted_audio::ExplicitPlaybackAuthorization::new("grant/authored-instrument")
             .unwrap();
@@ -337,7 +343,6 @@ impl TimerAdapter for OfflineClock {
 #[ignore = "full installed window through cargo xtask check dsp-instrument-timing"]
 fn installed_instrument_commits_the_complete_reference_window() {
     use conduit_semantic_catalog::{AUDIO_RENDER_MAXIMUM_BLOCKS, DSP_DEMAND_MAXIMUM_FRAMES};
-    use sha2::{Digest, Sha256};
 
     let mut host = host();
     let fragment = authored_fragment(&host);
@@ -377,6 +382,14 @@ fn installed_instrument_commits_the_complete_reference_window() {
     );
     assert_eq!(sink.metrics.underruns, 0);
 
+    assert_eq!(sink.committed_pcm_sha256, reference_digest());
+    eprintln!("offline installed instrument: {} frames, {} waits, {:?} virtual, {elapsed:?} first wait through report ({:.0} frames/s), PCM {}",
+        sink.metrics.frames_committed, timer.waits, timer.now,
+        f64::from(DSP_DEMAND_MAXIMUM_FRAMES) / elapsed.as_secs_f64(), sink.committed_pcm_sha256);
+}
+
+fn reference_digest() -> String {
+    use sha2::{Digest, Sha256};
     let mut reference = vec![(0, 0); 61_440];
     reference::reference_window(48_000 * 256 / 440, &mut reference, 61_440, 384, 768);
     let mut hash = Sha256::new();
@@ -384,8 +397,5 @@ fn installed_instrument_commits_the_complete_reference_window() {
         hash.update(sample.to_le_bytes());
         hash.update(sample.to_le_bytes());
     }
-    assert_eq!(sink.committed_pcm_sha256, format!("{:x}", hash.finalize()));
-    eprintln!("offline installed instrument: {} frames, {} waits, {:?} virtual, {elapsed:?} first wait through report ({:.0} frames/s), PCM {}",
-        sink.metrics.frames_committed, timer.waits, timer.now,
-        f64::from(DSP_DEMAND_MAXIMUM_FRAMES) / elapsed.as_secs_f64(), sink.committed_pcm_sha256);
+    format!("{:x}", hash.finalize())
 }

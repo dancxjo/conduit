@@ -202,7 +202,14 @@ playback Plot to completion with a simulated timer and sink. It compares
 the digest of all committed stereo bytes with the same independent reference
 and checks the kernel allocation count. Timing starts at the first virtual
 wait and ends after the final report, including scheduling and sink work.
-This comparison cannot establish physical delivery or device underruns.
+A second installed Play uses the hosted monotonic clock and selects the WAV
+Back for the same audio/play Gear. The Host offers one fresh file destination
+independently of any speech provider. Planning requires an artifact-write
+grant. The test compares the completed file with the independent reference,
+prints the retained temporary WAV path and reports elapsed Play and waiting
+time. A slow run is useful timing evidence even when its PCM is exact.
+Neither file output nor a simulated sink establishes physical delivery or
+device underruns.
 
 The demand transaction accepts contiguous `AudioRenderDemand` intervals
 on one clock, with a finite admitted frame budget. It stages PCM16 at 48 kHz
