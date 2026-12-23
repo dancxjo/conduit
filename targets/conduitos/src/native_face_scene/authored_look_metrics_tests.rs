@@ -342,6 +342,9 @@ fn configured_looks_prepare_one_document_and_keep_exact_source_controls() {
                 }
             }
             assert!(!controls.is_empty());
+            // Pagination can change the traversal of independent columns.
+            // Compare every action and argument, including multiplicity.
+            controls.sort_by_key(|control| (control.action, control.argument));
             if let Some((previous, bounds)) = &reference {
                 assert_eq!(&controls, previous);
                 assert_ne!(&geometry, bounds);
