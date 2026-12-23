@@ -88,7 +88,8 @@ mod startup_source_back;
 mod temporal_evidence_back;
 pub(crate) use ieee_back::{offer as ieee_offer, owns_offer as owns_ieee_offer};
 pub(crate) use near_back::{
-    admitted as prepare_near_value, offers as near_offers, owns_offer as owns_near_offer,
+    admitted as prepare_near_value, algorithm as near_algorithm,
+    enclosed_offers as enclosed_near_offers, offers as near_offers, owns_offer as owns_near_offer,
     IMPLEMENTATION as NEAR_VALUE_IMPLEMENTATION,
 };
 mod committed_fore;

@@ -1,4 +1,5 @@
 //! One finite input-consuming numerical projection through the existing kernel.
+pub(crate) mod enclosed;
 mod evidence;
 mod lifecycle;
 mod live;
@@ -125,6 +126,7 @@ struct NearState {
     limit: RationalQuantity,
     algorithm: NearQuantityAlgorithm,
     encoding: PreparedNearEncoding,
+    enclosed: Option<Box<PreparedMathematicalQuantityBinary32>>,
 }
 impl NearQuantityBack {
     pub fn new(
@@ -144,8 +146,25 @@ impl NearQuantityBack {
                 requested_limit,
                 limit,
                 algorithm,
-                encoding: PreparedNearEncoding::new()
-                    .map_err(|why| format!("numeric/near-output-preparation@1: {why:?}"))?,
+                enclosed: if algorithm == NearQuantityAlgorithm::EnclosedBinary32 {
+                    Some(Box::new(
+                        PreparedMathematicalQuantityBinary32::new(
+                            enclosed::requirements(),
+                            Binary32Rounding::NearestTiesEven,
+                            limit,
+                            MATHEMATICAL_NEAR_PROJECTION_WORK,
+                        )
+                        .map_err(|why| format!("enclosed preparation: {why:?}"))?,
+                    ))
+                } else {
+                    None
+                },
+                encoding: if algorithm == NearQuantityAlgorithm::EnclosedBinary32 {
+                    PreparedNearEncoding::enclosed()
+                } else {
+                    PreparedNearEncoding::new()
+                }
+                .map_err(|why| format!("numeric/near-output-preparation@1: {why:?}"))?,
             }),
             staged: false,
             complete: false,
@@ -153,10 +172,34 @@ impl NearQuantityBack {
         })
     }
     pub fn retained_capacity_bytes(&self) -> usize {
-        core::mem::size_of::<NearState>() + self.state.encoding.prepared_heap_bytes()
+        core::mem::size_of::<NearState>()
+            + self.state.encoding.prepared_heap_bytes()
+            + self
+                .state
+                .enclosed
+                .as_ref()
+                .map_or(0, |p| p.retained_payload_bytes())
     }
-    pub const fn output_bound() -> u32 {
-        NUMERICAL_NEAR_MAX_BYTES
+    pub fn output_bound(&self) -> u32 {
+        if self.state.enclosed.is_some() {
+            MATHEMATICAL_NEAR_EVIDENCE_MAX_BYTES as u32
+        } else {
+            NUMERICAL_NEAR_MAX_BYTES
+        }
+    }
+    pub fn input_bound(&self) -> u32 {
+        if self.state.enclosed.is_some() {
+            MATHEMATICAL_QUANTITY_MAX_ENCODED_BYTES as u32
+        } else {
+            QUANTITY_VALUE_MAX_ENCODED_BYTES as u32
+        }
+    }
+    pub fn frame_bound(&self) -> usize {
+        if self.state.enclosed.is_some() {
+            MATHEMATICAL_NEAR_EVIDENCE_MAX_BYTES
+        } else {
+            32 * 1024
+        }
     }
     // This computes from the actual input, not a startup-frozen receipt.
     #[inline(never)]
@@ -170,6 +213,15 @@ impl NearQuantityBack {
         staging: Option<&mut [u8]>,
     ) -> Result<usize, NearRefusal> {
         let mut work = ExactNumericWork::new(NEAR_NUMERICAL_WORK);
+        if let Some(projection) = self.state.enclosed.as_mut() {
+            return enclosed::evaluate(
+                projection,
+                &mut self.state.encoding,
+                self.state.requested_limit,
+                bytes,
+                staging,
+            );
+        }
         let view = QuantityValueProfile::Exact
             .decode(QUANTITY_INFO_ID, bytes, &mut work)
             .map_err(|why| match why {
@@ -197,6 +249,7 @@ impl NearQuantityBack {
             return Err(NearRefusal::Physical);
         }
         let projected = match self.state.algorithm {
+            NearQuantityAlgorithm::EnclosedBinary32 => return Err(NearRefusal::Lifecycle),
             NearQuantityAlgorithm::ExactRational => None,
             NearQuantityAlgorithm::Binary32 => Some(
                 PreparedQuantityBinary32Projection::prepare(
@@ -311,21 +364,15 @@ impl ProjectionIds {
         }
     }
 }
-fn checked_report<'a, D: ProjectionDomain<Detail: evidence::Detail>, P: ProjectionPolicy<D>>(
+fn report_input<'a, D: ProjectionDomain>(
     domain: &'a D,
-    policy: &'a P,
     source: &'a D::Source,
     target: &'a D::Target,
     facts: &'a [ProjectionFact<'a, D>],
     ids: &'a ProjectionIds,
-    capture: Option<&mut evidence::Capture<'_>>,
-) -> Result<(), NearRefusal> {
-    // Zero-loss reports also require the actual consuming parameters to pass.
-    if !policy.permits(source, target, facts) {
-        return Err(NearRefusal::Tolerance);
-    }
+) -> ProjectionInput<'a, D> {
     let id = |s: &'a [u8]| text(core::str::from_utf8(s).unwrap());
-    let input = ProjectionInput {
+    ProjectionInput {
         basis: ProjectionBasis {
             report: id(&ids.report),
             source: id(&ids.source),
@@ -344,7 +391,22 @@ fn checked_report<'a, D: ProjectionDomain<Detail: evidence::Detail>, P: Projecti
         selected_attempt: None,
         mechanism: ProjectionMechanism::Completed,
         diagnostics: &[],
-    };
+    }
+}
+fn checked_report<'a, D: ProjectionDomain<Detail: evidence::Detail>, P: ProjectionPolicy<D>>(
+    domain: &'a D,
+    policy: &'a P,
+    source: &'a D::Source,
+    target: &'a D::Target,
+    facts: &'a [ProjectionFact<'a, D>],
+    ids: &'a ProjectionIds,
+    capture: Option<&mut evidence::Capture<'_>>,
+) -> Result<(), NearRefusal> {
+    // Zero-loss reports also require the actual consuming parameters to pass.
+    if !policy.permits(source, target, facts) {
+        return Err(NearRefusal::Tolerance);
+    }
+    let input = report_input(domain, source, target, facts, ids);
     if let Some(capture) = capture {
         return capture.encode(domain, policy, input);
     }
@@ -419,3 +481,6 @@ impl ProjectionPolicy<ExactNearDomain> for ExactNearDomain {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod qualified_source_tests;

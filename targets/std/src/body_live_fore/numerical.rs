@@ -1,6 +1,9 @@
 //! A real numerical producer queue scoped to one sealed ordinary Each Plan.
 use super::*;
 impl BodyLiveForeQueue {
+    pub(crate) fn quantity_profile(&self) -> conduit_core::QuantityValueProfile {
+        self.quantity_profile
+    }
     pub(crate) fn projection_frames(&self) -> Option<&crate::numerical_fore::ProjectionFrames> {
         self.control.projections.as_ref()
     }
@@ -16,6 +19,15 @@ impl BodyLiveForeQueue {
             return Err("numerical Fore requires Each activation".into());
         };
         crate::flow_activation::validate_near_each(plan, each)?;
+        let quantity_profile = if each.selected_plan.fragments[0].placements[0]
+            .kind_id
+            .as_str()
+            == conduit_semantic_catalog::ENCLOSED_NEAR_KIND
+        {
+            conduit_core::QuantityValueProfile::Mathematical
+        } else {
+            conduit_core::QuantityValueProfile::Decimal
+        };
         let maximum_items = each.limits.maximum_items;
         if queue_slots == 0
             || queue_slots > MAX_LIVE_FORE_SLOTS
@@ -36,7 +48,12 @@ impl BodyLiveForeQueue {
             || port.item_capacity != 1
             || port.value_kind.as_str() != conduit_core::QUANTITY_INFO_ID
             || port.byte_capacity == 0
-            || port.byte_capacity as usize > conduit_core::QUANTITY_VALUE_MAX_ENCODED_BYTES
+            || port.byte_capacity as usize
+                > if quantity_profile == conduit_core::QuantityValueProfile::Mathematical {
+                    quantity_profile.maximum_encoded_bytes()
+                } else {
+                    conduit_core::QUANTITY_VALUE_MAX_ENCODED_BYTES
+                }
         {
             return Err("numerical Fore requires one finite local Quantity Flow".into());
         }
@@ -53,6 +70,7 @@ impl BodyLiveForeQueue {
             maximum_items,
             control,
             initial: None,
+            quantity_profile,
             resident_chat: false,
             wait_timeout: None,
             state: Arc::new(Mutex::new(QueueState {

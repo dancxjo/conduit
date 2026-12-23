@@ -61,9 +61,9 @@ impl ObservedNear {
         for _ in 0..frames.0.committed.len() {
             let mut bytes = Vec::new();
             bytes
-                .try_reserve_exact(NumericalProjectionReplay::MAX_BYTES)
+                .try_reserve_exact(inner.frame_bound())
                 .map_err(|_| "projection frame reservation failed")?;
-            bytes.resize(NumericalProjectionReplay::MAX_BYTES, 0);
+            bytes.resize(inner.frame_bound(), 0);
             buffers.push(bytes);
         }
         frames

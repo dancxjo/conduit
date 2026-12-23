@@ -7,12 +7,16 @@ use std::{
 };
 
 fn run(input: &str, name: &str, success: bool) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("numerical-inputs-{}-{name}", std::process::id()));
     let plot =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plots/quantity-projection/main.conduit");
+    run_plot(input, name, success, &plot)
+}
+
+fn run_plot(input: &str, name: &str, success: bool, plot: &Path) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("numerical-inputs-{}-{name}", std::process::id()));
     let mut child = Command::new(env!("CARGO_BIN_EXE_conduit"))
         .arg("run")
-        .arg(&plot)
+        .arg(plot)
         .arg("--artifacts")
         .arg(&dir)
         .stdin(Stdio::piped())
@@ -204,5 +208,85 @@ fn exhausted_play_retains_all_sixty_four_pairs_without_starting_a_successor() {
     assert!(text.contains("invocation 63 child"));
     assert!(dir.join("projection-63.cpe").is_file());
     assert!(!dir.join("projection-64.cpe").exists());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn inspector_rejects_an_exact_result_from_another_producer_allowance() {
+    let dir = run("1.5m\n", "policy", true);
+    let other = dir.join("other.conduit");
+    let source = fs::read_to_string(dir.join("source.conduit")).unwrap();
+    assert!(source.contains("limit = 0.01m"));
+    fs::write(&other, source.replace("limit = 0.01m", "limit = 0.02m")).unwrap();
+    let foreign = run_plot("1.5m\n", "other-policy", true, &other);
+    let read = |dir: &Path| -> serde_json::Value {
+        serde_json::from_slice(&fs::read(dir.join("inputs.json")).unwrap()).unwrap()
+    };
+    let mut inventory = read(&dir);
+    let alternate = read(&foreign);
+    let output = &alternate["pairs"][0]["output"];
+    assert_ne!(inventory["pairs"][0]["output"], *output);
+    inventory["pairs"][0]["output"] = output.clone();
+    let path = dir.join("substituted.json");
+    fs::write(&path, serde_json::to_vec(&inventory).unwrap()).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_conduit"))
+        .arg("inspect")
+        .arg(path)
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(result.stdout.is_empty());
+    // Require the policy check itself to refuse before the inventory digest.
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        error.contains("differs from sealed producer policy"),
+        "{error}"
+    );
+    fs::remove_dir_all(foreign).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn enclosed_each_commits_and_replays_two_symbolic_inputs() {
+    let plot = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../plots/quantity-projection/enclosed.conduit");
+    let dir = run_plot("pi rad\n0 rad\n", "enclosed", true, &plot);
+    assert!(inspect(&dir.join("inputs.json"), true).contains("accepted pairs 2"));
+    for index in 0..2 {
+        let name = format!("projection-{index}.cpe");
+        assert!(verify(&dir, &name, index, true)
+            .contains("numeric/enclosed-quantity-binary32-evidence@1"));
+        verify(&dir, &name, 1 - index, false);
+    }
+    // The consumer's own policy can tighten the bound, never replace it.
+    let required = conduit_std_host::numerical_fore::NumericalReplayWork::required(2, 1);
+    for (index, limit, budget, accepted) in [
+        (0, "0.0000001rad", required, true),
+        (0, "0rad", required, false),
+        (1, "0rad", required, true),
+        (1, "0m", required, false),
+        (1, "0rad", required - 1, false),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_conduit"))
+            .arg("inspect")
+            .arg(dir.join(format!("projection-{index}.cpe")))
+            .arg("--inputs")
+            .arg(dir.join("inputs.json"))
+            .arg("--invocation")
+            .arg(index.to_string())
+            .arg("--consumer-limit")
+            .arg(limit)
+            .arg("--replay-work")
+            .arg(budget.to_string())
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.success(),
+            accepted,
+            "{index} {limit} {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout.is_empty(), !accepted);
+    }
     fs::remove_dir_all(dir).unwrap();
 }
