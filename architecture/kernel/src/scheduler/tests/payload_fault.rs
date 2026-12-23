@@ -252,3 +252,25 @@ mod rearm {
         assert_eq!(session.kernel().values().used_items(), 0);
     }
 }
+
+#[test]
+fn complete_publication_retains_exactly_one_reference_per_recipient() {
+    let routed = Cell::new(0);
+    let mut kernel = fixture(&routed, 4, 4);
+    assert_eq!(
+        kernel.step(),
+        Ok(SchedulerStatus::Progress { node: NodeId(0) })
+    );
+    assert_eq!(routed.get(), 3);
+    let published = kernel.queue_slots[0].unwrap();
+    assert_eq!(kernel.queue_slots, [Some(published); 3]);
+    assert_eq!(kernel.values().reference_count(published), Ok(3));
+    assert_eq!(kernel.drivers[0].committed, 1);
+    kernel.cancel().unwrap();
+    assert_eq!(
+        kernel.values().reference_count(published),
+        Err(StorageError::StaleReference)
+    );
+    let retired = kernel.try_retire().unwrap_or_else(|_| panic!("cancelled"));
+    assert!(!retired.commit_faulted);
+}
