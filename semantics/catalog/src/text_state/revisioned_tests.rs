@@ -153,6 +153,23 @@ fn semantic_editor_loop_checks_with_exact_ports_and_required_label() {
     let expanded = conduit_plot::expand_canonical_plot(&checked, "editor", &profile).unwrap();
     assert_eq!(expanded.gears.len(), 2);
     assert_eq!(expanded.connections.len(), 2);
+    let durable_source = source.replace(TEXT_EDIT_DOCUMENT_KIND, KEEP_BODY_DOCUMENT_KIND);
+    let durable = conduit_plot::check_syntax_document(
+        &conduit_plot::parse_syntax_document(&durable_source),
+        &startup,
+    )
+    .unwrap();
+    let durable = conduit_plot::expand_canonical_plot(&durable, "editor", &profile).unwrap();
+    assert_eq!(durable.connections.len(), 2);
+    assert!(durable
+        .gears
+        .iter()
+        .any(|gear| gear.kind_id.as_str() == KEEP_BODY_DOCUMENT_KIND));
+    assert!(!durable
+        .gears
+        .iter()
+        .any(|gear| gear.kind_id.as_str() == TEXT_EDIT_DOCUMENT_KIND));
+
     assert!(conduit_plot::check_syntax_document(
         &conduit_plot::parse_syntax_document(
             &source.replace("face/editor(\"Message\")", "face/editor")

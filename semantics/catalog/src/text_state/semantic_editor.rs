@@ -4,6 +4,8 @@ use conduit_core::{KindSemanticLaw, KindTerminalBehavior};
 
 pub const TEXT_EDIT_DOCUMENT_KIND: &str = "text/edit-document";
 pub const TEXT_EDIT_DOCUMENT_REVISION: &str = "conduit.text/edit-document@1";
+pub const KEEP_BODY_DOCUMENT_KIND: &str = "keep/body-document";
+pub const KEEP_BODY_DOCUMENT_REVISION: &str = "conduit.keep/body-document@1";
 pub const FACE_EDITOR_KIND: &str = "face/editor";
 pub const FACE_EDITOR_REVISION: &str = "conduit.face/editor@1";
 
@@ -49,6 +51,16 @@ pub fn text_edit_document_semantic_contract() -> Kind {
     contract
 }
 
+/// The initialized value is used only when this Body has no committed generation.
+/// Each Current acknowledges a durable replacement, including its exact revision.
+/// Distinct Kind identity excludes Play-only editor Backs from this contract.
+pub fn keep_body_document_semantic_contract() -> Kind {
+    let mut contract = text_edit_document_semantic_contract();
+    contract.kind_id = kind_id(KEEP_BODY_DOCUMENT_KIND);
+    contract.kind_contract_revision = KEEP_BODY_DOCUMENT_REVISION.into();
+    contract
+}
+
 pub fn face_editor_semantic_contract() -> Kind {
     let configuration = crate::data_label_configuration();
     Kind {
@@ -80,20 +92,23 @@ pub(super) fn install(
     profile: &mut conduit_plot::ProfileCatalog,
 ) -> Result<(), alloc::string::String> {
     use conduit_plot::{KindSignature, StartupParameterSignature};
-    startup.insert(KindSignature {
-        kind: TEXT_EDIT_DOCUMENT_KIND.into(),
-        startup_parameters: vec![StartupParameterSignature {
-            name: "maximum-bytes".into(),
-            value_type: "Count".into(),
-            default: Some("256".into()),
-        }],
-    })?;
+    for kind in [TEXT_EDIT_DOCUMENT_KIND, KEEP_BODY_DOCUMENT_KIND] {
+        startup.insert(KindSignature {
+            kind: kind.into(),
+            startup_parameters: vec![StartupParameterSignature {
+                name: "maximum-bytes".into(),
+                value_type: "Count".into(),
+                default: Some("256".into()),
+            }],
+        })?;
+    }
     startup.insert(KindSignature {
         kind: FACE_EDITOR_KIND.into(),
         startup_parameters: crate::data_label_startup_signature(),
     })?;
     for contract in [
         text_edit_document_semantic_contract(),
+        keep_body_document_semantic_contract(),
         face_editor_semantic_contract(),
     ] {
         profile
