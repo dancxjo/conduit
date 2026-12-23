@@ -237,6 +237,34 @@ fn render_clock_requires_fresh_current_resource_truth() {
 #[test]
 fn ordinary_plot_runs_authored_dsp_blocks_into_admitted_playback() {
     let mut host = host();
+    let fragment = authored_fragment(&host);
+    let control = RunControl::default();
+    let mut timer = StopAfterFourBlocks {
+        control: control.clone(),
+        now_millis: 0,
+        request_id: Some(RunControlRequestId::new("stop-authored-dsp-proof").unwrap()),
+    };
+    let report = host
+        .run_fragment_controlled_to(
+            fragment,
+            &mut Vec::with_capacity(2048),
+            &mut timer,
+            &control,
+        )
+        .unwrap();
+    let kernel = report.kernel.unwrap();
+    assert_eq!(kernel.post_play_start_allocations, 0);
+    assert_eq!(kernel.playback.len(), 1);
+    assert_eq!(
+        kernel.playback[0].lifecycle,
+        PlaybackLifecycle::StoppedClosed
+    );
+    assert_eq!(kernel.playback[0].metrics.blocks_committed, 4);
+    assert_eq!(kernel.playback[0].metrics.frames_committed, 960);
+    assert_eq!(kernel.playback[0].metrics.underruns, 0);
+}
+
+fn authored_fragment(host: &StdHost) -> conduit_core::PlanFragment {
     let source =
         "plot instrument {\n render: audio/render-demand\n instrument: audio/dsp/render-periodic\n output: audio/play\n render.demand >> instrument.render\n instrument.audio >> output.audio\n}\n";
     let mut startup = conduit_plot::StartupCatalog::new();
@@ -276,28 +304,88 @@ fn ordinary_plot_runs_authored_dsp_blocks_into_admitted_playback() {
     assert!(instrument.host_calls.is_empty());
     assert!(instrument.authority.is_empty());
 
-    let control = RunControl::default();
-    let mut timer = StopAfterFourBlocks {
-        control: control.clone(),
-        now_millis: 0,
-        request_id: Some(RunControlRequestId::new("stop-authored-dsp-proof").unwrap()),
-    };
+    fragment
+}
+
+#[path = "../../tests/dsp_package_frames/instrument/reference.rs"]
+mod reference;
+
+#[derive(Default)]
+struct OfflineClock {
+    now: Duration,
+    first_wait: Option<std::time::Instant>,
+    waits: usize,
+}
+
+impl TimerAdapter for OfflineClock {
+    fn wait(&mut self, duration: Duration) {
+        self.first_wait.get_or_insert_with(std::time::Instant::now);
+        self.now += duration;
+        self.waits += 1;
+    }
+
+    fn monotonic_now_ms(&mut self) -> Option<u64> {
+        Some(self.now.as_millis() as u64)
+    }
+
+    fn monotonic_now_micros(&mut self) -> Option<u64> {
+        Some(self.now.as_micros() as u64)
+    }
+}
+
+#[test]
+#[ignore = "full installed window through cargo xtask check dsp-instrument-timing"]
+fn installed_instrument_commits_the_complete_reference_window() {
+    use conduit_semantic_catalog::{AUDIO_RENDER_MAXIMUM_BLOCKS, DSP_DEMAND_MAXIMUM_FRAMES};
+    use sha2::{Digest, Sha256};
+
+    let mut host = host();
+    let fragment = authored_fragment(&host);
+    let mut timer = OfflineClock::default();
     let report = host
         .run_fragment_controlled_to(
             fragment,
-            &mut Vec::with_capacity(2048),
+            &mut std::io::sink(),
             &mut timer,
-            &control,
+            &RunControl::default(),
         )
         .unwrap();
+    let elapsed = timer.first_wait.expect("render clock wait").elapsed();
+    assert!(
+        matches!(
+            report.observations.last().map(|item| &item.kind),
+            Some(conduit_core::ObservationKind::PlanTerminal {
+                disposition: TerminalDisposition::Completed
+            })
+        ),
+        "{:?}",
+        report.observations.last()
+    );
     let kernel = report.kernel.unwrap();
     assert_eq!(kernel.post_play_start_allocations, 0);
-    assert_eq!(kernel.playback.len(), 1);
+    let [sink] = kernel.playback.as_slice() else {
+        panic!("one admitted sink")
+    };
+    assert_eq!(sink.lifecycle, PlaybackLifecycle::StoppedClosed);
     assert_eq!(
-        kernel.playback[0].lifecycle,
-        PlaybackLifecycle::StoppedClosed
+        sink.metrics.blocks_committed,
+        u32::from(AUDIO_RENDER_MAXIMUM_BLOCKS)
     );
-    assert_eq!(kernel.playback[0].metrics.blocks_committed, 4);
-    assert_eq!(kernel.playback[0].metrics.frames_committed, 960);
-    assert_eq!(kernel.playback[0].metrics.underruns, 0);
+    assert_eq!(
+        sink.metrics.frames_committed,
+        u64::from(DSP_DEMAND_MAXIMUM_FRAMES)
+    );
+    assert_eq!(sink.metrics.underruns, 0);
+
+    let mut reference = vec![(0, 0); 61_440];
+    reference::reference_window(48_000 * 256 / 440, &mut reference, 61_440, 384, 768);
+    let mut hash = Sha256::new();
+    for (sample, _) in reference {
+        hash.update(sample.to_le_bytes());
+        hash.update(sample.to_le_bytes());
+    }
+    assert_eq!(sink.committed_pcm_sha256, format!("{:x}", hash.finalize()));
+    eprintln!("offline installed instrument: {} frames, {} waits, {:?} virtual, {elapsed:?} first wait through report ({:.0} frames/s), PCM {}",
+        sink.metrics.frames_committed, timer.waits, timer.now,
+        f64::from(DSP_DEMAND_MAXIMUM_FRAMES) / elapsed.as_secs_f64(), sink.committed_pcm_sha256);
 }

@@ -72,4 +72,22 @@ pub const INSTRUMENT_TIMING: &[Step] = &[
             "--nocapture",
         ],
     ),
+    Step::new(
+        "dsp.instrument-installed-timing",
+        "Measure the complete installed Play with a simulated clock and sink",
+        "cargo",
+        &[
+            "test",
+            "--locked",
+            "--release",
+            "-p",
+            "conduit-std-host",
+            "--lib",
+            "installed_std_tests::instrument_conformance::installed_instrument_commits_the_complete_reference_window",
+            "--",
+            "--exact",
+            "--ignored",
+            "--nocapture",
+        ],
+    ),
 ];

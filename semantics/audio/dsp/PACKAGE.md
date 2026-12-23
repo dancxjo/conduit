@@ -197,6 +197,12 @@ tail. A separate offline run carries the installed seed through 256 consecutive
 arithmetic. Its timer covers demand construction, staging, PCM decode, copy
 and commit. It excludes preparation, reference comparison, scheduling and
 device delivery. The 5 ms counts measure offline block cost only.
+The installed comparison runs the checked render clock, instrument and
+playback Plot to completion with a simulated timer and sink. It compares
+the digest of all committed stereo bytes with the same independent reference
+and checks the kernel allocation count. Timing starts at the first virtual
+wait and ends after the final report, including scheduling and sink work.
+This comparison cannot establish physical delivery or device underruns.
 
 The demand transaction accepts contiguous `AudioRenderDemand` intervals
 on one clock, with a finite admitted frame budget. It stages PCM16 at 48 kHz
