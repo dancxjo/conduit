@@ -34,6 +34,9 @@ fn node(value: &PortableExpressionNode) -> Result<(), String> {
         Op::Input | Op::Local(_) | Op::Literal(_) | Op::CanonicalLiteral(_) | Op::Constant(_) => {
             Ok(())
         }
+        Op::QualifiedQuantity { .. } => {
+            Err("std/source-expression/qualified-computation-witness-unavailable@1".into())
+        }
         Op::ValueContract { value, .. }
         | Op::Projection { value, .. }
         | Op::Unary { operand: value, .. }

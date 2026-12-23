@@ -263,6 +263,7 @@ fn checked_samples_arm_retains_one_weighted_sum_and_one_difference() {
             Op::Projection { value, .. }
             | Op::Unary { operand: value, .. }
             | Op::Variant { payload: value, .. }
+            | Op::QualifiedQuantity { value, .. }
             | Op::ValueContract { value, .. } => work(value, counts),
             Op::Record(fields) => {
                 for (_, field) in fields {

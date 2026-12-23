@@ -114,6 +114,7 @@ pub(crate) fn offer(
     if matches!(
         program.root.operation,
         conduit_plot::PortableExpressionOperation::ValueContract { .. }
+            | conduit_plot::PortableExpressionOperation::QualifiedQuantity { .. }
     ) {
         return Err("browser/value-contract-expression-profile-unavailable@1".into());
     }

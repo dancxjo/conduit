@@ -33,6 +33,7 @@ pub(super) fn property(
     if !matches!(
         program.root.operation,
         conduit_plot::PortableExpressionOperation::ValueContract { .. }
+            | conduit_plot::PortableExpressionOperation::QualifiedQuantity { .. }
     ) {
         return Ok(None);
     }
