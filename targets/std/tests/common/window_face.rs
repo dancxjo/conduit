@@ -1,16 +1,13 @@
 //! Synthetic correlation across capture sessions. This is a deterministic
 //! repeat-input check, not a speaker threshold or evidence of identification.
 use super::{ExactVectorManifest, VectorSearchValue};
+use crate::{checked, proof};
 use conduit_chat::{prepare_private_human_turns, ChatFaceConfiguration, ChatFaceState};
 use conduit_std_host::hosted_microphone::{
     FiniteCaptureSource, PlaybackEchoTurn, QualifiedRecognitionInterval,
 };
-#[path = "gallery_expression.rs"]
-mod checked;
 #[path = "gallery_graphics.rs"]
 mod graphics;
-#[path = "../../../../plots/live-conversation/proof/familiarity.rs"]
-mod proof;
 use crate::{face_fixture, scanout};
 use conduit_std_host::spoken_face_mask::{
     CapturedChatTurn, SpokenFaceSession, SpokenRecognitionInteraction,

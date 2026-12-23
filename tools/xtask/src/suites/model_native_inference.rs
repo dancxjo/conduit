@@ -151,6 +151,7 @@ pub const WINDOW: &[Step] = &[
             "--test",
             "model_infer_window",
             "--",
+            "--show-output",
             "--include-ignored",
             "--test-threads=1",
         ],
@@ -188,6 +189,7 @@ mod tests {
             .windows(2)
             .any(|v| v == ["--test", "model_infer_window"]));
         assert!(play.args.contains(&"--include-ignored"));
+        assert!(play.args.contains(&"--show-output"));
         assert!(capture
             .args
             .contains(&"selected_window_runs_in_the_sealed_worker"));

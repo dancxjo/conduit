@@ -34,8 +34,14 @@ use conduit_core::*;
 use conduit_data::*;
 use conduit_plot::rust_binding::{BoundedBytes, BoundedSequence, NativeRustBinding};
 use conduit_std_host::{hosted_native_model::prepare_native_model, ExternalForeInput};
+#[path = "common/gallery_expression.rs"]
+mod checked;
+#[path = "../../../plots/live-conversation/proof/familiarity.rs"]
+mod proof;
 #[path = "common/window_resource.rs"]
 mod window_resource;
+#[path = "common/window_voices.rs"]
+mod window_voices;
 use window_resource::imported;
 #[path = "common/window_introduction.rs"]
 mod introduction;
@@ -196,63 +202,7 @@ fn window_through_ordinary_play() {
             Some(window.source()),
             producer.qualify(turn.qualified_turn().interval())
         );
-        let input = NamedTensorBundle::from_values(vec![NamedTensor {
-            name: "window".into(),
-            value: TensorValue {
-                element: TensorElement::F32,
-                dimensions: BoundedSequence::try_from_iter([16000, 1]).unwrap(),
-                axes: BoundedSequence::try_from_iter(
-                    [TensorAxisRole::Time, TensorAxisRole::Channel].map(|role| TensorAxis {
-                        role,
-                        identity: None,
-                        unit: None,
-                    }),
-                )
-                .unwrap(),
-                content_digest: tensor_content_digest(&samples),
-                backing: TensorBacking::Inline(BoundedBytes::new(&samples).unwrap()),
-            },
-        }])
-        .unwrap();
-        let inputs = [ExternalForeInput {
-            front_port_id: "inputs".into(),
-            track: ConnectionTrack::Payload,
-            bytes: input.encode().unwrap(),
-        }];
-        let mut sink = model_sink::Sink::new();
-        let mut probe = allocation::Timer::new(&host);
-        let mut events = Vec::new();
-        let result = host.run_external_plot_to(
-            plan.fragments[0].clone(),
-            &inputs,
-            &mut sink,
-            &mut events,
-            &mut probe,
-        );
-        let report = result.unwrap();
-        assert!(matches!(
-            report.observations.last().map(|v| &v.kind),
-            Some(ObservationKind::PlanTerminal {
-                disposition: TerminalDisposition::Completed
-            })
-        ));
-        probe.assert_no_play_allocation();
-        assert_eq!(sink.calls, 1);
-        let output = NamedTensorBundle::decode(&sink.bytes[..sink.length]).unwrap();
-        assert_eq!(output.get().len(), 1);
-        let item = &output.get()[0];
-        assert_eq!(item.name, "features");
-        assert_eq!(item.value.dimensions.as_slice(), [1, 256]);
-        let TensorBacking::Inline(raw) = &item.value.backing else {
-            panic!()
-        };
-        assert_eq!(raw.as_slice().len(), 1024);
-        assert!(raw
-            .as_slice()
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .all(|v| f32::from_le_bytes(*v).is_finite()));
+        let (output, features) = encode(&mut host, &plan, &samples);
         if index == 3 {
             query_turn = Some(turn);
         } else if index == 5 {
@@ -260,19 +210,23 @@ fn window_through_ordinary_play() {
         } else if index == 6 {
             unknown_turn = Some(turn);
         }
-        vectors.push((
-            window.source(),
-            raw.as_slice()
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|b| f32::from_le_bytes(*b))
-                .collect(),
-        ));
+        vectors.push((window.source(), features));
         if let Some(ref first) = prior {
             assert_eq!(first == &output, seed == 1);
         } else {
             prior = Some(output);
+        }
+    }
+    // Only the parent runs the optional device-free comparison. Never
+    // insert its examples into the independently recovered tone gallery.
+    if std::env::var_os(window_gallery::PRODUCER).is_none() {
+        if let Some(path) = std::env::var_os("CONDUIT_TEST_SYNTHETIC_VOICES") {
+            window_voices::compare(
+                &path,
+                [source("boot/enroll"), source("boot/query")],
+                &converter,
+                |samples| encode(&mut host, &plan, samples).1,
+            );
         }
     }
     drop(host);
@@ -285,6 +239,74 @@ fn window_through_ordinary_play() {
         &second_turn.unwrap().qualified_turn(),
         &unknown_turn.unwrap().qualified_turn(),
     );
+}
+
+fn encode(host: &mut host::StdHost, plan: &Plan, samples: &[u8]) -> (NamedTensorBundle, Vec<f32>) {
+    let input = NamedTensorBundle::from_values(vec![NamedTensor {
+        name: "window".into(),
+        value: TensorValue {
+            element: TensorElement::F32,
+            dimensions: BoundedSequence::try_from_iter([16000, 1]).unwrap(),
+            axes: BoundedSequence::try_from_iter(
+                [TensorAxisRole::Time, TensorAxisRole::Channel].map(|role| TensorAxis {
+                    role,
+                    identity: None,
+                    unit: None,
+                }),
+            )
+            .unwrap(),
+            content_digest: tensor_content_digest(samples),
+            backing: TensorBacking::Inline(BoundedBytes::new(samples).unwrap()),
+        },
+    }])
+    .unwrap();
+    let inputs = [ExternalForeInput {
+        front_port_id: "inputs".into(),
+        track: ConnectionTrack::Payload,
+        bytes: input.encode().unwrap(),
+    }];
+    let mut sink = model_sink::Sink::new();
+    let mut probe = allocation::Timer::new(host);
+    let mut events = Vec::new();
+    let result = host.run_external_plot_to(
+        plan.fragments[0].clone(),
+        &inputs,
+        &mut sink,
+        &mut events,
+        &mut probe,
+    );
+    let report = result.unwrap();
+    assert!(matches!(
+        report.observations.last().map(|v| &v.kind),
+        Some(ObservationKind::PlanTerminal {
+            disposition: TerminalDisposition::Completed
+        })
+    ));
+    probe.assert_no_play_allocation();
+    assert_eq!(sink.calls, 1);
+    let output = NamedTensorBundle::decode(&sink.bytes[..sink.length]).unwrap();
+    assert_eq!(output.get().len(), 1);
+    let item = &output.get()[0];
+    assert_eq!(item.name, "features");
+    assert_eq!(item.value.dimensions.as_slice(), [1, 256]);
+    let TensorBacking::Inline(raw) = &item.value.backing else {
+        panic!()
+    };
+    assert_eq!(raw.as_slice().len(), 1024);
+    assert!(raw
+        .as_slice()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .all(|v| f32::from_le_bytes(*v).is_finite()));
+    let features = raw
+        .as_slice()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
+        .collect();
+    (output, features)
 }
 
 fn tone(seed: i32) -> Vec<i16> {
