@@ -65,6 +65,7 @@ impl PatchbayApplicationPort {
         let mut bounds_error = None;
         let mut checked_subjects = 0;
         let mut subject_order = SubjectOrder::default();
+        let mut next_disclosure = 0;
         let body = format!("body/{}", body.as_str());
         // Source subjects already belong to the observation. Seeding these
         // preserves the shared emitter's existing subject/disclosure decision.
@@ -184,10 +185,9 @@ impl PatchbayApplicationPort {
                         && indexed.relationships.contains_all(content.relationships)
                         && indexed.properties.contains_all(content.properties)
                         && content.texts.iter().all(|item| face.text.contains(item))
-                        && content
-                            .disclosures
-                            .iter()
-                            .all(|item| face.disclosures.contains(item))
+                        && content.disclosures.iter().all(|item| {
+                            contains_from(&face.disclosures, item, &mut next_disclosure)
+                        })
                         && face
                             .actions
                             .iter()
@@ -213,6 +213,23 @@ impl PatchbayApplicationPort {
         }
     }
 }
+
+// The two projections often emit disclosures in the same order. Prefer the
+// suffix following the last match, then check the prefix for reordered facts.
+// Each query still compares complete values and visits each entry at most once.
+fn contains_from<T: PartialEq>(values: &[T], value: &T, next: &mut usize) -> bool {
+    let (before, after) = values.split_at(*next);
+    if let Some(offset) = after.iter().position(|entry| entry == value) {
+        *next += offset + 1;
+        true
+    } else if let Some(offset) = before.iter().position(|entry| entry == value) {
+        *next = offset + 1;
+        true
+    } else {
+        false
+    }
+}
+
 /// Index the emitter's append-only subject identities by exact string order.
 struct SubjectOrder {
     offsets: [u16; conduit_face::MAX_FACE_SUBJECTS],
@@ -323,6 +340,20 @@ fn contains(face: &Face, fragment: &FaceFragment) -> bool {
 mod tests {
     use super::*;
     use conduit_core::{ActivePlayId, CheckedPlotId, PlanId};
+    #[test]
+    fn disclosure_cursor_checks_ordered_and_reordered_exact_values() {
+        let values = [("one", 0), ("two", 1), ("three", 2)];
+        let mut next = 0;
+        assert!(contains_from(&values, &values[0], &mut next));
+        assert_eq!(next, 1);
+        assert!(contains_from(&values, &values[2], &mut next));
+        assert_eq!(next, values.len());
+        assert!(contains_from(&values, &values[1], &mut next));
+        assert_eq!(next, 2);
+        assert!(contains_from(&values, &values[1], &mut next));
+        assert!(!contains_from(&values, &("two", 2), &mut next));
+        assert_eq!(next, 2);
+    }
     #[test]
     fn later_checkpoint_cannot_reuse_an_earlier_identity_with_changed_facts() {
         use conduit_face::{FaceRole, FaceSubject};
