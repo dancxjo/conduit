@@ -16,6 +16,7 @@ use crate::{
 #[cfg(feature = "alloc")]
 mod confirmed_delivery;
 mod fanout_storage;
+mod payload_fault;
 mod generated_value_envelope;
 mod host_alias;
 mod host_cancellation;
