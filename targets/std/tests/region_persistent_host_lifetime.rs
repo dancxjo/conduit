@@ -227,7 +227,10 @@ mod fixture {
             StepOutcome::Progress
         }
         fn step_committed(&mut self) {
-            if self.source {
+            if self.source && !self.sent {
+                if let Some(timing) = &self.counts.timing {
+                    timing.committed(self.byte);
+                }
                 self.sent = true;
             }
         }

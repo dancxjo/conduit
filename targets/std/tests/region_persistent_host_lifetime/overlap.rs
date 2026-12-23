@@ -3,13 +3,9 @@
 use super::*;
 use std::sync::OnceLock;
 
-#[derive(Debug, Clone, Copy)]
-struct Interval {
-    tid: libc::pid_t,
-    start_ns: u64,
-    end_ns: u64,
-    cpu_ns: u64,
-}
+use conduit_observatory::lane_evidence::{
+    render_lane_evidence, LaneEvidence, WorkerInterval as Interval,
+};
 
 fn now(clock: libc::clockid_t) -> u64 {
     let mut value = libc::timespec {
@@ -22,8 +18,13 @@ fn now(clock: libc::clockid_t) -> u64 {
 }
 
 #[derive(Default)]
-pub(super) struct Timing([OnceLock<Interval>; 2]);
+pub(super) struct Timing([OnceLock<Interval>; 2], [OnceLock<u64>; 2]);
 impl Timing {
+    pub(super) fn committed(&self, seed: u8) {
+        self.1[usize::from(seed - 42)]
+            .set(now(libc::CLOCK_MONOTONIC))
+            .expect("duplicate payload commit");
+    }
     pub(super) fn compute(&self, seed: u8) -> u8 {
         let slot = &self.0[usize::from(seed - 42)];
         // SAFETY: gettid takes no arguments and reads the calling thread ID.
@@ -39,6 +40,7 @@ impl Timing {
         let cpu_ns = now(libc::CLOCK_THREAD_CPUTIME_ID) - before;
         let end_ns = now(libc::CLOCK_MONOTONIC);
         slot.set(Interval {
+            committed_ns: None,
             tid,
             start_ns,
             end_ns,
@@ -49,36 +51,19 @@ impl Timing {
     }
 }
 
-// A wall intersection can include a descheduled worker. CPU time in excess
-// of the enclosing wall interval requires simultaneous execution. Keep a
-// millisecond of measurement margin and cap credit at the wall intersection.
-fn overlap_ns(a: Interval, b: Interval) -> u64 {
-    if a.tid == b.tid {
-        return 0;
-    }
-    let intersection = a
-        .end_ns
-        .min(b.end_ns)
-        .saturating_sub(a.start_ns.max(b.start_ns));
-    let enclosing = a.end_ns.max(b.end_ns) - a.start_ns.min(b.start_ns);
-    (a.cpu_ns + b.cpu_ns)
-        .saturating_sub(enclosing)
-        .saturating_sub(1_000_000)
-        .min(intersection)
-}
-
 #[test]
 fn wall_overlap_without_concurrent_cpu_is_inconclusive() {
     let a = Interval {
         tid: 1,
+        committed_ns: None,
         start_ns: 0,
         end_ns: 20_000_000,
         cpu_ns: 10_000_000,
     };
     let b = Interval { tid: 2, ..a };
-    assert_eq!(overlap_ns(a, b), 0);
+    assert_eq!(Interval::overlap_ns(a, b), 0);
     assert_eq!(
-        overlap_ns(
+        Interval::overlap_ns(
             a,
             Interval {
                 cpu_ns: 20_000_000,
@@ -88,7 +73,7 @@ fn wall_overlap_without_concurrent_cpu_is_inconclusive() {
         9_000_000
     );
     assert_eq!(
-        overlap_ns(
+        Interval::overlap_ns(
             a,
             Interval {
                 cpu_ns: 20_000_000,
@@ -137,6 +122,7 @@ fn measure(aligned: bool) {
         let plan = service.select_plan_regions(draft, groups, 4096).unwrap();
         assert_eq!(plan.source_document_id, plot.source_document_id);
         service.prepare(plan.clone(), &registry).unwrap();
+        let held = service.current_resource_observations().unwrap();
         let mut execution = service.into_execution().unwrap();
         let play = execution.active_play().clone();
         for _ in 0..3 {
@@ -165,15 +151,93 @@ fn measure(aligned: bool) {
             );
         }
         assert_eq!(counts.dropped.load(Ordering::SeqCst), 4);
-        let [a, b] = counts
-            .timing
-            .as_ref()
-            .unwrap()
-            .0
-            .each_ref()
-            .map(|slot| *slot.get().unwrap());
+        let timing = counts.timing.as_ref().unwrap();
+        let samples = ["test/emit", "test/emit-other"].map(|kind| {
+            let i = usize::from(kind.ends_with("-other"));
+            let mut sample = *timing.0[i].get().unwrap();
+            sample.committed_ns = Some(*timing.1[i].get().unwrap());
+            let fragment = &plan.fragments[0];
+            let source = fragment
+                .placements
+                .iter()
+                .find(|p| p.implementation_id.as_str() == kind)
+                .unwrap();
+            let region = fragment
+                .execution_regions
+                .iter()
+                .find(|r| r.admitted_placements.contains(&source.placement_id))
+                .unwrap();
+            assert!(receipt
+                .workers
+                .iter()
+                .any(|w| w.region_id.as_ref() == Some(&region.region_id)));
+            (&region.region_id, sample)
+        });
+        let [(_, a), (_, b)] = samples;
+        let pool = &plan.fragments[0].execution_regions[0].lane_resource.pool_id;
+        let reservation = [receipt.admission_observations.as_slice(), held.as_slice()]
+            .map(|observations| observations.iter().find(|o| &o.pool_id == pool).unwrap());
+        let view = render_lane_evidence(
+            &plan,
+            LaneEvidence::Linux {
+                reservation,
+                play: &play,
+                samples,
+            },
+        )
+        .unwrap();
+        assert_eq!(view.matches("compute_end_to_commit_ns=").count(), 2);
+        assert!(!view.contains("compute_end_to_commit_ns=missing"));
+        assert_eq!(view.matches("planned_units=").count(), usize::from(lanes));
+        assert_eq!(
+            view.matches("timing=missing").count(),
+            if lanes == 4 { 2 } else { 0 }
+        );
+        assert!(view.contains(&format!("reserved_units={lanes} ")));
+        assert!(render_lane_evidence(
+            &plan,
+            LaneEvidence::Linux {
+                reservation: [reservation[0]; 2],
+                play: &play,
+                samples
+            }
+        )
+        .is_err());
+        println!("{view}");
+        for origin in [
+            LaneEvidence::Fixture,
+            LaneEvidence::Emulator,
+            LaneEvidence::Unsupported,
+            LaneEvidence::Missing,
+        ] {
+            let unavailable = render_lane_evidence(&plan, origin).unwrap();
+            assert!(unavailable.contains("physical_overlap=unavailable"));
+            assert!(!unavailable.contains("overlap_ns="));
+        }
+        let mut stale = play.clone();
+        stale.boot_id = "other".into();
+        assert!(render_lane_evidence(
+            &plan,
+            LaneEvidence::Linux {
+                reservation,
+                play: &stale,
+                samples
+            }
+        )
+        .is_err());
+        let mut invalid = samples;
+        invalid[0].1.committed_ns = Some(0);
+        assert!(render_lane_evidence(
+            &plan,
+            LaneEvidence::Linux {
+                reservation,
+                play: &play,
+                samples: invalid
+            }
+        )
+        .is_err());
         assert_eq!(a.tid == b.tid, lanes == 1);
-        let overlap = overlap_ns(a, b);
+        let overlap = Interval::overlap_ns(a, b);
         if lanes == 1 {
             assert_eq!(overlap, 0);
         }
@@ -184,6 +248,7 @@ fn measure(aligned: bool) {
         } else {
             "inconclusive"
         };
+        assert!(view.contains(&format!("physical_overlap={status} overlap_ns={overlap}")));
         println!("region_cpu aligned={aligned} status={status} lanes={lanes} host={} boot={} source={} plan={} play={} a={a:?} b={b:?} overlap_ns={overlap}",play.host_id.as_str(),play.boot_id.as_str(),plan.source_document_id.as_str(),plan.plan_id.as_str(),play.active_play_id.as_str());
         for worker in &receipt.workers {
             println!(

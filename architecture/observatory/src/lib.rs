@@ -12,6 +12,7 @@ pub use cost_plan_explanation::{render_cost_planned_realizations, render_cost_pl
 mod cost_policy_explanation;
 mod evidence_lineage;
 mod execution_artifact;
+pub mod lane_evidence;
 mod model;
 mod pool_dispatch_explanation;
 pub use pool_dispatch_explanation::render_pool_dispatch;
