@@ -252,7 +252,7 @@ pub mod local_model_proof;
 pub mod local_model_stream_proof;
 mod routed_report;
 mod run_control;
-pub use routed_report::StdRoutedValues;
+pub use routed_report::{StdRoute, StdRouteTarget, StdRoutedValues};
 #[cfg(feature = "local-model-proof")]
 pub mod spoken_birth_journey;
 pub mod state_value;

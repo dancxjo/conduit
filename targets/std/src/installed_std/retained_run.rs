@@ -117,6 +117,7 @@ pub(super) fn finish(
                 .as_mut()
                 .ok_or("missing installed execution report")?;
             kernel.routed_values = Some(crate::StdRoutedValues {
+                play: kernel.active_play_id.clone(),
                 identity,
                 gap: retired.signs.retention_gap(),
                 history: retired
