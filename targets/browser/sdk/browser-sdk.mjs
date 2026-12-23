@@ -59,7 +59,7 @@ setBrowserSdkErrors({ PlanRefusalError, ResourceLossError, InvalidLifecycleError
 export function checkedBrowserExecutionCapabilities(value) {
   // Includes the resident clock and Wallpaper source and Face executors,
   // with a slot for the scoped Stem offer. Membership has a separate inventory.
-  const maximumExecutionCapabilities = 128;
+  const maximumExecutionCapabilities = 129;
   if (value?.schema !== "conduit.browser/body-capabilities@1"
       || !Array.isArray(value.capability_ids)
       || value.capability_ids.length > maximumExecutionCapabilities

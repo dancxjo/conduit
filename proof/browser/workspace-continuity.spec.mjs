@@ -41,13 +41,17 @@ test("Workspace returns a retained Body to its Plots without a parallel applicat
   await enterMemoryText(returnedWorkspace, "r");
 });
 
-test("Memory Lantern recovers the committed document and advances its revision after reload", async ({ page }) => {
+test("Memory Lantern alone recovers the committed document and advances its revision after reload", async ({ page }) => {
   test.setTimeout(20_000 + 2 * BROWSER_COLD_PREPARATION_MS);
   await page.goto(new URL("workspace/", entrance.url).href);
+  await page.getByRole("checkbox", { name: "Startup Chime", exact: true }).uncheck();
+  await page.getByRole("checkbox", { name: "Tutorial", exact: true }).uncheck();
+  await expect(page.getByRole("checkbox", { name: "Memory Lantern", exact: true })).toBeChecked();
   await page.getByRole("button", { name: "Birth Body", exact: true }).click();
   await page.getByRole("button", { name: "wake body", exact: true }).click();
   await waitForWorkspacePreparation(page);
   const first = await page.evaluate(() => globalThis.__conduitWorkspace.current());
+  expect(first.initial_plots).toHaveLength(1);
   const message = "In principio erat Verbum";
   const editor = memoryEditor(page);
   await enterMemoryText(page, "In principio");
@@ -59,10 +63,12 @@ test("Memory Lantern recovers the committed document and advances its revision a
   await page.reload();
   await waitForWorkspacePreparation(page);
   const next = await page.evaluate(() => globalThis.__conduitWorkspace.current());
+  expect(next.initial_plots).toEqual(first.initial_plots);
   expect(next.body_id).toBe(first.body_id);
   expect(next.boot_id).not.toBe(first.boot_id);
   await expect(editor).toHaveValue(message);
   await expect(editor).toHaveAttribute("data-revision", revision);
+  await page.screenshot({ path: test.info().outputPath("lantern-alone-recovered.png"), fullPage: true });
   await enterMemoryText(page, message + ".");
   await expect(editor).toHaveAttribute("data-revision", String(BigInt(revision) + 1n));
 });
