@@ -31,10 +31,12 @@ impl NumericalProjectionReplay {
         input: &[u8],
         output: &[u8],
         staging: &'a mut [u8],
+        work: &mut NumericalReplayWork,
     ) -> Result<&'a [u8], NearRefusal> {
         if input.len() > LIMITS.source_bytes || output.len() > LIMITS.target_bytes {
             return Err(NearRefusal::Extent);
         }
+        work.charge(NumericalReplayWork::REPORT)?;
         let mut capture = Capture {
             input,
             output,
@@ -194,8 +196,18 @@ mod tests {
             let mut replay =
                 NumericalProjectionReplay(NearQuantityBack::new(requested, algorithm).unwrap());
             let mut staging = vec![0; NumericalProjectionReplay::MAX_BYTES];
+            let mut work = NumericalReplayWork::new(NumericalReplayWork::required(0, 4));
+            let mut short = NumericalReplayWork::new(NumericalReplayWork::REPORT - 1);
             let guard = crate::allocation_probe::begin();
-            let frame = replay.reconstruct(&input, &output, &mut staging).unwrap();
+            assert_eq!(
+                replay.reconstruct(&input, &output, &mut staging, &mut short),
+                Err(NearRefusal::Work)
+            );
+            assert_eq!(short.remaining(), NumericalReplayWork::REPORT - 1);
+            assert!(staging.iter().all(|&b| b == 0));
+            let frame = replay
+                .reconstruct(&input, &output, &mut staging, &mut work)
+                .unwrap();
             let view = inspect_projection_evidence(frame).unwrap();
             assert_eq!(view.source_bytes, input);
             assert_eq!(view.target_bytes, Some(output.as_slice()));
@@ -206,20 +218,26 @@ mod tests {
             );
             let n = frame.len();
             assert_eq!(
-                replay.reconstruct(&input, &output, &mut staging[..n - 1]),
+                replay.reconstruct(&input, &output, &mut staging[..n - 1], &mut work),
                 Err(NearRefusal::Extent)
             );
             assert_eq!(
                 replay
-                    .reconstruct(&input, &output, &mut staging[..n])
+                    .reconstruct(&input, &output, &mut staging[..n], &mut work)
                     .unwrap()
                     .len(),
                 n
             );
             output[0] ^= 1;
             assert_eq!(
-                replay.reconstruct(&input, &output, &mut staging),
+                replay.reconstruct(&input, &output, &mut staging, &mut work),
                 Err(NearRefusal::Encoding)
+            );
+            assert_eq!(work.remaining(), 0);
+            output[0] ^= 1;
+            assert_eq!(
+                replay.reconstruct(&input, &output, &mut staging, &mut work),
+                Err(NearRefusal::Work)
             );
             assert_eq!(guard.finish(), 0);
         }

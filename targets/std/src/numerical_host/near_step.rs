@@ -1,5 +1,6 @@
 //! One finite input-consuming numerical projection through the existing kernel.
 mod evidence;
+mod replay_work;
 use super::near_encoding::PreparedNearEncoding;
 use conduit_core::{projection::*, *};
 use conduit_kernel::{
@@ -8,6 +9,7 @@ use conduit_kernel::{
 };
 use conduit_semantic_catalog::{NearQuantityAlgorithm, NUMERICAL_NEAR_MAX_BYTES};
 pub use evidence::NumericalProjectionReplay;
+pub use replay_work::NumericalReplayWork;
 pub const NEAR_NUMERICAL_WORK: u64 = 200_000_000;
 // Decoder/composer/report validation have separate existing finite work meters.
 pub const NEAR_TOTAL_NUMERICAL_WORK: u64 =

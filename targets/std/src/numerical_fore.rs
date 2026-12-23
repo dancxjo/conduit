@@ -1,6 +1,9 @@
 //! Ordinary numerical Fore ownership over one sealed Body Play.
 //! The queue is a producer boundary; scheduling and numeric work stay in the kernel.
-pub use crate::numerical_host::near_step::{NearRefusal, NumericalProjectionReplay};
+use crate::numerical_host::near_step::NEAR_NUMERICAL_WORK;
+pub use crate::numerical_host::near_step::{
+    NearRefusal, NumericalProjectionReplay, NumericalReplayWork,
+};
 use crate::{
     body_execution::{BodyForeOutputAdapter, BodyRunReport, BodyRunRequest},
     BodyLiveForeAdmission, BodyLiveForeQueue, ExternalForeDelivery, RunControl,
@@ -78,23 +81,35 @@ impl NumericalVerifier {
         else {
             return Err("numerical Fore has no sealed physical limit".into());
         };
-        let limit =
-            RationalQuantity::from_quantity(limit.value(), &mut ExactNumericWork::new(200_000_000))
-                .map_err(error)?;
+        let limit = RationalQuantity::from_quantity(
+            limit.value(),
+            &mut ExactNumericWork::new(NEAR_NUMERICAL_WORK),
+        )
+        .map_err(error)?;
         let verifier =
             PreparedNearQuantityVerifier::new(&conduit_semantic_catalog::near_quantity_type())
                 .map_err(error)?;
         Ok(Self { verifier, limit })
     }
 
-    pub fn verify_pair(&self, input: &[u8], output: &[u8]) -> Result<VerifiedNearQuantity, String> {
+    pub fn verify_pair(
+        &self,
+        input: &[u8],
+        output: &[u8],
+        work: &mut NumericalReplayWork,
+    ) -> Result<VerifiedNearQuantity, String> {
+        work.charge(NumericalReplayWork::PAIR)
+            .map_err(|e| e.name())?;
         let quantity = Quantity::decode(input).map_err(error)?;
         if quantity.encode() != input {
             return Err("noncanonical numerical input".into());
         }
         let verified = self.verify_digest(semantic_digest(QUANTITY_INFO_ID, input), output)?;
-        if RationalQuantity::from_quantity(quantity, &mut ExactNumericWork::new(200_000_000))
-            .map_err(error)?
+        if RationalQuantity::from_quantity(
+            quantity,
+            &mut ExactNumericWork::new(NEAR_NUMERICAL_WORK),
+        )
+        .map_err(error)?
             != verified.source()
         {
             return Err("numerical output source differs from input".into());
@@ -113,7 +128,7 @@ impl NumericalVerifier {
                 QUANTITY_INFO_ID,
                 self.limit,
                 Some(source),
-                &mut ExactNumericWork::new(200_000_000),
+                &mut ExactNumericWork::new(NEAR_NUMERICAL_WORK),
             )
             .map_err(error)
     }

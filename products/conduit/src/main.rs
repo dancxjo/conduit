@@ -542,9 +542,14 @@ fn main() {
             format,
             output,
         }) => plot_diagram::run(&plot, format, output.as_deref()),
-        Some(cli::Command::Inspect { thing, inputs, invocation }) => match (inputs, invocation) {
-            (None,None) => inspection::inspect(&thing),
-            (Some(path),Some(index)) => inspection::replay(&thing,&path,index),
+        Some(cli::Command::Inspect {
+            thing,
+            inputs,
+            invocation,
+            replay_work,
+        }) => match (inputs, invocation) {
+            (None, None) => inspection::inspect(&thing),
+            (Some(path), Some(index)) => inspection::replay(&thing, &path, index, replay_work),
             _ => Err("numerical inspection requires both inputs and invocation".into()),
         }.map(|rendered| {
             print!("{rendered}");

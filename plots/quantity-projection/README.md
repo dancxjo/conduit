@@ -49,3 +49,12 @@ separate 32 KiB staging buffer. The comparison checks mathematical content.
 Equal inputs under the same policy can have identical frames across Plays.
 The inventory carries the Play identities. A standalone `conduit inspect` of
 a CPE file checks framing only.
+
+To cap replay, add `--replay-work N` to the paired inspection command. The
+inspector reserves two numerical allowances per retained pair for certificate
+verification and independent input conversion, then one sealed producer
+allowance for the selected report. By default it reserves exactly that sum
+and prints it as `reserved limb work`. A smaller cap refuses before checking
+the pairs. A larger cap leaves the producer's original limits unchanged.
+This budget covers numerical limb work. File framing, Plan validation,
+preparation and staging have separate bounds.

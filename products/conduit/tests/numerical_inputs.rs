@@ -84,6 +84,28 @@ fn accepted_pairs_are_ordered_and_rechecked_against_their_child_play() {
     assert!(inspect(&dir.join(frame), true).contains("remain unverified"));
     let replay = verify(&dir, frame, 0, true);
     assert!(replay.contains("Verified Near reconstruction"));
+    let cost = conduit_std_host::numerical_fore::NumericalReplayWork::required(2, 1);
+    assert!(replay.contains(&format!("reserved limb work {cost}")));
+    for limit in [0, cost - 1, cost, u64::MAX] {
+        let result = Command::new(env!("CARGO_BIN_EXE_conduit"))
+            .arg("inspect")
+            .arg(dir.join(frame))
+            .arg("--inputs")
+            .arg(dir.join("inputs.json"))
+            .args(["--invocation", "0", "--replay-work"])
+            .arg(limit.to_string())
+            .output()
+            .unwrap();
+        if limit < cost {
+            assert!(!result.status.success());
+            assert!(result.stdout.is_empty());
+            assert!(String::from_utf8_lossy(&result.stderr)
+                .contains(&format!("requires {cost} limb work units")));
+        } else {
+            assert!(result.status.success());
+            assert_eq!(result.stdout, replay.as_bytes());
+        }
+    }
     assert!(replay.contains("numeric/near-fore-reconstruction@1"));
     verify(&dir, frame, 1, false);
     verify(&dir, frame, 2, false);

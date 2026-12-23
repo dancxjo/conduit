@@ -2,7 +2,7 @@
 //! evidence for the retained prefix, never proof of execution or completion.
 use conduit_body::{BodyPlan, BodyPlayIdentity};
 use conduit_core::*;
-use conduit_std_host::numerical_fore::NumericalProjectionReplay;
+use conduit_std_host::numerical_fore::{NumericalProjectionReplay, NumericalReplayWork};
 use conduit_std_host::{body_execution::BodyRunReport, numerical_fore::NumericalVerifier};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write;
@@ -93,13 +93,13 @@ pub(super) fn encode(
     if bytes.len() > crate::inspection::MAX_ARTIFACT_BYTES {
         return Err("accepted input inventory exceeds inspection bound".into());
     }
-    let (checked, _) = validate(&bytes)?;
+    let (checked, _, mut work) = validate(&bytes, accepted, None)?;
     let mut replay = NumericalProjectionReplay::prepare(&checked.body.plots[0].plan)?;
     let mut staging = vec![0; NumericalProjectionReplay::MAX_BYTES];
     let mut frames = Vec::with_capacity(checked.pairs.len());
     for pair in &checked.pairs {
         let frame = replay
-            .reconstruct(&pair.input, &pair.output, &mut staging)
+            .reconstruct(&pair.input, &pair.output, &mut staging, &mut work)
             .map_err(|e| e.name())?;
         frames.push(frame.to_vec());
     }
@@ -120,11 +120,16 @@ fn activation(body: &BodyPlan) -> Result<&PlannedActivation, String> {
 }
 
 pub(crate) fn inspect(bytes: &[u8]) -> Result<String, String> {
-    validate(bytes).map(|(_, text)| text)
+    validate(bytes, 0, None).map(|(_, text, _)| text)
 }
 
-pub(crate) fn replay(bytes: &[u8], index: u16, frame: &[u8]) -> Result<String, String> {
-    let (inventory, _) = validate(bytes)?;
+pub(crate) fn replay(
+    bytes: &[u8],
+    index: u16,
+    frame: &[u8],
+    maximum: Option<u64>,
+) -> Result<String, String> {
+    let (inventory, _, mut work) = validate(bytes, 1, maximum)?;
     let pair = inventory
         .pairs
         .get(usize::from(index))
@@ -132,18 +137,23 @@ pub(crate) fn replay(bytes: &[u8], index: u16, frame: &[u8]) -> Result<String, S
     let mut replay = NumericalProjectionReplay::prepare(&inventory.body.plots[0].plan)?;
     let mut staging = vec![0; NumericalProjectionReplay::MAX_BYTES];
     let expected = replay
-        .reconstruct(&pair.input, &pair.output, &mut staging)
+        .reconstruct(&pair.input, &pair.output, &mut staging, &mut work)
         .map_err(|e| e.name())?;
     if expected != frame {
         return Err("projection differs from the complete reconstructed report".into());
     }
     Ok(format!(
-        "Verified Near reconstruction for invocation {index} child {}",
-        pair.child.as_str()
+        "Verified Near reconstruction for invocation {index} child {}\nreserved limb work {}",
+        pair.child.as_str(),
+        NumericalReplayWork::required(inventory.accepted, 1)
     ))
 }
 
-fn validate(bytes: &[u8]) -> Result<(Inventory, String), String> {
+fn validate(
+    bytes: &[u8],
+    reports: u16,
+    maximum: Option<u64>,
+) -> Result<(Inventory, String, NumericalReplayWork), String> {
     let inventory: Inventory = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
     let body = &inventory.body;
     body.verify_seal()
@@ -156,6 +166,13 @@ fn validate(bytes: &[u8]) -> Result<(Inventory, String), String> {
     {
         return Err("invalid numerical Play or accepted input count".into());
     }
+    let required = NumericalReplayWork::required(inventory.accepted, reports);
+    if maximum.is_some_and(|limit| limit < required) {
+        return Err(format!(
+            "numerical replay requires {required} limb work units"
+        ));
+    }
+    let mut work = NumericalReplayWork::new(required);
     let plan = &body.plots[0].plan;
     let verifier = NumericalVerifier::prepare(plan)?;
     let fragment = &each.selected_plan.fragments[0];
@@ -191,7 +208,7 @@ fn validate(bytes: &[u8]) -> Result<(Inventory, String), String> {
                 return Err("numerical value exceeds sealed Fore extent".into());
             }
         }
-        let verified = verifier.verify_pair(&pair.input, &pair.output)?;
+        let verified = verifier.verify_pair(&pair.input, &pair.output, &mut work)?;
         writeln!(
             result,
             "invocation {index} child {} input {} bytes output {} bytes {:?}",
@@ -205,5 +222,5 @@ fn validate(bytes: &[u8]) -> Result<(Inventory, String), String> {
     if inventory.digest != digest(&inventory.play, &inventory.pairs) {
         return Err("numerical input inventory digest mismatch".into());
     }
-    Ok((inventory, result))
+    Ok((inventory, result, work))
 }

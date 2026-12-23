@@ -107,6 +107,10 @@ pub(crate) enum Command {
         /// Zero-based accepted invocation for numerical reconstruction.
         #[arg(long, requires = "inputs")]
         invocation: Option<u16>,
+        /// Cap numerical limb work for the complete inventory and one reconstruction.
+        /// Defaults to the exact sum of the required allowances.
+        #[arg(long, requires_all = ["inputs", "invocation"])]
+        replay_work: Option<u64>,
     },
 }
 

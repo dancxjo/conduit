@@ -20,9 +20,15 @@ pub(crate) fn inspect(path: &Path) -> Result<String, String> {
     inspect_json(path, &bytes)
 }
 
-pub(crate) fn replay(path: &Path, inputs: &Path, index: u16) -> Result<String, String> {
+pub(crate) fn replay(
+    path: &Path,
+    inputs: &Path,
+    index: u16,
+    maximum: Option<u64>,
+) -> Result<String, String> {
     let bytes = read_bounded(path)?;
-    let verified = crate::numerical_run::inputs::replay(&read_bounded(inputs)?, index, &bytes)?;
+    let verified =
+        crate::numerical_run::inputs::replay(&read_bounded(inputs)?, index, &bytes, maximum)?;
     let rendered = projection::render_verified(&bytes)?;
     Ok(format!("{verified}\n{rendered}"))
 }
