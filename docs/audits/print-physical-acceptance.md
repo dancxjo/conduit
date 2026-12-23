@@ -16,6 +16,14 @@ exactly-once physical delivery. The suite performs no
 print I/O. The fixture provider is explicitly a protocol model; it does not
 install or impersonate an effectful `print/submit` Host Back.
 
+The deterministic model uses a monochrome A4 provider with long-edge duplex
+and a simplex color provider with A4 and Letter. A3 and color duplex retain
+both provider refusals without constructing an empty pool. Each fixture
+document declares two page items. At 5 and 50 ms per impression respectively,
+a 120 ms queue on the monochrome provider makes the color provider faster for
+one copy and the monochrome provider faster for two. Both requests use the
+same Plan and distinct demand digests. These illustrative rates are synthetic.
+
 The ordinary Source example is `plots/print-contract/main.conduit`. Its public
 checker entry is documented in that directory. A clean checker result proves
 Source validity, not printer availability. The default Host currently has no
@@ -45,6 +53,6 @@ facts; lost acknowledgement or provider loss must remain uncertain. Never
 retry an irreversible uncertain print automatically or claim exactly-once
 physical output from an in-memory protocol fence.
 
-Issue #5559 and the physical gate in parent #5229 remain open. This document
+The physical gate from retired issue #5559 remains open under #5229. This document
 records prerequisites and proof boundaries; it does not supply the missing
 adapter, a successful device run or permission to print.
