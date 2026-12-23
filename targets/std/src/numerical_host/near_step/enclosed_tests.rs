@@ -1,17 +1,5 @@
 use super::*;
 
-fn requirements() -> MathematicalEnclosureRequirements {
-    let mut work = ExactNumericWork::new(NEAR_NUMERICAL_WORK);
-    MathematicalEnclosureRequirements {
-        maximum_width: ExactRational::ratio(1, 100_000_000_000_000_000, &mut work).unwrap(),
-        maximum_leaf_width: ExactRational::ratio(1, 100_000_000_000_000_000_000, &mut work)
-            .unwrap(),
-        maximum_constant_terms: 32,
-        maximum_root_refinements: 64,
-        maximum_scratch_payload_bytes: 131072,
-        maximum_retained_payload_bytes: 131072,
-    }
-}
 fn wire(symbolic: bool) -> Vec<u8> {
     let mut work = ExactNumericWork::new(NEAR_NUMERICAL_WORK);
     let value = if symbolic {
@@ -100,4 +88,52 @@ fn replay_requires_the_original_record_and_complete_report_even_for_zero_loss() 
         assert_eq!(work.remaining(), 0);
         assert_eq!(guard.finish(), 0);
     }
+}
+
+#[test]
+fn installed_enclosed_replay_recovers_after_short_work_and_forged_output_without_growth() {
+    let requested = Quantity::parse_plot_literal("0.000001rad").unwrap();
+    let algorithm = NearQuantityAlgorithm::EnclosedBinary32;
+    let input = wire(true);
+    let mut producer = NearQuantityBack::new(requested, algorithm).unwrap();
+    let mut replay = NumericalProjectionReplay::from_test_back(
+        NearQuantityBack::new(requested, algorithm).unwrap(),
+    );
+    let mut verifier =
+        crate::numerical_fore::NumericalVerifier::from_policy(requested, algorithm).unwrap();
+    let mut committed = vec![0; producer.frame_bound()];
+    let mut staging = vec![0; replay.frame_bound()];
+    let mut work = NumericalReplayWork::new(NumericalReplayWork::required(2, 2));
+    let mut short = NumericalReplayWork::new(NumericalReplayWork::REPORT - 1);
+    let mut forged = vec![0; producer.output_bound() as usize];
+    let guard = crate::allocation_probe::begin();
+    let n = producer
+        .evaluate_with_evidence(&input, Some(&mut committed))
+        .unwrap();
+    let output = producer.state.encoding.encoded();
+    let forged = &mut forged[..output.len()];
+    forged.copy_from_slice(output);
+    forged[0] ^= 1;
+    assert_eq!(
+        replay.reconstruct(&input, output, &mut staging, &mut short),
+        Err(NearRefusal::Work)
+    );
+    assert!(verifier
+        .verify_pair(&input, forged, None, &mut work)
+        .is_err());
+    assert_eq!(
+        replay.reconstruct(&input, forged, &mut staging, &mut work),
+        Err(NearRefusal::Encoding)
+    );
+    assert!(verifier
+        .verify_pair(&input, output, None, &mut work)
+        .is_ok());
+    assert_eq!(
+        replay
+            .reconstruct(&input, output, &mut staging, &mut work)
+            .unwrap(),
+        &committed[..n]
+    );
+    assert_eq!(work.remaining(), 0);
+    assert_eq!(guard.finish(), 0);
 }

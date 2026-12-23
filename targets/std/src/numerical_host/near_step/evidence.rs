@@ -9,14 +9,21 @@ const LIMITS: ProjectionEvidenceLimits = ProjectionEvidenceLimits {
     target_bytes: NUMERICAL_NEAR_MAX_BYTES as usize,
     policy_bytes: POLICY,
     detail_bytes: 1 + EXACT_RATIONAL_MAX_ENCODED_BYTES,
-    total_bytes: NumericalProjectionReplay::MAX_BYTES,
+    total_bytes: 32 * 1024,
 };
 
 /// Caller-owned replay outside the kernel. Each reconstruction starts a fresh
 /// producer work meter and borrows one staging buffer. No scheduler is started.
 pub struct NumericalProjectionReplay(NearQuantityBack);
 impl NumericalProjectionReplay {
-    pub const MAX_BYTES: usize = 32 * 1024;
+    #[cfg(test)]
+    pub(super) fn from_test_back(back: NearQuantityBack) -> Self {
+        Self(back)
+    }
+    pub const MAX_BYTES: usize = MATHEMATICAL_NEAR_EVIDENCE_MAX_BYTES;
+    pub fn frame_bound(&self) -> usize {
+        self.0.frame_bound()
+    }
     pub fn prepare(plan: &Plan) -> Result<Self, String> {
         let [PlannedActivationEntry::Unary(each)] = plan.activations.as_slice() else {
             return Err("expected one numerical Each".into());
@@ -33,7 +40,9 @@ impl NumericalProjectionReplay {
         staging: &'a mut [u8],
         work: &mut NumericalReplayWork,
     ) -> Result<&'a [u8], NearRefusal> {
-        if input.len() > LIMITS.source_bytes || output.len() > LIMITS.target_bytes {
+        if input.len() > self.0.input_bound() as usize
+            || output.len() > self.0.output_bound() as usize
+        {
             return Err(NearRefusal::Extent);
         }
         work.charge(NumericalReplayWork::REPORT)?;
@@ -74,6 +83,7 @@ impl<'a> Capture<'a> {
         self.configuration[0] = match algorithm {
             NearQuantityAlgorithm::ExactRational => 0,
             NearQuantityAlgorithm::Binary32 => 1,
+            NearQuantityAlgorithm::EnclosedBinary32 => return Err(NearRefusal::Lifecycle),
         };
         let end = 1 + QUANTITY_ENCODED_LEN;
         self.configuration[1..end].copy_from_slice(&requested.encode());
@@ -255,7 +265,7 @@ fn exact_answer_cannot_substitute_a_different_producer_policy() {
     let other = Quantity::parse_plot_literal("0.02m").unwrap();
     let zero = Quantity::parse_plot_literal("0m").unwrap();
     for (selected, substitute) in [(Binary32, ExactRational), (ExactRational, Binary32)] {
-        let verifier = NumericalVerifier::from_policy(requested, selected).unwrap();
+        let mut verifier = NumericalVerifier::from_policy(requested, selected).unwrap();
         let mut work = NumericalReplayWork::new(NumericalReplayWork::required(3, 0));
         for (limit, algorithm) in [
             (other, selected),

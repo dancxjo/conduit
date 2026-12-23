@@ -34,6 +34,7 @@ pub(crate) fn run(
     {
         return Err("numerical artifact Source differs from selected Plan".into());
     }
+    let enclosed = matches!(plan.activations.as_slice(), [PlannedActivationEntry::Unary(each)] if each.selected_plan.fragments[0].placements[0].kind_id.as_str() == conduit_semantic_catalog::ENCLOSED_NEAR_KIND);
     let metadata = (report_path.is_some() || artifacts.is_some())
         .then(|| (host.advertisement().clone(), plan.clone()));
     let mut accepted = if artifacts.is_some() {
@@ -77,22 +78,27 @@ pub(crate) fn run(
             if line.is_empty() {
                 return Ok(());
             }
-            let quantity =
-                Quantity::parse_plot_literal(line).map_err(|e| format!("Quantity: {e:?}"))?;
-            let encoded = quantity.encode();
-            let result = execution.execute_encoded(&encoded)?;
+            let encoded = if enclosed {
+                symbolic_input(line)?
+            } else {
+                Quantity::parse_plot_literal(line)
+                    .map_err(|e| format!("Quantity: {e:?}"))?
+                    .encode()
+                    .to_vec()
+            };
+            let result = execution.execute_frame(&encoded)?;
             if let Some(pairs) = &mut accepted {
                 if pairs.len() == pairs.capacity() {
                     return Err("accepted input inventory full".into());
                 }
-                pairs.push((encoded.to_vec(), result.canonical));
+                pairs.push((encoded, result.canonical));
             }
             let record = match result.value.representation() {
                 VerifiedNearRepresentation::ExactRational => {
                     serde_json::json!({"source":line,"representation":"exact","within_declared_limit":true})
                 }
                 VerifiedNearRepresentation::Binary32 { target, .. } => {
-                    serde_json::json!({"source":line,"representation":"binary32","value":f32::from_bits(target.bits()),"within_declared_limit":true})
+                    serde_json::json!({"source":line,"representation":if enclosed { "enclosed_binary32" } else { "binary32" },"value":f32::from_bits(target.bits()),"within_declared_limit":true})
                 }
             };
             writeln!(&mut output, "{record}").map_err(|e| e.to_string())?;
@@ -176,6 +182,28 @@ fn write_json(path: &Path, value: &serde_json::Value) -> Result<(), String> {
     )
     .map_err(|e| e.to_string())?;
     std::fs::rename(temporary, path).map_err(|e| e.to_string())
+}
+
+fn symbolic_input(line: &str) -> Result<Vec<u8>, String> {
+    let (coordinate, unit) = line
+        .rsplit_once(char::is_whitespace)
+        .ok_or("expected mathematical coordinate and Unit")?;
+    let unit = Unit::resolve(unit).map_err(|why| format!("Unit: {why:?}"))?;
+    let mut work = ExactNumericWork::new(MATHEMATICAL_VALUE_VALIDATION_WORK);
+    let value = MathematicalValue::parse_literal(coordinate.trim(), &mut work)
+        .map_err(|why| format!("coordinate: {why:?}"))?;
+    let mut bytes = vec![0; MATHEMATICAL_VALUE_MAX_ENCODED_BYTES];
+    let n = value
+        .encode(&mut bytes)
+        .map_err(|why| format!("coordinate encoding: {why:?}"))?;
+    let view = MathematicalValueView::decode(&bytes[..n], &mut work)
+        .map_err(|why| format!("coordinate validation: {why:?}"))?;
+    let mut wire = vec![0; MATHEMATICAL_QUANTITY_MAX_ENCODED_BYTES];
+    let n =
+        encode_mathematical_quantity_value(&view, unit, QuantityRole::Linear, &mut wire, &mut work)
+            .map_err(|why| format!("physical coordinate: {why:?}"))?;
+    wire.truncate(n);
+    Ok(wire)
 }
 
 #[cfg(test)]

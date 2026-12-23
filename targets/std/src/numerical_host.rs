@@ -50,7 +50,13 @@ impl StdHost {
         let near_gears = plot
             .gears
             .iter()
-            .filter(|gear| gear.kind_id.as_str() == conduit_semantic_catalog::NUMERICAL_NEAR_KIND)
+            .filter(|gear| {
+                matches!(
+                    gear.kind_id.as_str(),
+                    conduit_semantic_catalog::NUMERICAL_NEAR_KIND
+                        | conduit_semantic_catalog::ENCLOSED_NEAR_KIND
+                )
+            })
             .take(33)
             .collect::<Vec<_>>();
         if each.is_none()

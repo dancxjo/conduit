@@ -96,7 +96,7 @@ pub(super) fn encode<'a>(
     }
     let (checked, _, mut work) = validate(&bytes, accepted, None, None)?;
     let mut replay = NumericalProjectionReplay::prepare(&checked.body.plots[0].plan)?;
-    let mut staging = vec![0; NumericalProjectionReplay::MAX_BYTES];
+    let mut staging = vec![0; replay.frame_bound()];
     let mut frames = Vec::with_capacity(checked.pairs.len());
     for pair in &checked.pairs {
         let frame = replay
@@ -148,7 +148,7 @@ pub(crate) fn replay(
         .get(usize::from(index))
         .ok_or("numerical invocation absent")?;
     let mut replay = NumericalProjectionReplay::prepare(&inventory.body.plots[0].plan)?;
-    let mut staging = vec![0; NumericalProjectionReplay::MAX_BYTES];
+    let mut staging = vec![0; replay.frame_bound()];
     let expected = replay
         .reconstruct(&pair.input, &pair.output, &mut staging, &mut work)
         .map_err(|e| e.name())?;
@@ -188,7 +188,7 @@ fn validate(
     }
     let mut work = NumericalReplayWork::new(required);
     let plan = &body.plots[0].plan;
-    let verifier = NumericalVerifier::prepare(plan)?;
+    let mut verifier = NumericalVerifier::prepare(plan)?;
     let fragment = &each.selected_plan.fragments[0];
     let mut result = format!(
         "Numerical Fore accepted pairs {}\nsource {}\nplan {}\nbody play {}\n",

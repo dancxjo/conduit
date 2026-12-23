@@ -26,7 +26,7 @@ impl NearQuantityBack {
         if !io.output_ready(PortId(0)) {
             return StepOutcome::Await;
         }
-        if value.byte_len as usize > QUANTITY_VALUE_MAX_ENCODED_BYTES {
+        if value.byte_len > self.input_bound() {
             return fail(NearRefusal::Input);
         }
         let Some(input) = bytes.input(PortId(0)) else {

@@ -133,6 +133,7 @@ impl EnclosedConsumer {
 enum Evidence<'a> {
     Write(&'a mut [u8]),
     Read(&'a [u8]),
+    Check,
 }
 fn report(
     receipt: &BorrowedMathematicalQuantityBinary32<'_>,
@@ -157,13 +158,15 @@ fn report(
     if !policy.permits(receipt, &target, &facts) {
         return Err(EnclosedRefusal::Policy);
     }
-    let input = report_input(&domain, receipt, &target, &facts, &ids);
+    let mut input = report_input(&domain, receipt, &target, &facts, &ids);
+    input.basis.requested_route = text(conduit_semantic_catalog::ENCLOSED_NEAR_KIND);
     let report =
         ProjectionReport::new(&domain, &policy, input).map_err(|_| EnclosedRefusal::Policy)?;
     report
         .require_bound_policy(policy.identity(), codec.configuration_digest())
         .map_err(|_| EnclosedRefusal::Policy)?;
     match evidence {
+        Evidence::Check => Ok(0),
         Evidence::Write(buf) => encode_projection_evidence(&report, &codec, LIMITS, buf),
         Evidence::Read(bytes) => {
             verify_projection_evidence(&report, &codec, LIMITS, bytes).map(|_| bytes.len())
@@ -175,3 +178,58 @@ fn report(
 #[cfg(test)]
 #[path = "enclosed_tests.rs"]
 mod tests;
+
+pub(crate) fn requirements() -> MathematicalEnclosureRequirements {
+    let mut work = ExactNumericWork::new(NEAR_NUMERICAL_WORK);
+    MathematicalEnclosureRequirements {
+        maximum_width: ExactRational::ratio(1, 100_000_000_000_000_000, &mut work).unwrap(),
+        maximum_leaf_width: ExactRational::ratio(1, 100_000_000_000_000_000_000, &mut work)
+            .unwrap(),
+        maximum_constant_terms: 32,
+        maximum_root_refinements: 64,
+        maximum_scratch_payload_bytes: 131072,
+        maximum_retained_payload_bytes: 131072,
+    }
+}
+
+pub(super) fn evaluate(
+    projection: &mut PreparedMathematicalQuantityBinary32,
+    encoding: &mut PreparedNearEncoding,
+    requested: Quantity,
+    wire: &[u8],
+    staging: Option<&mut [u8]>,
+) -> Result<usize, NearRefusal> {
+    use MathematicalQuantityBinary32Refusal as R;
+    let receipt = projection
+        .execute(
+            wire,
+            &mut ExactNumericWork::new(MATHEMATICAL_NEAR_PROJECTION_WORK),
+        )
+        .map_err(|why| match why {
+            R::Numeric(n)
+            | R::Enclosure(MathematicalQuantityEnclosureRefusal::Numeric(n))
+            | R::Enclosure(MathematicalQuantityEnclosureRefusal::Enclosure(
+                MathematicalEnclosureRefusal::Numeric(n),
+            )) => numeric(n),
+            R::Rounding(why) => super::projection(why),
+            R::PhysicalToleranceMismatch | R::NegativeTolerance => NearRefusal::Physical,
+            R::ToleranceExceeded => NearRefusal::Tolerance,
+            R::RetainedStorageLimit => NearRefusal::Extent,
+            R::Enclosure(_) => NearRefusal::UnsupportedCoordinate,
+        })?;
+    encoding
+        .encode_enclosed(&receipt, requested)
+        .map_err(|_| NearRefusal::Encoding)?;
+    report(
+        &receipt,
+        requested,
+        staging.map_or(Evidence::Check, Evidence::Write),
+    )
+    .map_err(|why| match why {
+        EnclosedRefusal::Evidence(
+            ProjectionEvidenceRefusal::BufferTooSmall | ProjectionEvidenceRefusal::Extent,
+        ) => NearRefusal::Extent,
+        EnclosedRefusal::Policy => NearRefusal::Tolerance,
+        _ => NearRefusal::Encoding,
+    })
+}
