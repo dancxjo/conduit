@@ -607,3 +607,6 @@ pub use ready_backs::{
     prepare_selected_operations, PreparedOperationFacts, PreparedOperationSelection, ReadyBacks,
     ReadyOperation, ReadyOperationSelection, ReadySoftwareOffers, SoftwareRefusal,
 };
+
+mod pcm_block;
+pub use pcm_block::*;

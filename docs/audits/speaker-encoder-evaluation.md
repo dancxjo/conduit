@@ -270,6 +270,48 @@ or install a private route on a live Body. The route owner must correlate the
 capture interval, utterance and current Face, fund the projection and ensure
 only the selected private audience receives it.
 
+## Held-out synthetic speech controls
+
+The optional native window comparison runs without a microphone, LLM or
+personal enrollment. The external lab generator
+[`voice_controls.py`](../../proof/audio/playback-reference/native/voice_controls.py)
+takes the Tongues worker bundle described in the
+[room checkpoint](../../plots/live-conversation/CHECKPOINT.md), a directory
+of operator-supplied voice models with JSON sidecars, and a new output path.
+Use its second sentence list with `--second`. Only use the generated
+controls for this comparison. Each file holds 18 consecutive 2.5-second
+16 kHz mono S16LE clips, ordered by voice then sentence. With the native
+window equipment selected as in the [native proof](native-model-inference-profile.md#fixed-window-encoder-5220-7525),
+supply the file as `CONDUIT_TEST_SYNTHETIC_VOICES` to
+`cargo xtask check model-native-window`. Look for six synthetic result
+lines. A run without the file exercises the original controls only.
+
+For each voice, the first three phrases form one profile and the last
+three are queries on a different simulated capture Boot. Each comparison
+excludes one profile completely. Each clip contributes one observation.
+The first window starts at sample 3308 on the 22,050 Hz grid. The pooled
+control adds windows at 19845 and 36383. Normalize the individual vectors,
+sum and normalize per clip, then sum and normalize per profile. The
+diagnostic compares cosine scores outside the live decision path.
+
+On Forebrain, each pair of enrolled voices ranked correctly for all six
+known queries in both lists. The table gives the lowest genuine score
+minus the highest score assigned to any of the three unseen queries.
+A negative gap means no single minimum score separates these examples.
+The rows reuse queries and are not independent trials.
+
+| Excluded voice | First list, one window | First list, three | Second list, one | Second list, three |
+| --- | ---: | ---: | ---: | ---: |
+| Ryan medium | 0.052 | 0.190 | 0.141 | 0.214 |
+| Amy medium | 0.021 | 0.033 | 0.042 | -0.006 |
+| LJSpeech high | -0.053 | 0.026 | 0.004 | -0.003 |
+
+The input SHA-256 digests were
+`31dd78de95b50bde1842897b25d23c14a3799ad0c64190d2d05e9286b0f10397`
+and `04c3077c63e1c089339ef19ec315df569c2799b164413729f92fb985253be23a`.
+New synthesis can vary. No threshold was fitted and no names were
+assigned. These synthetic voices do not measure human error rates.
+
 ## Comparative protocol, pending participant consent
 
 Use the same authorized source intervals for Voxudio, SpeechBrain ECAPA-TDNN

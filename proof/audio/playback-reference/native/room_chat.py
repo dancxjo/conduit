@@ -88,7 +88,7 @@ def read(f, n):
     if len(b) != n:
         raise ValueError('early close')
     return b
-capture_seconds = 920 if listening else 145 if renewal else 85
+capture_seconds = 920 if listening else 175 if renewal else 85
 # Include owner connection, preparation, capture and drain in one budget.
 engine = RoomVoice(root, voice, 45 + 260 + capture_seconds + 95 if resident else 95)
 atexit.register(engine.close)
@@ -302,7 +302,11 @@ def play_cue(i):
     # The synthetic dialogue also waits beyond the old eight-second
     # address cutoff after two unaddressed observations.
     delayed = (context_trial and i == 1) or (synthetic_dialogue and i == 2)
-    if renewal and i == 6:
+    if renewal and i == 4:
+        # A long spoken explanation plus this pause can exceed 30 seconds
+        # from admission while leaving time to recognize the follow-up.
+        delay = 23
+    elif renewal and i == 6:
         # The encounter expires at 30 seconds. Wait from the next listen
         # after the previous drain, with no signal sent to the owner.
         delay = 32

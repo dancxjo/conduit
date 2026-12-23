@@ -21,11 +21,44 @@ pub(super) fn compare(
             "    product: numeric/add-product()\n    retain: numeric/retain-dot()\n    pair.paired >> product.pair\n    product.result >> retain.value\n    retain.total >> combined",
         );
     assert_ne!(concise, explicit);
+    let alias = |glyph| {
+        let body = explicit.replace(
+            "    first.values >> zipped.left\n    second.values >> zipped.right\n    zipped.paired >> sum.item",
+            &format!("    first.values {glyph} second.values >> sum.item"),
+        );
+        assert_ne!(body, explicit);
+        format!(
+            "sans glyphs\nwith flow/zip/exact as {glyph}\n{}",
+            body.replace("    zipped: flow/zip/exact\n", ""),
+        )
+    };
+    let unicode = alias("⋈");
+    let ascii = alias("&>");
     let host = StdHost::new();
     let mut plans = Vec::new();
     let mut steps_to_completion = Vec::new();
-    for source in [concise, &explicit] {
+    for source in [concise, &explicit, &unicode, &ascii] {
         let checked = check_syntax_document(&parse_syntax_document(source), startup).unwrap();
+        if source == unicode || source == ascii {
+            let mut bindings = checked
+                .source_sugar_expansions
+                .iter()
+                .filter(|entry| matches!(entry.authored.as_str(), "⋈" | "&>"));
+            let expansion = bindings
+                .next()
+                .expect("glyph in the concrete dot specialization");
+            assert!(bindings.next().is_none());
+            assert_eq!(expansion.plot, "numeric/dot");
+            assert_eq!(expansion.ordinary_kind, "flow/zip/exact");
+            assert_eq!(
+                &source[expansion.source_span.start..expansion.source_span.end],
+                expansion.authored
+            );
+            assert!(checked
+                .plots
+                .iter()
+                .any(|plot| plot.checked_plot_id == expansion.checked_plot_id));
+        }
         let authored =
             expand_canonical_plot_for_authoring(&checked, "fixture/dot", profiles).unwrap();
         let combine =
@@ -91,9 +124,18 @@ pub(super) fn compare(
         steps_to_completion[0], steps_to_completion[1],
     );
 
-    let [short, long] = plans.as_slice() else {
-        panic!("two sealed Plans");
+    let [short, long, unicode, ascii] = plans.as_slice() else {
+        panic!("four sealed Plans");
     };
+    assert_eq!(unicode.checked_plot_id, ascii.checked_plot_id);
+    assert_eq!(unicode.expanded_plot_id, ascii.expanded_plot_id);
+    assert_ne!(unicode.source_document_id, ascii.source_document_id);
+    for variant in [long, unicode, ascii] {
+        compare_plan(short, variant);
+    }
+}
+
+fn compare_plan(short: &Plan, long: &Plan) {
     assert_ne!(short.source_document_id, long.source_document_id);
     compare_fragment(&short.fragments[0], &long.fragments[0]);
     let [PlannedActivationEntry::Fold(short)] = short.activations.as_slice() else {

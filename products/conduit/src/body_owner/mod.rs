@@ -13,8 +13,6 @@ mod retained_source;
 mod state;
 use conduit_body::ResidentPlot;
 use conduit_plot::ActivationSyntax;
-#[cfg(target_os = "linux")]
-pub(super) use controller::migrate_stopped_ambient_workset;
 #[cfg(any(unix, windows))]
 pub(crate) use controller::run_service_window;
 pub(crate) use controller::{
@@ -23,6 +21,8 @@ pub(crate) use controller::{
     DirectSpokenStart, LlmSpokenStart, NotebookWaitingWorker, Owner, RunWorker, ThermostatWorker,
     TodoWaitingWorker, CLOCK_RUN_MAXIMUM_MILLIS,
 };
+#[cfg(target_os = "linux")]
+pub(super) use controller::{install_stopped_resident_chat, migrate_stopped_ambient_workset};
 pub(crate) use controller::{CohortWorker, StartupSelection};
 use retained_source::checked as checked_retained_source;
 use serde::Deserialize;

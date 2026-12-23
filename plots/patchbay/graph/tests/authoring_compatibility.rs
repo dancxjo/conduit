@@ -269,3 +269,33 @@ fn root_boundary_cords_keep_caller_declarations_through_child_expansion() {
         patchbay_graph::PatchbayGraphError::InvalidSourceProvenance
     );
 }
+
+#[test]
+fn invocation_definitions_preserve_the_ordinary_cord_source_mapping() {
+    let source = "plot main (\n >> sample: U32\n result: U32 >>\n) = (next = . + 1; next * next)\n";
+    let syntax = parse_syntax_document(source);
+    let catalog = ProfileCatalog::new();
+    let checked = check_syntax_document(&syntax, &catalog.startup_catalog().unwrap()).unwrap();
+    let expanded =
+        conduit_plot::expand_canonical_plot_for_authoring(&checked, "main", &catalog).unwrap();
+    let graph = PatchbayGraph::from_authoring(&expanded).unwrap();
+
+    let [gear] = graph.gears.as_slice() else {
+        panic!("one pure Gear for the complete expression");
+    };
+    assert_eq!(
+        gear.kind_contract_revision.as_str(),
+        "conduitese/pure-expression-operation@1"
+    );
+    assert_eq!(gear.inputs.len(), 1);
+    assert_eq!(gear.outputs.len(), 1);
+    assert_eq!(graph.front_inputs[0].descriptor.port_id, port_id("sample"));
+    assert_eq!(graph.front_outputs[0].descriptor.port_id, port_id("result"));
+    assert!(graph.cords.iter().any(|cord| {
+        cord.source_origin.as_ref().is_some_and(|origin| {
+            origin.source_document_id == checked.source_document_id
+                && source[origin.source_span.start..origin.source_span.end]
+                    .contains("next = . + 1; next * next")
+        })
+    }));
+}

@@ -334,6 +334,45 @@ const mirrorSyncFailure = new Error(
   'E: Failed to fetch https://security.ubuntu.com/ubuntu/dists/noble-security/universe/binary-amd64/Packages.xz  File has unexpected size (1233044 != 1233004). Mirror sync in progress? [IP: 91.189.91.82 443]',
 );
 
+const releaseRouteFailure = [
+  'Err:16 https://archive.ubuntu.com/ubuntu noble Release',
+  '  Cannot initiate the connection to archive.ubuntu.com:443 (2620:2d:4002:1::103). - connect (101: Network is unreachable)',
+  "E: The repository 'https://archive.ubuntu.com/ubuntu noble Release' does not have a Release file.",
+].join('\n');
+
+test('refreshes only the configured signed mirror when the primary Release route is unreachable', t => {
+  const { state, options, root } = fixture(t);
+  const run = options.privileged;
+  const sources = [];
+  options.privileged = (program, args, config) => {
+    if (program === 'apt-get' && args.includes('update')) {
+      const argument = args.find(value => value.startsWith('Dir::Etc::sourcelist='));
+      sources.push(readFileSync(argument.slice('Dir::Etc::sourcelist='.length), 'utf8'));
+      if (sources.length === 1) throw new Error(releaseRouteFailure);
+      for (const control of ['APT::Update::Error-Mode=any', 'APT::Get::AllowUnauthenticated=false', 'Acquire::AllowInsecureRepositories=false']) {
+        assert.ok(args.includes(control));
+      }
+    }
+    return run(program, args, config);
+  };
+  const report = acquireApt(['tool'], options);
+  const scope = aptScope(root, 'amd64');
+  assert.deepEqual(sources, [scope.source, scope.transportFallbackSource]);
+  assert.equal(report.effectiveSource, scope.transportFallbackSource);
+  assert.equal(report.mirrorIndexRefreshed, true);
+  assert.equal(state.present, true);
+});
+
+test('a missing Release or an unrelated unreachable host does not select the mirror', t => {
+  for (const description of [releaseRouteFailure.split('\n').at(-1), releaseRouteFailure.replaceAll('archive.ubuntu.com', 'vendor.invalid')]) {
+    const { state, options } = fixture(t);
+    state.requiredFailure = new Error(description);
+    assert.throws(() => acquireApt(['tool'], options), error => error === state.requiredFailure);
+    assert.equal(state.calls.filter(([program, args]) => program === 'apt-get' && args.includes('update')).length, 1);
+    assert.equal(state.present, false);
+  }
+});
+
 test('refreshes a mismatched official archive index once and consumes only the new index set', t => {
   const { state, options } = fixture(t);
   const privileged = options.privileged;

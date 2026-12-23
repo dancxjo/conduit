@@ -6,10 +6,9 @@ use conduit_plot::{
 use patchbay_graph::{PatchbayGraph, PatchbayGraphError};
 
 const OWNER: &str = include_str!("../../../../semantics/audio/dsp/one-pole.conduit");
-const RECURRENCE: &str =
-    include_str!("../../../../targets/std/tests/fixtures/one-pole-recurrence.conduit");
+const RECURRENCE: &str = include_str!("../../../../semantics/audio/dsp/one-pole-stream.conduit");
 
-fn expand_filter(initial: i32) -> ExpandedAuthoringPlot {
+fn expand_filter(entry: &str, initial: i32) -> ExpandedAuthoringPlot {
     let (types, equation) = OWNER.split_once("plot dsp/one-pole (").unwrap();
     let declarations = format!("{types}\n{}", RECURRENCE.split_once("plot ").unwrap().0);
     let mut startup = StartupCatalog::new();
@@ -38,12 +37,12 @@ fn expand_filter(initial: i32) -> ExpandedAuthoringPlot {
         "with data/pair/paired as PolePair\n{types}\n{RECURRENCE}\nplot pole/equation ({equation}\n         plot instrument (\n >> commands: PoleMessage...| <= 32768B\n frames: PoleMessage...| <= 32768B >>\n) {{\n         filter: pole/scan(initial = state(samples({{low: {initial}, high: 0, history: {initial}, remaining: 8}})))\n         commands >> filter.commands\n filter.frames >> frames\n}}\n"
     );
     let checked = check_syntax_document(&parse_syntax_document(&source), &startup).unwrap();
-    expand_canonical_plot_for_authoring(&checked, "instrument", &profiles).unwrap()
+    expand_canonical_plot_for_authoring(&checked, entry, &profiles).unwrap()
 }
 
 #[test]
 fn authored_filter_exposes_the_play_state_boundary_and_rejects_a_stale_selection() {
-    let mut authored = expand_filter(0);
+    let mut authored = expand_filter("instrument", 0);
     let graph = PatchbayGraph::from_authoring(&authored).unwrap();
     let gear = graph
         .gears
@@ -71,7 +70,7 @@ fn authored_filter_exposes_the_play_state_boundary_and_rejects_a_stale_selection
         .any(|fact| fact.starts_with("play-accumulator=")));
     assert!(facts.iter().any(|fact| fact.starts_with("initial-digest=")));
 
-    let changed = PatchbayGraph::from_authoring(&expand_filter(4000)).unwrap();
+    let changed = PatchbayGraph::from_authoring(&expand_filter("instrument", 4000)).unwrap();
     let updated = changed
         .gears
         .iter()
@@ -97,5 +96,32 @@ fn authored_filter_exposes_the_play_state_boundary_and_rejects_a_stale_selection
     assert_eq!(
         PatchbayGraph::from_authoring(&authored).unwrap_err(),
         PatchbayGraphError::InvalidSourceProvenance
+    );
+}
+
+#[test]
+fn instrument_stream_keeps_filter_history_behind_its_signal_fore() {
+    let authored = expand_filter("dsp/one-pole-stream", 0);
+    let graph = PatchbayGraph::from_authoring(&authored).unwrap();
+    let [command] = graph.front_inputs.as_slice() else {
+        panic!("one synchronized signal and control input");
+    };
+    let [signal] = graph.front_outputs.as_slice() else {
+        panic!("one filter outcome output");
+    };
+    let scan = graph
+        .gears
+        .iter()
+        .find_map(|gear| gear.activation.as_ref())
+        .unwrap();
+    assert_eq!(scan.child_plot, "pole/combine");
+    assert_eq!(scan.maximum_items, 64);
+    assert_ne!(
+        scan.accumulator_kind.as_ref(),
+        Some(&command.descriptor.value_kind)
+    );
+    assert_ne!(
+        scan.accumulator_kind.as_ref(),
+        Some(&signal.descriptor.value_kind)
     );
 }

@@ -226,6 +226,21 @@ impl PreparedProtocolSource {
                         .install(&left.contract, &left.schema, &right.contract, &right.schema)
                         .map_err(Error::Catalog)
                 }
+                ProtocolSpecialization::ExactZip { left, right } => {
+                    conduit_semantic_catalog::install_flow_zip_exact_kind(
+                        &left.contract,
+                        &left.schema,
+                        &right.contract,
+                        &right.schema,
+                        &mut startup,
+                        &mut profile,
+                    )
+                    .map_err(Error::Catalog)?;
+                    operations
+                        .joins
+                        .install_exact(&left.contract, &left.schema, &right.contract, &right.schema)
+                        .map_err(Error::Catalog)
+                }
                 ProtocolSpecialization::FeedbackZip { left, right } => {
                     conduit_semantic_catalog::install_flow_zip_feedback_kind(
                         &left.contract,

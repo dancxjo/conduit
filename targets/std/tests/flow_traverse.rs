@@ -8,8 +8,11 @@ use conduit_std_host::{flow_activation::PreparedValuePairFactory, ExternalForeIn
 #[path = "common_numeric_fold/collection_play.rs"]
 mod collection_play;
 mod common_numeric_fold;
+#[path = "flow_traverse/exact_zip_alias.rs"]
+mod exact_zip_alias;
 #[path = "flow_traverse/full_dot.rs"]
 mod full_dot;
+use exact_zip_alias::ExactZipComparison;
 
 #[test]
 fn one_authored_bridge_expands_against_exact_sizes() {
@@ -225,7 +228,7 @@ plot fixture/dot (
  >> right: Vector <= 1024B
  total: I64 <= 8B >>
 ) {{
- dot: numeric/dot(samples = Vector, capacity = {count})
+ dot: numeric/dot(samples = Vector)
  left >> dot.left
  right >> dot.right
  dot.result >> total
@@ -248,7 +251,7 @@ plot fixture/dot-fold (
  >> paired: IntegerPair...| <= {paired_bytes}B
  total: I64 <= 8B >>
 ) {{
- fold: fold(0, maximum-items = {count}) numeric/combine-product()
+ fold: fold(0, maximum-items = extent(Vector)) numeric/combine-product()
  paired >> fold.item
  fold.combined >> total
 }}
@@ -278,6 +281,19 @@ plot fixture/dot-fold (
         let combine =
             expand_canonical_plot_for_authoring(&checked, "numeric/combine-product", &profiles)
                 .unwrap();
+        let host = StdHost::new();
+        let [owner] = reducer.expanded.gears.as_slice() else {
+            panic!("one bounded Fold coordinator");
+        };
+        let mut unsupported = host.advertisement().clone();
+        unsupported
+            .capabilities
+            .retain(|offer| !owner.accepts_realization(offer));
+        assert!(matches!(
+            conduit_planner::default_expanded_placements(&reducer.expanded, &[unsupported]),
+            Err(conduit_planner::PlannerError::UnknownCapability(kind))
+                if kind == owner.kind_id.as_str()
+        ));
         let traversal = conduit_std_offers::flow_traverse_offer(collection, 1024, &scalar).unwrap();
         let connection_bytes = exact.limits.max_queue_bytes;
         let pair =
@@ -288,7 +304,7 @@ plot fixture/dot-fold (
             &profiles,
             &reducer,
             &combine,
-            StdHost::new().advertisement().clone(),
+            host.advertisement().clone(),
             pair,
         );
         let a = (0..i32::from(count)).map(|i| i - 31).collect::<Vec<_>>();
@@ -307,24 +323,102 @@ plot fixture/dot-fold (
                 bytes: vector_value(collection, &left, &b),
             },
         ];
-        let outputs = common_numeric_fold::run_producer(
+        let offers = vec![traversal, exact];
+        let (plan, outputs) = common_numeric_fold::run_producer_with_plan(
             &producer,
-            vec![traversal.clone(), exact.clone()],
+            offers.clone(),
             connection_bytes,
             &inputs,
         );
         assert_eq!(outputs.len(), usize::from(count));
+        let comparison = ExactZipComparison {
+            source: &source,
+            startup: &startup,
+            profiles: &profiles,
+            offers: &offers,
+            connection_bytes,
+            inputs: &inputs,
+            named_plan: &plan,
+            named_outputs: &outputs,
+        };
+        comparison.compare_aliases();
         let reference = a
             .iter()
             .zip(&b)
             .map(|(&x, &y)| i64::from(x) * i64::from(y))
             .sum::<i64>();
-        assert_eq!(common_numeric_fold::finish_fold(fold, outputs), reference);
+        assert_eq!(
+            common_numeric_fold::finish_fold(fold, outputs.clone()),
+            reference
+        );
+        let explicit_source = source.replace(
+            "maximum-items = extent(Vector)",
+            &format!("maximum-items = {count}"),
+        );
+        assert_ne!(explicit_source, source);
+        let explicit =
+            check_syntax_document(&parse_syntax_document(&explicit_source), &startup).unwrap();
+        let explicit_reducer =
+            expand_canonical_plot_for_authoring(&explicit, "fixture/dot-fold", &profiles).unwrap();
+        assert_eq!(
+            reducer.expanded.checked_plot_id,
+            explicit_reducer.expanded.checked_plot_id
+        );
+        assert_eq!(
+            reducer.expanded.expanded_plot_id,
+            explicit_reducer.expanded.expanded_plot_id
+        );
+        assert_ne!(
+            reducer.expanded.source_document_id,
+            explicit_reducer.expanded.source_document_id
+        );
+        let explicit_combine =
+            expand_canonical_plot_for_authoring(&explicit, "numeric/combine-product", &profiles)
+                .unwrap();
+        let pair =
+            PreparedValuePairFactory::new(&accumulator, &accumulator_type, &paired, &integer_pair)
+                .unwrap();
+        let explicit_fold = common_numeric_fold::prepare_fold(
+            &explicit,
+            &profiles,
+            &explicit_reducer,
+            &explicit_combine,
+            host.advertisement().clone(),
+            pair,
+        );
+        let smaller = count - 1;
+        let limited_source = source.replace(
+            "maximum-items = extent(Vector)",
+            &format!("maximum-items = {smaller}"),
+        );
+        let limited =
+            check_syntax_document(&parse_syntax_document(&limited_source), &startup).unwrap();
+        let limited_reducer =
+            expand_canonical_plot_for_authoring(&limited, "fixture/dot-fold", &profiles).unwrap();
+        let limited_combine =
+            expand_canonical_plot_for_authoring(&limited, "numeric/combine-product", &profiles)
+                .unwrap();
+        let pair =
+            PreparedValuePairFactory::new(&accumulator, &accumulator_type, &paired, &integer_pair)
+                .unwrap();
+        let mut limited_fold = common_numeric_fold::prepare_fold(
+            &limited,
+            &profiles,
+            &limited_reducer,
+            &limited_combine,
+            host.advertisement().clone(),
+            pair,
+        );
+        verify_fold_capacity(&mut limited_fold, &outputs, smaller);
+        assert_eq!(
+            common_numeric_fold::finish_fold(explicit_fold, outputs),
+            reference
+        );
         full_dot::compare(
             &source,
             &startup,
             &profiles,
-            &[traversal, exact],
+            &offers,
             &inputs,
             || {
                 PreparedValuePairFactory::new(
@@ -342,6 +436,34 @@ plot fixture/dot-fold (
         let checked = check_syntax_document(&parse_syntax_document(&malformed), &startup).unwrap();
         assert!(expand_canonical_plot_for_authoring(&checked, "fixture/dot", &profiles).is_err());
     }
+}
+
+fn verify_fold_capacity(
+    fold: &mut conduit_composite::BoundedFoldActivationHost,
+    outputs: &[conduit_std_host::ExternalForeDelivery],
+    maximum_items: u16,
+) {
+    use conduit_composite::{BoundedFoldAdmission, BoundedFoldState};
+    let (excess, admitted) = outputs.split_last().unwrap();
+    for output in admitted {
+        let payload = ValuePayload {
+            value_kind: output.value_kind.clone(),
+            encoded: output.bytes.to_vec(),
+        };
+        assert_eq!(
+            fold.admit(&payload).unwrap(),
+            BoundedFoldAdmission::Accepted
+        );
+        assert!((0..256).any(|_| matches!(fold.step().unwrap(), BoundedFoldState::Idle)));
+    }
+    let payload = ValuePayload {
+        value_kind: excess.value_kind.clone(),
+        encoded: excess.bytes.to_vec(),
+    };
+    assert_eq!(
+        fold.admit(&payload).unwrap(),
+        BoundedFoldAdmission::MaximumItemsExceeded { maximum_items }
+    );
 }
 
 fn vector_value(

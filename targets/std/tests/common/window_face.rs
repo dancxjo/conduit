@@ -1,25 +1,26 @@
 //! Synthetic correlation across capture sessions. This is a deterministic
 //! repeat-input check, not a speaker threshold or evidence of identification.
 use super::{ExactVectorManifest, VectorSearchValue};
+use crate::{checked, proof};
 use conduit_chat::{prepare_private_human_turns, ChatFaceConfiguration, ChatFaceState};
 use conduit_std_host::hosted_microphone::{
     FiniteCaptureSource, PlaybackEchoTurn, QualifiedRecognitionInterval,
 };
-#[path = "gallery_expression.rs"]
-mod checked;
 #[path = "gallery_graphics.rs"]
 mod graphics;
-#[path = "../../../../plots/live-conversation/proof/familiarity.rs"]
-mod proof;
-use crate::scanout;
+use crate::{face_fixture, scanout};
+use conduit_std_host::spoken_face_mask::{
+    CapturedChatTurn, SpokenFaceSession, SpokenRecognitionInteraction,
+};
 
 pub(super) struct Projection<'a> {
     owner: &'a super::Current,
     shared: conduit_face::Face,
-    interval: QualifiedRecognitionInterval,
-    turn: String,
+    capture: CapturedChatTurn,
     text: String,
     index: usize,
+    required_support: u64,
+    minimum_score: u64,
 }
 
 impl<'a> Projection<'a> {
@@ -38,24 +39,37 @@ impl<'a> Projection<'a> {
             maximum_history_items: 4,
         })
         .unwrap();
-        let messages = turns.map(|turn| {
-            let event =
-                conduit_tongues::decode_recognition_event(turn.user_event().unwrap()).unwrap();
-            let message = conduit_tongues::committed_user_message(&event)
-                .unwrap()
-                .unwrap();
+        chat.set_connection(conduit_chat::ChatConnectionState::Connected)
+            .unwrap();
+        let mut sequence = 0;
+        let captures = turns.map(|turn| {
             if chat.body_reply_pending() {
                 chat.finish_body_reply_stream().unwrap();
             }
+            let face = chat.face().unwrap();
+            let show = face_fixture::available_mask_show(&face);
+            let mut mask = SpokenFaceSession::new(face.clone(), show.clone()).unwrap();
+            sequence += 1;
+            let SpokenRecognitionInteraction::Chat(action) = mask
+                .route_recognized_interaction(&face, &show, turn, None, sequence)
+                .unwrap()
+            else {
+                panic!("expected a Chat action")
+            };
+            let message = action.message();
             chat.receive_committed_human(&message.turn_identity, message.text.as_bytes())
                 .unwrap();
-            message
+            let text = message.text.clone();
+            let capture = action.into_captured_turn(active).unwrap();
+            (capture, text)
         });
-        assert_eq!(messages[0].text, messages[1].text);
-        assert_ne!(messages[0].turn_identity, messages[1].turn_identity);
-        assert_eq!(messages[0].text, messages[2].text);
-        assert_ne!(messages[0].turn_identity, messages[2].turn_identity);
-        assert_ne!(messages[1].turn_identity, messages[2].turn_identity);
+        for (index, (capture, text)) in captures.iter().enumerate() {
+            assert_eq!(text, &captures[0].1);
+            for (other, turn) in turns.iter().enumerate() {
+                let key = active.qualify(turn.interval()).unwrap();
+                assert_eq!(capture.turn_for(key).is_some(), index == other);
+            }
+        }
         let context = scanout::context();
         let face = chat.face_for_body(&context).unwrap();
         let basis = conduit_face::FaceBasis {
@@ -64,14 +78,33 @@ impl<'a> Projection<'a> {
             ..face.basis.clone()
         };
         let shared = face.with_basis(basis).unwrap();
-        std::array::from_fn(|index| Self {
-            owner,
-            shared: shared.clone(),
-            index,
-            interval: active.qualify(turns[index].interval()).unwrap(),
-            turn: messages[index].turn_identity.clone(),
-            text: messages[index].text.clone(),
+        for ((capture, _), input) in captures.iter().zip(turns) {
+            let key = active.qualify(input.interval()).unwrap();
+            let id = capture.turn_for(key).unwrap();
+            assert!(conduit_chat::committed_human_subject(&shared, id)
+                .unwrap()
+                .is_some());
+        }
+        let mut rows = captures.into_iter().enumerate();
+        std::array::from_fn(|_| {
+            let (index, (capture, text)) = rows.next().unwrap();
+            Self {
+                owner,
+                shared: shared.clone(),
+                index,
+                required_support: 1,
+                minimum_score: 2_000_000,
+                capture,
+                text,
+            }
         })
+    }
+
+    // Numerical controls for this pinned tone fixture only.
+    pub(super) fn require_pair(mut self) -> Self {
+        self.required_support = 2;
+        self.minimum_score = 1_990_000;
+        self
     }
 
     pub(super) fn check(
@@ -90,7 +123,7 @@ impl<'a> Projection<'a> {
                 "familiarity-ranking",
             ),
             result.index_generation,
-            1,
+            self.required_support,
         );
         let mut display = proof::display(checked::expression(
             include_str!("../../../../plots/live-conversation/familiarity-display.conduit"),
@@ -116,7 +149,13 @@ impl<'a> Projection<'a> {
         let state = rank(manifest.pages().len() as u64, &samples);
         if let [winner, runner_up, third] = samples.as_slice() {
             if winner.2 == runner_up.2 && third.2 != winner.2 {
-                assert_eq!(read(&state, "separation"), winner.3 - third.3);
+                let weakest = if self.required_support == 2 {
+                    runner_up
+                } else {
+                    winner
+                };
+                assert_eq!(read(&state, "score"), weakest.3);
+                assert_eq!(read(&state, "separation"), weakest.3 - third.3);
             }
         }
         if samples.len() < manifest.pages().len() || samples.iter().all(|hit| hit.2 == samples[0].2)
@@ -130,7 +169,10 @@ impl<'a> Projection<'a> {
                 "current_manifest",
                 u64::from(self.owner.manifest == selected && latest.manifest == selected),
             ),
-            ("same_utterance", u64::from(window == self.interval)),
+            (
+                "same_utterance",
+                u64::from(self.capture.turn_for(window).is_some()),
+            ),
             ("gallery_generation", current),
             ("result_generation", read(&state, "generation")),
             ("winner_slot", read(&state, "winner")),
@@ -138,7 +180,7 @@ impl<'a> Projection<'a> {
             ("result_consent_revision", self.owner.consent_revision),
             ("binding_revision", self.owner.binding_revision),
             ("score", read(&state, "score")),
-            ("minimum_score", 2_000_000),
+            ("minimum_score", self.minimum_score),
             ("separation", read(&state, "separation")),
             ("minimum_separation", 1),
             ("comparison_complete", read(&state, "comparison_complete")),
@@ -160,10 +202,13 @@ impl<'a> Projection<'a> {
             }
             current.extend_from_slice(changes);
             let eligible = display(&current);
-            assert_eq!(eligible, named, "changed evidence: {changes:?}");
+            assert_eq!(
+                eligible, named,
+                "changed evidence: {changes:?}, tone ranks: {samples:?}"
+            );
             let approval = eligible.then(|| {
                 (
-                    self.turn.as_str(),
+                    self.capture.turn_for(window).unwrap(),
                     self.owner.bindings[slot].as_deref().unwrap(),
                 )
             });
@@ -214,7 +259,7 @@ impl<'a> Projection<'a> {
             assert_ne!(view.identity, self.shared.identity);
         }
         if approvals.len() == 2 {
-            scanout::replace(&self.shared, &view);
+            scanout::replace(&self.shared, &view, approvals);
         }
         let rows = graphics::headings(view);
         let labels: Vec<_> = rows

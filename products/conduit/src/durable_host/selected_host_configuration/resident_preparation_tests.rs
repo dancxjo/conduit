@@ -82,6 +82,14 @@ fn resident_preparation_refuses_unpaired_model_and_preserves_migration_guard() {
             configure_image(root, TEMPLATE);
             let installation = root.join("installation.json");
             let before = fs::read(&installation).unwrap();
+            let refusal = installed::workset_review::WorksetCommand::InstallResidentChat {
+                state_dir: root.to_owned(),
+                expected_body: body.body_id.as_str().into(),
+                expected_workload_revision: body.workload_revision,
+            }
+            .run()
+            .unwrap_err();
+            assert!(refusal.contains("stream-generate-turns"), "{refusal}");
             let refusal = run(root, body, true).unwrap_err();
             assert!(refusal.contains("must both select the model"), "{refusal}");
             assert!(run(root, body, false)

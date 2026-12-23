@@ -404,3 +404,6 @@ pub mod installed_model {
         LOCAL_MODEL_QUEUE_KIB_RESOURCE,
     ];
 }
+
+mod pcm_block;
+pub use pcm_block::*;
