@@ -30,13 +30,22 @@ struct Cursor {
     history: i32,
 }
 
-/// Preparation owns all scratch storage. Each accepted block renews the
-/// equation's finite work budget, carrying history across ordinary joins.
-pub struct PreparedPcmLowPass {
+enum Realization {
+    Portable(alloc::boxed::Box<PortableScratch>),
+    CheckedQ14,
+}
+
+struct PortableScratch {
     equation: PreparedPortableExpressionEvaluator,
     frame: Composer,
     fields: [Composer; 6],
     order: [usize; 6],
+}
+
+/// Preparation owns all scratch storage. Each accepted block renews the
+/// equation's finite work budget, carrying history across ordinary joins.
+pub struct PreparedPcmLowPass {
+    realization: Realization,
     retention: i32,
     committed: Option<Cursor>,
     pending: Option<(Cursor, usize)>,
@@ -50,9 +59,38 @@ impl PreparedPcmLowPass {
         Self::from_program(program, retention_q14)
     }
 
+    /// Prepare the block Back only for its reviewed checked expression.
+    /// A different program requires a new qualification before installation.
+    pub fn prepare_q14_block(retention_q14: u64) -> Result<Self, String> {
+        let program = Self::member_program()?;
+        Self::qualified_block(program, retention_q14)
+    }
+
+    fn qualified_block(
+        program: super::PortableExpressionProgram,
+        retention_q14: u64,
+    ) -> Result<Self, String> {
+        const REVIEWED: [u8; 32] = [
+            95, 39, 58, 250, 250, 176, 144, 87, 23, 130, 122, 82, 90, 162, 31, 215, 33, 125, 126,
+            137, 58, 171, 35, 176, 116, 6, 229, 102, 63, 49, 146, 40,
+        ];
+        let bytes = program
+            .canonical_bytes()
+            .map_err(|error| format!("encode one-pole: {error:?}"))?;
+        let identity = conduit_core::semantic_digest("dsp/one-pole-value", &bytes);
+        if identity != REVIEWED {
+            return Err(format!("unqualified one-pole block program {identity:?}"));
+        }
+        Self::new(Realization::CheckedQ14, retention_q14)
+    }
+
     /// Check only the self-contained one-pole member during Host preparation.
     /// The complete DSP package also includes unrelated instruments and import proofs.
     pub fn prepare_member(retention_q14: u64) -> Result<Self, String> {
+        Self::from_program(Self::member_program()?, retention_q14)
+    }
+
+    fn member_program() -> Result<super::PortableExpressionProgram, String> {
         use conduit_plot::{
             check_syntax_document, parse_syntax_document, ProfileCatalog, StartupCatalog,
         };
@@ -69,7 +107,7 @@ impl PreparedPcmLowPass {
         let [gear] = graph.expanded.gears.as_slice() else {
             return Err("expected one checked filter expression".into());
         };
-        Self::from_program(super::checked_program(gear)?, retention_q14)
+        super::checked_program(gear)
     }
 
     fn from_program(
@@ -107,7 +145,7 @@ impl PreparedPcmLowPass {
                     .map_err(|error| format!("prepare filter field: {error:?}"))?,
             );
         }
-        Ok(Self {
+        let scratch = PortableScratch {
             equation: PreparedPortableExpressionEvaluator::new(&program)
                 .map_err(|error| format!("prepare filter equation: {error:?}"))?,
             frame: Composer::new(&program.input_type, 2048)
@@ -116,6 +154,19 @@ impl PreparedPcmLowPass {
                 .try_into()
                 .map_err(|_| "invalid filter field count")?,
             order,
+        };
+        Self::new(
+            Realization::Portable(alloc::boxed::Box::new(scratch)),
+            retention_q14,
+        )
+    }
+
+    fn new(realization: Realization, retention_q14: u64) -> Result<Self, String> {
+        if retention_q14 > crate::PCM_LOW_PASS_MAX_RETENTION {
+            return Err("invalid one-pole retention".into());
+        }
+        Ok(Self {
+            realization,
             retention: retention_q14 as i32,
             committed: None,
             pending: None,
@@ -189,7 +240,18 @@ impl PreparedPcmLowPass {
         remaining: i32,
     ) -> Result<(i32, i32), LowPassRefusal> {
         use LowPassRefusal::*;
-        let [a, b, c, d, e, f] = &mut self.fields;
+        let Realization::Portable(scratch) = &mut self.realization else {
+            // stage supplies positive remaining work, a reset-adjusted cursor
+            // and one i16. The authored domain excludes its minimum. The two
+            // nonnegative weights sum to 2^14, bounding the numerator by
+            // 32767 * 2^14. Signed division truncates toward zero.
+            if sample == i32::from(i16::MIN) {
+                return Err(InvalidSample);
+            }
+            let low = (sample * (16384 - self.retention) + history * self.retention) / 16384;
+            return Ok((low, low));
+        };
+        let [a, b, c, d, e, f] = &mut scratch.fields;
         let leaf = |_: conduit_core::StructuredInfoRefusal| InvalidProgram;
         let values = [
             validate(a.leaf(&sample.to_le_bytes()).map_err(leaf)?).map_err(leaf)?,
@@ -199,11 +261,12 @@ impl PreparedPcmLowPass {
             validate(e.leaf(&[0]).map_err(leaf)?).map_err(leaf)?,
             validate(f.leaf(&[0]).map_err(leaf)?).map_err(leaf)?,
         ];
-        let frame = self
+        let frame = scratch
             .frame
-            .record(&self.order.map(|index| values[index]))
+            .record(&scratch.order.map(|index| values[index]))
             .map_err(leaf)?;
-        let outcome = validate(self.equation.evaluate(frame).map_err(Expression)?).map_err(leaf)?;
+        let outcome =
+            validate(scratch.equation.evaluate(frame).map_err(Expression)?).map_err(leaf)?;
         let samples = outcome
             .variant_payload("samples")
             .map_err(leaf)?
@@ -238,5 +301,19 @@ impl PreparedPcmLowPass {
     pub fn cancel(&mut self) {
         self.discard();
         self.cancelled = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn q14_block_rejects_a_different_checked_program() {
+        let mut program = PreparedPcmLowPass::member_program().unwrap();
+        program.input_maximum_bytes = Some(16384);
+        assert!(PreparedPcmLowPass::qualified_block(program, 8192)
+            .err()
+            .unwrap()
+            .contains("unqualified"));
     }
 }

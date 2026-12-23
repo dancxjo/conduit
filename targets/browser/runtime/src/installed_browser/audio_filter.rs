@@ -3,7 +3,7 @@ use super::factory::{validate_placement, BrowserInstallation};
 use super::BrowserBack;
 use conduit_core::{ConfigurationValue, HostCallContractId, HostCallRequirement, PlannedGear};
 use conduit_semantic_catalog::PreparedPcmLowPass;
-pub(crate) const IMPLEMENTATION: &str = "browser/kernel-audio-low-pass@1";
+pub(crate) const IMPLEMENTATION: &str = "browser/kernel-audio-low-pass-q14@1";
 pub(crate) const FILTER_OPERATION: &str = "conduit.host/browser-audio-low-pass@1";
 const BLOCK_BYTES: usize = conduit_semantic_catalog::AUDIO_CONTINUOUS_TONE_PCM_BLOCK_BYTES as usize;
 pub(super) static INSTALLATION: BrowserInstallation = BrowserInstallation {
@@ -21,7 +21,7 @@ fn offer() -> conduit_core::CapabilityOffer {
             capability: IMPLEMENTATION,
             execution_profile: IMPLEMENTATION,
             implementation: IMPLEMENTATION,
-            artifact: "conduit-browser-runtime/audio-low-pass@1",
+            artifact: "conduit-browser-runtime/audio-low-pass-q14@1",
         },
         vec![HostCallRequirement {
             contract_id: HostCallContractId::from(FILTER_OPERATION),
@@ -63,5 +63,7 @@ pub(crate) fn for_placement(
         return Ok(None);
     }
     let weight = retention(placement)?;
-    Ok(Some(Box::new(PreparedPcmLowPass::prepare_member(weight)?)))
+    Ok(Some(Box::new(PreparedPcmLowPass::prepare_q14_block(
+        weight,
+    )?)))
 }
