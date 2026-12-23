@@ -115,12 +115,24 @@ fn authority_grants(
             .find(|capability| capability.capability_id == placement.capability_id)
             .ok_or("Workspace placement names no current capability")?;
         for (index, requirement) in capability.authority_requirements.iter().enumerate() {
-            let browser_audio = matches!(
-                requirement.contract_id.as_str(),
-                "conduit.authority/request-browser-microphone@1"
-                    | "conduit.authority/use-browser-audio-output@1"
-            );
-            if !browser_audio || !authority.browser_audio {
+            use crate::creche::BrowserAudioAuthority;
+            use crate::installed_browser::audio_io;
+            let allowed = match authority.browser_audio {
+                BrowserAudioAuthority::None => false,
+                BrowserAudioAuthority::Output => {
+                    requirement.contract_id.as_str() == audio_io::PLAY_AUTHORITY
+                        && matches!(
+                            requirement.host_call_contract_id.as_str(),
+                            audio_io::PLAY_OPERATION | audio_io::DRAIN_OPERATION
+                        )
+                        && requirement.subject_kind.as_str() == conduit_audio::AUDIO_PCM_INFO_ID
+                }
+                BrowserAudioAuthority::Duplex => matches!(
+                    requirement.contract_id.as_str(),
+                    audio_io::CAPTURE_AUTHORITY | audio_io::PLAY_AUTHORITY
+                ),
+            };
+            if !allowed {
                 continue;
             }
             grants.push(authority_grant(

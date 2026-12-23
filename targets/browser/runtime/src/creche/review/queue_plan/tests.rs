@@ -119,8 +119,26 @@ fn spoken_conversation_requires_explicit_audio_authority_and_a_joined_line() {
         carrier: "conduit-line/loopback-websocket@1".into(),
     }];
     let authority = crate::creche::PlanningAuthority {
-        browser_audio: true,
+        browser_audio: crate::creche::BrowserAudioAuthority::Duplex,
     };
+    let output_only = crate::creche::PlanningAuthority {
+        browser_audio: serde_json::from_str(r#""output-only""#).unwrap(),
+    };
+    let grants = super::authority_grants(&hosts, &placements, output_only).unwrap();
+    assert_eq!(grants.len(), 2);
+    let refusal = plan(
+        &expanded,
+        &hosts,
+        &placements,
+        &crate::installed_browser::local_bases(),
+        &joined,
+        output_only,
+    )
+    .unwrap_err();
+    assert!(
+        refusal.contains(crate::installed_browser::audio_io::CAPTURE_AUTHORITY),
+        "{refusal}"
+    );
     let planned = plan(
         &expanded,
         &hosts,
