@@ -65,7 +65,7 @@ impl Search<'_, '_, '_> {
         };
         let built = (|| {
             crate::requirements::validate_hard_requirements(
-                self.plot,
+                &self.plot.gears,
                 self.inputs.hosts,
                 &placements,
                 self.requirements,

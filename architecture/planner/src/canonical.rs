@@ -145,6 +145,40 @@ pub fn default_expanded_placements(
 mod default_queues;
 pub use default_queues::{checked_connection_value_bytes, plan_expanded_canonical};
 
+/// Plan an expanded Source using the same exact realization facts and
+/// independent authority inputs as the selected checked-Plot entrance.
+pub fn plan_expanded_canonical_with_selected_realizations(
+    plot: &ExpandedCanonicalPlot,
+    selection: crate::SelectedRealizationPlanning<'_>,
+) -> Result<Plan, PlannerError> {
+    plot.validate_expansion()
+        .map_err(|error| PlannerError::InvalidPlotIdentity(error.to_string()))?;
+    let placements = crate::characteristics::select_characteristic_placements(
+        &plot.gears,
+        selection.hosts,
+        selection.requirements,
+        selection.advertisements,
+        selection.observations,
+        selection.policies,
+    )?;
+    let plan = plan_expanded_canonical_with_options(
+        plot,
+        selection.hosts,
+        &placements,
+        selection.bases,
+        PlanningOptions {
+            connection_bases: &BTreeMap::new(),
+            line_candidates: &BTreeMap::new(),
+            connection_item_capacity: selection.connection_item_capacity,
+            connection_byte_capacity: selection.connection_byte_capacity,
+            authority_grants: selection.authority_grants,
+            protected_resource_grants: &[],
+            line_offers: &[],
+        },
+    )?;
+    crate::characteristic_sealing::seal_characteristics(plan, selection.advertisements)
+}
+
 pub fn plan_expanded_canonical_with_options(
     plot: &ExpandedCanonicalPlot,
     hosts: &[HostAdvertisement],

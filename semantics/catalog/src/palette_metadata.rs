@@ -121,6 +121,16 @@ pub fn palette_metadata(kind_id: &KindId) -> Option<PaletteMetadata> {
             &["audio", "gain", "volume", "pcm"],
             PaletteIconKey::ChartColumnsIncreasing,
         ),
+        crate::DSP_DEMAND_KIND => metadata(
+            PaletteCategory::Transform,
+            &["audio", "dsp", "oscillator", "filter", "gain", "pcm"],
+            PaletteIconKey::Type,
+        ),
+        crate::AUDIO_PLAY_KIND => metadata(
+            PaletteCategory::Transform,
+            &["audio", "output", "playback", "speakers", "pcm"],
+            PaletteIconKey::Type,
+        ),
         MUSIC_SYNTH_KIND => metadata(
             PaletteCategory::Transform,
             &["music", "synthesizer", "pcm", "polyphonic"],
