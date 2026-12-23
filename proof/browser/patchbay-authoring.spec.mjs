@@ -531,7 +531,8 @@ test("actual browser entrance authors, saves, plans, and plays one canonical Plo
   }
 });
 
-test("Patchbay authors and reopens a DSP playback graph", async ({ page }, info) => {
+for (const gain of [false, true]) {
+test(`Patchbay authors and reopens a DSP playback graph${gain ? " with adjustable gain" : ""}`, async ({ page }, info) => {
   test.setTimeout(90_000);
   const server = await startAuthoringEntrance();
   const open = () => page.getByRole("button", { name: "Open Plot Empty Plot", exact: true }).click();
@@ -542,44 +543,64 @@ test("Patchbay authors and reopens a DSP playback graph", async ({ page }, info)
     await open();
     await expect(gears).toHaveCount(0);
     const search = page.getByRole("searchbox", { name: "Find Plots, Gears, and Parts" });
-    for (const name of ["Request bounded audio intervals", "Render periodic instrument", "Play audio"]) {
+    const names = ["Request bounded audio intervals", "Render periodic instrument", "Play audio"];
+    if (gain) names.push("Apply bounded PCM gain", "Scalar literal");
+    for (const name of names) {
       await search.fill(name);
       await clickEdit(page, page.getByRole("button", { name: `Place ${name} Gear`, exact: true }));
     }
-    await expect(gears).toHaveCount(3);
+    await expect(gears).toHaveCount(names.length);
     await search.fill("pcm");
     await expect(page.getByRole("button", { name: "Place Render periodic instrument Gear", exact: true })).toBeVisible();
     await page.screenshot({ path: info.outputPath("dsp-patchbay-palette.png") });
 
+    if (gain) {
+      await selectRole(page, "Gear", "making/literal Gear");
+      await page.getByRole("textbox", { name: "Configure value" }).fill("500000");
+      await clickEdit(page, page.locator("#authoring-actions").getByRole("button", { name: "Apply" }));
+    }
     const { face } = await current(page);
     const property = (subject, name) => {
       const value = face.properties.find(item => item.subject === subject && item.name === name)?.value;
       return value?.Identity ?? value?.Text;
     };
-    const port = (kind, direction) => {
+    const port = (kind, direction, id) => {
       const gear = face.subjects.find(subject => subject.role === "Gear" && property(subject.identity, "kind-id") === kind);
       expect(gear, kind).toBeDefined();
       const binding = face.relationships.find(relation =>
         relation.kind === "Contains" && relation.source === gear.identity
-        && property(relation.target, "direction") === direction);
+        && property(relation.target, "direction") === direction
+        && (!id || property(relation.target, "port-id") === id));
       expect(binding, `${kind} ${direction}`).toBeDefined();
       return binding.target;
     };
-    for (const [source, sink] of [
-      ["audio/render-demand", "audio/dsp/render-periodic"],
-      ["audio/dsp/render-periodic", "audio/play"],
-    ]) {
+    const wires = [["audio/render-demand", "audio/dsp/render-periodic"]];
+    if (gain) {
+      wires.push(
+        ["audio/dsp/render-periodic", "audio/apply-gain", "source-audio"],
+        ["scalar/literal", "audio/apply-gain", "amplitude"],
+        ["audio/apply-gain", "audio/play"],
+      );
+    } else {
+      wires.push(["audio/dsp/render-periodic", "audio/play"]);
+    }
+    for (const [source, sink, input] of wires) {
       await selectRole(page, "Port", `subject:${port(source, "outgoing")}`);
       await page.getByRole("button", { name: "Start Cord here", exact: true }).click();
-      await selectRole(page, "Port", `subject:${port(sink, "receiving")}`);
+      await selectRole(page, "Port", `subject:${port(sink, "receiving", input)}`);
       await clickEdit(page, page.getByRole("button", { name: "Connect selected output here", exact: true }));
     }
-    await expect(cords).toHaveCount(2);
+    await expect(cords).toHaveCount(wires.length);
     await page.getByRole("button", { name: "Fit", exact: true }).click();
     await page.screenshot({ path: info.outputPath("dsp-patchbay-wired.png") });
     const saved = await clickInteraction(page, page.getByRole("button", { name: "Save Plot", exact: true }));
     expect(saved.authoring.saved_revision).toBe(saved.authoring.source_revision);
 
+    if (gain) {
+      const source = await readFile(server.source, "utf8");
+      expect(source).toContain("scalar/literal(value = 500000)");
+      expect(source).toContain("audio/apply-gain");
+    }
     const stopped = new Promise(resolve => server.child.once("exit", resolve));
     server.child.kill("SIGTERM");
     await stopped;
@@ -587,8 +608,8 @@ test("Patchbay authors and reopens a DSP playback graph", async ({ page }, info)
     server.child = reopened.child;
     await page.goto(reopened.url);
     await open();
-    await expect(gears).toHaveCount(3);
-    await expect(cords).toHaveCount(2);
+    await expect(gears).toHaveCount(names.length);
+    await expect(cords).toHaveCount(wires.length);
     const restored = await current(page);
     expect(restored.authoring.source_document_id).toBe(saved.authoring.source_document_id);
     expect(restored.authoring.expanded_plot_id).toBe(saved.authoring.expanded_plot_id);
@@ -599,3 +620,4 @@ test("Patchbay authors and reopens a DSP playback graph", async ({ page }, info)
     await rm(server.directory, { recursive: true, force: true });
   }
 });
+}

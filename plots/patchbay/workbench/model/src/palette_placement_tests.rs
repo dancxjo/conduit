@@ -223,3 +223,53 @@ fn ordinary_palette_places_and_wires_the_dsp_playback_chain() {
     assert_eq!(graph.gears.len(), 3);
     assert_eq!(graph.cords.len(), 2);
 }
+
+#[test]
+fn gain_distinguishes_pcm_from_scalar_before_source_edits() {
+    use conduit_semantic_catalog::{AUDIO_GAIN_KIND, DSP_DEMAND_KIND, SCALAR_LITERAL_KIND};
+
+    let mut editor = editor();
+    for (revision, kind) in [DSP_DEMAND_KIND, AUDIO_GAIN_KIND, SCALAR_LITERAL_KIND]
+        .into_iter()
+        .enumerate()
+    {
+        editor
+            .place_palette_kind(revision as u64, &kind_id(kind))
+            .unwrap();
+    }
+    let graph = editor.patchbay_graph_for_authoring("named").unwrap();
+    let gear = |kind| {
+        graph
+            .gears
+            .iter()
+            .find(|gear| gear.kind_id == kind_id(kind))
+            .unwrap()
+    };
+    let gain = gear(AUDIO_GAIN_KIND);
+    assert_eq!(gain.inputs.len(), 2);
+    for (kind, target) in [
+        (DSP_DEMAND_KIND, "source-audio"),
+        (SCALAR_LITERAL_KIND, "amplitude"),
+    ] {
+        let output = &gear(kind).outputs[0].identity;
+        let candidates = editor
+            .authoring_connections(3, &graph.expanded_plot_id, output)
+            .unwrap();
+        for input in &gain.inputs {
+            let candidate = candidates
+                .iter()
+                .find(|item| item.sink_identity == input.identity)
+                .unwrap();
+            let compatible = input.descriptor.port_id.as_str() == target;
+            assert_eq!(candidate.compatible, compatible);
+            if !compatible {
+                assert!(candidate.diagnostic.is_some());
+                let before = editor.view();
+                assert!(editor
+                    .connect_ports(3, &graph.expanded_plot_id, output, &input.identity)
+                    .is_err());
+                assert_eq!(editor.view(), before);
+            }
+        }
+    }
+}
