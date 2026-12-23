@@ -78,5 +78,7 @@ pub struct UnitDeclarationSyntax {
     /// Prefix scale is raised to this exact positive integer power. Defaults to
     /// one; area and volume declarations explicitly select two or three.
     pub prefix_power: Option<ExpressionSyntax>,
+    /// One declared coordinate equals this bounded product of basis Units.
+    pub coherent: Option<ExpressionSyntax>,
     pub span: Span,
 }

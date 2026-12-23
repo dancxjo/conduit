@@ -7,6 +7,7 @@ mod admission;
 mod dimension;
 mod parse;
 mod registry;
+pub use registry::{CoherentUnitWitness, PreparedCoherentConversion};
 mod scalar;
 pub(crate) mod value;
 pub use value::{checked_physical_catalog_for_document, parse_checked_physical_value};
