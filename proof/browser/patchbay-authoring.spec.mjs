@@ -644,6 +644,9 @@ test(`Patchbay authors and reopens a DSP playback graph${suffix}`, async ({ page
         expect(source).toContain("pitch.current >> continuous-tone.frequency");
       }
       if (filter) {
+        await writeFile(info.outputPath("filtered-instrument.conduit"), source);
+        // The installed-kernel test consumes this exact export, including placement order.
+        expect(source).toBe(await readFile(new URL("./fixtures/filtered-instrument.conduit", import.meta.url), "utf8"));
         expect(source).toContain("low-pass: audio/dsp/low-pass(12345)");
         expect(source).toContain("low-pass-2: audio/dsp/low-pass(8192)");
         expect(source).toContain("continuous-tone.audio >> low-pass.source-audio");
@@ -675,3 +678,83 @@ test(`Patchbay authors and reopens a DSP playback graph${suffix}`, async ({ page
   }
 });
 }
+
+test("saved Patchbay instrument schedules a minute through the installed browser Host", async ({ page }, info) => {
+  test.setTimeout(110_000);
+  const { playSavedInstrument } = await import("./patchbay-instrument.mjs");
+  const server = await startAuthoringEntrance(await readFile(new URL("./fixtures/filtered-instrument.conduit", import.meta.url), "utf8"));
+  try {
+    await page.goto(server.url);
+    await page.getByRole("button", { name: "Open Plot Empty Plot", exact: true }).click();
+    await playSavedInstrument(page, info, (await current(page)).authoring);
+  } finally {
+    server.child.kill("SIGTERM");
+    await rm(server.directory, { recursive: true, force: true });
+  }
+});
+
+test("the maker plays and stops saved audio and retires it on edit", async ({ page }, info) => {
+  test.setTimeout(60_000);
+  const server = await startAuthoringEntrance(await readFile(new URL("./fixtures/filtered-instrument.conduit", import.meta.url), "utf8"));
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  try {
+    await page.addInitScript(() => {
+      const original = AudioBufferSourceNode.prototype.start;
+      const active = new Set();
+      window.previewAudio = { blocks: 0, connected: 0 };
+      AudioBufferSourceNode.prototype.start = function(...args) {
+        const result = original.apply(this, args);
+        const disconnect = this.disconnect;
+        this.disconnect = function(...args) {
+          const result = disconnect.apply(this, args);
+          if (!args.length) active.delete(this);
+          window.previewAudio.connected = active.size;
+          return result;
+        };
+        active.add(this);
+        window.previewAudio.connected = active.size;
+        if (this.buffer.sampleRate === 48000 && this.buffer.length === 2000 &&
+            this.buffer.getChannelData(0).some(value => value !== 0)) window.previewAudio.blocks++;
+        return result;
+      };
+    });
+    await page.goto(server.url);
+    await page.getByRole("button", { name: "Open Plot Empty Plot", exact: true }).click();
+    const play = page.getByRole("button", { name: "Play saved audio", exact: true });
+    const stop = page.getByRole("button", { name: "Stop audio", exact: true });
+    const status = page.locator("#maker-status");
+    await expect(play).toBeEnabled();
+    const before = await current(page);
+    const a = before.authoring;
+    const query = { query: "saved-source", revision: a.source_revision, source_document_id: a.source_document_id,
+      checked_plot_id: a.checked_plot_id, expanded_plot_id: a.expanded_plot_id };
+    for (const change of [{ revision: a.source_revision + 1 }, { checked_plot_id: "other" },
+      { expanded_plot_id: "other" }, { source_document_id: "other" }]) {
+      const response = await page.request.post(new URL("/api/authoring-query", page.url()).href, { data: { ...query, ...change } });
+      expect(response.status()).toBe(400);
+    }
+    expect(await page.evaluate(() => window.previewAudio.blocks)).toBe(0);
+    await play.click();
+    await expect(status).toContainText("Playing saved audio", { timeout: 15_000 });
+    await expect.poll(() => page.evaluate(() => window.previewAudio.blocks)).toBeGreaterThan(8);
+    await page.screenshot({ path: info.outputPath("maker-playback.png") });
+    await stop.click();
+    await expect(play).toBeEnabled();
+    await expect(status).toContainText("Not running");
+    const stopped = await page.evaluate(() => window.previewAudio);
+    expect(stopped.connected).toBe(0);
+    expect((await current(page)).authoring.expanded_plot_id).toBe(a.expanded_plot_id);
+    await play.click();
+    await expect.poll(() => page.evaluate(() => window.previewAudio.blocks), { timeout: 15_000 }).toBeGreaterThan(stopped.blocks + 4);
+    await selectRole(page, "Gear", "making/low-pass Gear");
+    await page.getByRole("textbox", { name: "Configure retention-q14" }).fill("4096");
+    await clickEdit(page, page.locator("#authoring-actions").getByRole("button", { name: "Apply" }));
+    await expect(play).toBeDisabled();
+    expect(await page.evaluate(() => window.previewAudio.connected)).toBe(0);
+    expect(errors).toEqual([]);
+  } finally {
+    server.child.kill("SIGTERM");
+    await rm(server.directory, { recursive: true, force: true });
+  }
+});

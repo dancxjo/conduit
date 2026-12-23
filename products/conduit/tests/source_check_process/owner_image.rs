@@ -1,5 +1,7 @@
 //! Checked owner IMAGE and the ordinary Source-check Plot share one Boot.
 use super::*;
+#[path = "inspection.rs"]
+mod inspection;
 use conduit::source_check_worker::{prepare_provider, SelectedSourceCheckScope};
 use conduit_body::{
     Body, BodyBiographyEvidence, BodyMembership, BodyPlan, BodyPlotPlan, ResidentPlot,
@@ -225,7 +227,15 @@ fn owner_image_checks_immutable_source_without_adopting_it() {
         }
         .unwrap();
         assert!(host.native_source_planning_grants().any(|g| g == &grant));
-        execute(&mut host, &body, &plot, &grant, &command.request, &expected);
+        execute(
+            &mut host,
+            &body,
+            &plot,
+            &grant,
+            &command.request,
+            &expected,
+            &mut reference,
+        );
         assert_eq!(fs::read(&policy).unwrap(), bytes);
         assert_eq!(fs::read(&file).unwrap(), candidate.as_bytes());
     }
@@ -238,6 +248,7 @@ fn execute(
     grant: &AuthorityGrant,
     request: &SourceCheckRequest,
     expected: &SourceCheckInfoV1,
+    reference: &mut SourceCheckProjection,
 ) {
     let hosts = [host.advertisement().clone()];
     let placements = default_expanded_placements(&plot.expanded, &hosts).unwrap();
@@ -449,5 +460,14 @@ fn execute(
     let bytes = schema
         .encode_reply(SourceCheckReply::Checked(expected), REPLY as usize)
         .unwrap();
-    assert_eq!(capture.0.unwrap().bytes.as_ref(), bytes);
+    let delivered = capture.0.unwrap();
+    assert_eq!(delivered.bytes.as_ref(), bytes);
+    inspection::inspect(
+        &plan,
+        plot,
+        reference,
+        request,
+        delivered.bytes.as_ref(),
+        expected.check,
+    );
 }

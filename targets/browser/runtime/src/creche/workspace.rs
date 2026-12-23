@@ -321,7 +321,7 @@ fn catalog_plot_plan(
         &crate::installed_browser::local_bases(),
         joined_lines,
         PlanningAuthority {
-            browser_audio: true,
+            browser_audio: crate::creche::BrowserAudioAuthority::Duplex,
         },
     )?;
     Ok(LibraryAvailability::Available)

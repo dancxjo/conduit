@@ -58,3 +58,4 @@ body:is([data-maker-mode="edit"],[data-maker-mode="run"])[data-palette-open="fal
 
 #maker-views #current-status, #maker-views #front-door-actions, #maker-views #temporal-context { display:flex; position:static; max-width:none; }
 #maker-views .status-strip[hidden] { display:none; }
+#audio-preview-evidence { max-width: min(42rem, 80vw); max-height: 40vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }

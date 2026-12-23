@@ -1,6 +1,7 @@
 //! Finite implementation registry installed by the ordinary browser Host.
 
 pub(crate) mod application;
+pub(crate) mod audio_filter;
 pub(crate) mod audio_gain;
 pub(crate) mod audio_io;
 pub(crate) mod audio_tone;
