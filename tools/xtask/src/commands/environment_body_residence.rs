@@ -92,9 +92,14 @@ pub(super) fn runtime(root: &Path) -> Result<(), Box<dyn Error>> {
     std::io::stdout().write_all(&result.stdout)?;
     std::io::stderr().write_all(&result.stderr)?;
     let output = String::from_utf8_lossy(&result.stdout);
-    let summary = output
-        .lines()
-        .any(|line| line.starts_with("test result: ok. 9 passed; 0 failed; 1 ignored;"));
+    let summary = output.lines().any(|line| {
+        line.strip_prefix("test result: ok. ")
+            .and_then(|line| line.split_once(" passed;"))
+            .is_some_and(|(count, rest)| {
+                count.parse::<usize>().is_ok_and(|n| n >= 11)
+                    && rest.starts_with(" 0 failed; 2 ignored;")
+            })
+    });
     // The child writes directly to inherited stdout, so its output may appear
     // between the parent test name and verdict. Require its own exact verdict.
     let recovery = output.contains("qualification::fresh_process_recovery ... ok")
@@ -102,7 +107,11 @@ pub(super) fn runtime(root: &Path) -> Result<(), Box<dyn Error>> {
     let helper = output.contains(
         "qualification::fresh_process_recovery ... ignored, fresh child process invoked by",
     );
-    if !result.status.success() || !summary || !recovery || !helper {
+    let loss = output
+        .contains("process_loss::publish_and_exit ... ignored, invoked in a disposable child")
+        && output.contains("verified torn candidate and independent predecessor read")
+        && output.contains("verified committed successor and stale replay refusal");
+    if !result.status.success() || !summary || !recovery || !helper || !loss {
         return Err("ordinary Body residence execution/recovery proof failed".into());
     }
     for (package, filter, minimum) in [
