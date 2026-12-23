@@ -140,6 +140,7 @@ fn planned(authored: &conduit_plot::ExpandedAuthoringPlot, host: &StdHost) -> co
 
 #[test]
 fn checked_results_reach_the_installed_host_with_lazy_integer_arithmetic() {
+    play_checked("plot arithmetic (\n >> value: U64\n result: U64? >>\n) {\n value >> (some(. < 100 ? . + 1 : 100 / .)) >> result\n}\n");
     let cases = [
         (
             "type Answer = {\n number: U64\n}\n",
@@ -151,7 +152,6 @@ fn checked_results_reach_the_installed_host_with_lazy_integer_arithmetic() {
             "Choice",
             ". < 100 ? Choice.small(. + 1) : Choice.large(100 / .)",
         ),
-        ("", "U64?", "some(. < 100 ? . + 1 : 100 / .)"),
     ];
     for (declaration, result, body) in cases {
         play_checked(&format!(
