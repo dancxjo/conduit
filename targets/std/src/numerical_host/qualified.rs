@@ -33,6 +33,8 @@ pub(crate) fn artifact() -> ArtifactId {
     let bytes = concat!(
         include_str!("qualified.rs"),
         include_str!("near_encoding/qualified.rs"),
+        include_str!("../installed_std/pure_expression_back.rs"),
+        include_str!("../installed_std/committed_fore.rs"),
         include_str!("../../../../architecture/plot/src/qualified_quantity_binary64.rs"),
         include_str!("../../../../architecture/plot/src/qualified_quantity_binary64/lowering.rs"),
         include_str!("../../../../architecture/plot/src/qualified_quantity_binary64/evidence.rs"),
@@ -55,6 +57,9 @@ pub(crate) fn offer(program: &Program, temporal: PortTemporal) -> Result<Capabil
     if temporal != PortTemporal::Value {
         return Err("std/qualified-value-only@1".into());
     }
+    let Op::QualifiedQuantity { input, output, .. } = &program.root.operation else {
+        return Err("std/qualified-program-required@1".into());
+    };
     let prepared = Prepared::new(program)?;
     let contract = conduit_semantic_catalog::pure_expression_contract(program, temporal)
         .map_err(|e| format!("qualified contract: {e:?}"))?;
@@ -70,8 +75,8 @@ pub(crate) fn offer(program: &Program, temporal: PortTemporal) -> Result<Capabil
                 contract_id: conduit_std_offers::PURE_EXPRESSION_HOST_CALL.into(),
                 target_kind: Some(target),
                 maximum_in_flight: 1,
-                maximum_input_bytes: MAXIMUM_STRUCTURED_CANONICAL_BYTES as u32,
-                maximum_output_bytes: MAXIMUM_STRUCTURED_CANONICAL_BYTES as u32,
+                maximum_input_bytes: input.maximum_bytes,
+                maximum_output_bytes: output.maximum_bytes,
             }],
             resource_requirements: vec![],
             authority_requirements: vec![],
@@ -120,6 +125,14 @@ impl Prepared {
             &mut ExactNumericWork::new(LIMITS.maximum_numerical_work),
         )
         .map_err(|e| format!("qualified runner: {e:?}"))?;
+        // Even before numerical replay, the schema, exact checked program
+        // and the incoming schema are mandatory parts of every result.
+        if runner.canonical_program().len() > MAXIMUM_STRUCTURED_LEAF_BYTES
+            || runner.canonical_program().len() + schema.len() + input_schema.len()
+                >= output.maximum_bytes as usize
+        {
+            return Err("std/qualified-artifacts-exceed-output-bound@1".into());
+        }
         let identity = digest(&runner.program_digest());
         let record = PreparedQualifiedRecord::new(output.maximum_bytes as usize)
             .map_err(|e| format!("qualified staging: {e:?}"))?;
@@ -161,7 +174,8 @@ impl Prepared {
             QuantityRole::Delta => 2,
             QuantityRole::Point => return Err(StructuredInfoRefusal::WrongType),
         };
-        let size = self.runner.retained_payload_bytes()
+        // Runner's own meter already includes its inline representation.
+        let size = self.runner.retained_payload_bytes() - core::mem::size_of::<Runner>()
             + self.identity.capacity()
             + self.record.prepared_heap_bytes()
             + core::mem::size_of::<Self>();

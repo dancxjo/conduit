@@ -288,3 +288,30 @@ fn heterogeneous_lines_use_their_exact_connection_bounds_independent_of_offer_or
         "{error}"
     );
 }
+
+#[test]
+fn product_catalog_selects_qualified_arithmetic_for_the_checked_output() {
+    let source = "plot fold (\n >> value: Frequency near 0.001Hz\n result: Frequency near 0.2Hz <= 32768B >>\n) = ((. + 10000000000000000Hz) - 10000000000000000Hz)\n";
+    let plot = plot_source::parse(source)
+        .unwrap()
+        .expand_entry_for_inspection()
+        .unwrap();
+    let context = ProductExecutionContext::local_std_for_plot(&plot).unwrap();
+    let choices = context.default_placements(&plot).unwrap();
+    let [gear] = plot.gears.as_slice() else {
+        panic!("expected one checked expression")
+    };
+    let selected = &choices.by_gear[&gear.gear_id];
+    let offer = context
+        .advertisements()
+        .iter()
+        .flat_map(|a| &a.capabilities)
+        .find(|o| o.capability_id == selected.capability_id)
+        .unwrap();
+    assert_eq!(
+        offer.implementation.execution_profile_id.as_str(),
+        "std/source-qualified-binary64@1"
+    );
+    assert_ne!(offer.inputs[0].value_kind, offer.outputs[0].value_kind);
+    assert!(gear.accepts_realization(offer));
+}

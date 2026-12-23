@@ -28,7 +28,7 @@ pub(super) struct PureExpressionHost {
 }
 
 enum Evaluator {
-    Ordinary(conduit_plot::PreparedPortableExpressionEvaluator),
+    Ordinary(Box<conduit_plot::PreparedPortableExpressionEvaluator>),
     Qualified(Box<qualified::Prepared>),
 }
 impl Evaluator {
@@ -97,7 +97,7 @@ impl PureExpressionHost {
             None
         };
         Ok(Self {
-            evaluator: Evaluator::Ordinary(
+            evaluator: Evaluator::Ordinary(Box::new(
                 if placement.implementation_id.as_str()
                     == conduit_std_offers::PURE_SCALAR_TAPE_STD_IMPLEMENTATION
                 {
@@ -112,7 +112,7 @@ impl PureExpressionHost {
                     conduit_plot::PreparedPortableExpressionEvaluator::new(&program)
                 }
                 .map_err(|error| format!("prepare pure expression evaluator: {error:?}"))?,
-            ),
+            )),
             filter_output,
         })
     }
@@ -266,7 +266,7 @@ fn prepare(
         ))
     } else {
         Ok(InstalledBack::PureExpression(PureExpressionBack::new(
-            MAXIMUM_STRUCTURED_CANONICAL_BYTES as u32,
+            placement.host_calls[0].maximum_input_bytes,
         )))
     }
 }
