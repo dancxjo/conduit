@@ -102,6 +102,11 @@ fn selected(arguments: &[String]) -> Option<Suite> {
             path: "tools/xtask/src/suites/dsp_shared_compositions.rs",
             source: include_bytes!("../../xtask/src/suites/dsp_shared_compositions.rs"),
         }),
+        [check, suite] if check == "check" && suite == "dsp-instrument-timing" => Some(Suite {
+            steps: dsp_shared_compositions::INSTRUMENT_TIMING,
+            path: "tools/xtask/src/suites/dsp_shared_compositions.rs",
+            source: include_bytes!("../../xtask/src/suites/dsp_shared_compositions.rs"),
+        }),
         [check, suite] if check == "check" && suite == "inverse-angle" => Some(Suite {
             steps: inverse_angle::STEPS,
             path: "tools/xtask/src/suites/inverse_angle.rs",
@@ -205,6 +210,10 @@ mod tests {
             ("acoustic-control", acoustic_control::STEPS),
             ("angle-reference", angle_reference::STEPS),
             ("dsp-shared-compositions", dsp_shared_compositions::STEPS),
+            (
+                "dsp-instrument-timing",
+                dsp_shared_compositions::INSTRUMENT_TIMING,
+            ),
             ("inverse-angle", inverse_angle::STEPS),
             ("print-pool", print_pool::STEPS),
             ("prosody-commitment", prosody_commitment::STEPS),
