@@ -1,15 +1,26 @@
-//! Local command arguments require explicit submission; field edits retain blur commit.
+//! Finite choices and command arguments require explicit submission.
 use super::*;
 
 impl NativeFaceScene {
-    // Source text-entry fields retain their established blur-commit behavior.
-    // A command's argument draft is not an action: navigation cancels it.
+    // Free text retains its established blur commit. A finite membership
+    // remains a choice even when it exceeds the compact renderer’s limits.
+    // Neither moving its highlight nor leaving the control is a selection.
     pub(super) fn commit_on_navigation(&self) -> bool {
         self.input
             .action
             .and_then(|index| self.face.actions.get(index))
             .is_some_and(|action| {
-                self.face.subjects.iter().any(|subject| {
+                !action.arguments.iter().any(|argument| {
+                    argument.contract.constraints.iter().any(|constraint| {
+                        matches!(
+                            constraint,
+                            conduit_core::ValueConstraint::CanonicalMembership {
+                                negated: false,
+                                ..
+                            }
+                        )
+                    })
+                }) && self.face.subjects.iter().any(|subject| {
                     subject.identity == action.target
                         && subject.role == conduit_face::FaceRole::TextEntry
                 })
