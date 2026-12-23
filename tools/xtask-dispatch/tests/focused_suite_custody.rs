@@ -51,6 +51,11 @@ fn changed_or_missing_suite_refuses_before_launching_cargo() {
             include_bytes!("../../xtask/src/suites/dsp_shared_compositions.rs").as_slice(),
         ),
         (
+            "dsp-instrument-timing",
+            "dsp_shared_compositions.rs",
+            include_bytes!("../../xtask/src/suites/dsp_shared_compositions.rs").as_slice(),
+        ),
+        (
             "inverse-angle",
             "inverse_angle.rs",
             include_bytes!("../../xtask/src/suites/inverse_angle.rs").as_slice(),

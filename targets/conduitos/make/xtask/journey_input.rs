@@ -204,7 +204,7 @@ fn wait_for_record_inner(
                 format!("no complete guest record for {status}"),
             );
         }
-        thread::sleep(Duration::from_millis(1));
+        thread::sleep(live_serial::POLL_INTERVAL);
     }
 }
 

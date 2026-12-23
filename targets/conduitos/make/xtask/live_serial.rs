@@ -2,6 +2,10 @@
 //! Observe only newline-completed records; malformed completed data still fails.
 use std::{fs, io, path::Path, str::Utf8Error};
 
+// Polling a growing serial transcript every millisecond competes with the
+// emulated guest for CPU time. Keep the existing absolute wait deadlines.
+pub(super) const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(8);
+
 fn complete_end(bytes: &[u8]) -> usize {
     bytes
         .iter()

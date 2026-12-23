@@ -97,6 +97,8 @@ pub enum CheckSuite {
     AcousticFlow,
     /// Prove shared speech/music DSP components, finite state and compact-voice parity.
     DspSharedCompositions,
+    /// Compare sealed instrument Play and prepared block timing in release mode.
+    DspInstrumentTiming,
     /// Prove typed fixture printers with the generic shared-pool scheduler.
     PrintPool,
     /// Check typed cognition adapters, evidence and installed episodes using a fenced fake model.

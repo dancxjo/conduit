@@ -29,3 +29,46 @@ pub const STEPS: &[Step] = &[
           "--lib", "frame_history_matches_the_original_checked_scalar_composition", "--", "--nocapture"],
     ),
 ];
+
+pub const INSTRUMENT_TIMING: &[Step] = &[
+    Step::new(
+        "dsp.instrument-scan-timing",
+        "Measure sealed instrument Play separately from preparation",
+        "cargo",
+        &[
+            "test",
+            "--locked",
+            "--release",
+            "-p",
+            "conduit-std-host",
+            "-p",
+            "conduit-semantic-catalog",
+            "--test",
+            "one_pole_recurrence",
+            "instrument_pcm::packaged_instrument_renders_pcm_in_one_sealed_play",
+            "--",
+            "--exact",
+            "--nocapture",
+        ],
+    ),
+    Step::new(
+        "dsp.instrument-prepared-block-timing",
+        "Measure block rendering with the exact prepared DSP programs",
+        "cargo",
+        &[
+            "test",
+            "--locked",
+            "--release",
+            "-p",
+            "conduit-std-host",
+            "-p",
+            "conduit-semantic-catalog",
+            "--test",
+            "dsp_package_frames",
+            "instrument::periodic_instrument_uses_checked_pitch_and_nonzero_resonator_feedback",
+            "--",
+            "--exact",
+            "--nocapture",
+        ],
+    ),
+];

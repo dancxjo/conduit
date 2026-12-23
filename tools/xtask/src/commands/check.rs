@@ -163,6 +163,9 @@ pub fn run(args: CheckArgs, opts: &GlobalOpts) -> Result<(), StepError> {
         CheckSuite::PeteCadenceSoak => run_suite(pete_cognition::CADENCE_SOAK, &root, opts),
         CheckSuite::PrintPool => run_suite(print_pool::STEPS, &root, opts),
         CheckSuite::DspSharedCompositions => run_suite(dsp_shared_compositions::STEPS, &root, opts),
+        CheckSuite::DspInstrumentTiming => {
+            run_suite(dsp_shared_compositions::INSTRUMENT_TIMING, &root, opts)
+        }
         CheckSuite::SpeechIpa => run_suite(speech_ipa::STEPS, &root, opts),
         CheckSuite::PhysicalValues => run_suite(physical_values::STEPS, &root, opts),
         CheckSuite::AngleReference => run_suite(angle_reference::STEPS, &root, opts),
