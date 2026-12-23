@@ -40,6 +40,16 @@ pub fn host_plan(
         ModelSignature,
     ) -> Box<dyn conduit_std_host::hosted_model_work::HostedModelWorkAdapter>,
 ) -> (StdHost, Plan) {
+    let (host, plan, _) = host_plan_and_expansion(source, prepare);
+    (host, plan)
+}
+
+pub fn host_plan_and_expansion(
+    source: &str,
+    prepare: impl FnOnce(
+        ModelSignature,
+    ) -> Box<dyn conduit_std_host::hosted_model_work::HostedModelWorkAdapter>,
+) -> (StdHost, Plan, conduit_plot::ExpandedCanonicalPlot) {
     let mut startup = StartupCatalog::new();
     let mut profile = ProfileCatalog::new();
     install_model_infer_catalog(&mut startup, &mut profile).unwrap();
@@ -100,5 +110,5 @@ pub fn host_plan(
     )
     .unwrap();
     assert!(verify_plan(&plan));
-    (host, plan)
+    (host, plan, authored.expanded)
 }
