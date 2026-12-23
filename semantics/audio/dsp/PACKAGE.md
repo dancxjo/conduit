@@ -190,7 +190,36 @@ to the start of the block and applies before that sample. Offsets must be
 strictly increasing and inside the block. The caller can discard a staged
 block and retain its committed state if evaluation refuses.
 `cargo xtask check dsp-instrument-timing` compares release-mode sealed Play
-with the prepared block candidate at 128, 240 and 256 frames.
+with the prepared block candidate at 32, 64, 128, 240 and 256 frames.
+The short reference note lasts 160 frames. Larger blocks include its silent
+tail. A separate offline run carries the installed seed through 256 consecutive
+240-frame stereo demands and compares all 61,440 frames with independent
+arithmetic. Its timer covers demand construction, staging, PCM decode, copy
+and commit. It excludes preparation, reference comparison, scheduling and
+device delivery. The 5 ms counts measure offline block cost only.
+The installed comparison runs the checked render clock, instrument and
+playback Plot to completion with a simulated timer and sink. It compares
+the digest of all committed stereo bytes with the same independent reference
+and checks the kernel allocation count. Timing starts at the first virtual
+wait and ends after the final report, including scheduling and sink work.
+A second installed Play uses the hosted monotonic clock and selects the WAV
+Back for the same audio/play Gear. The Host offers one fresh file destination
+independently of any speech provider. Planning requires an artifact-write
+grant. The test compares the completed file with the independent reference,
+prints the retained temporary WAV path and reports elapsed Play and waiting
+time. A slow run is useful timing evidence even when its PCM is exact.
+Neither file output nor a simulated sink establishes physical delivery or
+device underruns.
+
+The same timing suite also exercises `periodic-instrument-cycle` offline.
+One renderer accepts 12,288 contiguous demands (61.44 seconds of stereo PCM).
+The checked Plot restarts the oscillator, filter and envelope after each
+valid note, preserving live pitch and feedback. The short test splits a
+240-frame block three frames before the join and compares the final state
+and samples at two pitches. The long run checks every sample, discards
+and retries the first renewed block, then checks budget exhaustion.
+Block timing includes sample comparison. Total time includes the retry.
+The installed clock and sink still have their original finite limits.
 
 The demand transaction accepts contiguous `AudioRenderDemand` intervals
 on one clock, with a finite admitted frame budget. It stages PCM16 at 48 kHz

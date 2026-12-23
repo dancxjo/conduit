@@ -37,17 +37,43 @@ impl PreparedDspPcmBlock {
     pub fn prepare_installed(
         package: &super::DspSourcePackage,
     ) -> Result<Self, alloc::string::String> {
+        Self::prepare_playback(
+            package,
+            PreparedDspFrameProgram::prepare(package)?,
+            crate::DSP_DEMAND_MAXIMUM_FRAMES,
+        )
+    }
+
+    /// Offline only. One continuous frame budget across authored note boundaries.
+    pub fn prepare_periodic_windows(
+        package: &super::DspSourcePackage,
+        windows: core::num::NonZeroU16,
+    ) -> Result<Self, alloc::string::String> {
+        let frames = crate::DSP_DEMAND_MAXIMUM_FRAMES
+            .checked_mul(u32::from(windows.get()))
+            .ok_or("DSP window budget overflow")?;
+        Self::prepare_playback(
+            package,
+            PreparedDspFrameProgram::prepare_periodic_cycle(package)?,
+            frames,
+        )
+    }
+
+    fn prepare_playback(
+        package: &super::DspSourcePackage,
+        renderer: PreparedDspFrameProgram,
+        frames: u32,
+    ) -> Result<Self, alloc::string::String> {
         let seed = super::single_program(package, "periodic-instrument-playback-seed")?;
         let initial = seed
             .evaluate(&[])
             .map_err(|error| alloc::format!("prepare DSP playback state: {error:?}"))?;
-        let renderer = PreparedDspFrameProgram::prepare(package)?;
         Self::prepare(
             renderer,
             &initial,
             crate::AUDIO_RENDER_CLOCK_ID,
             0,
-            crate::DSP_DEMAND_MAXIMUM_FRAMES,
+            frames,
             PcmChannelLayout::StereoLeftRight,
         )
         .map_err(|error| alloc::format!("prepare DSP playback profile: {error:?}"))
