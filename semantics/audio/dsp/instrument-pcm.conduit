@@ -104,3 +104,35 @@ plot periodic-instrument-playback-seed (
         filtered: 0, level: 0, valid: false
     })
 )
+
+# Repeat only a completed, valid periodic note. Keep the live tuning and
+# feedback controls while restarting the oscillator, filter and envelope.
+plot instrument-retrigger (
+    >> value: SharedExcitationStage
+    result: SharedExcitationStage >>
+) = (
+    . is context && .context.valid && .context.cursor.periodic &&
+    .context.cursor.remaining == 0 && .context.cursor.frame == .context.cursor.total ?
+    SharedExcitationStage.context({
+        cursor: {
+            word: .context.cursor.word, remaining: .context.cursor.total,
+            frame: 0, total: .context.cursor.total,
+            attack: .context.cursor.attack, release: .context.cursor.release,
+            sample: 0, periodic: true, period_q8: .context.cursor.period_q8,
+            phase_q8: 0, b: .context.cursor.b, c: .context.cursor.c, y1: 0, y2: 0
+        },
+        next_word: .context.cursor.word, next_remaining: .context.cursor.total,
+        noise: 0, filtered: 0, level: 0, valid: false
+    }) : .
+)
+
+plot periodic-instrument-cycle (
+    >> value: SharedExcitationStage
+    result: SharedExcitationStage >>
+) {
+    renew: instrument-retrigger()
+    render: render_frame()
+    value >> renew.value
+    renew.result >> render.value
+    render.result >> result
+}

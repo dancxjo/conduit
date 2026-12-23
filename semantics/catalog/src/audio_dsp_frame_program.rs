@@ -32,12 +32,12 @@ pub struct PreparedDspFrameProgram {
 
 impl PreparedDspFrameProgram {
     pub fn prepare(package: &DspSourcePackage) -> Result<Self, String> {
-        let graph = expand_canonical_plot_for_authoring(
-            &package.checked,
-            "dsp/experimental-q14-frame",
-            &package.profiles,
-        )
-        .map_err(|error| format!("expand DSP frame: {error:?}"))?;
+        Self::prepare_entry(package, "dsp/experimental-q14-frame")
+    }
+
+    fn prepare_entry(package: &DspSourcePackage, entry: &str) -> Result<Self, String> {
+        let graph = expand_canonical_plot_for_authoring(&package.checked, entry, &package.profiles)
+            .map_err(|error| format!("expand DSP frame: {error:?}"))?;
         let expanded = &graph.expanded;
         expanded
             .validate_expansion()
