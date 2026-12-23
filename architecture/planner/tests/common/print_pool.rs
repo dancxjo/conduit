@@ -27,6 +27,14 @@ pub fn binding() -> ResourceReferenceBinding {
     }
 }
 pub fn request(color: PrintColor, media: PrintMedia, copies: u16) -> PrintRequest {
+    sided_request(color, media, copies, PrintSides::OneSided)
+}
+pub fn sided_request(
+    color: PrintColor,
+    media: PrintMedia,
+    copies: u16,
+    sides: PrintSides,
+) -> PrintRequest {
     let b = binding();
     let document = BoundedResourceRef {
         identity: b.identity,
@@ -42,7 +50,7 @@ pub fn request(color: PrintColor, media: PrintMedia, copies: u16) -> PrintReques
         },
     };
     PrintRequest::new(
-        PrintAttributes::new(color, copies, media, PrintSides::OneSided).unwrap(),
+        PrintAttributes::new(color, copies, media, sides).unwrap(),
         PrintDocument::new(document).unwrap(),
         identity("fixture/job"),
     )
@@ -61,11 +69,23 @@ pub fn support(color: bool) -> PrintSupport {
         .unwrap(),
         if color { 10 } else { 2 },
         PrintMediaSupport::new(
-            BoundedSequence::try_from_iter([PrintMedia::A4, PrintMedia::Letter]).unwrap(),
+            BoundedSequence::try_from_iter(if color {
+                vec![PrintMedia::A4, PrintMedia::Letter]
+            } else {
+                vec![PrintMedia::A4]
+            })
+            .unwrap(),
         )
         .unwrap(),
-        PrintSidesSupport::new(BoundedSequence::try_from_iter([PrintSides::OneSided]).unwrap())
+        PrintSidesSupport::new(
+            BoundedSequence::try_from_iter(if color {
+                vec![PrintSides::OneSided]
+            } else {
+                vec![PrintSides::OneSided, PrintSides::DuplexLongEdge]
+            })
             .unwrap(),
+        )
+        .unwrap(),
     )
     .unwrap()
 }
@@ -80,6 +100,11 @@ pub struct PreparedPrinters {
 }
 impl PreparedPrinters {
     pub fn prepare(request: PrintRequest) -> Self {
+        Self::try_prepare(request).expect("fixture expects at least one eligible provider")
+    }
+    pub fn try_prepare(
+        request: PrintRequest,
+    ) -> Result<Self, Vec<(HostId, PrintAdmissionRefusal)>> {
         use sha2::{Digest, Sha256};
         let (mut startup, mut profiles) = generic::catalogs();
         conduit_semantic_catalog::install_print_catalogs(&mut startup, &mut profiles).unwrap();
@@ -122,10 +147,9 @@ impl PreparedPrinters {
                 }], planner_capabilities: vec![],
             });
         }
-        assert!(
-            !hosts.is_empty(),
-            "no eligible provider; retain refusals instead of preparing a pool"
-        );
+        if hosts.is_empty() {
+            return Err(refused);
+        }
         let source = format!(
             r#"
 plot fixture/print-protocol-model (
@@ -205,13 +229,13 @@ plot fixture-print-service {{
                 .position(|r| r.host_id == h.host_id)
                 .unwrap()
         });
-        Self {
+        Ok(Self {
             plan,
             hosts,
             refused,
             request,
             demand,
-        }
+        })
     }
     pub fn observations(&self, down: Option<usize>) -> Vec<PoolRealizationObservation> {
         self.plan.fragments[0].shared_pools[0]
@@ -254,14 +278,18 @@ plot fixture-print-service {{
         operation: &PoolOperationId,
         mono_queue_ms: i128,
     ) -> Vec<PreparedPoolCost<'a>> {
+        // Only these fixture documents declare one item per printed page.
+        // Price impressions, not sheets, and account for queue delay once.
+        let pages = self.request.document().get().extent.items.unwrap();
+        let impressions = i128::from(pages) * i128::from(*self.request.attributes().copies());
         self.hosts
             .iter()
             .enumerate()
             .map(|(i, h)| {
                 let milliseconds = if h.host_id.as_str().contains("mono-fast") {
-                    10 + mono_queue_ms
+                    5 * impressions + mono_queue_ms
                 } else {
-                    100
+                    50 * impressions
                 };
                 PreparedPoolCost::prepare(
                     PoolCostPreparation {
