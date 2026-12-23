@@ -22,6 +22,8 @@ mod printing;
 pub use printing::*;
 mod projection;
 mod render;
+mod replan_explanation;
+pub use replan_explanation::{render_replan, ReplanExecution};
 mod sound;
 mod usefulness;
 mod validation;
