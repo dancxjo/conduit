@@ -338,4 +338,4 @@ output:has(.pb-board) [data-patchbay-status] {flex:none;margin:0;height:2.4rem;p
 .pb-setting {display:flex;gap:6px;align-items:end}
 .pb-setting label {display:grid;gap:4px;min-width:0;font-size:12px}
 .pb-setting input {width:100%;min-width:0;min-height:44px;padding:6px;border:1px solid var(--line);color:var(--ink);background:var(--field);border-radius:6px;font:14px ui-monospace,monospace}
-.pb-board .pb-setting button {flex:none;white-space:nowrap}
+.pb-board .pb-scene .pb-setting button {flex:0 0 auto;white-space:nowrap;overflow-wrap:normal}
