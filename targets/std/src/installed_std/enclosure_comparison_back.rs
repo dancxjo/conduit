@@ -1,5 +1,7 @@
 //! Preparing the ordinary comparator from selected enclosure offers.
+use super::back::InstalledBack;
 use super::enclosure_comparison_cords::enclosure_producers;
+use super::factory::{BackBudget, BackFactory};
 use crate::numerical_host::enclosure_step::{ENCLOSURE_TOTAL_WORK, ENCLOSURE_WORK};
 use conduit_core::*;
 use conduit_semantic_catalog::*;
@@ -13,6 +15,49 @@ pub(super) const IMPLEMENTATION: &str = "conduit.std/enclosure-comparison@1";
 const WORK: u64 = 2 * ENCLOSURE_TOTAL_WORK + 8 * MATHEMATICAL_VALUE_VALIDATION_WORK;
 const VERIFIER_BYTES: u32 = 131_072;
 const RETAINED_BYTES: usize = 2 * VERIFIER_BYTES as usize + 16_384;
+
+pub(super) static FACTORY: BackFactory = BackFactory {
+    implementation_id: IMPLEMENTATION,
+    budget,
+    prepare: require_fragment,
+};
+
+fn budget(gear: &PlannedGear) -> Result<BackBudget, String> {
+    verify_placement(gear)?;
+    Ok(BackBudget {
+        value_items: 1,
+        value_bytes: ENCLOSURE_COMPARE_OUTPUT_MAX_BYTES,
+        host_requests: 0,
+        sign_items: 12,
+        maximum_value_bytes: ENCLOSURE_COMPARE_OUTPUT_MAX_BYTES,
+    })
+}
+
+fn require_fragment(
+    _: &PlannedGear,
+    _: &mut conduit_kernel::HostedValueStore,
+) -> Result<InstalledBack, String> {
+    Err("enclosure comparison preparation requires both sealed producer Cords".into())
+}
+
+pub(crate) fn validate_fragment(fragment: &PlanFragment) -> Result<(), String> {
+    let mut retained = 0usize;
+    for gear in fragment
+        .placements
+        .iter()
+        .filter(|gear| gear.implementation_id.as_str() == IMPLEMENTATION)
+    {
+        retained = retained
+            .checked_add(RETAINED_BYTES)
+            .filter(|&bytes| bytes <= RETAINED_BYTES * super::MAXIMUM_INSTALLED_NODES)
+            .ok_or("enclosure comparison exceeds fragment backing ceiling")?;
+        verify_placement(gear)?;
+        for producer in enclosure_producers(fragment, gear)? {
+            super::enclosure_back::admitted_requirements(producer)?;
+        }
+    }
+    Ok(())
+}
 
 pub(crate) fn offer(configuration: &[ConfigurationEntry]) -> Result<CapabilityOffer, String> {
     enclosure_comparison_request(configuration)?;

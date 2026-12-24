@@ -29,6 +29,7 @@ pub(super) const FACTORIES: &[&BackFactory] = &[
     &super::super::ieee_back::FACTORY,
     &super::super::coordinate_back::FACTORY,
     &super::super::enclosure_back::FACTORY,
+    &super::super::enclosure_comparison_back::FACTORY,
     &super::super::near_back::FACTORY,
     &super::super::numerical_back::EXACT_FACTORY,
     &super::super::numerical_back::INTEGER_FACTORY,

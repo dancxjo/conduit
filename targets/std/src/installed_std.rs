@@ -29,7 +29,13 @@ mod committed_chat_face_back;
 pub(super) mod contract;
 mod coordinate_back;
 mod enclosure_back;
+mod enclosure_comparison_back;
+mod enclosure_comparison_cords;
 pub(crate) use enclosure_back::{offer as enclosure_offer, owns_offer as owns_enclosure_offer};
+pub(crate) use enclosure_comparison_back::{
+    offer as enclosure_comparison_offer, owns_offer as owns_enclosure_comparison_offer,
+    validate_fragment as validate_enclosure_comparison_fragment,
+};
 mod count_backs;
 mod creche_back;
 mod deadline_host;

@@ -84,7 +84,16 @@ impl StdHost {
             })
             .take(33)
             .collect::<Vec<_>>();
-        if enclosure_gears.is_empty()
+        let comparison_gears = plot
+            .gears
+            .iter()
+            .filter(|gear| {
+                gear.kind_id.as_str() == conduit_semantic_catalog::ENCLOSURE_COMPARE_KIND
+            })
+            .take(33)
+            .collect::<Vec<_>>();
+        if comparison_gears.is_empty()
+            && enclosure_gears.is_empty()
             && coordinate_gears.is_empty()
             && each.is_none()
             && gears.is_empty()
@@ -95,6 +104,7 @@ impl StdHost {
                     || installed_std::owns_near_offer(offer)
                     || installed_std::owns_coordinate_offer(offer)
                     || installed_std::owns_enclosure_offer(offer)
+                    || installed_std::owns_enclosure_comparison_offer(offer)
             })
         {
             return Ok(());
@@ -104,6 +114,7 @@ impl StdHost {
             + near_gears.len()
             + coordinate_gears.len()
             + enclosure_gears.len()
+            + comparison_gears.len()
             > 32
         {
             return Err("std numerical source preparation exceeds 32 instances".into());
@@ -122,6 +133,7 @@ impl StdHost {
                 && !installed_std::owns_near_offer(offer)
                 && !installed_std::owns_coordinate_offer(offer)
                 && !installed_std::owns_enclosure_offer(offer)
+                && !installed_std::owns_enclosure_comparison_offer(offer)
         });
         advertisement
             .capabilities
@@ -173,6 +185,13 @@ impl StdHost {
             let offer = installed_std::enclosure_offer(&gear.configuration)?;
             if !gear.accepts_realization(&offer) {
                 return Err("numeric/enclose-source-kind-fore-differs@1".into());
+            }
+            advertisement.capabilities.push(offer);
+        }
+        for gear in comparison_gears {
+            let offer = installed_std::enclosure_comparison_offer(&gear.configuration)?;
+            if !gear.accepts_realization(&offer) {
+                return Err("enclosure comparison Source differs from its checked Fore".into());
             }
             advertisement.capabilities.push(offer);
         }
