@@ -37,14 +37,20 @@ for name in ("application.map", "build.log", "rustc.txt", "cargo.txt"):
     p = out / name
     if p.is_file():
         files[name] = {"sha256": hashlib.file_digest(p.open("rb"), "sha256").hexdigest(), "bytes": p.stat().st_size}
+# Record the exact standalone ELF without staging it as a product artifact.
+elf = out.parent / "target/x86_64-unknown-none/release/conduitos-application-service"
+standalone_elf = None
+if int(build) == 0 and elf.is_file():
+    with elf.open("rb") as stream:
+        standalone_elf = {"sha256": hashlib.file_digest(stream, "sha256").hexdigest(), "bytes": elf.stat().st_size}
 (out / "receipt.json").write_text(json.dumps({
-    "schema": "conduit.x86-application-link-diagnostic/v1", "scope": "Standalone application link only; not product admission or boot proof",
+    "schema": "conduit.x86-application-link-diagnostic/v1", "scope": "Standalone application link only; ServiceImage private/RW validation, product admission and boot proof not performed",
     "source": source, "tree": tree, "run": os.environ.get("GITHUB_RUN_ID"), "attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
     "command": sys.argv[6:], "encoded_flags": os.environ["CARGO_ENCODED_RUSTFLAGS"].split("\x1f"),
-    "build_exit": int(build), "tee_exit": int(tee), "files": files,
+    "build_exit": int(build), "tee_exit": int(tee), "files": files, "standalone_elf": standalone_elf,
 }, indent=2) + "\n")
 PY
 # A missing map is not proof, and a refused link remains a failing job.
 [[ ${statuses[1]} = 0 ]]
 [[ ${statuses[0]} = 0 ]] || exit "${statuses[0]}"
-[[ -s $output/application.map ]]
+[[ -s $output/application.map && -s $work/target/x86_64-unknown-none/release/conduitos-application-service ]]
