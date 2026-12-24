@@ -9,8 +9,38 @@ interpreter is [`PreparedKeymap`](../semantics/human/src/keymap_layout.rs).
 ## Ordinary text editing
 
 [Memory Lantern](../plots/memory-lantern/main.conduit) joins at committed text
-edits. Its `face/editor("Message")` consumes authoritative `text/document@1`
-and returns `text/edit@1` to `text/edit-document`. The browser Back uses a real
+edits. Its `face/edit-document("Message")` consumes a `TextDocument` and
+proposes the next revision. Ordinary `keep TextDocument(…) <= 512B for life`
+owns the value. Changing the duration to `for this play` selects transient
+State without changing the editor. The [predecessor](../plots/memory-lantern/play.conduit)
+uses the separate `face/editor` and `text/edit-document` contracts.
+
+The browser selects residence from the checked duration. The same editor
+can propose revisions under any of these lifetimes.
+
+| KEEP duration | What the browser retains |
+| --- | --- |
+| Omitted or `for this step` | The candidate until its output is committed to the Cords. The cell then drops the candidate. |
+| `for this play` | The current value across Steps of this Play. |
+| `for this wake` | The current value across replacement Plays of the same Wake on this runtime. |
+| `for this boot` | The current value through Lull and subsequent Wakes on this Host Boot. |
+| `for this body` or `for life` | The committed value across browser restarts in the same application storage. |
+
+The browser reserves up to four volatile Wake and Boot cells per runtime,
+each bounded to 4096 bytes. The Body, checked Plot and Gear identify a cell
+within its scope. A failed preparation leaves the existing owner intact.
+An accepted replacement fences the old writer. A new Boot starts with an
+empty volatile table. No cross-Host handoff is implied.
+
+For Body duration the browser reserves a logical slot at admission. Before the first Current,
+recovery claims the fully padded record in IndexedDB. This checks available
+space at activation and cannot guarantee future browser quota or prevent
+eviction. A stale writer or failed transaction cannot announce a new Current.
+Cancellation before dispatch prevents publication. After dispatch the transaction
+determines the outcome, even if the caller retires. A new Boot recovers the
+last committed value when an acknowledgement is lost.
+
+The browser Back uses a real
 textarea, including browser selection and operating-system text input. It does
 not translate ordinary typing through the authored physical keymap.
 
@@ -27,7 +57,10 @@ forms add an eight-byte document revision or a sixteen-byte edit header.
 The DOM holds provisional composition only. A committed edit crosses the exact
 planned Host Call, then the DOM returns to the last authoritative snapshot while
 awaiting the next document. An acknowledgment restores the selection if the
-accepted text agrees. Focus loss cancels unfinished composition. Cancellation
+accepted text and successor revision agree. While the textarea is read-only,
+ordinary printable keys and Enter can form one bounded provisional insertion.
+The editor submits it against that exact successor only. A different result
+or focus loss discards the insertion. Focus loss cancels unfinished composition. Cancellation
 removes listeners and the control. Stale, malformed and over-capacity proposals
 refuse without changing authoritative text; runtime refusal currently terminates
 the Play with an explicit failure rather than silently retrying an edit.
@@ -223,7 +256,7 @@ GUI Compose or hexadecimal Unicode-entry mode. The explicit historical
 
 ## Editor insertion point
 
-The physical keyboard laboratory opts into `face/text("Message", insertion-caret = true)`. The default Memory Lantern uses `face/editor`, whose browser Back delegates caret and selection to the textarea.
+The physical keyboard laboratory opts into `face/text("Message", insertion-caret = true)`. The default Memory Lantern uses `face/edit-document`, whose browser Back delegates caret and selection to the textarea.
 `face/text` semantic revision `conduit.std/face-text@2` includes this Boolean as a semantic declaration that insertion occurs at the end of the
 current text. The editor emits its initial empty Current before any key input,
 so the insertion point can be presented immediately. The bounded `text/edit` operation appends text and removes the last

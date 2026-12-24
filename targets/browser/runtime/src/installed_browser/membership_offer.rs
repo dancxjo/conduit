@@ -112,9 +112,12 @@ mod tests {
         let local = crate::installed_browser::advertisement(host, boot);
         let execution = crate::installed_browser::execution_capability_ids();
         assert_eq!(execution.len(), local.capabilities.len());
-        assert_eq!(execution.len(), 129);
-        assert_eq!(advertised.capabilities.len(), 145);
+        assert_eq!(execution.len(), 130);
+        assert_eq!(advertised.capabilities.len(), 146);
         assert!(execution.contains(&super::super::audio_filter::IMPLEMENTATION.into()));
+        assert!(execution.contains(&"browser/dom-edit-document@1".into()));
+        // The separately prepared Full owner Face can join the ordinary profile.
+        assert!(advertised.capabilities.len() < conduit_body::MAX_CANDIDATE_CAPABILITIES);
         assert!(execution.contains(&"browser/patchbay-accept-interaction@1".into()));
         let patchbay = super::super::patchbay_ingress::offer();
         assert!(advertised.capabilities.contains(&patchbay));

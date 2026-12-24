@@ -5,6 +5,9 @@ pub(in crate::plot_runner) fn complete_host_effect(
     scheduler: &mut TourScheduler,
     pending: &PendingHostEffect,
 ) -> Result<(), String> {
+    if matches!(pending.effect, BrowserHostEffect::BodyState) {
+        return Err("Body State requires a committed generation".into());
+    }
     if matches!(pending.effect, BrowserHostEffect::StemPrepare) {
         return Err("Stem requires its exact retained typed completion".into());
     }
@@ -38,6 +41,14 @@ pub(in crate::plot_runner) fn complete_host_effect_with_output(
     if matches!(pending.effect, BrowserHostEffect::Snapshot { .. }) {
         return resource_effect::complete(scheduler, pending, Ok(Some(output)));
     }
+    let encoded;
+    let output = match &pending.effect {
+        BrowserHostEffect::TextEditor(document) if document.record => {
+            encoded = document.apply(output)?;
+            encoded.as_slice()
+        }
+        _ => output,
+    };
     let maximum_output_bytes = match &pending.effect {
         BrowserHostEffect::StemPrepare => {
             super::stem::validate_completion(scheduler, pending, output)?
@@ -84,6 +95,14 @@ pub(in crate::plot_runner) fn complete_host_effect_with_output(
             conduit_audio::MAXIMUM_PCM_FRAME_BYTES
                 + conduit_audio::PCM_FRAME_HEADER_ENCODED_LEN as u32
         }
+        BrowserHostEffect::BodyState => {
+            scheduler.body_states[usize::from(pending.request.node.0)]
+                .as_mut()
+                .ok_or("Body State was not prepared")?
+                .acknowledge(output)?;
+            crate::installed_browser::body_state::MAXIMUM as u32
+        }
+        BrowserHostEffect::TextEditor(document) if document.record => 512,
         BrowserHostEffect::TextEditor(_) => {
             // The authoritative editor validates encoding, revision, range and capacity
             // and publishes a distinct terminal failure through its ordinary Back.

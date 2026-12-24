@@ -349,6 +349,7 @@ entry = "linguistic-annotations"
 deterministic = { package = "conduit-std-host", test = "linguistics_plots", case = "canonical_plot_tokenizes_and_projects_annotations_without_json" }
 [[plots]]
 slug = "memory-lantern"
+previous_source = "play.conduit"
 title = "Memory Lantern"
 entry = "memory_lantern"
 initial_body_order = 2

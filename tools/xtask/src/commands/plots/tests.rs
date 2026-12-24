@@ -10,6 +10,7 @@ fn inventory_plot() -> InventoryPlot {
         initial_body_order: None,
         initial_body_face_profile: 0,
         workspace_catalog: true,
+        previous_source: None,
         deterministic: None,
         deterministic_not_applicable: None,
         browser_safe: None,
@@ -476,11 +477,13 @@ fn workspace_catalog_preserves_memory_lantern_semantic_editor_requirement() {
         .iter()
         .find(|plot| plot["slug"] == "memory-lantern")
         .unwrap();
-    assert!(memory["required_kinds"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|kind| kind == conduit_semantic_catalog::FACE_EDITOR_KIND));
+    assert_eq!(
+        memory["required_kinds"],
+        serde_json::json!([
+            conduit_semantic_catalog::FACE_EDIT_DOCUMENT_KIND,
+            "state/latest"
+        ])
+    );
     assert_eq!(
         memory["source"],
         fs::read_to_string(root.join("plots/memory-lantern/main.conduit")).unwrap()

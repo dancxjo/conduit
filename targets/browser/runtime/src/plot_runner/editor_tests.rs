@@ -1,5 +1,5 @@
 use super::*;
-const SOURCE: &str = include_str!("../../../../../plots/memory-lantern/main.conduit");
+const SOURCE: &str = include_str!("../../../../../plots/memory-lantern/play.conduit");
 
 fn request(effect: TourHostEffect) -> Box<TourKeyEventEffect> {
     let TourHostEffect::ApplicationEvent(effect) = effect else {
@@ -160,4 +160,54 @@ fn oversized_editor_completions_preserve_storage_and_pending_request() {
     let document = next(&mut session);
     assert_eq!(document.editor.as_ref().unwrap().text, "café");
     assert_eq!(snapshot(&session), (1, "café".as_bytes().to_vec()));
+}
+
+#[test]
+fn checked_keep_controls_the_editor_lifetime() {
+    let source = include_str!("../../../../../plots/memory-lantern/main.conduit");
+    for duration in [
+        "",
+        "for this step",
+        "for this play",
+        "for this wake",
+        "for this boot",
+        "for life",
+    ] {
+        let (mut session, effect) = TourSession::prepare(
+            "browser/keep",
+            "boot/keep",
+            &source.replace("for life", duration),
+            1,
+        )
+        .unwrap();
+        if matches!(duration, "for life" | "for this wake" | "for this boot") {
+            let TourHostEffect::BodyState(load) = effect else {
+                panic!("expected recovery")
+            };
+            let (pairs, _) = load.candidate_hex.as_bytes().as_chunks::<2>();
+            let value = pairs
+                .iter()
+                .map(|pair| u8::from_str_radix(core::str::from_utf8(pair).unwrap(), 16).unwrap())
+                .collect::<Vec<_>>();
+            session
+                .complete_effect(
+                    &load.active_play_id,
+                    &load.placement_id,
+                    load.request_sequence,
+                    Some(&value),
+                )
+                .unwrap();
+        } else {
+            assert!(matches!(effect, TourHostEffect::ApplicationEvent(_)));
+        }
+        let editor = next(&mut session);
+        assert_eq!(editor.editor.unwrap().text, "");
+    }
+}
+
+#[test]
+fn independent_notebook_combines_two_keep_lifetimes() {
+    let source = include_str!("../../../../../proof/browser/notebook.conduit");
+    let (_session, _) =
+        TourSession::prepare("browser/notebook", "boot/notebook", source, 1).unwrap();
 }

@@ -6,7 +6,7 @@ import { openBrowserHumanInput } from "./browser-human-input.mjs";
 import { BrowserHostEffectRefusal, createPitchTonePerformer, drainBrowserEffects } from "./browser-plot-effects.mjs";
 import { openBrowserSavedChoice } from "./browser-saved-choice.mjs";
 import { BrowserStorageRefusal } from "./browser-application-storage.mjs";
-import { executeResourceStorageEffect } from "./browser-resource-storage.mjs";
+import { executeResourceStorageEffect, prepareStateScope, prepareStateSlot } from "./browser-resource-storage.mjs";
 import { CIVIL_CLOCK_REPLY_BYTES, prepareBrowserCivilClockReply } from "./browser-civil-clock.mjs";
 import { createBrowserMonotonicTimer } from "./browser-monotonic-timer.mjs";
 import { manifestAmbientHome, manifestWallpaper, prepareBrowserWallpaperDeck, presentHomeShow, selectHomeMaskSlots } from "./browser-wallpaper-deck.mjs";
@@ -16,6 +16,7 @@ import { bindBrowserRuntimeBridge } from "./browser-runtime-bridge.mjs";
 const FACE = "conduit.resource/face-slot@1";
 const INPUT = "conduit.resource/browser-window-input@1";
 const TIMER = "conduit.resource/timer-slot@1";
+const KEEP_STATE = "conduit.resource/body-state-slot@1";
 const SAVED_CHOICE = "conduit.resource/saved-choice-slot@1";
 const TEMPLATE = "conduit.resource/named-pattern-storage-slot@1";
 const CLOCK = "conduit.resource/monotonic-millisecond-timer-slot@1";
@@ -39,6 +40,7 @@ const pools = new Map([
   [WALLPAPER, "browser/wallpaper"],
   [MEMORY, "browser/runtime-memory"],
   [FACE, "browser/face"], [INPUT, "browser/window-input"],
+  [KEEP_STATE, "browser/body-state"],
   [SAVED_CHOICE, "browser/saved-choice"], [TEMPLATE, "browser/named-pattern-storage"], [TIMER, "browser/timer"], [CLOCK, "browser/monotonic-millisecond-timer"],
 ]);
 
@@ -206,6 +208,8 @@ export function acquireBrowserBodyHost({ api, hostId, bootId, proposal: supplied
   if (matchedExternal.size !== external.size) throw new Error("external Body Plot is absent from the proposal");
   if (!placements.length) throw new Error("browser Body requires at least one locally managed Plot");
   const demand = new Map();
+  const stateSlots = new Map();
+  const scope = prepareStateScope(api, hostId, bootId, proposal);
   const snapshotPlacements = new Map();
   let stemPlacement = null;
   const civilClocks = new Map();
@@ -257,6 +261,11 @@ export function acquireBrowserBodyHost({ api, hostId, bootId, proposal: supplied
           !Number.isSafeInteger(resource.units) || resource.units < 1) {
         throw new Error("unsupported browser Body resource binding");
       }
+      if (resource.class_id === KEEP_STATE) {
+        const id = placement.placement_id;
+        if (stateSlots.has(id) || resource.units !== 1) throw new Error("invalid State allocation");
+        stateSlots.set(id, prepareStateSlot(storage, placement, placementPlots.get(id), scope));
+      }
       if (resource.class_id === WALLPAPER) {
         const call = placement.host_calls?.[0];
         if (!wallpaperDeck || wallpaperPlacement || resource.units !== 1
@@ -289,7 +298,7 @@ export function acquireBrowserBodyHost({ api, hostId, bootId, proposal: supplied
   }
   for (const [kind, units] of demand) {
     const capacity = [FACE, INPUT, AUDIO_CUE_RESOURCE].includes(kind) ? 16
-      : kind === MEMORY ? MEMORY_CAPACITY : kind === TIMER ? maximumPlacements : kind === SAVED_CHOICE ? 4 : 1;
+      : kind === MEMORY ? MEMORY_CAPACITY : kind === TIMER ? maximumPlacements : kind === SAVED_CHOICE || kind === KEEP_STATE ? 4 : 1;
     if (units > capacity) throw new Error("browser Body resource demand exceeds local bounds");
   }
   const boot = { host_id: hostId, boot_id: bootId, offer_generation: 1, implementation_registry: machinery.implementations };
@@ -487,7 +496,7 @@ export function acquireBrowserBodyHost({ api, hostId, bootId, proposal: supplied
       pool_id: pools.get(class_id), class_id, health: "Ready",
       // Adapter counts come from acquired state; memory names the finite
       // runtime pool whose exact prepared demand is checked at start.
-      unreserved_units: class_id === CIVIL_CLOCK ? civilClocks.size : class_id === WALLPAPER ? Number(Boolean(wallpaperPlacement)) : class_id === MEMORY ? MEMORY_CAPACITY : class_id === AUDIO_CUE_RESOURCE ? audio.capacity : class_id === PCM_CAPTURE_RESOURCE ? pcmAudio.capacity.capture : class_id === PCM_PLAY_RESOURCE ? pcmAudio.capacity.playback : class_id === FACE ? slots.size : class_id === INPUT ? demand.get(INPUT) : class_id === SAVED_CHOICE ? demand.get(SAVED_CHOICE) : class_id === TEMPLATE ? templateSlots.size : class_id === TIMER ? timerSlots.length : Number(clock),
+      unreserved_units: class_id === CIVIL_CLOCK ? civilClocks.size : class_id === WALLPAPER ? Number(Boolean(wallpaperPlacement)) : class_id === MEMORY ? MEMORY_CAPACITY : class_id === AUDIO_CUE_RESOURCE ? audio.capacity : class_id === PCM_CAPTURE_RESOURCE ? pcmAudio.capacity.capture : class_id === PCM_PLAY_RESOURCE ? pcmAudio.capacity.playback : class_id === FACE ? slots.size : class_id === INPUT ? demand.get(INPUT) : class_id === KEEP_STATE ? stateSlots.size : class_id === SAVED_CHOICE ? demand.get(SAVED_CHOICE) : class_id === TEMPLATE ? templateSlots.size : class_id === TIMER ? timerSlots.length : Number(clock),
       utilized_units: 0, sign_id: `browser-resource/${bootId}/${window.crypto.randomUUID()}`,
     }));
     const snapshotPools = new Map();
@@ -512,6 +521,16 @@ export function acquireBrowserBodyHost({ api, hostId, bootId, proposal: supplied
         throw new Error("Stem effect differs from its selected preparation owner");
       }
       return stemProvider.perform(effect, signal);
+    }
+    if (effect.effect_kind === "body-state") {
+      const perform = stateSlots.get(effect.placement_id);
+      if (!perform) throw new Error("State storage was not admitted");
+      try { return await perform(effect, started.play.body_id, signal); }
+      catch (error) {
+        if (!(error instanceof BrowserStorageRefusal)) throw error;
+        const detail = { QuotaExhausted: 221, CorruptRecord: 222, StaleGeneration: 223, VersionMismatch: 224 }[error.code] ?? 225;
+        throw new BrowserHostEffectRefusal("failed", detail, `State storage refused: ${error.code}`);
+      }
     }
     if (effect.effect_kind === "resource-publish" || effect.effect_kind === "resource-read") {
       const selected = snapshotPlacements.get(effect.placement_id);
@@ -771,6 +790,7 @@ export function acquireBrowserBodyHost({ api, hostId, bootId, proposal: supplied
           typeof started.play?.active_play_id !== "string" || !started.play.active_play_id ||
           started.play.plan_id !== proposal.plan.plan_id || started.play.wake_id !== proposal.wake.wake_id ||
           started.play.body_id !== proposal.plan.body_id) throw new Error("invalid browser Body start output");
+      scope.activate();
       if (started.progress?.schema === "conduit.tour/manifestation-receipt@3") terminal = started.progress;
       return started;
     },
