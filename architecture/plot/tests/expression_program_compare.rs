@@ -116,3 +116,38 @@ fn unqualified_bindings_keep_the_pre_qualification_wire_tags() {
         assert_eq!(decoded.canonical_bytes().unwrap(), original);
     }
 }
+
+#[test]
+fn unqualified_physical_addition_preserves_its_original_wire_and_result() {
+    use conduit_core::{Quantity, FREQUENCY_INFO_ID, QUANTITY_ENCODED_LEN};
+    // Legacy physical expression framing before the qualified operation was
+    // added. Build ". + ." directly, without using the current node encoder.
+    let ty = StructuredInfoType::leaf(kind_id(FREQUENCY_INFO_ID))
+        .unwrap()
+        .canonical_bytes()
+        .unwrap();
+    let mut field = (ty.len() as u64).to_le_bytes().to_vec();
+    field.extend_from_slice(&ty);
+    let input = Quantity::parse_plot_literal("0.5Hz").unwrap().encode();
+    let expected = Quantity::parse_plot_literal("1Hz").unwrap().encode();
+    for bounded in [false, true] {
+        let mut wire = if bounded {
+            let mut bytes = b"conduit.pure-expression.program.v3".to_vec();
+            bytes.extend_from_slice(&(QUANTITY_ENCODED_LEN as u32).to_le_bytes());
+            bytes
+        } else {
+            b"conduit.pure-expression.program.v2".to_vec()
+        };
+        for _ in 0..3 {
+            wire.extend_from_slice(&field); // input, output, physical root
+        }
+        wire.extend_from_slice(&[4, 3, 0]); // binary, add, no proof flag
+        for _ in 0..2 {
+            wire.extend_from_slice(&field);
+            wire.push(0); // input
+        }
+        let program = Program::from_canonical_bytes(&wire).unwrap();
+        assert_eq!(program.canonical_bytes().unwrap(), wire);
+        assert_eq!(program.evaluate(&input).unwrap(), expected);
+    }
+}

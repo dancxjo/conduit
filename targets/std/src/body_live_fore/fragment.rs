@@ -108,6 +108,7 @@ impl BodyLiveForeQueue {
             maximum_items,
             control,
             initial,
+            quantity_profile: conduit_core::QuantityValueProfile::Decimal,
             resident_chat: false,
             wait_timeout: None,
             state: Arc::new(Mutex::new(QueueState {

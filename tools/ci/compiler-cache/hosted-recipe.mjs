@@ -2,6 +2,20 @@ import { createHash } from 'node:crypto';
 import { canonicalHostedMetadata } from './hosted-metadata.mjs';
 import { CacheRefusal } from './refusal.mjs';
 const fail = () => { throw new CacheRefusal('hosted-selected-recipe-mismatch'); };
+
+// Exact hosted x86 release recipe; the sandbox clears ambient environment.
+// Keep the profile argument explicit both in the producer and snapshot custody.
+export const HOSTED_X86_RELEASE_CONFIG = 'profile.release.lto="thin"';
+export const HOSTED_X86_PRODUCT_COMMAND = Object.freeze([
+  'build', '--locked', '--release', '--config', HOSTED_X86_RELEASE_CONFIG, '-p', 'conduit', '--bin', 'conduit',
+]);
+export function verifyHostedProductCommand(packageRecipe) {
+  if (packageRecipe?.name !== 'conduit' || !Array.isArray(packageRecipe.command) ||
+      packageRecipe.command.length !== HOSTED_X86_PRODUCT_COMMAND.length ||
+      HOSTED_X86_PRODUCT_COMMAND.some((argument, i) => packageRecipe.command[i] !== argument)) {
+    throw new CacheRefusal('hosted-product-command-mismatch');
+  }
+}
 const stable = value => JSON.stringify(value, (_key, item) => item && !Array.isArray(item) && typeof item === 'object'
   ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
 

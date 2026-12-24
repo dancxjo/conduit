@@ -19,8 +19,9 @@ impl crate::HostedSignLog {
         local.checked_add(remote)
     }
     pub fn reserved_storage_bytes(&self) -> usize {
-        self.entries.capacity()
-            * core::mem::size_of::<Option<crate::packed_sign::PackedKernelEvent>>()
+        self.routed.as_ref().map_or(0, |r| r.charge())
+            + self.entries.capacity()
+                * core::mem::size_of::<Option<crate::packed_sign::PackedKernelEvent>>()
             + self.remote_entries.capacity()
                 * core::mem::size_of::<Option<crate::RemoteLifecycleSign>>()
     }

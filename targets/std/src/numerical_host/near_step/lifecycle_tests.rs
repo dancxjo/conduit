@@ -76,3 +76,44 @@ fn cancellation_discards_staged_output_and_empty_closed_input_completes() {
     assert!(closed.test_consumed_closed(PortId(0)));
     assert!(<NearQuantityBack as StepBack<1>>::prepared_output(&empty, PortId(0)).is_none());
 }
+
+#[test]
+fn live_frames_transfer_once_at_commit_and_cancel_preserves_the_prefix() {
+    use conduit_kernel::scheduler::prepared_session::ReusableStepBack;
+    let frames = ProjectionFrames::fixture();
+    let mut back = ObservedNear::prepare(operation(), frames.clone()).unwrap();
+    assert!(ObservedNear::prepare(operation(), frames.clone()).is_err());
+    let bytes = Quantity::parse_plot_literal("0.1m").unwrap().encode();
+    let input = StepInputBytes::test_frame([Some(bytes.as_slice())], None);
+    let mut expected = operation();
+    expected.evaluate(&bytes).unwrap();
+    let guard = crate::allocation_probe::begin();
+    assert_eq!(
+        back.step(&mut frame(&bytes, false, 8), &input),
+        StepOutcome::Await
+    );
+    assert!(frames.committed(0).is_none());
+    assert_eq!(
+        back.step(&mut frame(&bytes, true, 8), &input),
+        StepOutcome::Progress
+    );
+    assert!(frames.committed(0).is_none());
+    <ObservedNear as StepBack<1>>::step_committed(&mut back);
+    let first = frames.committed(0).unwrap();
+    let evidence = inspect_projection_evidence(first).unwrap();
+    assert_eq!(evidence.source_bytes, bytes);
+    assert_eq!(
+        evidence.target_bytes,
+        Some(expected.state.encoding.encoded())
+    );
+    <ObservedNear as ReusableStepBack<1>>::begin_next(&mut back, ());
+    assert_eq!(
+        back.step(&mut frame(&bytes, true, 8), &input),
+        StepOutcome::Progress
+    );
+    <ObservedNear as StepBack<1>>::cancel(&mut back);
+    <ObservedNear as StepBack<1>>::step_committed(&mut back);
+    assert!(frames.committed(1).is_none());
+    assert_eq!(frames.committed(0), Some(first));
+    assert_eq!(guard.finish(), 0);
+}

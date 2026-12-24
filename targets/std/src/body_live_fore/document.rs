@@ -83,6 +83,7 @@ impl BodyLiveForeQueue {
             maximum_items: 1,
             control,
             initial: Some((document.clone(), current)),
+            quantity_profile: conduit_core::QuantityValueProfile::Decimal,
             resident_chat: false,
             wait_timeout: Some(wait_timeout),
             state: Arc::new(Mutex::new(QueueState {
@@ -172,6 +173,7 @@ impl BodyLiveForeQueue {
             maximum_items: maximum_edits,
             control,
             initial: None,
+            quantity_profile: conduit_core::QuantityValueProfile::Decimal,
             resident_chat: false,
             wait_timeout: None,
             state: Arc::new(Mutex::new(QueueState {

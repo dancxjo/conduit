@@ -35,6 +35,18 @@ impl BodyLiveForeQueue {
             conduit_semantic_catalog::TextEdit::decode(canonical)
                 .map_err(|error| format!("document edit representation: {error:?}"))?;
         }
+        if self.quantity_profile == conduit_core::QuantityValueProfile::Mathematical {
+            if canonical.first() != Some(&3) {
+                return Err("enclosed Near requires a mathematical coordinate".into());
+            }
+            return self
+                .port
+                .value_contract
+                .as_ref()
+                .ok_or("missing mathematical Fore contract")?
+                .validate_with_quantity_profile(canonical, self.quantity_profile)
+                .map_err(|why| format!("live mathematical Fore: {why:?}"));
+        }
         if let Some(contract) = &self.port.value_contract {
             contract
                 .validate(canonical)
