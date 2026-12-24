@@ -15,7 +15,7 @@ mod client;
 #[path = "terminal_attach/wire.rs"]
 mod wire;
 pub(crate) use client::{
-    attach_and_show, attached_wardrobe, refresh_show, AttachedTerminalSession,
+    approve_mcp_action, attach_and_show, attached_wardrobe, refresh_show, AttachedTerminalSession,
 };
 pub(super) use wire::MAGIC;
 use wire::{AttachReply, AttachRequest};
@@ -322,7 +322,7 @@ pub(super) fn retire_closed_attachment(
     Ok(())
 }
 
-fn retire(state_dir: &Path, runtime: &mut DurableHostRuntime) -> Result<(), String> {
+pub(super) fn retire(state_dir: &Path, runtime: &mut DurableHostRuntime) -> Result<(), String> {
     if let Some(route) = runtime.terminal_route.take() {
         if let HostSource::Body { owner, .. } = &mut runtime.host {
             owner.forget_attached_terminal_show(&route.seal);

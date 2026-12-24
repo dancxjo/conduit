@@ -368,6 +368,11 @@ pub(crate) enum BodyCommand {
         #[arg(long)]
         state_dir: PathBuf,
     },
+    /// Wait for the installed owner's explicit single-action MCP selection.
+    McpAction {
+        #[arg(long)]
+        state_dir: PathBuf,
+    },
     /// Enter the birth encounter for a Host that does not yet belong to a Body.
     Birth {
         /// Use a terminal and nonvisual command input for the zero-Body Crèche.

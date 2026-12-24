@@ -701,3 +701,239 @@ fn actual_stdio_stalled_output_and_raw_pipelining_release_service() {
         fs::remove_dir_all(root).unwrap();
     }
 }
+
+/// Two separately launched real product commands and the ordinary installed
+/// service: the waiting MCP process exposes no tools until the selected owner
+/// terminal explicitly grants its session. Lost final stdout is unknown.
+#[test]
+#[ignore = "requires CONDUIT_MCP_STDIO_TEST_BIN naming the separately built exact product binary"]
+fn actual_stdio_action_waits_for_explicit_owner_terminal_selection() {
+    use std::{
+        os::{fd::AsRawFd, unix::fs::PermissionsExt},
+        process::{Command, Stdio},
+        sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        },
+    };
+    fn write_json(output: &mut impl Write, value: &Value) {
+        serde_json::to_writer(&mut *output, value).unwrap();
+        output.write_all(b"\n").unwrap();
+        output.flush().unwrap();
+    }
+    fn read_line(reader: &mut impl BufRead) -> String {
+        let mut line = String::new();
+        assert!(
+            reader.read_line(&mut line).unwrap() != 0,
+            "child closed unexpected output"
+        );
+        line
+    }
+    fn read_json(reader: &mut impl BufRead) -> Value {
+        serde_json::from_str(&read_line(reader)).unwrap()
+    }
+    let executable = std::env::var_os("CONDUIT_MCP_STDIO_TEST_BIN").unwrap();
+    for outcome in ["success", "lost-output"] {
+        let (runtime, root) = runtime();
+        let token = [7; 32];
+        fs::write(root.join("control.token"), token).unwrap();
+        fs::set_permissions(
+            root.join("control.token"),
+            fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
+        let HostSource::Body { owner, .. } = &runtime.host else {
+            unreachable!()
+        };
+        let before = owner.local_face_snapshot().unwrap();
+        let done = Arc::new(AtomicBool::new(false));
+        let worker_done = done.clone();
+        let worker_root = root.clone();
+        let executable = executable.clone();
+        let worker = thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(40);
+            while !worker_root.join("control.sock").exists() {
+                assert!(Instant::now() < deadline);
+                thread::sleep(Duration::from_millis(5));
+            }
+            let mut terminal = Command::new(&executable)
+                .args(["body", "terminal", "--owner-show", "--state-dir"])
+                .arg(&worker_root)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut terminal_in = terminal.stdin.take().unwrap();
+            let mut terminal_out = BufReader::new(terminal.stdout.take().unwrap());
+            loop {
+                if read_line(&mut terminal_out).contains("Owner Body wardrobe:") {
+                    break;
+                }
+                assert!(Instant::now() < deadline);
+            }
+            let mut mcp = Command::new(&executable)
+                .args(["body", "mcp-action", "--state-dir"])
+                .arg(&worker_root)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut mcp_in = mcp.stdin.take().unwrap();
+            let mut mcp_out = BufReader::new(mcp.stdout.take().unwrap());
+            let mut mcp_err = BufReader::new(mcp.stderr.take().unwrap());
+            let pending = read_line(&mut mcp_err);
+            let selection = pending
+                .trim()
+                .strip_prefix("Waiting for explicit owner terminal selection: ")
+                .expect("pending selection affordance");
+            assert!(selection.starts_with("mcp grant mcp-action/"));
+            assert!(selection.ends_with(" todo.add"));
+            // Standard MCP input is already waiting locally; the bridge
+            // must not forward it or expose any output before owner grant.
+            write_json(
+                &mut mcp_in,
+                &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"owner-stdio-proof","version":"1"}}}),
+            );
+            let mut poll = libc::pollfd {
+                fd: mcp_out.get_ref().as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            assert_eq!(unsafe { libc::poll(&mut poll, 1, 100) }, 0);
+            // Actual idle service still responds to the real terminal user.
+            terminal_in.write_all(b"actions\n").unwrap();
+            terminal_in.flush().unwrap();
+            loop {
+                if read_line(&mut terminal_out).contains("action todo.add <text>") {
+                    break;
+                }
+                assert!(Instant::now() < deadline);
+            }
+            terminal_in
+                .write_all(format!("{selection}\n").as_bytes())
+                .unwrap();
+            terminal_in.flush().unwrap();
+            drop(terminal_in);
+            let mut rest = String::new();
+            terminal_out.read_to_string(&mut rest).unwrap();
+            assert!(
+                terminal.wait().unwrap().success(),
+                "terminal failed: {rest}"
+            );
+            assert!(
+                rest.contains("Selected one MCP client for todo.add"),
+                "{rest}"
+            );
+
+            let initialized = read_json(&mut mcp_out);
+            assert_eq!(initialized["id"], 1);
+            assert_eq!(initialized["result"]["capabilities"], json!({"tools":{}}));
+            write_json(
+                &mut mcp_in,
+                &json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+            );
+            write_json(
+                &mut mcp_in,
+                &json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
+            );
+            let listed = read_json(&mut mcp_out);
+            assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 1);
+            assert_eq!(listed["result"]["tools"][0]["name"], "todo.add");
+            if outcome == "lost-output" {
+                // Close inherited stdout before the tool request; the
+                // ordinary owner still commits once, bridge cannot report it.
+                drop(mcp_out);
+                write_json(
+                    &mut mcp_in,
+                    &json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"todo.add","arguments":{"text":"Owner selected process"}}}),
+                );
+                drop(mcp_in);
+                assert!(!mcp.wait().unwrap().success());
+                let mut diagnostic = String::new();
+                mcp_err.read_to_string(&mut diagnostic).unwrap();
+                assert!(
+                    diagnostic.contains(super::super::CONTROL_OUTCOME_UNKNOWN),
+                    "{diagnostic}"
+                );
+            } else {
+                write_json(
+                    &mut mcp_in,
+                    &json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"todo.add","arguments":{"text":"Owner selected process"}}}),
+                );
+                drop(mcp_in);
+                let result = read_json(&mut mcp_out);
+                assert_eq!(result["id"], 3);
+                assert_eq!(result["result"]["isError"], false);
+                let fact: Value =
+                    serde_json::from_str(result["result"]["content"][0]["text"].as_str().unwrap())
+                        .unwrap();
+                assert_eq!(fact["stateRevision"], 2);
+                assert_eq!(fact["readVerified"], true);
+                assert!(fact["terminalSign"].is_string());
+                let mut extra = String::new();
+                assert_eq!(mcp_out.read_to_string(&mut extra).unwrap(), 0);
+                assert!(mcp.wait().unwrap().success());
+            }
+            worker_done.store(true, Ordering::Release);
+        });
+        let deadline = Instant::now() + Duration::from_secs(45);
+        let mut observed_waiting = false;
+        let result =
+            super::super::service::serve_with_test_foreground(&root, runtime, &mut |runtime| {
+                if matches!(
+                    runtime.mcp_action_selection,
+                    Some(pending::Selection::Pending(_))
+                ) {
+                    let HostSource::Body { owner, .. } = &runtime.host else {
+                        unreachable!()
+                    };
+                    assert_eq!(owner.local_face_snapshot().unwrap(), before);
+                    assert!(runtime.terminal_route.is_some());
+                    assert!(!is_attached(runtime));
+                    observed_waiting = true;
+                }
+                if done.load(Ordering::Acquire) {
+                    let HostSource::Body {
+                        owner,
+                        running: None,
+                        ..
+                    } = &runtime.host
+                    else {
+                        panic!("unexpected live workload")
+                    };
+                    let after = owner.local_face_snapshot().unwrap();
+                    assert_eq!(after.basis.body_id, before.basis.body_id);
+                    assert_eq!(
+                        after
+                            .subjects
+                            .iter()
+                            .filter(|s| s.name == "Owner selected process")
+                            .count(),
+                        1
+                    );
+                    assert_eq!(
+                        owner.todo_verified_read_receipt().unwrap()["read_terminal"],
+                        "Completed"
+                    );
+                    assert!(runtime.mcp_action_selection.is_none());
+                    assert!(!is_attached(runtime));
+                    assert!(runtime.terminal_route.is_none());
+                    return Err("owner-selection-proof-complete".into());
+                }
+                if Instant::now() >= deadline {
+                    return Err("owner-selection-proof-timeout".into());
+                }
+                Ok(())
+            });
+        assert_eq!(
+            result.unwrap_err(),
+            "owner-selection-proof-complete",
+            "{outcome}"
+        );
+        worker.join().unwrap();
+        assert!(observed_waiting);
+        fs::remove_dir_all(root).unwrap();
+    }
+}

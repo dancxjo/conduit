@@ -127,7 +127,7 @@ pub(super) fn serve(
         let mut magic = [0; 8];
         magic[0] = first;
         read_exact(stream, &mut magic[1..], deadline)?;
-        if &magic != MAGIC {
+        if &magic != MAGIC && &magic != pending::MAGIC {
             return Err("MCP attachment protocol".into());
         }
         let mut request: AttachRequest = read_frame(stream, MAX_REQUEST, deadline)?;
@@ -138,6 +138,9 @@ pub(super) fn serve(
         }
         if request.protocol != PROTOCOL {
             return Err("MCP attachment protocol".into());
+        }
+        if &magic == pending::MAGIC {
+            return pending::register(state_dir, stream, runtime, &request);
         }
         if runtime.mcp_route.is_some() || runtime.terminal_route.is_some() {
             return Err("local Mask provider already attached".into());
@@ -302,10 +305,11 @@ mod tests;
 
 #[path = "mcp_attach/stdio.rs"]
 mod stdio;
-pub(crate) use stdio::run as run_stdio;
+pub(crate) use stdio::{run as run_stdio, run_action as run_action_stdio};
 
-// This private owner-selected action entrance is deliberately not in the
-// generic local-control dispatch. An explicit owner grant issuer is next.
-#[allow(dead_code)]
+// Only the owner terminal selection can move a waiting session to the
+// affine granted action entrance; a generic control token cannot do so.
 #[path = "mcp_attach/action.rs"]
 mod action;
+#[path = "mcp_attach/pending.rs"]
+pub(super) mod pending;

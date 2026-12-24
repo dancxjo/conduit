@@ -24,6 +24,8 @@ pub(crate) struct DurableHostRuntime {
     pub(super) terminal_route: Option<terminal_attach::AttachedTerminalRoute>,
     #[cfg(unix)]
     pub(super) mcp_route: Option<mcp_attach::AttachedMcpRoute>,
+    #[cfg(unix)]
+    pub(super) mcp_action_selection: Option<mcp_attach::pending::Selection>,
     pub(super) selected_speech_equipment:
         Option<crate::durable_host::selected_speech::AttachedEquipment>,
     pub(super) speech_worker: Option<body::speech::SpeechWorker>,
@@ -81,6 +83,8 @@ impl DurableHostRuntime {
             terminal_route: None,
             #[cfg(unix)]
             mcp_route: None,
+            #[cfg(unix)]
+            mcp_action_selection: None,
             selected_speech_equipment: None,
             speech_worker: None,
             speech_terminal: None,

@@ -43,6 +43,8 @@ fn serve_inner(
         terminal_attach::retire_closed_attachment(state_dir, &mut runtime)?;
         #[cfg(unix)]
         mcp_attach::retire_closed_attachment(state_dir, &mut runtime)?;
+        #[cfg(unix)]
+        mcp_attach::pending::progress(state_dir, &mut runtime);
         let running = foreground.is_some()
             || runtime.host.body_is_running()
             || runtime.speech_worker.is_some()
@@ -50,7 +52,8 @@ fn serve_inner(
         #[cfg(unix)]
         let running = running
             || terminal_attach::is_attached(&mut runtime)
-            || mcp_attach::is_attached(&runtime);
+            || mcp_attach::is_attached(&runtime)
+            || runtime.mcp_action_selection.is_some();
         if running != polling_play {
             listener
                 .set_nonblocking(running)

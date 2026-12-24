@@ -340,6 +340,9 @@ fn main() {
         Some(cli::Command::Body {
             command: Some(cli::BodyCommand::Mcp { state_dir }),
         }) => durable_host_control::run_mcp_stdio(&state_dir),
+        Some(cli::Command::Body {
+            command: Some(cli::BodyCommand::McpAction { state_dir }),
+        }) => durable_host_control::run_mcp_action_stdio(&state_dir),
         Some(cli::Command::Body {command:Some(cli::BodyCommand::MemberContactExport {state_dir,member_credential,route_bind,route_url,route_tls_cert,route_tls_key,authorize_route})}) => durable_host::export_member_contact(&state_dir,&member_credential,route_bind,&route_url,&route_tls_cert,&route_tls_key,authorize_route),
         Some(cli::Command::Body {command:Some(cli::BodyCommand::MemberContact {state_dir,descriptor,authorize_route})}) => durable_host::install_member_contact(&state_dir,&descriptor,authorize_route),
         Some(cli::Command::Body {

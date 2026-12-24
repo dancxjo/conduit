@@ -32,17 +32,37 @@ checks provider retirement. The separate owner and std-host carrier tests
 compare the exact Face and independently issued terminal/MCP Shows. This does
 not establish browser/spoken equivalence or full general MCP conformance.
 
-## Private selected action checkpoint (not a public entrance)
+## Private selected action checkpoint (explicit local owner selection)
 
 The installed owner has a distinct MCP action carrier, not an extension of
 the read-only resource Show. Its private owner-selected affine grant owns
 one actual Unix stream, exact committed Todo Face, Host/Boot/generation,
 workload revision, one checked `todo.add` Text argument contract, and a
-10-second selection lifetime. There is no default grant issuer, no action
-control dispatch or stdio action command, and possession of a generic local
-control token does not create one. A future explicit owner selection UX
-must bind the authorized client and action before handing this grant to
-the service. The current product command remains read-only.
+10-second selection lifetime. The default product command remains read-only;
+a separate local waiting client cannot mint its own grant. From the actual
+installed owner, open its selected terminal Mask:
+
+```sh
+conduit body terminal --owner-show --state-dir <installed-owner-state>
+```
+
+A separate local MCP client uses the actual stdio command:
+
+```sh
+conduit body mcp-action --state-dir <installed-owner-state>
+```
+
+The latter prints a waiting session ID to stderr, not MCP stdout, and waits
+up to 60 seconds. It does not advertise any tool or provider yet. On the
+current selected terminal Show, explicitly enter the indicated command
+`mcp grant <waiting-session-id> todo.add`. The owner validates the exact
+pending Body, Face/revision, Host/Boot/generation, terminal Plan and selected
+available Show, consumes the pending actual stream, retires the terminal,
+and then selects the checked single-action grant. A registration token or
+an MCP connection alone cannot grant authority. One pending slot is finite;
+disconnect, timeout, early input, or replaced terminal basis retires it.
+The terminal reports only an approved encounter, not action success.
+No other Body action, public listener or persistent client grant is exposed.
 
 The actual private JSON-RPC tool listing and call flow goes through the
 distinct selected renderer/interaction Backs, acknowledged available Show,
@@ -69,7 +89,18 @@ Linux/Android detect an actual peer write-half hangup despite queued bytes;
 other Unix Hosts conservatively refuse ambiguous trailing input. A real
 post-commit runtime marker failure, injected after verified readback, retains
 the committed Todo result but returns outcome-unknown, never a definite refusal or automatic retry.
-The read-only actual-child tests additionally
-require `cargo xtask prove mcp-stdio` as described above. Browser/spoken
-MCP equivalence, installed action stdio entry, remote discovery/session
-semantics, native Tunnel and OAuth are not proven by this checkpoint.
+The actual-child tests additionally require `cargo xtask prove mcp-stdio`
+as described above. The explicit owner-selection test launches both real
+local product commands against the ordinary service loop: queued MCP stdin
+cannot produce stdout/tools before grant, terminal commands remain responsive
+while pending, a selected valid tool call commits exactly once, and losing
+stdout after the selected call returns outcome-unknown without a retry.
+Browser/spoken MCP equivalence, remote discovery/session semantics, native
+Tunnel and OAuth are not proven by this checkpoint.
+
+A lost owner approval response is separately outcome-unknown: the selected
+client may have received a grant, but no action result is established. The
+terminal exits rather than retrying. The registered control-wire fault test
+receives the actual owner request but loses its reply, observes an unchanged
+committed Body before the selected client calls, then verifies exactly one
+ordinary committed action and refuses reapproval through the retired Show.

@@ -65,6 +65,7 @@ pub(super) fn run(arguments: &[String]) -> Result<(), String> {
     for name in [
         "actual_stdio_child_serves_one_selected_resource_and_retires_on_exit",
         "actual_stdio_stalled_output_and_raw_pipelining_release_service",
+        "actual_stdio_action_waits_for_explicit_owner_terminal_selection",
     ] {
         let test = format!("durable_host_control::mcp_attach::tests::{name}");
         let proof = Command::new("cargo")

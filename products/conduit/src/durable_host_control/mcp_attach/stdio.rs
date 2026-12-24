@@ -291,3 +291,172 @@ fn bridge(
     // loop. There is no retry or second resource read through this Show.
     Ok(())
 }
+
+/// Separate action client. The generic local control token can register a
+/// waiting connection, but only the authenticated selected owner terminal
+/// may grant its exact session. Nothing private appears on MCP stdout.
+pub(crate) fn run_action(state_dir: &Path) -> Result<(), String> {
+    use super::pending::{PendingReply, MAGIC as ACTION_MAGIC, PENDING_LIFETIME};
+
+    let (face, before) = super::super::body::local_face_snapshot(state_dir)?;
+    let socket = Socket::new(Domain::UNIX, Type::STREAM, None)
+        .map_err(|_| "MCP action local socket unavailable")?;
+    let address = SockAddr::unix(state_dir.join("control.sock"))
+        .map_err(|_| "MCP action local socket address invalid")?;
+    socket
+        .connect_timeout(&address, DEADLINE)
+        .map_err(|_| "MCP action owner unavailable")?;
+    let mut stream = UnixStream::from(OwnedFd::from(socket));
+    let mut request = AttachRequest {
+        protocol: PROTOCOL,
+        token: super::super::body::token(state_dir)?,
+        body_id: face
+            .basis
+            .body_id
+            .ok_or("MCP action has no selected Body")?,
+        host_id: before.host_id,
+        boot_id: before.boot_id,
+        offer_generation: before.offer_generation,
+        face_id: face.identity,
+        face_revision: face.revision,
+    };
+    let submission = stream
+        .write_all(ACTION_MAGIC)
+        .map_err(|_| "MCP action attachment I/O".to_string())
+        .and_then(|()| write_frame(&mut stream, &request, MAX_REQUEST));
+    request.token.fill(0);
+    submission?;
+    let pending: PendingReply = read_frame(&mut stream, MAX_REQUEST, Instant::now() + DEADLINE)?;
+    let PendingReply::Pending {
+        protocol: PROTOCOL,
+        session_id,
+        action_id,
+    } = pending
+    else {
+        return Err("MCP action owner refused pending connection".into());
+    };
+    if session_id.is_empty() || session_id.len() > 128 || action_id != "todo.add" {
+        return Err("MCP pending owner response invalid".into());
+    }
+    // This is a local operator affordance, not a credential or tool grant.
+    eprintln!("Waiting for explicit owner terminal selection: mcp grant {session_id} todo.add");
+    let granted: PendingReply = read_frame(
+        &mut stream,
+        MAX_REQUEST,
+        Instant::now() + PENDING_LIFETIME + DEADLINE,
+    )?;
+    if !matches!(granted, PendingReply::Granted { protocol: PROTOCOL, session_id: selected } if selected == session_id)
+    {
+        return Err("MCP action owner did not grant this selected session".into());
+    }
+    let mut input = File::from(
+        io::stdin()
+            .as_fd()
+            .try_clone_to_owned()
+            .map_err(|_| "MCP stdin unavailable")?,
+    );
+    let mut output = BoundedOutput::new(File::from(
+        io::stdout()
+            .as_fd()
+            .try_clone_to_owned()
+            .map_err(|_| "MCP stdout unavailable")?,
+    ))?;
+    bridge_action(&mut stream, &mut input, &mut output)
+}
+
+fn bridge_action(
+    stream: &mut UnixStream,
+    input: &mut (impl Read + AsRawFd),
+    output: &mut BoundedOutput,
+) -> Result<(), String> {
+    use super::super::CONTROL_OUTCOME_UNKNOWN;
+    for (turn, expected_method) in [
+        "initialize",
+        "notifications/initialized",
+        "tools/list",
+        "tools/call",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let line = read_input_line(input)?;
+        let request: Value = match serde_json::from_slice(&line) {
+            Ok(value) => value,
+            Err(_) => return invalid_request(output),
+        };
+        let id = request.get("id");
+        if !request.is_object()
+            || request["jsonrpc"] != "2.0"
+            || request["method"] != *expected_method
+            || (turn == 1 && id.is_some())
+            || (turn != 1
+                && !id.is_some_and(|id| {
+                    id.as_i64().is_some()
+                        || id.as_str().is_some_and(|s| !s.is_empty() && s.len() <= 64)
+                }))
+        {
+            return invalid_request(output);
+        }
+        let owner_error = if turn == 3 {
+            CONTROL_OUTCOME_UNKNOWN
+        } else {
+            "MCP action owner protocol unavailable"
+        };
+        stream
+            .set_write_timeout(Some(DEADLINE))
+            .map_err(|_| owner_error)?;
+        stream.write_all(&line).map_err(|_| owner_error)?;
+        if turn == 1 {
+            continue;
+        }
+        // The final ordinary installed action may run through the bounded
+        // workload and readback; do not apply the short transport turn
+        // deadline to its verified result or ever retry on an unknown result.
+        let deadline = Instant::now()
+            + if turn == 3 {
+                Duration::from_secs(30)
+            } else {
+                DEADLINE
+            };
+        let response = read_action_protocol_line(stream, deadline).map_err(|_| owner_error)?;
+        let value: Value = serde_json::from_slice(&response).map_err(|_| owner_error)?;
+        let rpc_error = value.get("error").is_some();
+        if !value.is_object()
+            || value["jsonrpc"] != "2.0"
+            || (value.get("id") != id && !(rpc_error && value["id"].is_null()))
+            || (value.get("result").is_some() == rpc_error)
+        {
+            return Err(owner_error.into());
+        }
+        if turn == 3 {
+            // Retire the selected peer before attempting arbitrary stdout;
+            // a lost committed response remains unknown and never retried.
+            stream
+                .shutdown(std::net::Shutdown::Both)
+                .map_err(|_| owner_error)?;
+        }
+        output.send(&response).map_err(|_| owner_error)?;
+        if rpc_error {
+            return Err("MCP selected action request refused".into());
+        }
+    }
+    Ok(())
+}
+
+fn read_action_protocol_line(
+    stream: &mut UnixStream,
+    deadline: Instant,
+) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::with_capacity(MAX_MCP_LINE);
+    loop {
+        let mut byte = [0];
+        read_exact(stream, &mut byte, deadline)?;
+        if bytes.len() == MAX_MCP_LINE {
+            return Err("MCP action response pressure".into());
+        }
+        bytes.push(byte[0]);
+        if byte[0] == b'\n' {
+            return Ok(bytes);
+        }
+    }
+}

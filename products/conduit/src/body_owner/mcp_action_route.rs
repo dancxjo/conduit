@@ -8,7 +8,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[allow(dead_code)] // Private owner-selected checkpoint; issuance UI is intentionally absent.
 pub(crate) struct SelectedMcpActionGrant {
     stream: UnixStream,
     face: Face,
@@ -18,7 +17,6 @@ pub(crate) struct SelectedMcpActionGrant {
     expires: Instant,
 }
 
-#[allow(dead_code)]
 impl SelectedMcpActionGrant {
     /// The grant owns its actual selected connection; its consumer cannot
     /// substitute another session's stream.
@@ -61,10 +59,9 @@ impl SelectedMcpActionGrant {
     }
 }
 
-#[allow(dead_code)]
 impl Owner {
     /// Trusted owner selection of the single available action on this exact
-    /// verified, resting Todo Face. Not callable from generic control ingress.
+    /// verified, resting Todo Face, after authenticated owner-terminal selection.
     pub(crate) fn select_mcp_todo_add_grant(
         &self,
         stream: UnixStream,

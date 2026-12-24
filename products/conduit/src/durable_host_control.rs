@@ -127,10 +127,15 @@ pub(crate) mod direct_spoken {
 #[path = "durable_host_control/mcp_attach.rs"]
 mod mcp_attach;
 #[cfg(unix)]
-pub(crate) use mcp_attach::run_stdio as run_mcp_stdio;
+pub(crate) use mcp_attach::{run_stdio as run_mcp_stdio, run_action_stdio as run_mcp_action_stdio};
 #[cfg(not(unix))]
 pub(crate) fn run_mcp_stdio(_: &std::path::Path) -> Result<(), String> {
     Err("MCP stdio requires a selected local Unix owner service".into())
+}
+
+#[cfg(not(unix))]
+pub(crate) fn run_mcp_action_stdio(_: &std::path::Path) -> Result<(), String> {
+    Err("MCP action needs a selected local Unix owner terminal".into())
 }
 
 #[cfg(unix)]
@@ -889,6 +894,11 @@ enum Response {
     BodyAttachedTerminalWardrobe {
         protocol: u16,
         report: Box<serde_json::Value>,
+    },
+    #[cfg(unix)]
+    BodyAttachedTerminalMcpGrant {
+        protocol: u16,
+        session_id: String,
     },
     #[cfg(unix)]
     BodyAttachedTerminalRefreshedShow {
@@ -1954,6 +1964,14 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
                 report: Box::new(report),
             })
             .unwrap_or_else(|code| refused(&code)),
+        #[cfg(unix)]
+        Request::BodyAttachedTerminalMcpGrant {
+            protocol, route_plan_id, show, session_id, action_id, ..
+        } if protocol == PROTOCOL => mcp_attach::pending::approve(
+            runtime, &route_plan_id, &show, &session_id, &action_id,
+        ).map(|()| Response::BodyAttachedTerminalMcpGrant {
+            protocol: PROTOCOL, session_id,
+        }).unwrap_or_else(|code| refused(&code)),
         #[cfg(unix)]
         Request::BodyAttachedTerminalRefreshShow {
             protocol,
