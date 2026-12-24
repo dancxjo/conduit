@@ -150,7 +150,8 @@ fn installed_qualified_cancellation_routes_and_independently_replays() {
             .unwrap();
         (output, artifacts)
     };
-    let (broad, artifacts) = run("broad", source, 1_048_576);
+    let route_budget = 64 * 1024 * 1024;
+    let (broad, artifacts) = run("broad", source, route_budget);
     assert!(
         broad.status.success(),
         "{}",
@@ -169,19 +170,19 @@ fn installed_qualified_cancellation_routes_and_independently_replays() {
     assert!(replay.contains("representation binary32"));
 
     let tight_source = source.replace("near computed 0.2Hz", "near computed 0.01Hz");
-    let (tight, _) = run("tight", &tight_source, 1_048_576);
+    let (tight, _) = run("tight", &tight_source, route_budget);
     assert!(!tight.status.success());
     assert!(!String::from_utf8_lossy(&tight.stdout).contains("certified"));
     let diagnostic = String::from_utf8_lossy(&tight.stderr);
     assert!(diagnostic.contains("114"), "{diagnostic}");
 
     let legacy_source = source.replace("near computed 0.2Hz <= 32768B", "near 0.2Hz");
-    let (legacy, _) = run("legacy", &legacy_source, 1_048_576);
+    let (legacy, _) = run("legacy", &legacy_source, route_budget);
     assert!(!legacy.status.success());
     assert!(String::from_utf8_lossy(&legacy.stderr).contains("CND-FRM-045"));
 
     let exact_source = tight_source.replace("= (0.1Hz)", "= (0Hz)");
-    let (exact, artifacts) = run("exact", &exact_source, 1_048_576);
+    let (exact, artifacts) = run("exact", &exact_source, route_budget);
     assert!(
         exact.status.success(),
         "{}",

@@ -3,7 +3,7 @@
 use super::{Inventory, Route, Target};
 use conduit_core::{
     ConfigurationValue, ConnectionTrack, ExactNumericWork, FrontValueLocation, PlanFragment,
-    PlannedConnection, PlannedGear, PortTemporal, Quantity, ValueConstraint,
+    PlannedConnection, PlannedGear, PortTemporal, Quantity, RationalQuantity, ValueConstraint,
 };
 use conduit_plot::{ExpandedCanonicalPlot, PortableExpressionOperation, PortableExpressionProgram};
 use conduit_std_host::numerical_fore::{PreparedQualifiedReplay, QualifiedRecordRefusal};
@@ -181,8 +181,15 @@ fn replay(
     }
     let program = program(source, producer)?;
     let mut verifier = PreparedQualifiedReplay::for_placement(producer, &program)?;
-    let limit = consumer_limit(source, fragment, route, &program)?;
-    let mut work = ExactNumericWork::new(PreparedQualifiedReplay::work_per_record());
+    // Preparation of the consumer's tolerance has its own bound. The CPE
+    // includes the producer's full replay allowance and must reproduce it.
+    let bound = PreparedQualifiedReplay::work_per_record();
+    let limit = RationalQuantity::from_quantity(
+        consumer_limit(source, fragment, route, &program)?,
+        &mut ExactNumericWork::new(bound),
+    )
+    .map_err(|error| format!("qualified consumer tolerance: {error:?}"))?;
+    let mut work = ExactNumericWork::new(bound);
     match verifier.verify(&route.bytes, &frame.bytes, limit, &mut work) {
         Ok(target) => {
             let incoming = conduit_core::validate_canonical_structured_value(&frame.bytes)

@@ -63,11 +63,9 @@ impl PreparedQualifiedReplay {
         &mut self,
         output: &[u8],
         incoming: &[u8],
-        limit: Quantity,
+        limit: RationalQuantity,
         work: &mut ExactNumericWork,
     ) -> Result<conduit_plot::QualifiedQuantityBinary64Target, QualifiedRecordRefusal> {
-        let limit = RationalQuantity::from_quantity(limit, work)
-            .map_err(QualifiedRecordRefusal::ConsumerArithmetic)?;
         self.0.record.verify_with_incoming(
             output,
             incoming,
