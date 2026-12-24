@@ -1,3 +1,27 @@
+#[test]
+fn installed_numerical_types_retain_exact_native_expression_roots() {
+    let mut startup = StartupCatalog::new();
+    let mut profile = ProfileCatalog::new();
+    install_numerical_catalogs(&mut startup, &mut profile).unwrap();
+    for ty in [
+        numerical_result_type(),
+        ieee_binary64_result_type(),
+        ieee_binary64_comparison_type(),
+        near_quantity_type(),
+    ] {
+        let witness = startup.native_law_witness_for_type(&ty).unwrap().unwrap();
+        assert_eq!(witness.checked_type().value_type, ty);
+        assert!(witness.material().is_ok());
+    }
+    // A dependent user declaration must retain its checked custody through
+    // the imported catalogue root.
+    let syntax = conduit_plot::parse_syntax_document(
+        "type ObservedProjection = {\n result: NumericalResult\n uncertainty: U64\n}\n",
+    );
+    let checked = conduit_plot::check_syntax_document(&syntax, &startup).unwrap();
+    let wrapper = checked.native_law_witness("ObservedProjection").unwrap();
+    assert!(wrapper.material().is_ok());
+}
 use super::*;
 #[test]
 fn evidence_envelope_holds_the_coordinate_profile_bound() {

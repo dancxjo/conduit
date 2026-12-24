@@ -82,6 +82,51 @@ fn run(source: &str, label: &str, expected: &str) -> Plan {
     plan
 }
 
+/// The five product regressions must carry an independently replayable
+/// Native declaration on the actual receipt consumer, not merely on the
+/// earlier NumericalResult.source projection.
+fn assert_native_text_consumer(
+    plan: &Plan,
+    expected_input: Option<&conduit_core::StructuredInfoType>,
+) -> conduit_core::StructuredInfoType {
+    let property_kind = conduit_core::StructuredInfoType::leaf(conduit_core::kind_id(
+        "std/expression-native-declarations@1",
+    ))
+    .unwrap()
+    .profile()
+    .unwrap()
+    .value_kind()
+    .clone();
+    plan.fragments
+        .iter()
+        .flat_map(|f| &f.placements)
+        .find_map(|gear| {
+            if gear.execution_profile_id.as_str() != "std/pure-expression-native-checked-integer@1"
+                || !gear
+                    .realization_properties
+                    .iter()
+                    .any(|p| p.profile() == &property_kind)
+            {
+                return None;
+            }
+            let program = gear.configuration.iter().find_map(|entry| {
+                let conduit_core::ConfigurationValue::Text(encoded) = &entry.value else {
+                    return None;
+                };
+                conduit_plot::PortableExpressionProgram::from_canonical_hex(encoded).ok()
+            })?;
+            if !matches!(program.output_type.shape(),
+                conduit_core::StructuredInfoTypeShape::Leaf(kind)
+                    if kind.as_str() == conduit_core::TEXT_INFO_ID)
+                || expected_input.is_some_and(|input| input != &program.input_type)
+            {
+                return None;
+            }
+            Some(program.input_type)
+        })
+        .expect("the actual receipt consumer retains exact Native declaration custody")
+}
+
 #[test]
 fn ordinary_exact_tenths_keep_meaning_across_new_plans_without_float_coercion() {
     let tenths = include_str!("fixtures/numerical_exact_tenths.conduit");
@@ -191,6 +236,26 @@ fn declared_observation_uncertainty_is_retained_separately_from_numeric_error() 
         include_str!("fixtures/numerical_observation_uncertainty.conduit"),
         "Observation uncertainty",
         "uncertainty retained independently",
+    );
+    let consumer = assert_native_text_consumer(&plan, None);
+    assert!(
+        plan.fragments
+            .iter()
+            .flat_map(|f| &f.placements)
+            .any(|gear| {
+                gear.execution_profile_id.as_str() == "std/pure-expression-native-checked-integer@1"
+                    && gear.configuration.iter().any(|entry| {
+                        let conduit_core::ConfigurationValue::Text(encoded) = &entry.value else {
+                            return false;
+                        };
+                        conduit_plot::PortableExpressionProgram::from_canonical_hex(encoded)
+                            .is_ok_and(|p| {
+                                p.input_type == conduit_semantic_catalog::numerical_result_type()
+                                    && p.output_type == consumer
+                            })
+                    })
+            }),
+        "the authored wrapper must preserve its own checked Native root"
     );
     let projection = plan
         .fragments
@@ -328,6 +393,10 @@ fn explicit_ieee_back_executes_source_rounding_and_flags_through_the_product() {
             &format!(".value == 0x{result} && {flags}"),
         );
         let plan = run(&source, "Explicit IEEE", "explicit rounding and flags");
+        assert_native_text_consumer(
+            &plan,
+            Some(&conduit_semantic_catalog::ieee_binary64_result_type()),
+        );
         let selected = plan
             .fragments
             .iter()
@@ -437,6 +506,10 @@ fn quiet_ieee_predicates_execute_through_the_product_with_separate_invalid_flags
         let source=ieee_product_source("math/ieee-binary64-compare-quiet",&format!("predicate={predicate}(empty)"),
             "IeeeBinary64ComparisonResult",left,right,&format!("{value}.value && {invalid}.flags.invalid && !.flags.inexact && !.flags.divide-by-zero && !.flags.overflow && !.flags.underflow"));
         let plan = run(&source, "Explicit IEEE", "explicit rounding and flags");
+        assert_native_text_consumer(
+            &plan,
+            Some(&conduit_semantic_catalog::ieee_binary64_comparison_type()),
+        );
         let selected = plan
             .fragments
             .iter()
@@ -475,6 +548,7 @@ fn actual_rational_quantity_reaches_the_explicit_near_boundary_in_one_play() {
         "Near quantity",
         "certified",
     );
+    assert_native_text_consumer(&plan, Some(&conduit_semantic_catalog::near_quantity_type()));
     let near: Vec<_> = plan
         .fragments
         .iter()

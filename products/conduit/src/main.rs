@@ -33,6 +33,7 @@ mod release_obtain;
 #[path = "rendezvous_relay.rs"]
 mod rendezvous_relay;
 mod report_artifact;
+mod route_artifact;
 mod screen_free_birth;
 mod source_expansion;
 mod source_format;
@@ -116,16 +117,23 @@ fn run_with_placements(
     placements_path: Option<&str>,
     report_path: Option<&Path>,
     artifact_directory: Option<&Path>,
+    routed_bytes: Option<usize>,
     body_path: Option<&Path>,
     await_terminal: bool,
 ) -> Result<(), String> {
     let source = plot_source::load(Path::new(path))?;
+    if routed_bytes.is_some() {
+        route_artifact::check_request(&source, artifact_directory)?;
+    }
     if source
         .syntax
         .plots
         .last()
         .is_some_and(|plot| plot.name.text == "thermostat/main")
     {
+        if routed_bytes.is_some() {
+            return Err("routed capture is unavailable for stdin Body Plays".into());
+        }
         let authoring = source.expand_entry_for_authoring()?;
         if placements_path.is_some() || body_path.is_some() {
             return Err("Thermostat stdin Play currently accepts local source without placement or Body overrides".into());
@@ -138,6 +146,9 @@ fn run_with_placements(
         .last()
         .is_some_and(|plot| plot.name.text == "quantity-projection/main")
     {
+        if routed_bytes.is_some() {
+            return Err("routed capture is unavailable for stdin Body Plays".into());
+        }
         if placements_path.is_some() || body_path.is_some() {
             return Err(
                 "numerical stdin Fore uses its exact local Source-selected Body Plan".into(),
@@ -149,12 +160,12 @@ fn run_with_placements(
     let body_product = body_path.map(body_product::prepare).transpose()?;
     let mut context = match body_product {
         Some(product) => product.context,
-        None => product_execution::ProductExecutionContext::local_std_for_plot(&plot)?,
+        None => product_execution::ProductExecutionContext::local_std_for_source(&plot, &source)?,
     };
     let plan = context.plan(&plot, placements_path)?;
     let completion_policy = plan.completion_policy;
     let mut stdout = io::stdout().lock();
-    let control = conduit_std_host::RunControl::default();
+    let control = route_artifact::control(&plan, routed_bytes)?;
     let input_thread =
         if completion_policy == conduit_core::PlanCompletionPolicy::Live && !await_terminal {
             writeln!(
@@ -174,7 +185,7 @@ fn run_with_placements(
         } else {
             None
         };
-    let execution = if await_terminal {
+    let execution = if await_terminal && routed_bytes.is_none() {
         context.execute(plan, &mut stdout)?
     } else {
         context.execute_attached(plan, &mut stdout, &control)?
@@ -200,6 +211,11 @@ fn run_with_placements(
                 &snapshot,
                 &execution.active_plays,
                 &execution.sign_identities,
+                route_artifact::selected(
+                    routed_bytes,
+                    execution.routed.as_deref(),
+                    &source.source,
+                )?,
             )?;
         }
     }
@@ -215,6 +231,7 @@ fn main() {
             placements,
             report,
             artifacts,
+            routed_bytes,
             body,
             await_terminal,
         }) => run_with_placements(
@@ -222,6 +239,7 @@ fn main() {
             placements.as_deref().map(Path::to_string_lossy).as_deref(),
             report.as_deref(),
             artifacts.as_deref(),
+            routed_bytes,
             body.as_deref(),
             await_terminal,
         ),
@@ -542,7 +560,19 @@ fn main() {
             format,
             output,
         }) => plot_diagram::run(&plot, format, output.as_deref()),
-        Some(cli::Command::Inspect { thing }) => inspection::inspect(&thing).map(|rendered| {
+        Some(cli::Command::Inspect {
+            thing,
+            inputs,
+            invocation,
+            replay_work,
+            consumer_limit,
+        }) => match (inputs, invocation) {
+            (None, None) => inspection::inspect(&thing),
+            (Some(path), Some(index)) => inspection::replay(
+                &thing, &path, index, replay_work, consumer_limit.as_deref(),
+            ),
+            _ => Err("numerical inspection requires both inputs and invocation".into()),
+        }.map(|rendered| {
             print!("{rendered}");
         }),
     };

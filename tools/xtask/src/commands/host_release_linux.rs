@@ -246,6 +246,12 @@ fn command_for(
         command.arg("+1.98.1");
     }
     command.args(["build", "--locked", "--release", "-p", "conduit"]);
+    // Match the sealed hosted x86 producer without changing other targets.
+    if target == Some("x86_64-unknown-linux-gnu")
+        || (target.is_none() && cfg!(all(target_arch = "x86_64", target_os = "linux")))
+    {
+        command.args(["--config", "profile.release.lto=\"thin\""]);
+    }
     if let Some(target) = target {
         command.args(["--target", target]);
         if target == "aarch64-unknown-linux-gnu" {

@@ -1456,11 +1456,36 @@ test('nested choice metadata retains the generic facts instead of becoming a rad
 });
 
 test('admitted typography changes title family independently of palette, density and actions', async ({ page }) => {
+  let releaseStylesheet, stylesheetRequested;
+  const stylesheetGate = new Promise(resolve => { releaseStylesheet = resolve; });
+  const requested = new Promise(resolve => { stylesheetRequested = resolve; });
+  await page.route('**/owner-face-look.css', async route => {
+    stylesheetRequested();
+    await stylesheetGate;
+    await route.continue();
+  });
   await page.goto('/proof/browser/signal-dom-host.test.html');
-  const observations = await page.evaluate(async original => {
+  await page.evaluate(async () => {
     await import('/targets/browser/handbook/owner-face-component.mjs');
     const element = document.createElement('conduit-owner-face');
     document.body.replaceChildren(element);
+  });
+  await requested;
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+  // Hold the actual Look response past a frame: RAF alone cannot establish CSS readiness.
+  const face = page.locator('conduit-owner-face');
+  try {
+    expect(await face.evaluate(element => element.shadowRoot.querySelector('link').sheet === null)).toBe(true);
+  } finally {
+    releaseStylesheet();
+  }
+  const observations = await page.evaluate(async original => {
+    const element = document.querySelector('conduit-owner-face');
+    const look = element.shadowRoot.querySelector('link');
+    if (!look.sheet) await new Promise((resolve, reject) => {
+      look.addEventListener('load', resolve, { once: true });
+      look.addEventListener('error', () => reject(new Error('owner Look did not load')), { once: true });
+    });
     const component = { maximum_columns: 1, reflow_width: 720, gutter: 12,
       subject_regions: original.subjects.map(() => null), groups: [],
       expression: { expression: { identity: 'fixture/selected-look', version: 2,

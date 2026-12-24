@@ -15,7 +15,11 @@ impl StdHost {
         if activation.selected_checked_plot_id != child.checked_plot_id
             || activation.selected_plot != child.name
             || child.gears.len() != 1
-            || child.gears[0].kind_id.as_str() != conduit_semantic_catalog::NUMERICAL_NEAR_KIND
+            || !matches!(
+                child.gears[0].kind_id.as_str(),
+                conduit_semantic_catalog::NUMERICAL_NEAR_KIND
+                    | conduit_semantic_catalog::ENCLOSED_NEAR_KIND
+            )
             || !child.connections.is_empty()
             || !child.activations.is_empty()
             || !child.shared_pools.is_empty()

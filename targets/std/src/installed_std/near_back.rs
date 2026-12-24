@@ -4,12 +4,13 @@ use crate::numerical_host::near_step::{NearQuantityBack, NEAR_TOTAL_NUMERICAL_WO
 use conduit_core::*;
 use conduit_kernel::HostedValueStore;
 use conduit_semantic_catalog::{
-    near_quantity_limit, near_quantity_semantic_contract, NearQuantityAlgorithm,
-    NUMERICAL_NEAR_KIND,
+    enclosed_near_semantic_contract, near_quantity_limit, near_quantity_semantic_contract,
+    NearQuantityAlgorithm, ENCLOSED_NEAR_KIND, NUMERICAL_NEAR_KIND,
 };
 use std::fmt::Write;
 pub(crate) const IMPLEMENTATION: &str = "conduit.std/quantity-near@1";
 const EXACT: &str = "std/quantity-near-exact-rational@1";
+const ENCLOSED: &str = "std/quantity-near-enclosed-midpoint@1";
 const FLOAT: &str = "std/quantity-near-binary32-single-round@1";
 pub(super) static FACTORY: BackFactory = BackFactory {
     implementation_id: IMPLEMENTATION,
@@ -31,21 +32,22 @@ fn bounds(
     let fields = [
         (
             "algorithm",
-            if algorithm == NearQuantityAlgorithm::Binary32 {
-                32
-            } else {
-                0
+            match algorithm {
+                NearQuantityAlgorithm::ExactRational => 0,
+                NearQuantityAlgorithm::Binary32 => 32,
+                NearQuantityAlgorithm::EnclosedBinary32 => 33,
             },
         ),
+        ("maximum-input-bytes", u64::from(back.input_bound())),
+        ("maximum-output-bytes", u64::from(back.output_bound())),
         (
-            "maximum-input-bytes",
-            QUANTITY_VALUE_MAX_ENCODED_BYTES as u64,
+            "maximum-numerical-limb-work",
+            if algorithm == NearQuantityAlgorithm::EnclosedBinary32 {
+                crate::numerical_fore::EnclosedProducer::WORK
+            } else {
+                NEAR_TOTAL_NUMERICAL_WORK
+            },
         ),
-        (
-            "maximum-output-bytes",
-            u64::from(NearQuantityBack::output_bound()),
-        ),
-        ("maximum-numerical-limb-work", NEAR_TOTAL_NUMERICAL_WORK),
         ("maximum-numeric-bits", EXACT_NUMERIC_MAX_BITS as u64),
         (
             "retained-prepared-payload-bytes",
@@ -96,6 +98,12 @@ fn offer(limit: Quantity, algorithm: NearQuantityAlgorithm) -> Result<Capability
         concat!(
             include_str!("near_back.rs"),
             include_str!("../numerical_host/near_step.rs"),
+            include_str!("../numerical_host/near_step/enclosed.rs"),
+            include_str!("../../../../architecture/core/src/exact_numeric/quantity/mathematical_binary32.rs"),
+            include_str!("../../../../architecture/core/src/exact_numeric/quantity/mathematical_binary32/evidence.rs"),
+            include_str!("../numerical_host/near_step/evidence.rs"),
+            include_str!("../numerical_host/near_step/lifecycle.rs"),
+            include_str!("../numerical_host/near_step/live.rs"),
             include_str!("../numerical_host/near_encoding.rs"),
             include_str!("../../../../semantics/catalog/src/numerical_realization/near.rs"),
             include_str!("../../../../semantics/catalog/numerical/types.conduit"),
@@ -114,18 +122,26 @@ fn offer(limit: Quantity, algorithm: NearQuantityAlgorithm) -> Result<Capability
         write!(&mut artifact_id, "{b:02x}").unwrap();
     }
     let mut offer = BackOfferBuilder::new(
-        near_quantity_semantic_contract(),
+        if algorithm == NearQuantityAlgorithm::EnclosedBinary32 {
+            enclosed_near_semantic_contract()
+        } else {
+            near_quantity_semantic_contract()
+        },
         Back {
             capability_id: format!(
                 "std/source-near/{}/{identity}",
-                if algorithm == NearQuantityAlgorithm::Binary32 {
+                if algorithm == NearQuantityAlgorithm::EnclosedBinary32 {
+                    "30-enclosed"
+                } else if algorithm == NearQuantityAlgorithm::Binary32 {
                     "10-binary32"
                 } else {
                     "20-exact"
                 }
             )
             .into(),
-            execution_profile_id: if algorithm == NearQuantityAlgorithm::Binary32 {
+            execution_profile_id: if algorithm == NearQuantityAlgorithm::EnclosedBinary32 {
+                ENCLOSED
+            } else if algorithm == NearQuantityAlgorithm::Binary32 {
                 FLOAT
             } else {
                 EXACT
@@ -139,16 +155,33 @@ fn offer(limit: Quantity, algorithm: NearQuantityAlgorithm) -> Result<Capability
         },
     )
     .build();
-    let wire =
-        QuantityWireContract::new(vec![("value".into(), QuantityValueProfile::Exact)], vec![])
-            .map_err(|why| format!("near wire: {why:?}"))?
-            .to_property()
-            .map_err(|why| format!("near wire: {why:?}"))?;
+    let wire = QuantityWireContract::new(
+        vec![(
+            "value".into(),
+            if algorithm == NearQuantityAlgorithm::EnclosedBinary32 {
+                QuantityValueProfile::Mathematical
+            } else {
+                QuantityValueProfile::Exact
+            },
+        )],
+        vec![],
+    )
+    .map_err(|why| format!("near wire: {why:?}"))?
+    .to_property()
+    .map_err(|why| format!("near wire: {why:?}"))?;
     offer.realization_properties = vec![binding, wire, bounds(&back, algorithm)?];
     offer
         .realization_properties
         .sort_by(|a, b| a.profile().cmp(b.profile()));
     Ok(offer)
+}
+pub(crate) fn enclosed_offers(
+    configuration: &[ConfigurationEntry],
+) -> Result<Vec<CapabilityOffer>, String> {
+    Ok(vec![offer(
+        requested(configuration)?,
+        NearQuantityAlgorithm::EnclosedBinary32,
+    )?])
 }
 pub(crate) fn offers(configuration: &[ConfigurationEntry]) -> Result<Vec<CapabilityOffer>, String> {
     let limit = requested(configuration)?;
@@ -163,19 +196,29 @@ pub(crate) fn owns_offer(offer: &CapabilityOffer) -> bool {
         && offer.implementation.implementation_id.as_str() == IMPLEMENTATION
         && matches!(
             offer.implementation.execution_profile_id.as_str(),
-            EXACT | FLOAT
+            EXACT | FLOAT | ENCLOSED
         )
 }
+pub(crate) fn algorithm(gear: &PlannedGear) -> Result<NearQuantityAlgorithm, String> {
+    match gear.execution_profile_id.as_str() {
+        EXACT => Ok(NearQuantityAlgorithm::ExactRational),
+        ENCLOSED => Ok(NearQuantityAlgorithm::EnclosedBinary32),
+        FLOAT => Ok(NearQuantityAlgorithm::Binary32),
+        _ => Err("numeric/near-unavailable-profile@1".into()),
+    }
+}
 pub(crate) fn admitted(gear: &PlannedGear) -> Result<NearQuantityBack, String> {
-    if gear.kind_id.as_str() != NUMERICAL_NEAR_KIND {
+    if gear.kind_id.as_str()
+        != if gear.execution_profile_id.as_str() == ENCLOSED {
+            ENCLOSED_NEAR_KIND
+        } else {
+            NUMERICAL_NEAR_KIND
+        }
+    {
         return Err("numeric/near-wrong-kind@1".into());
     }
     let limit = requested(&gear.configuration)?;
-    let algorithm = match gear.execution_profile_id.as_str() {
-        EXACT => NearQuantityAlgorithm::ExactRational,
-        FLOAT => NearQuantityAlgorithm::Binary32,
-        _ => return Err("numeric/near-unavailable-profile@1".into()),
-    };
+    let algorithm = algorithm(gear)?;
     if algorithm == NearQuantityAlgorithm::Binary32 && limit.coefficient() == 0 {
         return Err("numeric/near-zero-limit-requires-exact-profile@1".into());
     }
@@ -203,11 +246,11 @@ pub(crate) fn admitted(gear: &PlannedGear) -> Result<NearQuantityBack, String> {
     NearQuantityBack::new(limit, algorithm)
 }
 fn budget(gear: &PlannedGear) -> Result<BackBudget, String> {
-    let _ = admitted(gear)?;
-    let maximum = NearQuantityBack::output_bound();
+    let back = admitted(gear)?;
+    let maximum = back.output_bound();
     Ok(BackBudget {
         value_items: 2,
-        value_bytes: QUANTITY_VALUE_MAX_ENCODED_BYTES as u32 + maximum,
+        value_bytes: back.input_bound() + maximum,
         host_requests: 0,
         sign_items: 8,
         maximum_value_bytes: maximum,

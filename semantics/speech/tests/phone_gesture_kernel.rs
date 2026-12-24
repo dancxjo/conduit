@@ -1,6 +1,8 @@
-//! Replay actual Native-admitted G2 owner requests through explicit ordinary Std offers.
+//! Replay actual Native-admitted G2 owner requests through automatic law-bearing Std offers.
 //! This approved caller-owned profile does not admit arbitrary untrusted Source frames.
 #![cfg(all(feature = "semantic-bindings", feature = "kernel"))]
+#[path = "common/phone_gestures/admission.rs"]
+mod admission;
 #[allow(dead_code)] // Shared fixture's negative constructors belong to owner conformance.
 #[path = "common/phone_gestures/fixture.rs"]
 mod fixture;
@@ -38,15 +40,35 @@ fn actual_owner_receipts_replay_all_four_gesture_source_programs_through_std_ker
         fixture::capacity(),
     )
     .unwrap();
-    let mut startup = StartupCatalog::new();
-    conduit_audio::authoring::install(&mut startup).unwrap();
+    let startup = conduit_audio::authoring::trajectory_catalog().unwrap();
     let source = format!(
         "{}\n{}",
         include_str!("../timing.conduit"),
         include_str!("../phone_gestures.conduit")
     );
     let checked = check_syntax_document(&parse_syntax_document(&source), &startup).unwrap();
-    for operation in ["advance", "phases", "curve", "energy"] {
+    for (operation, input, output_type) in [
+        (
+            "advance",
+            "SpeechPhoneGestureAdvance",
+            "SpeechPhoneGestureRawTime",
+        ),
+        (
+            "phases",
+            "SpeechPhoneGestureTiming",
+            "SpeechPhoneGestureRawPhases",
+        ),
+        (
+            "curve",
+            "SpeechPhoneGestureCurve",
+            "AudioQuantityTrajectory",
+        ),
+        (
+            "energy",
+            "SpeechPhoneGestureEnergy",
+            "AudioQuantityTrajectory",
+        ),
+    ] {
         let entry = format!("speech/phone-gesture-{operation}");
         let authored =
             expand_canonical_plot_for_authoring(&checked, &entry, &ProfileCatalog::new()).unwrap();
@@ -79,32 +101,46 @@ fn actual_owner_receipts_replay_all_four_gesture_source_programs_through_std_ker
             StdHostComposition::minimal(),
         );
         // Automatic arbitrary-Source admission retains its independent guard.
-        // The approved G2 profile instead carries the opaque owner's generated
-        // Native input admission and selects the existing explicit Host offer.
         if operation == "phases" {
             let before = host.advertisement().clone();
             assert!(host
                 .prepare_expression_realizations(&authored.expanded)
                 .unwrap_err()
-                .contains("arithmetic-witness-unavailable"));
+                .contains("native-law-witness-unavailable"));
             assert_eq!(host.advertisement(), &before);
         }
         let program = PortableExpressionProgram::from_canonical_hex(hex).unwrap();
-        let offer =
-            conduit_std_offers::pure_expression_std_offer(&program, gear.inputs[0].temporal)
-                .unwrap();
-        assert!(gear.accepts_realization(&offer));
-        let mut advertisement = host.advertisement().clone();
-        let selected_offer = offer.capability_id.clone();
-        advertisement.capabilities.push(offer);
-        advertisement
-            .capabilities
-            .sort_by(|a, b| a.capability_id.cmp(&b.capability_id));
-        host = StdHost::from_advertisement(advertisement).unwrap();
+        let mut input_admission =
+            admission::prepare(&checked, &startup, input, &program.input_type);
+        let mut output_admission =
+            admission::prepare(&checked, &startup, output_type, &program.output_type);
+        let root = |name: &str| {
+            checked
+                .native_law_witness(name)
+                .or_else(|| startup.native_law_witness(name))
+                .unwrap()
+        };
+        let roots = [root(input), root(output_type)];
         let before = host.advertisement().clone();
-        // The public preparation API deliberately preserves matching explicit
-        // offers. This does not confer arbitrary Native-law validation on them.
-        host.prepare_expression_realizations(&authored.expanded)
+        assert!(host
+            .prepare_native_expression_realizations(&authored.expanded, &roots[..1])
+            .is_err());
+        assert_eq!(host.advertisement(), &before);
+        host.prepare_native_expression_realizations(&authored.expanded, &roots)
+            .unwrap();
+        let offer = host
+            .advertisement()
+            .capabilities
+            .iter()
+            .find(|o| gear.accepts_realization(o))
+            .unwrap();
+        assert_eq!(
+            offer.implementation.execution_profile_id.as_str(),
+            "std/pure-expression-native-checked-integer@1"
+        );
+        let selected_offer = offer.capability_id.clone();
+        let before = host.advertisement().clone();
+        host.prepare_native_expression_realizations(&authored.expanded, &roots)
             .unwrap();
         assert_eq!(host.advertisement(), &before);
         let hosts = [host.advertisement().clone()];
@@ -157,6 +193,7 @@ fn actual_owner_receipts_replay_all_four_gesture_source_programs_through_std_ker
         // Every exact retained input is replayed, including all three distinct
         // formants and energy via the one curve program. No detached caller tape.
         for retained in matching {
+            admission::admit(&mut input_admission, retained.input_canonical());
             let mut output = Outputs::default();
             let report = host
                 .run_external_plot_to(
@@ -172,6 +209,7 @@ fn actual_owner_receipts_replay_all_four_gesture_source_programs_through_std_ker
                 )
                 .unwrap();
             assert_eq!(output.0.len(), 1);
+            admission::admit(&mut output_admission, &output.0[0].bytes);
             assert_eq!(
                 output.0[0].bytes,
                 retained.output_canonical(),
