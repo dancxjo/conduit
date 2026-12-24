@@ -449,8 +449,11 @@ mod renewal_tests;
 // One-shot, test-thread-local fault at the actual committed readback boundary.
 // Never compiled into the product; tests cannot alter ordinary Play logic.
 #[cfg(test)]
+type TodoReadbackFault = Box<dyn FnOnce(&Path)>;
+
+#[cfg(test)]
 thread_local! {
-    static TODO_AFTER_READBACK: std::cell::RefCell<Option<Box<dyn FnOnce(&Path)>>> =
+    static TODO_AFTER_READBACK: std::cell::RefCell<Option<TodoReadbackFault>> =
         const { std::cell::RefCell::new(None) };
 }
 

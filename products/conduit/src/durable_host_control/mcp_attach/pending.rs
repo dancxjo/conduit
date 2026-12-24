@@ -30,10 +30,10 @@ pub(super) enum PendingReply {
 }
 
 pub(in crate::durable_host_control) enum Selection {
-    Pending(PendingClient),
+    Pending(Box<PendingClient>),
     Granted {
         session_id: String,
-        grant: SelectedMcpActionGrant,
+        grant: Box<SelectedMcpActionGrant>,
     },
 }
 pub(in crate::durable_host_control) struct PendingClient {
@@ -175,7 +175,7 @@ pub(super) fn register(
         },
         MAX_REQUEST,
     )?;
-    runtime.mcp_action_selection = Some(Selection::Pending(pending));
+    runtime.mcp_action_selection = Some(Selection::Pending(Box::new(pending)));
     Ok(())
 }
 
@@ -256,6 +256,7 @@ pub(in crate::durable_host_control) fn approve(
     let Some(Selection::Pending(client)) = runtime.mcp_action_selection.take() else {
         unreachable!()
     };
+    let client = *client;
     if expires_or_closed(&client) {
         return Err("MCP action pending client expired or closed".into());
     }
@@ -275,7 +276,7 @@ pub(in crate::durable_host_control) fn approve(
     let grant = owner.select_mcp_todo_add_grant(client.stream)?;
     runtime.mcp_action_selection = Some(Selection::Granted {
         session_id: client.session_id,
-        grant,
+        grant: Box::new(grant),
     });
     Ok(())
 }
@@ -321,7 +322,7 @@ pub(in crate::durable_host_control) fn progress(
             MAX_REQUEST,
         )?;
         drop(stream);
-        super::action::serve_granted_action(state_dir, runtime, grant)
+        super::action::serve_granted_action(state_dir, runtime, *grant)
     })();
     if let Err(error) = result {
         // Trusted owner service diagnostics only, never MCP output.

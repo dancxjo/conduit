@@ -534,7 +534,7 @@ fn actual_stdio_stalled_output_and_raw_pipelining_release_service() {
             0
         );
         while writer.write(&[b'x'; 4096]).is_ok() {}
-        while writer.write(&[b'x']).is_ok() {}
+        while writer.write(b"x").is_ok() {}
         assert_eq!(unsafe { libc::fcntl(fd, libc::F_SETFL, flags) }, 0);
     }
     let executable = std::env::var_os("CONDUIT_MCP_STDIO_TEST_BIN").unwrap();
