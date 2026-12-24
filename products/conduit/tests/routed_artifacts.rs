@@ -130,10 +130,10 @@ fn installed_qualified_cancellation_routes_and_independently_replays() {
             let _ = fs::remove_dir_all(&self.0);
         }
     }
-    let root = Scratch(
-        std::env::temp_dir().join(format!("conduit-qualified-routed-{}", std::process::id())),
-    );
-    fs::create_dir(&root.0).unwrap();
+    let root =
+        std::env::temp_dir().join(format!("conduit-qualified-routed-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let root = Scratch(root);
     let source = include_str!("fixtures/qualified_cancellation.conduit");
     let path = root.0.join("main.conduit");
     let run = |name: &str, source: &str, budget: usize| {
