@@ -263,7 +263,7 @@ fn inspect_inventory(bytes: &[u8], replay: bool) -> Result<String, String> {
         plan.plan_id.as_str(),
         inv.play.identity.active_play_id.as_str()
     );
-    if let Some(g) = inv.gap {
+    if let Some(g) = &inv.gap {
         if g.entries == 0
             || g.first > g.last
             || g.entries - 1 > g.last - g.first
