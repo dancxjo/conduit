@@ -14,11 +14,14 @@ fn hello_plot() -> conduit_plot::ExpandedCanonicalPlot {
         .expect("canonical hello expands")
 }
 
-fn lenia_plot() -> conduit_plot::ExpandedCanonicalPlot {
+fn lenia_source() -> plot_source::CanonicalSource {
     let path =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plots/lenia-orbium/main.conduit");
-    plot_source::load(&path)
-        .expect("canonical Lenia source loads")
+    plot_source::load(&path).expect("canonical Lenia source loads")
+}
+
+fn lenia_plot() -> conduit_plot::ExpandedCanonicalPlot {
+    lenia_source()
         .expand_entry()
         .expect("canonical Lenia demo expands")
 }
@@ -157,8 +160,9 @@ fn product_context_does_not_classify_base_identity_names() {
 
 #[test]
 fn portable_lenia_demo_executes_four_fields_through_the_product_entrance() {
-    let plot = lenia_plot();
-    let mut context = ProductExecutionContext::local_std_for_plot(&plot).unwrap();
+    let source = lenia_source();
+    let plot = source.expand_entry().expect("canonical Lenia demo expands");
+    let mut context = ProductExecutionContext::local_std_for_source(&plot, &source).unwrap();
     let plan = context.plan(&plot, None).unwrap();
     for connection in plan
         .fragments
@@ -292,11 +296,9 @@ fn heterogeneous_lines_use_their_exact_connection_bounds_independent_of_offer_or
 #[test]
 fn product_catalog_selects_qualified_arithmetic_for_the_checked_output() {
     let source = "plot fold (\n >> value: Frequency near 0.001Hz\n result: Frequency near 0.2Hz <= 32768B >>\n) = ((. + 10000000000000000Hz) - 10000000000000000Hz)\n";
-    let plot = plot_source::parse(source)
-        .unwrap()
-        .expand_entry_for_inspection()
-        .unwrap();
-    let context = ProductExecutionContext::local_std_for_plot(&plot).unwrap();
+    let source = plot_source::parse(source).unwrap();
+    let plot = source.expand_entry_for_inspection().unwrap();
+    let context = ProductExecutionContext::local_std_for_source(&plot, &source).unwrap();
     let choices = context.default_placements(&plot).unwrap();
     let [gear] = plot.gears.as_slice() else {
         panic!("expected one checked expression")
