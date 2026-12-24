@@ -17,9 +17,9 @@ impl Owner {
         seal: &RemoteOwnerMaskRouteSeal,
     ) -> Result<(), String> {
         let face = self.local_face_snapshot()?;
-        let local = Self::current_attached_terminal_route(
+        let local = Self::current_attached_local_route(
             &self.host,
-            self.attached_terminal_route.as_ref(),
+            self.attached_local_route.as_ref(),
             &self.session,
             &face,
         )?;
@@ -81,9 +81,9 @@ impl Owner {
         show: &MaskShow,
     ) -> Result<(), String> {
         let face = self.local_face_snapshot()?;
-        let local = Self::current_attached_terminal_route(
+        let local = Self::current_attached_local_route(
             &self.host,
-            self.attached_terminal_route.as_ref(),
+            self.attached_local_route.as_ref(),
             &self.session,
             &face,
         )?;
@@ -123,9 +123,9 @@ impl Owner {
         seal: &RemoteOwnerMaskRouteSeal,
     ) -> Result<(), String> {
         let face = self.local_face_snapshot()?;
-        let local = Self::current_attached_terminal_route(
+        let local = Self::current_attached_local_route(
             &self.host,
-            self.attached_terminal_route.as_ref(),
+            self.attached_local_route.as_ref(),
             &self.session,
             &face,
         )?;
@@ -171,9 +171,9 @@ impl Owner {
         seal: &RemoteOwnerMaskRouteSeal,
     ) -> Result<(), String> {
         let face = self.local_face_snapshot()?;
-        let local = Self::current_attached_terminal_route(
+        let local = Self::current_attached_local_route(
             &self.host,
-            self.attached_terminal_route.as_ref(),
+            self.attached_local_route.as_ref(),
             &self.session,
             &face,
         )?;
@@ -235,9 +235,9 @@ impl Owner {
         show: &MaskShow,
     ) -> Result<(), String> {
         let face = self.local_face_snapshot()?;
-        let local = Self::current_attached_terminal_route(
+        let local = Self::current_attached_local_route(
             &self.host,
-            self.attached_terminal_route.as_ref(),
+            self.attached_local_route.as_ref(),
             &self.session,
             &face,
         )?;
@@ -281,9 +281,9 @@ impl Owner {
 
     pub(crate) fn selected_owner_show(&mut self) -> Result<MaskShow, String> {
         let face = self.local_face_snapshot()?;
-        let local = Self::current_attached_terminal_route(
+        let local = Self::current_attached_local_route(
             &self.host,
-            self.attached_terminal_route.as_ref(),
+            self.attached_local_route.as_ref(),
             &self.session,
             &face,
         )?;
@@ -330,18 +330,36 @@ impl Owner {
     ) -> Result<(), String> {
         self.validate_attached_terminal_route(seal, show)?;
         let face = self.local_face_snapshot()?;
+        let witness = super::local_carrier_witness::AttachedLocalRoute::terminal(
+            &self.host,
+            &self.session,
+            &face,
+            seal,
+        )?;
+        self.acknowledge_attached_local_show(&face, seal, show, witness, false)
+    }
+
+    #[cfg(unix)]
+    pub(super) fn acknowledge_attached_local_show(
+        &mut self,
+        face: &conduit_face::Face,
+        seal: &LocalOwnerMaskRouteSeal,
+        show: &MaskShow,
+        witness: super::local_carrier_witness::AttachedLocalRoute,
+        select: bool,
+    ) -> Result<(), String> {
         let speech = Self::current_direct_spoken_route(
             &self.host,
             self.direct_spoken_route.as_ref(),
             self.direct_spoken_template.as_ref(),
             &self.session,
-            &face,
+            face,
         )?;
         let llm_speech = Self::current_llm_spoken_route(
             &self.host,
             self.llm_spoken_route.as_ref(),
             &self.session,
-            &face,
+            face,
         )?;
         let current = Self::current_face_routes_with_native_and_speech(
             self.host.advertisement(),
@@ -351,19 +369,19 @@ impl Owner {
             speech,
             llm_speech,
             &self.session,
-            &face,
+            face,
             super::super::super::current_time_millis()?,
         );
         if let Some(wardrobe) = &mut self.face_wardrobe {
             wardrobe
-                .admit_or_replace(&self.session, &face, &current)
+                .admit_or_replace(&self.session, face, &current)
                 .map_err(wardrobe_error)?;
         } else {
             let mask = seal.planned_mask.mask.plot_identity.clone();
             self.face_wardrobe = Some(
                 OwnerFaceWardrobe::seal(
                     &self.session,
-                    &face,
+                    face,
                     &current,
                     vec![mask.clone()],
                     vec![mask],
@@ -375,6 +393,17 @@ impl Owner {
             .face_wardrobe
             .as_mut()
             .expect("just admitted owner wardrobe");
+        if select {
+            wardrobe
+                .select_plot(
+                    &self.session,
+                    face,
+                    &current,
+                    &seal.planned_mask.mask.plot_identity,
+                    &seal.route_plan_id,
+                )
+                .map_err(wardrobe_error)?;
+        }
         if wardrobe
             .control()
             .selected
@@ -384,16 +413,10 @@ impl Owner {
             })
         {
             wardrobe
-                .acknowledge_selected_show(
-                    &self.session,
-                    &face,
-                    &current,
-                    &seal.route_plan_id,
-                    show,
-                )
+                .acknowledge_selected_show(&self.session, face, &current, &seal.route_plan_id, show)
                 .map_err(wardrobe_error)?;
         }
-        self.attached_terminal_route = Some(seal.clone());
+        self.attached_local_route = Some(witness);
         Ok(())
     }
 
@@ -407,6 +430,15 @@ impl Owner {
     ) -> Result<Value, String> {
         self.validate_attached_terminal_route(seal, show)?;
         let face = self.local_face_snapshot()?;
+        let current_local = Self::current_attached_local_route(
+            &self.host,
+            self.attached_local_route.as_ref(),
+            &self.session,
+            &face,
+        )?;
+        if current_local != Some(seal) {
+            return Err("attached terminal Show differs from selected owner Show".into());
+        }
         let speech = Self::current_direct_spoken_route(
             &self.host,
             self.direct_spoken_route.as_ref(),
@@ -423,7 +455,7 @@ impl Owner {
         let current = Self::current_face_routes_with_native_and_speech(
             self.host.advertisement(),
             self.pending_browser.as_ref(),
-            Some(seal),
+            current_local,
             self.pending_native_mask.as_ref(),
             speech,
             llm_speech,
@@ -488,6 +520,15 @@ impl Owner {
         show: &MaskShow,
     ) -> Result<(), String> {
         let face = self.local_face_snapshot()?;
+        let current_local = Self::current_attached_local_route(
+            &self.host,
+            self.attached_local_route.as_ref(),
+            &self.session,
+            &face,
+        )?;
+        if current_local != Some(seal) {
+            return Err("attached terminal Show differs from selected owner Show".into());
+        }
         let speech = Self::current_direct_spoken_route(
             &self.host,
             self.direct_spoken_route.as_ref(),
@@ -504,7 +545,7 @@ impl Owner {
         let current = Self::current_face_routes_with_native_and_speech(
             self.host.advertisement(),
             self.pending_browser.as_ref(),
-            Some(seal),
+            current_local,
             self.pending_native_mask.as_ref(),
             speech,
             llm_speech,
@@ -527,8 +568,12 @@ impl Owner {
 
     #[cfg(unix)]
     pub(crate) fn forget_attached_terminal_show(&mut self, seal: &LocalOwnerMaskRouteSeal) {
-        if self.attached_terminal_route.as_ref() == Some(seal) {
-            self.attached_terminal_route = None;
+        if self
+            .attached_local_route
+            .as_ref()
+            .is_some_and(|witness| witness.matches_terminal(seal))
+        {
+            self.attached_local_route = None;
         }
         if let Some(wardrobe) = &mut self.face_wardrobe {
             wardrobe.forget_show_for(&seal.route_plan_id);

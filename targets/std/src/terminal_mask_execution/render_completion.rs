@@ -23,12 +23,9 @@ impl HostedTerminalMaskExecution {
             .show
             .transition(
                 ManifestationLifecycle::Available,
-                format!(
-                    "std/{}/available/{}",
-                    if self.visual { "raster" } else { "terminal" },
-                    play.show.show.play_sequence
-                )
-                .into(),
+                self.carrier
+                    .available_sign(play.show.show.play_sequence)
+                    .into(),
             )
             .map_err(debug_error)?;
         let bytes = serde_json::to_vec(&available).map_err(debug_error)?;

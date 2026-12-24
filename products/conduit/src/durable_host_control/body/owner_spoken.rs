@@ -363,6 +363,10 @@ impl DurableHostRuntime {
         if super::super::terminal_attach::is_attached(self) {
             return Err("terminal attachment must detach before owner speech".into());
         }
+        #[cfg(unix)]
+        if super::super::mcp_attach::is_attached(self) {
+            return Err("MCP attachment must detach before owner speech".into());
+        }
         let HostSource::Body {
             owner,
             running: None,

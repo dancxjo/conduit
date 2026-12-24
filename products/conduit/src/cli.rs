@@ -363,6 +363,16 @@ pub(crate) enum BodyCommand {
         #[command(subcommand)]
         command: SpokenMaskCommand,
     },
+    /// Serve one explicitly selected read-only local MCP Todo resource over stdio.
+    Mcp {
+        #[arg(long)]
+        state_dir: PathBuf,
+    },
+    /// Wait for the installed owner's explicit single-action MCP selection.
+    McpAction {
+        #[arg(long)]
+        state_dir: PathBuf,
+    },
     /// Enter the birth encounter for a Host that does not yet belong to a Body.
     Birth {
         /// Use a terminal and nonvisual command input for the zero-Body Crèche.

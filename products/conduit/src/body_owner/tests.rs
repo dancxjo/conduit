@@ -202,10 +202,18 @@ fn missing_owner_route_witness_keeps_the_sealed_plan_and_withdraws_availability(
     let (attached, _peer) = std::os::unix::net::UnixStream::pair().unwrap();
     owner.host.attach_terminal_mask(attached).unwrap();
     let (face, seal) = owner.seal_attached_terminal_route().unwrap();
-    owner.attached_terminal_route = Some(seal.clone());
-    assert!(Owner::current_attached_terminal_route(
+    owner.attached_local_route = Some(
+        local_carrier_witness::AttachedLocalRoute::terminal(
+            &owner.host,
+            &owner.session,
+            &face,
+            &seal,
+        )
+        .unwrap(),
+    );
+    assert!(Owner::current_attached_local_route(
         &owner.host,
-        owner.attached_terminal_route.as_ref(),
+        owner.attached_local_route.as_ref(),
         &owner.session,
         &face,
     )
@@ -220,9 +228,9 @@ fn missing_owner_route_witness_keeps_the_sealed_plan_and_withdraws_availability(
         face.text.clone(),
     )
     .unwrap();
-    assert!(Owner::current_attached_terminal_route(
+    assert!(Owner::current_attached_local_route(
         &owner.host,
-        owner.attached_terminal_route.as_ref(),
+        owner.attached_local_route.as_ref(),
         &owner.session,
         &next_face,
     )
@@ -276,6 +284,32 @@ fn missing_owner_route_witness_keeps_the_sealed_plan_and_withdraws_availability(
         .admit_or_replace(&owner.session, &face, &stale)
         .is_err());
     assert_eq!(wardrobe.plan().plan_id, plan_id);
+    assert!(local_carrier_witness::AttachedLocalRoute::terminal(
+        &owner.host,
+        &owner.session,
+        &next_face,
+        &seal,
+    )
+    .is_err());
+    owner.host.detach_terminal_mask().unwrap();
+    assert!(Owner::current_attached_local_route(
+        &owner.host,
+        owner.attached_local_route.as_ref(),
+        &owner.session,
+        &face,
+    )
+    .unwrap()
+    .is_none());
+    assert!(
+        local_carrier_witness::AttachedLocalRoute::terminal(
+            &owner.host,
+            &owner.session,
+            &face,
+            &seal,
+        )
+        .is_err(),
+        "a retained seal is not an attachment"
+    );
 }
 
 #[test]

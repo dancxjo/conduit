@@ -101,6 +101,19 @@ fn attached_owner_host_waits_for_actual_foreground_flush_before_available_show()
     assert!(!output.is_empty());
     assert_eq!(receipt.bytes_written as usize, output.len());
     assert_eq!(available.show.lifecycle, ManifestationLifecycle::Available);
+    assert_eq!(available.show.target_subject, "terminal/output");
+    assert_eq!(
+        available.show.presenter_implementation_id.as_str(),
+        "face/renderer-terminal@1"
+    );
+    assert_eq!(
+        available.show.signs.first().unwrap().sign_id.as_str(),
+        TERMINAL_CARRIER.prepared_sign(available.show.play_sequence)
+    );
+    assert_eq!(
+        available.show.signs.last().unwrap().sign_id.as_str(),
+        TERMINAL_CARRIER.available_sign(available.show.play_sequence)
+    );
     assert_eq!(available.show.host_id, current.host_id);
     assert_eq!(available.show.boot_id, current.boot_id);
     assert_eq!(
@@ -345,3 +358,80 @@ fn compact_and_spacious_presentations_return_one_unchanged_face_action() {
 #[cfg(unix)]
 #[path = "remote_tests.rs"]
 mod remote;
+
+#[cfg(unix)]
+#[test]
+fn selected_carrier_requires_exact_current_back_and_distinct_show_provenance() {
+    use std::os::unix::net::UnixStream;
+    let mut host = StdHost::new();
+    let (service, _foreground) = UnixStream::pair().unwrap();
+    host.attach_terminal_mask(service).unwrap();
+    let current = host.advertisement().clone();
+    let execution = HostedTerminalMaskExecution::new_attached(&current).unwrap();
+    let lowered = lower_plan_fragment(&execution.planned_mask().plan.fragments[0]).unwrap();
+    let renderer = lowered
+        .host_calls
+        .iter()
+        .find(|call| call.contract_id.as_str() == PRESENT_CALL)
+        .unwrap();
+    assert!(TERMINAL_CARRIER.matches_renderer(renderer));
+    assert!(!carrier::RASTER_CARRIER.matches_renderer(renderer));
+    assert_ne!(
+        TERMINAL_CARRIER.output_subject,
+        carrier::RASTER_CARRIER.output_subject
+    );
+    assert_eq!(TERMINAL_CARRIER.prepared_sign(7), "std/terminal/prepared/7");
+    assert_eq!(
+        TERMINAL_CARRIER.available_sign(7),
+        "std/terminal/available/7"
+    );
+    assert_eq!(
+        carrier::RASTER_CARRIER.prepared_sign(7),
+        "std/raster/prepared/7"
+    );
+    assert_eq!(
+        carrier::RASTER_CARRIER.available_sign(7),
+        "std/raster/available/7"
+    );
+
+    // A proposed future target name is not a provider, offer or grant.
+    // Mutating a clone is only a refusal probe; this never advertises MCP.
+    let mut substituted = renderer.clone();
+    substituted.target_kind = Some("face/base/std-mcp@1".into());
+    assert!(!TERMINAL_CARRIER.matches_renderer(&substituted));
+    assert!(!carrier::RASTER_CARRIER.matches_renderer(&substituted));
+    let mut wrong_host = current.clone();
+    let render_offer = wrong_host
+        .capabilities
+        .iter_mut()
+        .find(|offer| offer.capability_id.as_str() == "terminal/render")
+        .unwrap();
+    render_offer.host_calls[0].target_kind = substituted.target_kind;
+    assert!(HostedTerminalMaskExecution::new_attached(&wrong_host).is_err());
+    // Matching the terminal target and capability ID is still insufficient
+    // if the claimed offer changes its authority contract.
+    let mut wrong_authority = current.clone();
+    let render_offer = wrong_authority
+        .capabilities
+        .iter_mut()
+        .find(|offer| offer.capability_id.as_str() == "terminal/render")
+        .unwrap();
+    render_offer
+        .authority_requirements
+        .push(conduit_core::AuthorityRequirement {
+            contract_id: "fixture/mcp-authority@1".into(),
+            host_call_contract_id: PRESENT_CALL.into(),
+            subject_kind: TERMINAL_CARRIER.renderer_target.into(),
+        });
+    assert!(HostedTerminalMaskExecution::new_attached(&wrong_authority).is_err());
+    assert!(HostedVisualMaskExecution::new_attached(&current).is_err());
+    let mut absent_resource = current.clone();
+    absent_resource
+        .resources
+        .retain(|resource| resource.pool_id.as_str() != "terminal/output");
+    assert!(HostedTerminalMaskExecution::new_attached(&absent_resource).is_err());
+    let mut retired = execution;
+    host.detach_terminal_mask().unwrap();
+    assert!(retired.validate_current_host(host.advertisement()).is_err());
+    assert!(retired.begin_render(&face(7)).is_err());
+}

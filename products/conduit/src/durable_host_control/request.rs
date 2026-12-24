@@ -287,6 +287,15 @@ pub(super) enum Request {
         command: terminal_attach::TerminalWardrobeCommand,
     },
     #[cfg(unix)]
+    BodyAttachedTerminalMcpGrant {
+        protocol: u16,
+        token: Vec<u8>,
+        route_plan_id: conduit_core::PlanId,
+        show: Box<MaskShow>,
+        session_id: String,
+        action_id: String,
+    },
+    #[cfg(unix)]
     BodyAttachedTerminalRefreshShow {
         protocol: u16,
         token: Vec<u8>,
@@ -510,7 +519,8 @@ impl Request {
             #[cfg(unix)]
             Request::BodyAttachedTerminalWardrobe { token, .. } => token,
             #[cfg(unix)]
-            Request::BodyAttachedTerminalRefreshShow { token, .. } => token,
+            Request::BodyAttachedTerminalRefreshShow { token, .. }
+            | Request::BodyAttachedTerminalMcpGrant { token, .. } => token,
         }
     }
 }

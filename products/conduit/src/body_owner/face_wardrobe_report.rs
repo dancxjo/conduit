@@ -19,9 +19,9 @@ impl Owner {
         action: Option<MaskWardrobeAction>,
     ) -> Result<Value, String> {
         let face = self.local_face_snapshot()?;
-        let local = Self::current_attached_terminal_route(
+        let local = Self::current_attached_local_route(
             &self.host,
-            self.attached_terminal_route.as_ref(),
+            self.attached_local_route.as_ref(),
             &self.session,
             &face,
         )?;

@@ -188,3 +188,34 @@ pub(crate) fn attach_and_show(
         effect,
     })
 }
+
+/// Explicit selection by the current live selected owner terminal. Successful
+/// response means only that the pending MCP client was granted one encounter,
+/// never that its workload action has already executed. The existing
+/// control client reports any missing/ambiguous reply as outcome-unknown;
+/// the caller must not retry or infer a definite refusal.
+pub(crate) fn approve_mcp_action(
+    state_dir: &Path,
+    attached: &AttachedTerminalSession,
+    session_id: &str,
+    action_id: &str,
+) -> Result<(), String> {
+    match body::call(
+        state_dir,
+        crate::durable_host_control::Request::BodyAttachedTerminalMcpGrant {
+            protocol: PROTOCOL,
+            token: body::token(state_dir)?,
+            route_plan_id: attached.route_plan_id.clone(),
+            show: Box::new(attached.show.clone()),
+            session_id: session_id.into(),
+            action_id: action_id.into(),
+        },
+    )? {
+        crate::durable_host_control::Response::BodyAttachedTerminalMcpGrant {
+            protocol: PROTOCOL,
+            session_id: selected,
+        } if selected == session_id => Ok(()),
+        crate::durable_host_control::Response::Refused { code, .. } => Err(code),
+        _ => Err(CONTROL_OUTCOME_UNKNOWN.into()),
+    }
+}

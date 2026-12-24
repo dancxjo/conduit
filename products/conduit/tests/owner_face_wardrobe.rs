@@ -208,6 +208,7 @@ fn fallback_doff_rewear_and_replacement_require_fresh_show() {
         fixture.first.mask.plot_identity
     );
     let first = fixture.show(&fixture.first, 1);
+    assert!(!wardrobe.is_acknowledged_selected_show(&fixture.first_seal.route_plan_id, &first));
     wardrobe
         .acknowledge_selected_show(
             &fixture.session,
@@ -217,6 +218,11 @@ fn fallback_doff_rewear_and_replacement_require_fresh_show() {
             &first,
         )
         .unwrap();
+    assert!(wardrobe.is_acknowledged_selected_show(&fixture.first_seal.route_plan_id, &first));
+    assert!(!wardrobe.is_acknowledged_selected_show(&fixture.second_seal.route_plan_id, &first));
+    let replacement_show = fixture.show(&fixture.first, 3);
+    assert!(!wardrobe
+        .is_acknowledged_selected_show(&fixture.first_seal.route_plan_id, &replacement_show,));
     assert_eq!(
         wardrobe
             .selected_show(
@@ -260,7 +266,9 @@ fn fallback_doff_rewear_and_replacement_require_fresh_show() {
         wardrobe.selected_show(&fixture.session, &fixture.face, &[fixture.second_witness()]),
         Err(OwnerFaceWardrobeError::ShowNotAcknowledged)
     );
+    assert!(!wardrobe.is_acknowledged_selected_show(&fixture.first_seal.route_plan_id, &first));
     let second = fixture.show(&fixture.second, 2);
+    assert!(!wardrobe.is_acknowledged_selected_show(&fixture.second_seal.route_plan_id, &second));
     wardrobe
         .acknowledge_selected_show(
             &fixture.session,
@@ -270,7 +278,10 @@ fn fallback_doff_rewear_and_replacement_require_fresh_show() {
             &second,
         )
         .unwrap();
+    assert!(wardrobe.is_acknowledged_selected_show(&fixture.second_seal.route_plan_id, &second));
+    assert!(!wardrobe.is_acknowledged_selected_show(&fixture.first_seal.route_plan_id, &first));
     wardrobe.forget_show_for(&fixture.second_seal.route_plan_id);
+    assert!(!wardrobe.is_acknowledged_selected_show(&fixture.second_seal.route_plan_id, &second));
     assert!(wardrobe.control().selected.is_none());
     assert_eq!(
         wardrobe.selected_show(&fixture.session, &fixture.face, &[fixture.second_witness()]),

@@ -559,9 +559,9 @@ fn browser_mask_planning_requires_the_reviewed_back_and_face_resource() {
     let current = Owner::current_face_routes(
         owner.host.advertisement(),
         owner.pending_browser.as_ref(),
-        Owner::current_attached_terminal_route(
+        Owner::current_attached_local_route(
             &owner.host,
-            owner.attached_terminal_route.as_ref(),
+            owner.attached_local_route.as_ref(),
             &owner.session,
             &face,
         )
@@ -617,9 +617,9 @@ fn browser_mask_planning_requires_the_reviewed_back_and_face_resource() {
     let current = Owner::current_face_routes(
         owner.host.advertisement(),
         owner.pending_browser.as_ref(),
-        Owner::current_attached_terminal_route(
+        Owner::current_attached_local_route(
             &owner.host,
-            owner.attached_terminal_route.as_ref(),
+            owner.attached_local_route.as_ref(),
             &owner.session,
             &face,
         )
@@ -671,9 +671,9 @@ fn browser_mask_planning_requires_the_reviewed_back_and_face_resource() {
     let current = Owner::current_face_routes(
         owner.host.advertisement(),
         owner.pending_browser.as_ref(),
-        Owner::current_attached_terminal_route(
+        Owner::current_attached_local_route(
             &owner.host,
-            owner.attached_terminal_route.as_ref(),
+            owner.attached_local_route.as_ref(),
             &owner.session,
             &face,
         )

@@ -36,6 +36,7 @@ mod tool_command;
 mod browser_release;
 
 mod focused_check;
+mod mcp_stdio_proof;
 mod process {
     pub use crate::browser_release::BROWSER_RELEASE_ENVIRONMENT;
     use crate::proof::ProofClass;
@@ -196,6 +197,15 @@ fn main() {
         && arguments.get(1).map(String::as_str) == Some("runtime-performance")
     {
         if let Err(error) = runtime_performance::run(&arguments[2..], false) {
+            eprintln!("xtask error: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if arguments.first().map(String::as_str) == Some("prove")
+        && arguments.get(1).map(String::as_str) == Some("mcp-stdio")
+    {
+        if let Err(error) = mcp_stdio_proof::run(&arguments[2..]) {
             eprintln!("xtask error: {error}");
             std::process::exit(1);
         }

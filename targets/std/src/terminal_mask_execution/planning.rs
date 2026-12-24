@@ -41,21 +41,19 @@ pub(crate) fn plan_attached_parsec(
 }
 
 fn validate_attached_host(host: &HostAdvertisement) -> Result<(), TerminalError> {
-    for required in attached_terminal_capabilities() {
-        if !host.capabilities.contains(&required) {
-            return Err(error(
-                "current Host does not offer the attached terminal Back",
-            ));
+    carrier::require_attached_offers(
+        host,
+        &attached_terminal_capabilities(),
+        &attached_terminal_resources(),
+    )
+    .map_err(|refusal| match refusal {
+        carrier::AttachedOfferRefusal::MissingBack => {
+            error("current Host does not offer the attached terminal Back")
         }
-    }
-    for required in attached_terminal_resources() {
-        if !host.resources.contains(&required) {
-            return Err(error(
-                "current Host does not offer the attached terminal resource",
-            ));
+        carrier::AttachedOfferRefusal::MissingResource => {
+            error("current Host does not offer the attached terminal resource")
         }
-    }
-    Ok(())
+    })
 }
 
 fn plan_on_host(
@@ -170,6 +168,11 @@ pub(crate) fn terminal_capabilities() -> Vec<CapabilityOffer> {
 
 pub(crate) const READ_ONLY_INTERACTION_IMPLEMENTATION: &str = "face/terminal-input-closed@1";
 
+pub(super) fn is_closed_interaction(implementation: &str) -> bool {
+    implementation == READ_ONLY_INTERACTION_IMPLEMENTATION
+        || implementation == "face/mcp-input-closed@1"
+}
+
 pub(crate) fn attached_terminal_capabilities() -> Vec<CapabilityOffer> {
     let limits = CapabilityLimits {
         max_active_instances: 1,
@@ -193,7 +196,7 @@ pub(crate) fn attached_terminal_capabilities() -> Vec<CapabilityOffer> {
             artifact_id: "std/terminal-mask@1".into(),
             host_call: HostCallRequirement {
                 contract_id: PRESENT_CALL.into(),
-                target_kind: Some(kind_id(TERMINAL_TARGET)),
+                target_kind: Some(kind_id(TERMINAL_CARRIER.renderer_target)),
                 maximum_in_flight: 1,
                 maximum_input_bytes: MAX_TERMINAL_VALUE_BYTES,
                 maximum_output_bytes: MAX_TERMINAL_VALUE_BYTES,

@@ -18,6 +18,9 @@ use conduit_plan_lowering::lowering::{
 
 #[path = "terminal_mask_execution/backs.rs"]
 mod backs;
+#[path = "terminal_mask_execution/carrier.rs"]
+mod carrier;
+use carrier::{CarrierDescriptor, TERMINAL_CARRIER};
 #[path = "terminal_mask_execution/instruction.rs"]
 mod instruction;
 #[cfg(test)]
@@ -27,6 +30,9 @@ mod visual;
 pub(crate) use visual::HostedVisualMaskExecution;
 #[path = "terminal_mask_execution/kernel.rs"]
 mod kernel;
+#[cfg(unix)]
+#[path = "terminal_mask_execution/mcp.rs"]
+pub(crate) mod mcp;
 #[path = "terminal_mask_execution/parsec_instruction_effect.rs"]
 mod parsec_instruction_effect;
 #[path = "terminal_mask_execution/planning.rs"]
@@ -48,9 +54,6 @@ pub const MAX_TERMINAL_VALUE_BYTES: u32 = 64 * 1024;
 const PORTS: usize = FIXED_KERNEL_STORAGE_PORTS_PER_NODE;
 const PRESENT_CALL: &str = "conduit.host/present@1";
 const INTERACTION_CALL: &str = "conduit.host/face-interaction@1";
-const TERMINAL_TARGET: &str = "face/base/std-terminal@1";
-const VISUAL_TARGET: &str = "face/base/std-raster@1";
-const VISUAL_EFFECT: &str = "std/parsec-raster-instruction-effect@1";
 fn error(message: impl Into<String>) -> TerminalError {
     TerminalError::Execution(message.into())
 }
@@ -72,7 +75,7 @@ pub struct HostedTerminalMaskExecution {
     body_scope: Option<(conduit_body::BodyPlan, conduit_body::BodyPlayIdentity)>,
     pending: Option<Play>,
     host_retired: bool,
-    visual: bool,
+    carrier: CarrierDescriptor,
 }
 struct Play {
     scheduler: Box<kernel::Scheduler>,
@@ -106,17 +109,27 @@ impl Drop for Play {
 
 impl HostedTerminalMaskExecution {
     pub fn new(host: &HostAdvertisement) -> Result<Self, TerminalError> {
-        Self::with_plan(host, planning::plan(host)?, false)
+        Self::with_plan(host, planning::plan(host)?, false, TERMINAL_CARRIER)
     }
 
     /// Execute only the terminal Back offered by this exact current Host.
     /// The caller must retain the attached I/O provider through the Show.
     pub fn new_attached(host: &HostAdvertisement) -> Result<Self, TerminalError> {
-        Self::with_plan(host, planning::plan_attached(host)?, false)
+        Self::with_plan(
+            host,
+            planning::plan_attached(host)?,
+            false,
+            TERMINAL_CARRIER,
+        )
     }
 
     pub(crate) fn new_parsec_attached(host: &HostAdvertisement) -> Result<Self, TerminalError> {
-        Self::with_plan(host, planning::plan_attached_parsec(host)?, false)
+        Self::with_plan(
+            host,
+            planning::plan_attached_parsec(host)?,
+            false,
+            TERMINAL_CARRIER,
+        )
     }
 
     /// Called only with the private map owner's confirmed parent Play.
@@ -153,6 +166,7 @@ impl HostedTerminalMaskExecution {
         host: &HostAdvertisement,
         planned: PlannedMaskPlot,
         read_only: bool,
+        carrier: CarrierDescriptor,
     ) -> Result<Self, TerminalError> {
         Ok(Self {
             planned,
@@ -164,7 +178,7 @@ impl HostedTerminalMaskExecution {
             body_scope: None,
             pending: None,
             host_retired: false,
-            visual: false,
+            carrier,
         })
     }
     pub fn planned_mask(&self) -> &PlannedMaskPlot {
@@ -227,17 +241,8 @@ impl TerminalMaskExecution for HostedTerminalMaskExecution {
                 .ok_or(TerminalError::InvalidFace)?
                 .identity
                 .clone(),
-            if self.visual {
-                "visual/output"
-            } else {
-                "terminal/output"
-            }
-            .into(),
-            format!(
-                "std/{}/prepared/{sequence}",
-                if self.visual { "raster" } else { "terminal" }
-            )
-            .into(),
+            self.carrier.output_subject.into(),
+            self.carrier.prepared_sign(sequence).into(),
         )
         .map_err(debug_error)?;
         let lowered = lower_plan_fragment(fragment).map_err(debug_error)?;
@@ -265,13 +270,7 @@ impl TerminalMaskExecution for HostedTerminalMaskExecution {
         } else {
             Some(call(INTERACTION_CALL)?)
         };
-        if renderer.target_kind.as_ref().map(|k| k.as_str())
-            != Some(if self.visual {
-                VISUAL_TARGET
-            } else {
-                TERMINAL_TARGET
-            })
-            || renderer.call != HostCallId(0)
+        if !self.carrier.matches_renderer(renderer)
             || interaction.as_ref().is_some_and(|interaction| {
                 interaction.call != HostCallId(0)
                     || interaction.target_kind.as_ref().map(|k| k.as_str())
@@ -304,11 +303,7 @@ impl TerminalMaskExecution for HostedTerminalMaskExecution {
                 .iter()
                 .find(|p| p.kind_id.as_str() == parsec_instruction_effect::KIND)
                 .ok_or_else(|| error("instruction effect placement is absent"))?;
-            let implementation = if self.visual {
-                VISUAL_EFFECT
-            } else {
-                parsec_instruction_effect::IMPLEMENTATION
-            };
+            let implementation = self.carrier.instruction_effect;
             if placement.implementation_id.as_str() != implementation
                 || effect.binding.maximum_input_bytes != crate::flow_activation::parsec_instruction_source_offer::MAXIMUM_INSTRUCTION_BYTES
                 || effect.binding.maximum_output_bytes != 0 {
