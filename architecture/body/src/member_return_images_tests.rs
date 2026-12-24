@@ -186,6 +186,30 @@ fn attributed_original_grants_are_signed_and_acknowledged_exactly() {
 }
 
 #[test]
+fn member_return_grant_count_remains_independent_of_candidate_offers() {
+    assert_eq!(MAX_MEMBER_RETURN_IMAGE_GRANTS, 146);
+    assert_eq!(MAX_MEMBER_RETURN_IMAGE_GRANT_ID_BYTES, 4096);
+    let (_, mut projection, _, _) = fixture();
+    // Short distinct grant IDs and scope tuples keep this exercise below the
+    // independent aggregate text ceiling, isolating the count boundary.
+    projection.context.host_id = "h".into();
+    projection.context.boot_id = "b".into();
+    for index in 0..=MAX_MEMBER_RETURN_IMAGE_GRANTS {
+        let mut grant = grant(&projection);
+        grant.grant_id = alloc::format!("{index}").into();
+        grant.capability_id = alloc::format!("{index}").into();
+        grant.contract_id = "c".into();
+        grant.host_call_contract_id = "a".into();
+        grant.subject_kind = "s".into();
+        projection.authority_grants.push(grant);
+        if index < MAX_MEMBER_RETURN_IMAGE_GRANTS {
+            projection.validate().unwrap();
+        }
+    }
+    assert!(projection.validate().is_err());
+}
+
+#[test]
 fn grant_scope_duplicates_and_finite_identifier_limits_refuse() {
     let (_, projection, _, _) = fixture();
     let valid = grant(&projection);

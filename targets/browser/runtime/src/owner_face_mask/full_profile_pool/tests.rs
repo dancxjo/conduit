@@ -49,7 +49,6 @@ fn full_owner_membership_fits_the_body_discovery_envelope() {
     let bytes = serde_json::to_vec(&ad).unwrap();
     assert!(bytes.len() <= conduit_body::MAX_CANDIDATE_ADVERTISEMENT_BYTES as usize);
     assert!(ad.resources.len() <= conduit_body::MAX_CANDIDATE_RESOURCES);
-    assert_eq!(conduit_body::MAX_MEMBER_RETURN_IMAGE_GRANTS, 146);
     let body = conduit_body::Body::born(
         conduit_core::SourceDocumentId::from("source/full-owner-membership-budget"),
         conduit_core::CheckedPlotId::from("checked/full-owner-membership-budget"),
