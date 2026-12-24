@@ -117,6 +117,12 @@ pub(super) fn reviewed_gallery() -> Result<Gallery, String> {
             .ok_or_else(|| format!("reviewed Gallery source does not define {name}"))?;
         let expanded = conduit_plot::expand_canonical_plot(&checked, name, &profile)
             .map_err(|error| format!("expand reviewed Gallery Plot {name}: {error:?}"))?;
+        // Dynamic Back offers are derived from the exact checked expansion,
+        // just as in the executable tour. A typed KEEP is not a blanket
+        // advertised capability and cannot be inferred from Kind alone.
+        let dynamic_offers =
+            crate::installed_browser::catalogs::offers_for_expanded_pure_expressions(&expanded)?;
+        let state_class = checked_state_class(&expanded, &host, &dynamic_offers)?;
         let mut required_kinds = expanded
             .gears
             .iter()
@@ -134,14 +140,10 @@ pub(super) fn reviewed_gallery() -> Result<Gallery, String> {
                 let selector_offer = selector_offers
                     .iter()
                     .find(|entry| entry.kind_id.as_str() == kind);
-                GalleryRequirement {
-                    kind_id: kind.clone(),
-                    offer_state: if offer.is_some() || selector_offer.is_some() {
-                        "current-host-offer"
-                    } else {
-                        "not-currently-offered"
-                    },
-                    realization_class: offer
+                let realization_class = if kind == conduit_core::STATE_VALUE_KIND {
+                    state_class
+                } else {
+                    offer
                         .map(|entry| {
                             if entry.host_calls.is_empty() {
                                 "pure-kernel-or-local"
@@ -149,7 +151,16 @@ pub(super) fn reviewed_gallery() -> Result<Gallery, String> {
                                 "bounded-browser-host-call"
                             }
                         })
-                        .or_else(|| selector_offer.map(|_| "kernel-transform")),
+                        .or_else(|| selector_offer.map(|_| "kernel-transform"))
+                };
+                GalleryRequirement {
+                    kind_id: kind.clone(),
+                    offer_state: if realization_class.is_some() {
+                        "current-host-offer"
+                    } else {
+                        "not-currently-offered"
+                    },
+                    realization_class,
                 }
             })
             .collect::<Vec<_>>();
@@ -193,6 +204,87 @@ pub(super) fn reviewed_gallery() -> Result<Gallery, String> {
         maximum_plots: REVIEWED_SOURCES.len(),
         plots,
     })
+}
+
+/// Report offer compatibility, not acquisition. State offers must be the exact
+/// checked type/lifetime Backs and fit the actual browser residence profile and
+/// Host pool; an arbitrary same-Kind capability cannot make KEEP available.
+fn checked_state_class(
+    expanded: &conduit_plot::ExpandedCanonicalPlot,
+    host: &conduit_core::HostAdvertisement,
+    dynamic_offers: &[conduit_core::CapabilityOffer],
+) -> Result<Option<&'static str>, String> {
+    let profile = crate::installed_browser::typed_state::storage_profile();
+    let Some((cells, _)) = profile.state_storage() else {
+        return Ok(None);
+    };
+    let mut state_count = 0_u16;
+    let mut required_slots = 0_u64;
+    let mut host_call = false;
+    let mut instances = std::collections::BTreeMap::new();
+    for gear in expanded
+        .gears
+        .iter()
+        .filter(|gear| gear.kind_id.as_str() == conduit_core::STATE_VALUE_KIND)
+    {
+        let expected = crate::installed_browser::typed_state::offer_for_expanded(gear)?
+            .ok_or("checked Gallery State has no installed Back")?;
+        if !gear.accepts_realization(&expected) || !dynamic_offers.contains(&expected) {
+            return Ok(None);
+        }
+        let count = instances
+            .entry(expected.capability_id.clone())
+            .or_insert(0_u16);
+        *count = count
+            .checked_add(1)
+            .ok_or("Gallery State instance count overflow")?;
+        if *count > expected.limits.max_active_instances {
+            return Ok(None);
+        }
+        let Some(retention) = expected.state_retention else {
+            return Ok(None);
+        };
+        match retention.maximum_lifetime {
+            conduit_core::StateLifetime::Body if !profile.supports_body_state_residence() => {
+                return Ok(None)
+            }
+            conduit_core::StateLifetime::Wake | conduit_core::StateLifetime::Boot
+                if !profile.supports_wake_boot_state_residence() =>
+            {
+                return Ok(None)
+            }
+            _ => (),
+        }
+        state_count = state_count
+            .checked_add(1)
+            .ok_or("Gallery State count overflow")?;
+        required_slots += expected
+            .resource_requirements
+            .iter()
+            .filter(|requirement| {
+                requirement.class_id.as_str()
+                    == crate::installed_browser::body_state::RESOURCE_CLASS
+            })
+            .map(|requirement| u64::from(requirement.units))
+            .sum::<u64>();
+        host_call |= !expected.host_calls.is_empty();
+    }
+    let available_slots: u64 = host
+        .resources
+        .iter()
+        .filter(|resource| {
+            resource.class_id.as_str() == crate::installed_browser::body_state::RESOURCE_CLASS
+        })
+        .map(|resource| u64::from(resource.capacity_units))
+        .sum();
+    if state_count == 0 || state_count > cells || required_slots > available_slots {
+        return Ok(None);
+    }
+    Ok(Some(if host_call {
+        "bounded-browser-host-call"
+    } else {
+        "pure-kernel-or-local"
+    }))
 }
 
 pub(super) fn reviewed_gallery_view(
@@ -346,6 +438,18 @@ mod tests {
                 .face_profile,
             3
         );
+        let lantern = gallery
+            .plots
+            .iter()
+            .find(|plot| plot.name == "memory_lantern")
+            .unwrap();
+        let state = lantern
+            .realizability
+            .requirements
+            .iter()
+            .find(|requirement| requirement.kind_id == conduit_core::STATE_VALUE_KIND)
+            .unwrap();
+        assert_eq!(state.realization_class, Some("bounded-browser-host-call"));
         for plot in gallery.plots {
             assert!(!plot.source_document_id.is_empty());
             assert!(!plot.checked_plot_id.is_empty());
@@ -364,6 +468,41 @@ mod tests {
                     && requirement.realization_class.is_some()
             }));
         }
+    }
+
+    #[test]
+    fn gallery_state_requires_exact_keep_offer_and_advertised_residence() {
+        let (startup, profile) =
+            crate::installed_browser::catalogs_for_face(FaceProfile::Annotation).unwrap();
+        let source = include_str!("../../../../../plots/memory-lantern/main.conduit");
+        let syntax = conduit_plot::parse_syntax_document_with_glyph_notations(source, &startup);
+        assert!(syntax.diagnostics.is_empty());
+        let checked = conduit_plot::check_syntax_document_with_literal_constructors(
+            &syntax, &startup, &profile,
+        )
+        .unwrap();
+        let expanded =
+            conduit_plot::expand_canonical_plot(&checked, "memory_lantern", &profile).unwrap();
+        let offers =
+            crate::installed_browser::catalogs::offers_for_expanded_pure_expressions(&expanded)
+                .unwrap();
+        let mut host = crate::installed_browser::advertisement_for_face(
+            "browser/gallery".into(),
+            "browser/gallery-boot".into(),
+            FaceProfile::Annotation,
+        );
+        assert_eq!(
+            checked_state_class(&expanded, &host, &offers).unwrap(),
+            Some("bounded-browser-host-call")
+        );
+        assert_eq!(checked_state_class(&expanded, &host, &[]).unwrap(), None);
+        host.resources.retain(|resource| {
+            resource.class_id.as_str() != crate::installed_browser::body_state::RESOURCE_CLASS
+        });
+        assert_eq!(
+            checked_state_class(&expanded, &host, &offers).unwrap(),
+            None
+        );
     }
 
     #[test]

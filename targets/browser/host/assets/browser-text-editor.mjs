@@ -34,15 +34,30 @@ export function openBrowserTextEditor(container) {
     const bytes = new Uint8Array(16 + text.length), view = new DataView(bytes.buffer);
     view.setBigUint64(0, BigInt(base.revision), true);
     view.setUint32(8, start, true); view.setUint32(12, end, true); bytes.set(text, 16);
-    submitted = { text: textarea.value, selection: [textarea.selectionStart, textarea.selectionEnd, textarea.selectionDirection] };
+    submitted = { typed: "", revision: BigInt(base.revision) + 1n, text: textarea.value, selection: [textarea.selectionStart, textarea.selectionEnd, textarea.selectionDirection] };
     restore();
     textarea.readOnly = true;
     textarea.dataset.editDisposition = "awaiting-authority";
     const request = pending; pending = null; request.cleanup(); request.resolve(bytes);
   }
+  // The authoritative textarea is read-only during publication. Keep only a
+  // bounded insertion for its exact successor, never an unbounded event queue.
+  function typeAhead(event) {
+    if (!submitted || focusLost || event.defaultPrevented || event.isComposing ||
+        event.ctrlKey || event.altKey || event.metaKey || composing) return;
+    const key = event.key === "Enter" ? "\n" : event.key;
+    if (!key || key.length > 2 || Array.from(key).length !== 1 || !key.isWellFormed()) return;
+    event.preventDefault();
+    const [start, end] = submitted.selection;
+    const typed = submitted.typed + key;
+    const value = submitted.text.slice(0, start) + typed + submitted.text.slice(end);
+    if (encoder.encode(value).length <= 256) submitted.typed = typed;
+    else textarea.dataset.editDisposition = "capacity-refused";
+  }
   function compositionStart() { if (focusLost) return; cancelledComposition = false; composing = true; compositionBase = snapshot; }
   function compositionEnd() { composing = false; queueMicrotask(commit); }
   function blur() {
+    if (submitted) submitted.typed = "";
     if (composing) { cancelledComposition = true; composing = false; compositionBase = null; restore(); textarea.dataset.editDisposition = "composition-cancelled"; }
   }
   function windowBlur() {
@@ -59,6 +74,7 @@ export function openBrowserTextEditor(container) {
     }
   }
   const beforeInput = event => { if (!focusLost && !event.isComposing && !/composition/i.test(event.inputType ?? "")) cancelledComposition = false; };
+  textarea.addEventListener("keydown", typeAhead);
   textarea.addEventListener("beforeinput", beforeInput);
   textarea.addEventListener("input", commit);
   textarea.addEventListener("compositionstart", compositionStart);
@@ -80,7 +96,9 @@ export function openBrowserTextEditor(container) {
         return Promise.reject(new Error("UnsupportedDocumentRepresentation"));
       }
       snapshot = Object.freeze({ revision: document.revision, text: document.text });
-      if (submitted?.text === document.text) textarea.setSelectionRange(...submitted.selection);
+      const accepted = submitted?.text === document.text && submitted.revision === BigInt(document.revision);
+      const typed = accepted && !focusLost ? submitted.typed : "";
+      if (accepted) textarea.setSelectionRange(...submitted.selection);
       else if (same) textarea.setSelectionRange(...selection);
       submitted = null;
       textarea.setAttribute("aria-label", document.label ?? "Text editor");
@@ -91,11 +109,16 @@ export function openBrowserTextEditor(container) {
         const abort = () => { pending = null; composing = false; compositionBase = null; restore(); textarea.readOnly = true; reject(new Error("editor request cancelled")); };
         signal.addEventListener("abort", abort, { once: true });
         pending = { resolve, reject, cleanup: () => signal.removeEventListener("abort", abort) };
+        if (typed) {
+          textarea.setRangeText(typed, textarea.selectionStart, textarea.selectionEnd, "end");
+          commit();
+        }
       });
     },
     close() {
       if (closed) return; closed = true;
       if (pending) { pending.cleanup(); pending.reject(new Error("editor closed")); pending = null; }
+      textarea.removeEventListener("keydown", typeAhead);
       textarea.removeEventListener("beforeinput", beforeInput);
       textarea.removeEventListener("input", commit); textarea.removeEventListener("compositionstart", compositionStart);
       textarea.removeEventListener("compositionend", compositionEnd); textarea.removeEventListener("blur", blur);

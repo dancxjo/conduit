@@ -14,6 +14,7 @@ pub struct KernelStorageProfile {
     state_storage: Option<(u16, u32)>,
     owned_state_continuity: bool,
     body_state_residence: bool,
+    wake_boot_state_residence: bool,
     partitioned_regions: bool,
 }
 
@@ -40,6 +41,7 @@ impl KernelStorageProfile {
             state_storage: None,
             owned_state_continuity: false,
             body_state_residence: false,
+            wake_boot_state_residence: false,
             partitioned_regions: false,
         })
     }
@@ -69,6 +71,16 @@ impl KernelStorageProfile {
     pub const fn with_body_state_residence(mut self) -> Self {
         self.body_state_residence = true;
         self
+    }
+
+    /// The Host owns separate volatile residences for a Wake and a Boot.
+    pub const fn with_wake_boot_state_residence(mut self) -> Self {
+        self.wake_boot_state_residence = true;
+        self
+    }
+
+    pub const fn supports_wake_boot_state_residence(self) -> bool {
+        self.wake_boot_state_residence
     }
 
     pub const fn supports_body_state_residence(self) -> bool {
@@ -104,6 +116,7 @@ pub const FIXED_KERNEL_STORAGE_PROFILE: KernelStorageProfile = KernelStorageProf
     state_storage: None,
     owned_state_continuity: false,
     body_state_residence: false,
+    wake_boot_state_residence: false,
     partitioned_regions: false,
 };
 

@@ -1,0 +1,10 @@
+plot notebook {
+    archive: keep TextDocument({ revision: 0, text: "" }) <= 512B for life
+    scratch: keep TextDocument({ revision: 0, text: "" }) <= 512B for this play
+    journal: face/edit-document("Journal")
+    draft: face/edit-document("Draft")
+    archive.current >> journal.document
+    journal.next >> archive.next
+    scratch.current >> draft.document
+    draft.next >> scratch.next
+}

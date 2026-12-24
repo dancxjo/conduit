@@ -234,6 +234,7 @@ pub(in crate::plot_runner) fn prepare_body_scheduler(
     let mut timing = empty_slots(active_nodes);
     let mut keymaps = empty_slots(active_nodes);
     let mut saved_choices = empty_slots(active_nodes);
+    let mut body_states = empty_slots(active_nodes);
     let mut text_states = empty_slots(active_nodes);
     let mut deliveries = empty_slots(active_nodes);
     let mut histories = empty_slots(active_nodes);
@@ -314,6 +315,8 @@ pub(in crate::plot_runner) fn prepare_body_scheduler(
         saved_choices[usize::from(node.node.0)] = inputs::saved_choice(placement)?;
         keymaps[usize::from(node.node.0)] =
             crate::installed_browser::keymap::PreparedKeymap::for_placement(placement)?;
+        body_states[usize::from(node.node.0)] =
+            crate::installed_browser::body_state::Cell::for_placement(placement)?;
         text_states[usize::from(node.node.0)] =
             crate::installed_browser::text_state::PreparedTextState::for_placement(placement)?
                 .map(Box::new);
@@ -469,6 +472,7 @@ pub(in crate::plot_runner) fn prepare_body_scheduler(
         timing,
         keymaps,
         saved_choices,
+        body_states,
         text_states,
         deliveries,
         histories,

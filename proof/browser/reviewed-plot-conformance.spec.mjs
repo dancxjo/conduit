@@ -71,7 +71,10 @@ for (const [slug, expected] of cases) {
           continue;
         }
         let output = new Uint8Array();
-        if (progress.effect_kind === "text-editor") {
+        if (progress.effect_kind === "body-state") {
+          // Runner fixture only. Workspace continuity exercises the IndexedDB Back.
+          output = Uint8Array.from(progress.candidate_hex.match(/../g), pair => Number.parseInt(pair, 16));
+        } else if (progress.effect_kind === "text-editor") {
           if (progress.editor.text === expected.text) { effect = progress; break; }
           const inserted = encoder.encode(expected.text);
           output = new Uint8Array(16 + inserted.length);

@@ -80,6 +80,7 @@ fn rows<'a>(
             crate::language_coverage::filter_candidates(gear, candidates, |c| (c.1, c.2))?;
         candidates.sort_by_key(|(host_index, _, offer)| {
             (
+                crate::functional_compatibility::retention_rank(gear, offer),
                 *host_index,
                 offer.kind_id != gear.kind_id,
                 offer.capability_id.clone(),

@@ -176,8 +176,12 @@ fn lower_local_fragment_set_with(
                 || !(matches!(
                     state.contract.lifetime,
                     StateLifetime::Step | StateLifetime::Play
-                ) || (state.contract.lifetime == StateLifetime::Body
-                    && profile.supports_body_state_residence()))
+                ) || (matches!(
+                    state.contract.lifetime,
+                    StateLifetime::Wake | StateLifetime::Boot
+                ) && profile.supports_wake_boot_state_residence())
+                    || (state.contract.lifetime == StateLifetime::Body
+                        && profile.supports_body_state_residence()))
         }) {
             return Err(FragmentSetError::StateUnsupported);
         }
