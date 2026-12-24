@@ -51,6 +51,14 @@ pub(super) fn render(
     {
         return Ok(());
     }
+    // Installed routes may also be retained after a cancelled Play. Such a
+    // prefix can be useful diagnostically, but cannot certify completion.
+    if inventory.play.play.lifecycle != conduit_observatory::PlanLifecycle::Completed
+        || inventory.play.play.terminal_disposition
+            != Some(conduit_core::TerminalDisposition::Completed)
+    {
+        return Err("qualified replay unverified: Play did not complete".into());
+    }
     if inventory.gap.is_some() {
         return Err("qualified replay requires complete routed retention".into());
     }

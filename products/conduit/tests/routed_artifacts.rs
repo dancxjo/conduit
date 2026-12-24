@@ -281,14 +281,26 @@ fn installed_qualified_cancellation_routes_and_independently_replays() {
                     payload,
                     "expected qualified Cord connection report",
                 ),
+                ("noncompleted-play", false, payload, "Play did not complete"),
             ] {
                 let mut altered_play = original_play.clone();
-                let reports = altered_play.play.connections.len();
-                altered_play
-                    .play
-                    .connections
-                    .retain(|report| report.connection_id.as_str() != cord);
-                assert_eq!(altered_play.play.connections.len() + 1, reports);
+                if name == "noncompleted-play" {
+                    // Adverse artifact, not a claim that this real broad
+                    // execution was cancelled. A retained prefix cannot
+                    // authorize completed-Play certification.
+                    altered_play.play.lifecycle = conduit_observatory::PlanLifecycle::Cancelled;
+                    altered_play.play.terminal_disposition =
+                        Some(conduit_core::TerminalDisposition::Cancelled {
+                            reason: conduit_core::CancellationReason::OperatorRequested,
+                        });
+                } else {
+                    let reports = altered_play.play.connections.len();
+                    altered_play
+                        .play
+                        .connections
+                        .retain(|report| report.connection_id.as_str() != cord);
+                    assert_eq!(altered_play.play.connections.len() + 1, reports);
+                }
                 if without_cord {
                     let plan = &altered_play.plan;
                     let mut fragments = plan.fragments.clone();
