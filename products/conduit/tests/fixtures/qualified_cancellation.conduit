@@ -25,4 +25,4 @@ plot main {
     boundary.result >> computation.value
     computation.result >> check.value
     check.result >> show
-}
+}.
