@@ -100,3 +100,54 @@ pub fn encode_angle_trigonometric_denotation(
     super::symbolic::encode_rational_turns(function, canonical.coordinate(), output, work)
         .map_err(R::Denotation)
 }
+
+/// A mathematical Angle may require a symbolic change of coordinates before
+/// the exact rational-turn evaluator can consume it. Never round to fit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AngleDenotationRefusal {
+    Input(crate::QuantityValueContractRefusal),
+    UnexpectedUnit,
+    Conversion(crate::QuantityCoordinateConversionRefusal),
+    Turns(crate::QuantityValueRefusal),
+    Denotation(MathematicalValueRefusal),
+}
+
+impl crate::PreparedQuantityCoordinateConversion {
+    /// Consume the selected Unit's actual Angle frame, retaining the conversion
+    /// receipt and canonical turn bytes independently of the result. The caller
+    /// supplies separate scratch for turns and publishes only on success.
+    pub fn encode_angle_denotation<'a>(
+        &mut self,
+        function: AngleTrigonometricFunction,
+        input: &'a [u8],
+        expected_unit: Unit,
+        turns: &mut [u8],
+        output: &mut [u8],
+        work: &mut ExactNumericWork,
+    ) -> Result<(crate::QuantityCoordinateConversion<'a>, usize), AngleDenotationRefusal> {
+        use AngleDenotationRefusal as R;
+        let profile = crate::QuantityValueProfile::Mathematical;
+        let angle = profile
+            .decode(crate::ANGLE_INFO_ID, input, work)
+            .map_err(R::Input)?;
+        if angle.unit() != expected_unit {
+            return Err(R::UnexpectedUnit);
+        }
+        let receipt = self
+            .execute(input, Unit::Turn, turns, work)
+            .map_err(R::Conversion)?;
+        let canonical = profile
+            .decode(
+                crate::ANGLE_INFO_ID,
+                &turns[..receipt.encoded_bytes()],
+                work,
+            )
+            .map_err(R::Input)?
+            .rational(work)
+            .map_err(R::Turns)?;
+        let n =
+            super::symbolic::encode_rational_turns(function, canonical.coordinate(), output, work)
+                .map_err(R::Denotation)?;
+        Ok((receipt, n))
+    }
+}
