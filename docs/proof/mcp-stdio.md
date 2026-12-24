@@ -31,3 +31,38 @@ and raw pipelining of an extra fifth request. It preserves the same committed Bo
 checks provider retirement. The separate owner and std-host carrier tests
 compare the exact Face and independently issued terminal/MCP Shows. This does
 not establish browser/spoken equivalence or full general MCP conformance.
+
+## Private selected action checkpoint (not a public entrance)
+
+The installed owner has a distinct MCP action carrier, not an extension of
+the read-only resource Show. Its private owner-selected affine grant owns
+one actual Unix stream, exact committed Todo Face, Host/Boot/generation,
+workload revision, one checked `todo.add` Text argument contract, and a
+10-second selection lifetime. There is no default grant issuer, no action
+control dispatch or stdio action command, and possession of a generic local
+control token does not create one. A future explicit owner selection UX
+must bind the authorized client and action before handing this grant to
+the service. The current product command remains read-only.
+
+The actual private JSON-RPC tool listing and call flow goes through the
+distinct selected renderer/interaction Backs, acknowledged available Show,
+typed interaction Fore, owner validation and retirement before the ordinary
+installed Todo action Play. The client receives success only after committed
+terminal Sign and verified readback. A lost response is an unknown outcome,
+not a new grant or retry. No storage is directly mutated by the Mask.
+
+Run the ordinary registered hosted product tests:
+
+```sh
+cargo test --locked -p conduit --bin conduit mcp_ -- --test-threads=1
+```
+
+They exercise the actual private installed Todo owner and stream; compare
+independently restored terminal semantics for the same action and distinct
+Shows; reject unexposed/replayed calls, missing/wrong/empty/oversized or
+ambiguous arguments, expired or mismatching grant basis, and real changed
+Host offer generation; prove a pipelined repeat and lost result cannot
+cause an additional effect. The read-only actual-child tests additionally
+require `cargo xtask prove mcp-stdio` as described above. Browser/spoken
+MCP equivalence, installed action stdio entry, remote discovery/session
+semantics, native Tunnel and OAuth are not proven by this checkpoint.

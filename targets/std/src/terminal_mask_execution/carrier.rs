@@ -87,3 +87,12 @@ pub(super) const MCP_CARRIER: CarrierDescriptor = CarrierDescriptor {
     instruction_effect: "face/mcp-no-instruction-effect@1",
     instruction_look: ParsecInputInstructionLook::Linear,
 };
+
+#[cfg(unix)]
+pub(super) const MCP_ACTION_CARRIER: CarrierDescriptor = CarrierDescriptor {
+    renderer_target: "face/base/std-mcp-action@1",
+    output_subject: "mcp/action",
+    sign_namespace: "mcp-action",
+    instruction_effect: "face/mcp-no-instruction-effect@1",
+    instruction_look: ParsecInputInstructionLook::Linear,
+};

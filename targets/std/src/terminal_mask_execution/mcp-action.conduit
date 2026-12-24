@@ -1,0 +1,16 @@
+# Explicit selected action encounter. The actual provider supplies both Backs.
+plot mcp-action (
+    >> face: Face
+    interaction: FaceInteraction...| >>
+    show: Show >>
+) {
+    spread: face/tee("Shared Face")
+    render: face/renderer("Selected action")
+    caller: face/interaction("Typed action")
+    face >> spread.source
+    spread.face >> render.face
+    spread.face >> caller.face
+    render.show >> caller.show
+    render.show >> show
+    caller.interaction >> interaction
+}

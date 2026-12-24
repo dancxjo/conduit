@@ -232,7 +232,7 @@ pub(super) fn serve(
 }
 
 pub(super) fn is_attached(runtime: &DurableHostRuntime) -> bool {
-    matches!(&runtime.host, HostSource::Body { owner, running: None, .. } if !owner.host.is_playing() && owner.host.current().mcp_resource_attachment_selected())
+    matches!(&runtime.host, HostSource::Body { owner, running: None, .. } if !owner.host.is_playing() && (owner.host.current().mcp_resource_attachment_selected() || owner.host.current().mcp_action_attachment_selected()))
 }
 
 pub(super) fn retire_closed_attachment(
@@ -265,10 +265,19 @@ fn retire(state_dir: &Path, runtime: &mut DurableHostRuntime) -> Result<(), Stri
     let selected = is_attached(runtime);
     if let HostSource::Body { owner, .. } = &mut runtime.host {
         if let Some(route) = route {
-            owner.forget_attached_mcp_resource_show(&route.seal);
+            if route.show.show.presenter_implementation_id.as_str() == "face/renderer-mcp-action@1"
+            {
+                owner.forget_attached_mcp_action_show(&route.seal);
+            } else {
+                owner.forget_attached_mcp_resource_show(&route.seal);
+            }
         }
         if selected {
-            owner.host.current_mut().detach_mcp_resource_mask()?;
+            if owner.host.current().mcp_action_attachment_selected() {
+                owner.host.current_mut().detach_mcp_action_mask()?;
+            } else {
+                owner.host.current_mut().detach_mcp_resource_mask()?;
+            }
         }
     }
     if selected {
@@ -294,3 +303,9 @@ mod tests;
 #[path = "mcp_attach/stdio.rs"]
 mod stdio;
 pub(crate) use stdio::run as run_stdio;
+
+// This private owner-selected action entrance is deliberately not in the
+// generic local-control dispatch. An explicit owner grant issuer is next.
+#[allow(dead_code)]
+#[path = "mcp_attach/action.rs"]
+mod action;

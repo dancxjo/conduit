@@ -8,7 +8,7 @@ use std::{
     thread,
 };
 
-fn runtime() -> (DurableHostRuntime, PathBuf) {
+pub(super) fn runtime() -> (DurableHostRuntime, PathBuf) {
     let (owner, root) = crate::durable_host::owner::published_todo_test_fixture();
     let mut runtime = DurableHostRuntime::new("test".into(), "test".into(), StdHost::new());
     runtime.host = HostSource::Body {

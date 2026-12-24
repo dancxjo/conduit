@@ -7,7 +7,7 @@
 use crate::{terminal_mask_execution::mcp, StdHost};
 use conduit_body::BodyId;
 use conduit_core::OfferGeneration;
-use conduit_face::{Face, FaceContentId, MaskShow};
+use conduit_face::{Face, FaceAction, FaceContentId, MaskShow};
 use serde_json::{json, Value};
 use std::{
     io::{Read, Write},
@@ -30,10 +30,11 @@ pub(crate) struct SelectedMcpProvider {
     subject: String,
     property: String,
     served: bool,
+    action: Option<FaceAction>,
 }
 
 impl SelectedMcpProvider {
-    fn frame(&mut self) -> Result<Value, String> {
+    fn frame_bytes(&mut self) -> Result<Vec<u8>, String> {
         let deadline = Instant::now() + DEADLINE;
         let mut bytes = Vec::with_capacity(MAX_FRAME);
         loop {
@@ -56,7 +57,11 @@ impl SelectedMcpProvider {
             }
             bytes.push(byte[0]);
         }
-        let frame: Value = serde_json::from_slice(&bytes).map_err(|e| format!("MCP JSON: {e}"))?;
+        Ok(bytes)
+    }
+    fn frame(&mut self) -> Result<Value, String> {
+        let frame: Value =
+            serde_json::from_slice(&self.frame_bytes()?).map_err(|e| format!("MCP JSON: {e}"))?;
         if frame["jsonrpc"] != "2.0" || !frame.is_object() {
             return Err("MCP invalid JSON-RPC frame".into());
         }
@@ -92,6 +97,7 @@ impl SelectedMcpProvider {
     /// A completed read is not an action grant, nor permission for another read.
     fn present(&mut self, face: &Face) -> Result<usize, String> {
         if self.served
+            || self.action.is_some()
             || face.basis.body_id.as_ref() != Some(&self.body)
             || face.identity != self.face_id
             || face.revision != self.face_revision
@@ -169,14 +175,34 @@ impl StdHost {
         subject: String,
         property: String,
     ) -> Result<(), String> {
+        if subject.is_empty()
+            || subject.len() > 256
+            || property.is_empty()
+            || property.len() > 128
+            || face
+                .properties
+                .iter()
+                .filter(|p| p.subject == subject && p.name == property)
+                .count()
+                != 1
+        {
+            return Err("MCP selected property absent, ambiguous or unbounded".into());
+        }
+        self.attach_selected_mcp(stream, face, subject, property, None)
+    }
+
+    fn attach_selected_mcp(
+        &mut self,
+        stream: UnixStream,
+        face: &Face,
+        subject: String,
+        property: String,
+        action: Option<FaceAction>,
+    ) -> Result<(), String> {
         self.kernel_resources.require_reference_reconfiguration()?;
         if self.terminal_attachment.is_some()
             || self.mcp_attachment.is_some()
             || !self.kernel_resources.is_idle()
-            || subject.is_empty()
-            || subject.len() > 256
-            || property.is_empty()
-            || property.len() > 128
         {
             return Err("MCP requires an idle unattached Host and bounded selected fact".into());
         }
@@ -187,15 +213,6 @@ impl StdHost {
             .body_id
             .clone()
             .ok_or("MCP selected Face has no Body")?;
-        if face
-            .properties
-            .iter()
-            .filter(|p| p.subject == subject && p.name == property)
-            .count()
-            != 1
-        {
-            return Err("MCP selected property absent or ambiguous".into());
-        }
         stream
             .set_read_timeout(Some(DEADLINE))
             .map_err(|e| e.to_string())?;
@@ -205,8 +222,11 @@ impl StdHost {
         if !crate::hosted_terminal_mask_host::peer_is_live(&stream)? {
             return Err("MCP attachment peer closed".into());
         }
-        let capabilities = mcp::capabilities();
-        let resources = mcp::resources();
+        let (capabilities, resources) = if action.is_some() {
+            (mcp::action_capabilities(), mcp::action_resources())
+        } else {
+            (mcp::capabilities(), mcp::resources())
+        };
         let mut advertisement = self.advertisement.clone();
         if capabilities.iter().any(|offer| {
             advertisement
@@ -238,18 +258,37 @@ impl StdHost {
             subject,
             property,
             served: false,
+            action,
         });
         Ok(())
     }
 
     pub fn detach_mcp_resource_mask(&mut self) -> Result<(), String> {
+        if self
+            .mcp_attachment
+            .as_ref()
+            .is_some_and(|p| p.action.is_some())
+        {
+            return Err("MCP resource detachment cannot retire an action provider".into());
+        }
+        self.detach_selected_mcp_mask()
+    }
+
+    fn detach_selected_mcp_mask(&mut self) -> Result<(), String> {
         self.kernel_resources.require_reference_reconfiguration()?;
         if self.mcp_attachment.is_none() || !self.kernel_resources.is_idle() {
             return Err("MCP detachment requires an idle selected Host".into());
         }
         let mut advertisement = self.advertisement.clone();
-        let capabilities = mcp::capabilities();
-        let resources = mcp::resources();
+        let (capabilities, resources) = if self
+            .mcp_attachment
+            .as_ref()
+            .is_some_and(|p| p.action.is_some())
+        {
+            (mcp::action_capabilities(), mcp::action_resources())
+        } else {
+            (mcp::capabilities(), mcp::resources())
+        };
         advertisement
             .capabilities
             .retain(|offer| !capabilities.contains(offer));
@@ -266,12 +305,15 @@ impl StdHost {
     }
 
     pub fn mcp_resource_attachment_selected(&self) -> bool {
-        self.mcp_attachment.is_some()
+        self.mcp_attachment
+            .as_ref()
+            .is_some_and(|p| p.action.is_none())
     }
 
     pub fn mcp_resource_attachment_is_live(&self) -> Result<bool, String> {
         self.mcp_attachment
             .as_ref()
+            .filter(|provider| provider.action.is_none())
             .map(|provider| crate::hosted_terminal_mask_host::peer_is_live(&provider.stream))
             .transpose()
             .map(|live| live.unwrap_or(false))
@@ -312,7 +354,7 @@ impl StdHost {
                 .complete(&self.advertisement, &prepared, bytes)
                 .map_err(|e| format!("complete MCP Mask: {e:?}"))
         })();
-        if result.is_err() && self.mcp_attachment.is_some() {
+        if result.is_err() && self.mcp_resource_attachment_selected() {
             self.detach_mcp_resource_mask()?;
         }
         result
@@ -325,6 +367,9 @@ fn mcp_generation(current: OfferGeneration) -> Result<OfferGeneration, String> {
         .map(OfferGeneration)
         .ok_or("MCP Host offer generation exhausted".into())
 }
+
+mod action;
+pub use action::{AttachedMcpActionExecution, McpActionReturn};
 
 #[cfg(test)]
 mod tests;

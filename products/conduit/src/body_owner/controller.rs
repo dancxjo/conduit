@@ -101,8 +101,13 @@ pub(crate) use clock_interval::{is_clock_control_intent, ClockAction, CLOCK_RUN_
 #[path = "local_carrier_witness.rs"]
 mod local_carrier_witness;
 #[cfg(unix)]
+#[path = "mcp_action_route.rs"]
+mod mcp_action_route;
+#[cfg(unix)]
 #[path = "mcp_resource_route.rs"]
 mod mcp_resource_route;
+#[cfg(unix)]
+pub(crate) use mcp_action_route::SelectedMcpActionGrant;
 #[cfg(unix)]
 #[path = "terminal_route.rs"]
 mod terminal_route;
