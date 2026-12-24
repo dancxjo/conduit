@@ -51,9 +51,10 @@ fn prepare_profile<const N: usize, const C: usize, const R: usize, const H: usiz
             conduit_core::face_data_label(&placement.configuration).map_err(error)?;
         }
     }
-    let read_only = fragment.placements.iter().any(|placement| {
-        placement.implementation_id.as_str() == planning::READ_ONLY_INTERACTION_IMPLEMENTATION
-    });
+    let read_only = fragment
+        .placements
+        .iter()
+        .any(|placement| planning::is_closed_interaction(placement.implementation_id.as_str()));
     if fragment.placements.len() != N
         || lowered.cords.len() != C
         || lowered.host_calls.len() != if read_only { 1 } else { H }
@@ -106,7 +107,7 @@ fn prepare_profile<const N: usize, const C: usize, const R: usize, const H: usiz
                 emitted: false,
             }),
             FACE_INTERACTION_KIND => {
-                if p.implementation_id.as_str() == planning::READ_ONLY_INTERACTION_IMPLEMENTATION {
+                if planning::is_closed_interaction(p.implementation_id.as_str()) {
                     Ok(backs::MaskBack::InteractionClose { seen_face: false })
                 } else {
                     Ok(backs::MaskBack::Interaction {

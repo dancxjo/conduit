@@ -168,6 +168,11 @@ pub(crate) fn terminal_capabilities() -> Vec<CapabilityOffer> {
 
 pub(crate) const READ_ONLY_INTERACTION_IMPLEMENTATION: &str = "face/terminal-input-closed@1";
 
+pub(super) fn is_closed_interaction(implementation: &str) -> bool {
+    implementation == READ_ONLY_INTERACTION_IMPLEMENTATION
+        || implementation == "face/mcp-input-closed@1"
+}
+
 pub(crate) fn attached_terminal_capabilities() -> Vec<CapabilityOffer> {
     let limits = CapabilityLimits {
         max_active_instances: 1,

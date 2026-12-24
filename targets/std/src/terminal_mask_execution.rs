@@ -30,6 +30,9 @@ mod visual;
 pub(crate) use visual::HostedVisualMaskExecution;
 #[path = "terminal_mask_execution/kernel.rs"]
 mod kernel;
+#[cfg(unix)]
+#[path = "terminal_mask_execution/mcp.rs"]
+pub(crate) mod mcp;
 #[path = "terminal_mask_execution/parsec_instruction_effect.rs"]
 mod parsec_instruction_effect;
 #[path = "terminal_mask_execution/planning.rs"]

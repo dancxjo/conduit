@@ -1,0 +1,18 @@
+# Read-only MCP encounter. A selected structured resource provider supplies
+# the renderer Back; the interaction Flow deliberately closes without a value.
+plot mcp (
+    >> face: Face
+    interaction: FaceInteraction...| >>
+    show: Show >>
+) {
+    spread: face/tee("Shared Face")
+    render: face/renderer("Selected resource")
+    reader: face/interaction("Read-only encounter")
+
+    face >> spread.source
+    spread.face >> render.face
+    spread.face >> reader.face
+    render.show >> reader.show
+    render.show >> show
+    reader.interaction >> interaction
+}

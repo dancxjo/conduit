@@ -69,6 +69,8 @@ impl StdHost {
             next_kernel_sign_sequence: 0,
             #[cfg(unix)]
             terminal_attachment: None,
+            #[cfg(unix)]
+            mcp_attachment: None,
         })
     }
 
@@ -140,6 +142,8 @@ impl StdHost {
             next_kernel_sign_sequence: 0,
             #[cfg(unix)]
             terminal_attachment: None,
+            #[cfg(unix)]
+            mcp_attachment: None,
         })
     }
 

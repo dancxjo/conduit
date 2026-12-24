@@ -77,3 +77,13 @@ pub(super) fn require_attached_offers(
     }
     Ok(())
 }
+
+#[cfg(unix)]
+pub(super) const MCP_CARRIER: CarrierDescriptor = CarrierDescriptor {
+    renderer_target: "face/base/std-mcp@1",
+    output_subject: "mcp/resource",
+    sign_namespace: "mcp",
+    // The first MCP graph has no instruction Source or effect.
+    instruction_effect: "face/mcp-no-instruction-effect@1",
+    instruction_look: ParsecInputInstructionLook::Linear,
+};

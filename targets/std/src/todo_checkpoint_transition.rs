@@ -43,7 +43,7 @@ impl StdHost {
             || {
                 #[cfg(unix)]
                 {
-                    self.terminal_attachment.is_some()
+                    self.terminal_attachment.is_some() || self.mcp_attachment.is_some()
                 }
                 #[cfg(not(unix))]
                 {
