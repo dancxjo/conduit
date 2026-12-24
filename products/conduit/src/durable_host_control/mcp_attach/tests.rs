@@ -311,3 +311,169 @@ fn installed_mcp_refuses_wrong_token_basis_replay_and_unexposed_resource() {
     assert!(runtime.mcp_route.is_none());
     fs::remove_dir_all(root).unwrap();
 }
+
+/// Exercise the actual installed command, not the Rust bridge in-process.
+/// The exact separately built product binary is required; normal unit runs do
+/// not implicitly launch arbitrary binaries. Run explicitly with --ignored.
+#[test]
+#[ignore = "requires CONDUIT_MCP_STDIO_TEST_BIN naming the separately built exact product binary"]
+fn actual_stdio_child_serves_one_selected_resource_and_retires_on_exit() {
+    use std::{
+        os::unix::{fs::PermissionsExt, net::UnixListener},
+        process::{Command, Stdio},
+    };
+    let executable = std::env::var_os("CONDUIT_MCP_STDIO_TEST_BIN")
+        .expect("exact installed product binary required");
+    let init = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"stdio-proof","version":"1"}}});
+    let ready = json!({"jsonrpc":"2.0","method":"notifications/initialized"});
+    let list = json!({"jsonrpc":"2.0","id":2,"method":"resources/list"});
+    let read_request = json!({"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"conduit://selected-face/fact"}});
+    let mut cases = Vec::new();
+    for outcome in [
+        "ok",
+        "unexposed",
+        "replay",
+        "tools",
+        "malformed",
+        "truncated",
+        "timeout",
+        "eof",
+    ] {
+        let mut script = Vec::new();
+        if outcome == "malformed" {
+            script.extend_from_slice(b"{bad\n");
+        } else if matches!(outcome, "truncated" | "timeout") {
+            script.extend_from_slice(b"{\"jsonrpc\":\"2.0\"");
+        } else if outcome != "eof" {
+            let mut request = read_request.clone();
+            match outcome {
+                "unexposed" => request["params"]["uri"] = json!("conduit://unexposed"),
+                "replay" => request["id"] = json!(2),
+                "tools" => request["method"] = json!("tools/call"),
+                _ => {}
+            }
+            for frame in [&init, &ready, &list, &request] {
+                serde_json::to_writer(&mut script, frame).unwrap();
+                script.push(b'\n');
+            }
+        }
+        cases.push((outcome, script));
+    }
+    for (outcome, script) in cases {
+        let (mut runtime, root) = runtime();
+        let token = [7; 32];
+        let control_token = root.join("control.token");
+        fs::write(&control_token, token).unwrap();
+        fs::set_permissions(&control_token, fs::Permissions::from_mode(0o600)).unwrap();
+        let listener = UnixListener::bind(root.join("control.sock")).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let HostSource::Body { owner, .. } = &runtime.host else {
+            unreachable!()
+        };
+        let before = owner.selected_mcp_resource_face().unwrap();
+        let mut child = Command::new(&executable)
+            .args(["body", "mcp", "--state-dir"])
+            .arg(&root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(&script).unwrap();
+        // For timeout, retain an open pipe with a partial line until the
+        // bounded child refuses rather than allowing EOF to end the wait.
+        let held_stdin = if outcome == "timeout" {
+            Some(stdin)
+        } else {
+            drop(stdin);
+            None
+        };
+        for _ in 0..2 {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let mut stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::WouldBlock
+                            && Instant::now() < deadline =>
+                    {
+                        thread::sleep(Duration::from_millis(5))
+                    }
+                    Err(error) => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        panic!("MCP child did not connect: {error}");
+                    }
+                }
+            };
+            super::super::client_frame::serve_client(&root, &mut stream, &mut runtime, &token)
+                .unwrap();
+        }
+        // Child must exit; a stuck protocol bridge is a failed proof.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while child.try_wait().unwrap().is_none() {
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("MCP stdio child did not exit");
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        drop(held_stdin);
+        let output = child.wait_with_output().unwrap();
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let frames: Vec<Value> = stdout
+            .lines()
+            .map(|line| {
+                serde_json::from_str(line).expect("stdout must contain only JSON-RPC frames")
+            })
+            .collect();
+        assert!(frames.iter().all(|frame| frame["jsonrpc"] == "2.0"
+            && frame
+                .as_object()
+                .unwrap()
+                .keys()
+                .all(|key| matches!(key.as_str(), "jsonrpc" | "id" | "result" | "error"))));
+        if outcome == "ok" {
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(frames.len(), 3);
+            assert!(frames[0]["result"]["capabilities"].get("tools").is_none());
+            let resource: Value =
+                serde_json::from_str(frames[2]["result"]["contents"][0]["text"].as_str().unwrap())
+                    .unwrap();
+            let fact = before
+                .properties
+                .iter()
+                .find(|p| p.subject == "todo/list" && p.name == "remaining-count")
+                .unwrap();
+            assert_eq!(resource["value"], json!(fact.value));
+            assert_eq!(resource["face"], json!(before.identity));
+            assert!(runtime.mcp_route.is_some());
+        } else {
+            assert!(!output.status.success());
+            assert!(frames
+                .iter()
+                .all(|frame| frame["result"]["contents"].is_null()));
+            if !matches!(outcome, "eof" | "truncated" | "timeout") {
+                assert!(
+                    frames.last().is_some_and(|last| last["error"].is_object()),
+                    "{outcome}: {stdout}"
+                );
+            }
+        }
+        retire_closed_attachment(&root, &mut runtime).unwrap();
+        assert!(!is_attached(&runtime));
+        assert!(runtime.mcp_route.is_none());
+        let HostSource::Body { owner, .. } = &runtime.host else {
+            unreachable!()
+        };
+        assert_eq!(owner.selected_mcp_resource_face().unwrap(), before);
+        drop(listener);
+        fs::remove_dir_all(root).unwrap();
+    }
+}

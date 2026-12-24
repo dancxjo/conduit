@@ -127,6 +127,13 @@ pub(crate) mod direct_spoken {
 #[path = "durable_host_control/mcp_attach.rs"]
 mod mcp_attach;
 #[cfg(unix)]
+pub(crate) use mcp_attach::run_stdio as run_mcp_stdio;
+#[cfg(not(unix))]
+pub(crate) fn run_mcp_stdio(_: &std::path::Path) -> Result<(), String> {
+    Err("MCP stdio requires a selected local Unix owner service".into())
+}
+
+#[cfg(unix)]
 #[path = "durable_host_control/terminal_attach.rs"]
 pub(crate) mod terminal_attach;
 pub(crate) use body::local_wardrobe;

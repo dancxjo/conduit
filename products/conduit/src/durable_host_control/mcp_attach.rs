@@ -285,3 +285,7 @@ fn refresh_marker(state_dir: &Path, runtime: &DurableHostRuntime) -> Result<(), 
 #[cfg(test)]
 #[path = "mcp_attach/tests.rs"]
 mod tests;
+
+#[path = "mcp_attach/stdio.rs"]
+mod stdio;
+pub(crate) use stdio::run as run_stdio;
