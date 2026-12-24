@@ -340,7 +340,7 @@ mod numerical_source_tests {
             output_type: text.clone(),
             root: Node {
                 value_type: text,
-                operation: Op::Literal("ok".into()),
+                operation: Op::Literal("\"ok\"".into()),
             },
         };
         let baseline = conduit_std_offers::pure_expression_std_offer(
