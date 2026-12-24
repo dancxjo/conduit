@@ -190,16 +190,35 @@ plot chain (
     (host, plan)
 }
 
-struct Deliveries(Vec<crate::ExternalForeDelivery>);
-impl crate::ExternalForeOutputAdapter for Deliveries {
-    fn deliver(&mut self, value: crate::ExternalForeDelivery) -> Result<(), String> {
-        if value.track == ConnectionTrack::Payload {
-            self.0.push(value);
-        }
+struct Deliveries<'a>(Vec<crate::ExternalForeDelivery>, &'a PlanFragment);
+impl crate::ExternalForeOutputAdapter for Deliveries<'_> {
+    fn deliver(&mut self, _: crate::ExternalForeDelivery) -> Result<(), String> {
+        Err("this proof requires actual committed Fore evidence".into())
+    }
+    fn deliver_committed(
+        &mut self,
+        committed: crate::CommittedForeValue<'_>,
+        value: crate::ExternalForeDelivery,
+    ) -> Result<(), String> {
+        let scope = committed.scope();
+        assert_eq!(scope.fragment.plan_id, self.1.plan_id);
+        assert_eq!(scope.fragment.fragment_id, self.1.fragment_id);
+        assert_eq!(scope.fragment.source_document_id, self.1.source_document_id);
+        assert_eq!(scope.fragment.checked_plot_id, self.1.checked_plot_id);
+        assert_eq!(scope.fragment.expanded_plot_id, self.1.expanded_plot_id);
+        assert_eq!(scope.play.plan_id, self.1.plan_id);
+        assert_eq!(scope.play.host_id, self.1.host_id);
+        assert_eq!(scope.play.boot_id, self.1.boot_id);
+        assert!(scope.play.has_canonical_id());
+        assert_eq!(scope.fore.front_port_id, value.front_port_id);
+        assert_eq!(scope.fore.track, value.track);
+        assert_eq!(committed.sequence(), value.sequence);
+        assert_eq!(committed.bytes(), value.bytes.as_slice());
+        self.0.push(value);
         Ok(())
     }
 }
-impl Deliveries {
+impl Deliveries<'_> {
     fn bytes(&self, name: &str) -> &[u8] {
         self.0
             .iter()
@@ -260,7 +279,7 @@ fn execute(exact: bool) -> (Plan, Vec<Vec<u8>>) {
         .encode(&mut trigger)
         .unwrap();
     trigger.truncate(n);
-    let mut output = Deliveries(Vec::with_capacity(6));
+    let mut output = Deliveries(Vec::with_capacity(6), &plan.fragments[0]);
     let run = host
         .run_external_plot_to(
             plan.fragments[0].clone(),
@@ -274,7 +293,31 @@ fn execute(exact: bool) -> (Plan, Vec<Vec<u8>>) {
             &mut NoTimer,
         )
         .unwrap();
+    assert_eq!(run.external_fore_deliveries, output.0);
+    assert!(output
+        .0
+        .iter()
+        .all(|delivery| delivery.track == ConnectionTrack::Payload));
+    let terminal = run.observations.last().expect("installed terminal Sign");
+    assert!(matches!(
+        terminal.kind,
+        ObservationKind::PlanTerminal {
+            disposition: TerminalDisposition::Completed,
+        }
+    ));
     let kernel = run.kernel.unwrap();
+    assert!(kernel.active_play.has_canonical_id());
+    assert_eq!(kernel.active_play.plan_id, plan.plan_id);
+    assert_eq!(kernel.active_play.host_id, plan.fragments[0].host_id);
+    assert_eq!(kernel.active_play.boot_id, plan.fragments[0].boot_id);
+    assert_eq!(terminal.plan_id.as_ref(), Some(&plan.plan_id));
+    assert_eq!(
+        terminal.active_play_id.as_ref(),
+        Some(&kernel.active_play_id)
+    );
+    assert_eq!(terminal.host_id, kernel.active_play.host_id);
+    assert_eq!(terminal.boot_id, kernel.active_play.boot_id);
+    assert!(kernel.identity.sign_identity(&terminal.sign_id).is_some());
     assert_eq!(kernel.post_play_start_allocations, 0);
     assert_eq!(
         kernel.value_allocation_capacity_before,
@@ -365,6 +408,7 @@ fn execute(exact: bool) -> (Plan, Vec<Vec<u8>>) {
     assert_eq!(projected.source().encoded(), radians);
     assert_eq!(projected.target().bits(), 0x3fc9_0fdb);
     assert_ne!(projected.maximum_error(), ExactRational::ZERO);
+    drop(output);
     (plan, vec![degrees, radians, turns, answer, enclosed])
 }
 
@@ -377,4 +421,158 @@ fn one_source_preserves_exact_angle_and_separate_numerical_choices() {
     assert_eq!(a.expanded_plot_id, b.expanded_plot_id);
     assert_ne!(a.plan_id, b.plan_id);
     assert_eq!(left, right);
+}
+
+/// A checked external Quantity reaches the actual installed sine Back. The
+/// Fore explicitly carries the abnormal track, not a fabricated normal value.
+fn prepare_sine_only() -> (StdHost, Plan) {
+    let source = format!(
+        r#"plot sine-only (
+ >> value: Quantity <= {input}B
+ evidence: QuantityCoordinateEvidence <= {evidence}B >>
+ answer: MathematicalValue <= {answer}B >>
+ refusal: conduit/terminal-info@1 <= {terminal}B >>
+) {{
+ sine: math/sin-mathematical(request={{unit:rad}})
+ value >> sine.value
+ sine.evidence >> evidence
+ sine.result >> answer
+ sine.evidence! >> refusal
+}}
+"#,
+        input = MATHEMATICAL_QUANTITY_MAX_ENCODED_BYTES,
+        evidence = QUANTITY_COORDINATES_EVIDENCE_MAX_BYTES,
+        answer = MATHEMATICAL_VALUE_MAX_ENCODED_BYTES,
+        terminal = TERMINAL_INFO_ENCODED_LEN,
+    );
+    let mut startup = StartupCatalog::new();
+    let mut profile = ProfileCatalog::new();
+    install_numerical_catalogs(&mut startup, &mut profile).unwrap();
+    let syntax = parse_syntax_document(&source);
+    let checked = check_syntax_document(&syntax, &startup).unwrap();
+    let authored = expand_canonical_plot_for_authoring(&checked, "sine-only", &profile).unwrap();
+    let mut host = StdHost::new();
+    host.prepare_numerical_realizations(&authored.expanded)
+        .unwrap();
+    let hosts = [host.advertisement().clone()];
+    let placements =
+        conduit_planner::default_expanded_placements(&authored.expanded, &hosts).unwrap();
+    let boundaries = [
+        (
+            "value",
+            PortDirection::Input,
+            ConnectionTrack::Payload,
+            MATHEMATICAL_QUANTITY_MAX_ENCODED_BYTES as u32,
+        ),
+        (
+            "evidence",
+            PortDirection::Output,
+            ConnectionTrack::Payload,
+            QUANTITY_COORDINATES_EVIDENCE_MAX_BYTES,
+        ),
+        (
+            "answer",
+            PortDirection::Output,
+            ConnectionTrack::Payload,
+            MATHEMATICAL_VALUE_MAX_ENCODED_BYTES as u32,
+        ),
+        (
+            "refusal",
+            PortDirection::Output,
+            ConnectionTrack::AbnormalTerminal,
+            TERMINAL_INFO_ENCODED_LEN as u32,
+        ),
+    ]
+    .into_iter()
+    .map(|(name, direction, track, byte_capacity)| {
+        (
+            conduit_planner::ForeBoundaryKey {
+                direction,
+                front_port_id: name.into(),
+                track,
+            },
+            conduit_planner::ConnectionQueueLimits {
+                item_capacity: 1,
+                byte_capacity,
+            },
+        )
+    })
+    .collect();
+    let plan = conduit_planner::plan_expanded_authoring_with_options(
+        &authored,
+        &hosts,
+        &placements,
+        &[BaseImplementationId::from(LOCAL_BASE_IMPLEMENTATION_ID)],
+        conduit_planner::PlanningOptions {
+            connection_bases: &BTreeMap::new(),
+            line_candidates: &BTreeMap::new(),
+            connection_item_capacity: 1,
+            connection_byte_capacity: MATHEMATICAL_QUANTITY_MAX_ENCODED_BYTES as u32,
+            authority_grants: &[],
+            protected_resource_grants: &[],
+            line_offers: &[],
+        },
+        &boundaries,
+    )
+    .unwrap();
+    assert!(verify_plan(&plan));
+    assert_eq!(plan.source_document_id, syntax.source_document_id());
+    let gears = &plan.fragments[0].placements;
+    assert_eq!(gears.len(), 1);
+    assert_eq!(gears[0].kind_id.as_str(), MATHEMATICAL_SINE_KIND);
+    assert!(admitted(&gears[0]).is_ok());
+    (host, plan)
+}
+
+#[test]
+fn installed_sine_refuses_wrong_unit_and_nonrational_turns_without_partial_output() {
+    for (literal, cause_domain) in [
+        ("90°", "physical/sine-unexpected-unit@1"),
+        ("1rad", "physical/sine-nonrational-turns@1"),
+    ] {
+        let (mut host, plan) = prepare_sine_only();
+        let bytes = Quantity::parse_plot_literal(literal).unwrap().encode();
+        // Both are valid linear Angle data on the selected mathematical wire;
+        // refusal is the installed semantic consumer's decision, not a parser
+        // failure or a deliberately malformed payload.
+        let view = QuantityValueProfile::Mathematical
+            .decode(ANGLE_INFO_ID, &bytes, &mut work())
+            .unwrap();
+        assert_eq!(view.role(), QuantityRole::Linear);
+        let mut binding = [0; 32 + UNIT_ENCODED_LEN];
+        binding[..32].copy_from_slice(&semantic_digest(QUANTITY_INFO_ID, &bytes));
+        binding[32..].copy_from_slice(&Unit::Radian.encode());
+        let expected = TerminalInfo::new(
+            TerminalCategory::RefusalOrAdmission,
+            semantic_digest(cause_domain, &binding),
+        );
+        let mut output = Deliveries(Vec::with_capacity(3), &plan.fragments[0]);
+        let error = host
+            .run_external_plot_to(
+                plan.fragments[0].clone(),
+                &[ExternalForeInput {
+                    front_port_id: "value".into(),
+                    track: ConnectionTrack::Payload,
+                    bytes: bytes.to_vec(),
+                }],
+                &mut output,
+                &mut Vec::new(),
+                &mut NoTimer,
+            )
+            .unwrap_err();
+        // An exported abnormal Fore is not a recovery Gear: the actual Play
+        // terminates abnormally, not with a fabricated Completed Plan Sign.
+        assert!(error.contains("SemanticAbnormal"), "{literal}: {error}");
+        assert!(!error.contains("BackFailed"), "{literal}: {error}");
+        assert!(error.contains(plan.plan_id.as_str()), "{literal}: {error}");
+        assert_eq!(output.0.len(), 1, "{literal}: {:?}", output.0);
+        let delivery = &output.0[0];
+        assert_eq!(delivery.front_port_id.as_str(), "refusal");
+        assert_eq!(delivery.track, ConnectionTrack::AbnormalTerminal);
+        assert_eq!(delivery.value_kind.as_str(), TERMINAL_INFO_ID);
+        assert_eq!(
+            TerminalInfo::decode(delivery.bytes.as_slice()).unwrap(),
+            expected
+        );
+    }
 }
