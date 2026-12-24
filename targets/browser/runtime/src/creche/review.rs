@@ -451,16 +451,30 @@ mod tests {
             ],
         }))
         .unwrap();
-        let result = review(
+        let selected = selection(
             &source,
-            &selection(
-                &source,
-                &["morse_network", "memory_lantern", "desk_telegraph"],
-            ),
-            &[browser("browser/bundle")],
-            &crate::installed_browser::local_bases(),
+            &["morse_network", "memory_lantern", "desk_telegraph"],
+        );
+        let bases = crate::installed_browser::local_bases();
+        let host = super::super::initial_plots::reviewed_browser_host(
+            &source,
+            "browser/bundle".into(),
+            "boot/browser/bundle".into(),
         )
         .unwrap();
+        assert!(host.capabilities.iter().any(|offer| {
+            offer.implementation.implementation_id.as_str()
+                == crate::installed_browser::body_state::IMPLEMENTATION
+                && offer.state_retention.is_some_and(|retention| {
+                    retention.maximum_lifetime == conduit_core::StateLifetime::Body
+                })
+        }));
+        let result = review(&source, &selected, &[host], &bases).unwrap();
+        assert!(
+            review(&source, &selected, &[browser("browser/bundle")], &bases)
+                .unwrap_err()
+                .contains("state/value")
+        );
         assert_eq!(result.review.selected_plot_count, 3);
         assert_eq!(result.review.reviewed_realization_count, 3);
     }
