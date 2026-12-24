@@ -7,7 +7,7 @@ const supportsAction = action => [
   'patchbay/select-plot@1', 'patchbay/edit-subject@1', 'patchbay/change-masks@1',
 ].includes(action.intent);
 
-export async function renderPatchbayPublication({ observation, root, signal, play }) {
+export async function renderPatchbayPublication({ observation, root, signal, play, present, storage }) {
   visibilityWaits.get(root)?.();
   const publication = observation?.publication;
   const current = () => play?.state === 'playing' && !signal.aborted && root.isConnected;
@@ -22,7 +22,9 @@ export async function renderPatchbayPublication({ observation, root, signal, pla
     root.replaceChildren(component, status);
   }
   const invoke = async ({ view, action, arguments: actionArguments }) => {
+    if (!current()) return;
     component.disabled = true;
+    status.textContent = '';
     try {
       const sequence = (sequences.get(play) ?? 0) + 1;
       sequences.set(play, sequence);
@@ -33,16 +35,24 @@ export async function renderPatchbayPublication({ observation, root, signal, pla
       const next = play.refreshPatchbayFace({ body_plan_id: accepted.body_plan_id,
         active_play_id: accepted.active_play_id, show_id: effect.show_id,
         face_id: effect.face_id, face_revision: effect.face_revision });
-      await renderPatchbayPublication({ observation: next, root, signal, play });
+      await renderPatchbayPublication({ observation: next, root, signal, play, present, storage });
     } catch (error) {
       if (!current()) return;
       status.textContent = `${error.code ?? 'PatchbayRefused'}: ${error.message}`;
       // Re-read authoritative truth; never replay or automatically re-acknowledge.
-      const latest = play.patchbayObservation().publication;
-      if (latest) component.show(latest.view, { invoke, supportsAction });
-      component.disabled = false;
+      try {
+        const latest = play.patchbayObservation().publication;
+        if (latest) component.show(latest.view, { invoke, supportsAction });
+        component.disabled = false;
+      } catch (failure) {
+        status.textContent += ' Current Face unavailable: ' + failure.message;
+        root.replaceChildren(component, status);
+        component.hidden = false;
+      }
     }
   };
+  component.hidden = false;
+  let view = publication.view;
   component.show(publication.view, { invoke, supportsAction });
   if (publication.view.show_state === 'prepared') {
     // A retained hidden resident has content, but no acknowledged presentation.
@@ -58,7 +68,7 @@ export async function renderPatchbayPublication({ observation, root, signal, pla
           if (!current()) { stop(); return; }
           if (!component.checkVisibility({ visibilityProperty: true })) return;
           stop(); // One visibility wake, not an acknowledgement retry loop.
-          renderPatchbayPublication({ observation: play.patchbayObservation(), root, signal, play })
+          renderPatchbayPublication({ observation: play.patchbayObservation(), root, signal, play, present, storage })
             .catch(error => { if (current()) status.textContent = `${error.code ?? 'PatchbayRefused'}: ${error.message}`; });
         });
         visibilityWaits.set(root, stop);
@@ -73,7 +83,10 @@ export async function renderPatchbayPublication({ observation, root, signal, pla
       manifestation_id: effect.manifestation_id, mask_plan_id: effect.mask_plan_id,
       active_play_id: effect.mask_play.active_play_id, placement_id: effect.placement_id,
       face_id: effect.face_id, face_revision: effect.face_revision });
-    component.show(shown.publication.view, { invoke, supportsAction });
+    observation = shown;
+    view = shown.publication.view;
+    component.show(view, { invoke, supportsAction });
   }
   component.disabled = false;
+  if (present && observation.publication.observation && current()) await present({ root, component, view, invoke, storage, signal, observation, status });
 }
