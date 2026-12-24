@@ -51,26 +51,11 @@ impl PlotEditor {
                 let signature = self.startup_catalog.signature(entry.kind_id.as_str());
                 AuthoringKind {
                     contract: entry.clone(),
-                    authorable: signature.is_some()
-                        && self
-                            .profile_catalog
-                            .canonical_kind(&entry.kind_id)
-                            .is_some_and(|kind| {
-                                kind.kind_contract_revision == entry.kind_contract_revision
-                                    && kind.checked_front() == entry.front
-                                    && kind.inputs == entry.inputs
-                                    && kind.outputs == entry.outputs
-                                    && kind.semantic_laws == entry.semantic_laws
-                                    && kind.limits == entry.limits
-                                    && kind.configuration.len() == entry.configuration.len()
-                                    && kind.configuration.iter().zip(&entry.configuration).all(
-                                        |(field, projected)| {
-                                            field.key == projected.key
-                                                && field.default_value == projected.default_value
-                                                && field.rule == projected.rule
-                                        },
-                                    )
-                            }),
+                    authorable: patchbay_graph::authoring::accepts(
+                        entry,
+                        &self.startup_catalog,
+                        &self.profile_catalog,
+                    ),
                     startup_parameters: signature
                         .into_iter()
                         .flat_map(|signature| &signature.startup_parameters)

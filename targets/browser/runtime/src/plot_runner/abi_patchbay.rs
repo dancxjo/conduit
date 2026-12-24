@@ -1,6 +1,31 @@
 //! Internal observation ABI for the current browser-owned Body Play.
 use super::*;
 
+// A publication carries both the projected Face and its acknowledged view,
+// including recursive source provenance. Keep ordinary Plot replies at 1 MiB.
+pub(super) const OBSERVATION_BYTES: usize = 4 * OUTPUT_BYTES;
+
+fn write_observation(value: &serde_json::Value) -> Result<(), ()> {
+    let length = OUTPUT.with(|output| {
+        let mut arena = output.borrow_mut();
+        let mut remaining = &mut arena[..];
+        serde_json::to_writer(&mut remaining, value).map_err(|_| ())?;
+        Ok::<usize, ()>(OBSERVATION_BYTES - remaining.len())
+    });
+    match length {
+        Ok(length) => {
+            OUTPUT_LEN.with(|slot| *slot.borrow_mut() = length);
+            Ok(())
+        }
+        Err(()) => {
+            let _ = write_output(&super::super::refusal(
+                "Patchbay observation exceeds the bounded output arena".into(),
+            ));
+            Err(())
+        }
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn conduit_browser_patchbay_observation() -> i32 {
     clear_output();
@@ -11,7 +36,7 @@ pub extern "C" fn conduit_browser_patchbay_observation() -> i32 {
             .patchbay_observation()
     });
     match result {
-        Ok(observation) => write_output(&observation)
+        Ok(observation) => write_observation(&observation)
             .map(|()| STATUS_READY)
             .unwrap_or(ERROR_OUTPUT),
         Err(message) => {
@@ -45,7 +70,7 @@ pub extern "C" fn conduit_browser_patchbay_request_disposition(length: usize) ->
         })
     });
     match result {
-        Ok(observation) => write_output(&observation)
+        Ok(observation) => write_observation(&observation)
             .map(|()| STATUS_READY)
             .unwrap_or(ERROR_OUTPUT),
         Err(message) => {
@@ -81,7 +106,7 @@ fn canonical_command<T: serde::de::DeserializeOwned>(
         })
     });
     match result {
-        Ok(value) => write_output(&value)
+        Ok(value) => write_observation(&value)
             .map(|()| STATUS_READY)
             .unwrap_or(ERROR_OUTPUT),
         Err(message) => {

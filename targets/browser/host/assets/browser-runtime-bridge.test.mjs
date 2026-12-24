@@ -548,3 +548,12 @@ test('Body Face bridge preserves raw owner u64 values and exact decimal ACK revi
     assert.throws(() => bridge.bodyFaceAcknowledge({ face_revision: revision }), /exact u64/);
   }
 });
+
+test('Patchbay refuses a reply past the dedicated observation arena before reading memory', () => {
+  const api = runtime();
+  api.conduit_browser_patchbay_observation = () => 0;
+  api.conduit_browser_plot_output_len = () => 4 * 1024 * 1024 + 1;
+  api.conduit_browser_plot_output_ptr = () => assert.fail('oversized observation read');
+  const bridge = bindBrowserRuntimeBridge(api, { context:'Patchbay observation bound' });
+  assert.throws(() => bridge.patchbayObservation(), /output exceeds its bound/);
+});

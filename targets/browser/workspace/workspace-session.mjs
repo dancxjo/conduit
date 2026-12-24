@@ -72,6 +72,7 @@ export function openWorkspaceSession({ host, storage }) {
       const at = nextSequence(); nextSequence();
       return call(bridge.crecheAttachHere(parts[0], parts[1], BigInt(at)));
     },
+    checkDraft(draft) { return request("PatchbayDraft", { draft }); },
     selectPlot(plot) { request('SelectPlot', { plot }); return save(); },
     libraryView(source, query, revision, joinedLines = []) { return request('LibraryView', { ...here, source, query, revision, joined_lines: joinedLines }, true); },
     tutorialView(revision, playback) { return request('TutorialView', { revision, playback }, true); },
