@@ -301,7 +301,8 @@ impl PreparedQualifiedRecord {
                 .map_err(E::ConsumerArithmetic)?;
             if replay
                 .algorithm()
-                .maximum_error()
+                .error()
+                .maximum()
                 .checked_compare(limit.coordinate(), work)
                 .map_err(RationalQuantityRefusal::Numeric)
                 .map_err(E::ConsumerArithmetic)?

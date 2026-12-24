@@ -313,7 +313,7 @@ fn staged_record_replays_every_field_and_refuses_short_output_without_growth() {
         RationalQuantity::from_quantity(Quantity::parse_plot_literal(literal).unwrap(), &mut work())
             .unwrap()
     };
-    let broad = tolerance("0.2Hz");
+    let broad = tolerance("0.15Hz");
     let tight = tolerance("0.01Hz");
     let guard = crate::allocation_probe::begin();
     let bytes = writer.stage(&result, basis).unwrap();
