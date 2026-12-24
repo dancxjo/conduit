@@ -4,6 +4,9 @@ use super::{
     MathematicalEnclosureRefusal, MathematicalInterval, PreparedMathematicalEnclosureVerifier,
 };
 
+// Keep the bounded rational inline so preparing or copying a policy does
+// not require an allocation merely for choosing the tolerance mode.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EnclosureComparisonPolicy {
     SourceByteIdentity,

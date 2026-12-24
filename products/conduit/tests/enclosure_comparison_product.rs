@@ -3,9 +3,25 @@ use conduit_core::{verify_plan, ConnectionTrack, ObservationKind, PortTemporal};
 const SOURCE: &str = include_str!("fixtures/enclosure_comparison.conduit");
 const INDEPENDENT_EQUALITY: &str = "mathematical-equality(false)";
 
+// Match the installed Linux executable's ordinary main-thread stack. The
+// default Rust test thread is smaller than the nested exact arithmetic frames.
+fn run_hosted(source: &str) -> Result<(conduit::HostedPlotExecution, Vec<u8>), String> {
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(8 * 1024 * 1024)
+            .spawn_scoped(scope, || {
+                let mut output = Vec::new();
+                let run = conduit::execute_hosted_plot(source, &mut output)?;
+                Ok((run, output))
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    })
+}
+
 fn expect_outcome(source: &str, expected: &str) {
-    let mut output = Vec::new();
-    let run = conduit::execute_hosted_plot(source, &mut output).unwrap();
+    let (run, output) = run_hosted(source).unwrap();
     let output = String::from_utf8(output).unwrap();
     assert!(
         output
@@ -115,7 +131,7 @@ fn installed_source_byte_identity_is_distinct_from_comparison_and_widths() {
         );
     expect_outcome(&same_source, "identical bytes");
     let stronger = same_source.replace("right-maximum-width:0.0000001", "right-maximum-width:0");
-    let error = conduit::execute_hosted_plot(&stronger, &mut Vec::new())
+    let error = run_hosted(&stronger)
         .err()
         .expect("non-singleton right operand must refuse the exact width");
     assert!(error.contains("detail: 5"), "{error}");
@@ -140,18 +156,14 @@ fn installed_refusals_preserve_witness_width_and_correlation_boundaries() {
         "left-source.source >> compare.left-source",
         "right-source.source >> compare.left-source",
     );
-    let mut output = Vec::new();
-    let error = conduit::execute_hosted_plot(&substituted, &mut output)
+    let error = run_hosted(&substituted)
         .err()
         .expect("comparison must refuse");
     assert!(error.contains("not a fan-out"), "{error}");
     let correlation = with_mode(SOURCE, "mathematical-equality(true)");
     let tight = SOURCE.replace("left-maximum-width:0.000001", "left-maximum-width:0");
     for (source, detail) in [(&correlation, 2), (&tight, 4)] {
-        output.clear();
-        let error = conduit::execute_hosted_plot(source, &mut output)
-            .err()
-            .expect("comparison must refuse");
+        let error = run_hosted(source).err().expect("comparison must refuse");
         assert!(error.contains(&format!("detail: {detail}")), "{error}");
     }
 }
