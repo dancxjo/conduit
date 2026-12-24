@@ -482,6 +482,12 @@ test("reviewed resident civil clock Shows live time and returns to the same Body
     .getByRole("button", { name: "Patchbay", exact: true }).click();
   const patchbay = page.locator('[data-plot-output] > output:not([hidden]) conduit-owner-face');
   await expect(patchbay).toHaveAttribute("aria-busy", "false");
+  // The spatial workbench is the default; explicitly use the accessible linear route.
+  const board = page.getByRole("region", { name: "Patchbay workbench" });
+  await expect(board).toBeVisible();
+  await expect(patchbay).toBeHidden();
+  await board.getByRole("button", { name: "Linear view", exact: true }).click();
+  await expect(patchbay).toBeVisible();
   const menu = patchbay.locator("details[data-body-menu]");
   await menu.locator(":scope > summary").click();
   const inspect = menu.getByRole("button", { name: "Inspect Local Clock and Weather", exact: true });
