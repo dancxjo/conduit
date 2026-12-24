@@ -14,6 +14,9 @@ use conduit_plot::{
 use conduit_std_host::hosted_measurement::observation::DistanceFactory;
 use std::collections::BTreeMap;
 
+#[path = "terminal.rs"]
+mod terminal;
+
 const SOURCE: &str = include_str!("../fixtures/numerical_scaled_observation.conduit");
 const ENTRY: &str = "scaled-observation";
 fn catalogs() -> (StartupCatalog, ProfileCatalog) {
@@ -80,6 +83,15 @@ fn definition(factory: &DistanceFactory, source: &str) -> KernelCompositeDefinit
     .unwrap();
     assert!(verify_plan(&plan));
     assert_eq!(plan.source_document_id, syntax.source_document_id());
+    assert_eq!(plan.checked_plot_id, authored.expanded.checked_plot_id);
+    assert_eq!(plan.expanded_plot_id, authored.expanded.expanded_plot_id);
+    assert_eq!(plan.fragments.len(), 1);
+    assert_eq!(plan.fragments[0].host_id, hosts[0].host_id);
+    assert_eq!(plan.fragments[0].boot_id, hosts[0].boot_id);
+    assert_eq!(
+        plan.fragments[0].offer_generation,
+        hosts[0].offer_generation
+    );
     KernelCompositeDefinition::from_canonical_export(
         "distance-export".into(),
         "distance-export-boot".into(),
@@ -122,13 +134,26 @@ fn play(
     };
     let mut delivered = None;
     for _ in 0..16 {
-        let status = kernel.step()?;
+        let status = match kernel.step() {
+            Ok(status) => status,
+            Err(error) => {
+                let conduit_composite::KernelCompositeError::Execution { child, .. } = &error
+                else {
+                    panic!("unlocated failure: {error:?}")
+                };
+                assert!(delivered.is_none() && result.encoded.is_empty());
+                terminal::assert_outcome(&mut kernel, Some(*child));
+                return Err(error);
+            }
+        };
         if let Some(sequence) = kernel.output_into(&sink, &mut result).unwrap() {
+            assert_eq!(sequence, 0);
             assert_eq!(result.value_kind, kind_id(PROJECTED_KIND));
             assert!(delivered.replace(result.encoded.clone()).is_none());
             kernel.complete_output(&sink, sequence).unwrap();
         }
         if status == KernelCompositeStatus::Complete {
+            terminal::assert_outcome(&mut kernel, None);
             return Ok(delivered.expect("one atomic observation receipt"));
         }
     }
@@ -196,18 +221,24 @@ fn stale_declaration_and_changed_plan_selection_are_refused() {
     assert!(selected
         .budget(&changed.internal_plan.fragments[0].placements[0])
         .is_err());
-    assert!(matches!(
-        play(selected, other.declaration().to_vec()),
-        Err(conduit_composite::KernelCompositeError::Execution {
-            reason: conduit_composite::ChildExecutionError::Scheduler(
-                conduit_kernel::scheduler::SchedulerError::BackFailed(conduit_kernel::Failure {
-                    code: conduit_kernel::FailureCode::InvalidInput,
-                    detail: 5
-                })
-            ),
-            ..
-        })
-    ));
+    let mut altered = selected.declaration().to_vec();
+    *altered.last_mut().unwrap() ^= 1;
+    for foreign in [other.declaration().to_vec(), altered] {
+        assert!(matches!(
+            play(selected.clone(), foreign),
+            Err(conduit_composite::KernelCompositeError::Execution {
+                reason: conduit_composite::ChildExecutionError::Scheduler(
+                    conduit_kernel::scheduler::SchedulerError::BackFailed(
+                        conduit_kernel::Failure {
+                            code: conduit_kernel::FailureCode::InvalidInput,
+                            detail: 5
+                        }
+                    )
+                ),
+                ..
+            })
+        ));
+    }
 }
 
 #[test]

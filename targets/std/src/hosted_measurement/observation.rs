@@ -1,5 +1,25 @@
 //! Explicit per-declaration installation in the ordinary kernel registry.
 //! No ambient provider or default sensor is selected by this operation.
+//!
+//! # Explicit composition
+//!
+//! Call `conduit_std_host::hosted_measurement::observation::DistanceFactory::install`
+//! on the caller’s startup and profile catalogs before checking and expanding
+//! a Plot using `data/double-declared-distance`. Construct one factory with
+//! [DistanceFactory::new] for one declared metre sample, its gain-two,
+//! zero-translation calibration and a separate numerical error limit.
+//! This declaration provides no evidence of physical sensor calibration.
+//!
+//! Advertise [DistanceFactory::offer] on the selected Host, plan the expanded
+//! Plot and use `KernelCompositeDefinition::from_canonical_export`. Copy
+//! [DistanceFactory::declaration] before moving the factory into
+//! `KernelOperationRegistry::install`. Prepare and start `KernelCompositeHost`,
+//! admit that declaration on `sample` at sequence zero and close the input.
+//! Acknowledge the single `result` by its output sequence and require normal
+//! closure and the planned node’s BackCompleted Sign. Use [PreparedDistance::verify]
+//! with the original input and limit to check the delivered bytes independently.
+//! The conduit integration test `observation_uncertainty/route.rs` shows this
+//! composition. The default CLI catalogs remain unchanged.
 use conduit_composite::{KernelOperationBudget, KernelOperationFactory};
 use conduit_core::*;
 use conduit_data::observation_uncertainty::*;
