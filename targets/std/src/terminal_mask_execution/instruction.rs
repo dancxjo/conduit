@@ -73,11 +73,7 @@ impl HostedTerminalMaskExecution {
             source_request,
             &qualified,
             host,
-            if self.visual {
-                conduit_face::ParsecInputInstructionLook::Arcade
-            } else {
-                conduit_face::ParsecInputInstructionLook::Linear
-            },
+            self.carrier.instruction_look,
         )?;
         let effect = play
             .instruction_effect

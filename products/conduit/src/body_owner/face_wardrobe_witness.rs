@@ -84,36 +84,17 @@ impl Owner {
         }
     }
 
-    /// The adapter owns the socket and Show execution; the owner retains only
-    /// its exact route witness while that attached provider is still live.
-    pub(crate) fn current_attached_terminal_route<'a>(
+    /// The owner retains one local carrier witness only while its exact
+    /// selected provider and sealed Face route remain current.
+    pub(super) fn current_attached_local_route<'a>(
         host: &super::OwnerHost,
-        cached: Option<&'a LocalOwnerMaskRouteSeal>,
+        cached: Option<&'a super::local_carrier_witness::AttachedLocalRoute>,
         session: &conduit_body::BodyLifecycleSession,
         face: &conduit_face::Face,
     ) -> Result<Option<&'a LocalOwnerMaskRouteSeal>, String> {
-        #[cfg(not(unix))]
-        {
-            let _ = (host, cached, session, face);
-            return Ok(None);
-        }
-        #[cfg(unix)]
-        {
-            let Some(seal) = cached else {
-                return Ok(None);
-            };
-            if host.is_playing() || !host.current().terminal_attachment_is_live()? {
-                return Ok(None);
-            }
-            match seal.validate_current(session, face, host.advertisement()) {
-                Ok(()) => Ok(Some(seal)),
-                Err(
-                    conduit_face::LocalOwnerMaskRouteError::StaleBody
-                    | conduit_face::LocalOwnerMaskRouteError::StaleFace
-                    | conduit_face::LocalOwnerMaskRouteError::StaleHost,
-                ) => Ok(None),
-                Err(error) => Err(format!("attached terminal witness invalid: {error:?}")),
-            }
+        match cached {
+            Some(witness) => witness.current(host, session, face),
+            None => Ok(None),
         }
     }
 

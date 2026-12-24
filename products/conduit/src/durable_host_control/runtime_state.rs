@@ -22,6 +22,14 @@ pub(crate) struct DurableHostRuntime {
     pub(super) next_observation_sequence: u64,
     #[cfg(unix)]
     pub(super) terminal_route: Option<terminal_attach::AttachedTerminalRoute>,
+    #[cfg(unix)]
+    pub(super) mcp_route: Option<mcp_attach::AttachedMcpRoute>,
+    #[cfg(unix)]
+    pub(super) mcp_action_selection: Option<mcp_attach::pending::Selection>,
+    /// Once a required selected-provider transition or publication fails, the
+    /// service may not accept another control under stale authority.
+    #[cfg(unix)]
+    pub(super) mcp_action_service_fatal: Option<String>,
     pub(super) selected_speech_equipment:
         Option<crate::durable_host::selected_speech::AttachedEquipment>,
     pub(super) speech_worker: Option<body::speech::SpeechWorker>,
@@ -77,6 +85,12 @@ impl DurableHostRuntime {
             next_observation_sequence: 0,
             #[cfg(unix)]
             terminal_route: None,
+            #[cfg(unix)]
+            mcp_route: None,
+            #[cfg(unix)]
+            mcp_action_selection: None,
+            #[cfg(unix)]
+            mcp_action_service_fatal: None,
             selected_speech_equipment: None,
             speech_worker: None,
             speech_terminal: None,
@@ -92,5 +106,20 @@ impl DurableHostRuntime {
     ) -> Self {
         self.selected_speech_equipment = equipment;
         self
+    }
+}
+
+#[cfg(unix)]
+impl DurableHostRuntime {
+    pub(super) fn fence_mcp_action_service(&mut self, reason: String) {
+        self.mcp_action_selection = None;
+        self.mcp_action_service_fatal.get_or_insert(reason);
+    }
+
+    pub(super) fn require_mcp_action_service_current(&self) -> Result<(), String> {
+        match &self.mcp_action_service_fatal {
+            Some(reason) => Err(format!("MCP action owner service fenced: {reason}")),
+            None => Ok(()),
+        }
     }
 }

@@ -49,7 +49,10 @@ impl StdHost {
     /// generation. This method does not acknowledge a Show.
     pub fn attach_terminal_mask(&mut self, stream: UnixStream) -> Result<(), String> {
         self.kernel_resources.require_reference_reconfiguration()?;
-        if self.terminal_attachment.is_some() || !self.kernel_resources.is_idle() {
+        if self.terminal_attachment.is_some()
+            || self.mcp_attachment.is_some()
+            || !self.kernel_resources.is_idle()
+        {
             return Err("terminal attachment requires an idle, unattached Host".into());
         }
         stream
@@ -230,7 +233,7 @@ impl StdHost {
     }
 }
 
-fn peer_is_live(stream: &UnixStream) -> Result<bool, String> {
+pub(super) fn peer_is_live(stream: &UnixStream) -> Result<bool, String> {
     let mut byte = [0];
     // SAFETY: `byte` is a valid writable one-byte buffer and the fd remains
     // owned by `stream` throughout this non-consuming, nonblocking syscall.

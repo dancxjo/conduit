@@ -124,6 +124,21 @@ pub(crate) mod direct_spoken {
     }
 }
 #[cfg(unix)]
+#[path = "durable_host_control/mcp_attach.rs"]
+mod mcp_attach;
+#[cfg(unix)]
+pub(crate) use mcp_attach::{run_action_stdio as run_mcp_action_stdio, run_stdio as run_mcp_stdio};
+#[cfg(not(unix))]
+pub(crate) fn run_mcp_stdio(_: &std::path::Path) -> Result<(), String> {
+    Err("MCP stdio requires a selected local Unix owner service".into())
+}
+
+#[cfg(not(unix))]
+pub(crate) fn run_mcp_action_stdio(_: &std::path::Path) -> Result<(), String> {
+    Err("MCP action needs a selected local Unix owner terminal".into())
+}
+
+#[cfg(unix)]
 #[path = "durable_host_control/terminal_attach.rs"]
 pub(crate) mod terminal_attach;
 pub(crate) use body::local_wardrobe;
@@ -881,6 +896,11 @@ enum Response {
         report: Box<serde_json::Value>,
     },
     #[cfg(unix)]
+    BodyAttachedTerminalMcpGrant {
+        protocol: u16,
+        session_id: String,
+    },
+    #[cfg(unix)]
     BodyAttachedTerminalRefreshedShow {
         protocol: u16,
         show: Box<MaskShow>,
@@ -1410,6 +1430,10 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
     offered.fill(0);
     if !authenticated {
         return refused("unauthorized");
+    }
+    #[cfg(unix)]
+    if runtime.require_mcp_action_service_current().is_err() {
+        return refused("mcp-action-owner-service-fenced");
     }
     #[cfg(target_os = "linux")]
     let notebook_read = matches!(
@@ -1944,6 +1968,22 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
                 report: Box::new(report),
             })
             .unwrap_or_else(|code| refused(&code)),
+        #[cfg(unix)]
+        Request::BodyAttachedTerminalMcpGrant {
+            protocol,
+            route_plan_id,
+            show,
+            session_id,
+            action_id,
+            ..
+        } if protocol == PROTOCOL => {
+            mcp_attach::pending::approve(runtime, &route_plan_id, &show, &session_id, &action_id)
+                .map(|()| Response::BodyAttachedTerminalMcpGrant {
+                    protocol: PROTOCOL,
+                    session_id,
+                })
+                .unwrap_or_else(|code| refused(&code))
+        }
         #[cfg(unix)]
         Request::BodyAttachedTerminalRefreshShow {
             protocol,

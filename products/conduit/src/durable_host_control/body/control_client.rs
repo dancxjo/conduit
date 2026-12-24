@@ -220,7 +220,8 @@ fn clear_token(request: &mut Request) {
         #[cfg(unix)]
         Request::BodyAttachedTerminalInteraction { token, .. }
         | Request::BodyAttachedTerminalWardrobe { token, .. }
-        | Request::BodyAttachedTerminalRefreshShow { token, .. } => token.fill(0),
+        | Request::BodyAttachedTerminalRefreshShow { token, .. }
+        | Request::BodyAttachedTerminalMcpGrant { token, .. } => token.fill(0),
         Request::Join { .. }
         | Request::InstallBodyContext { .. }
         | Request::ObserveLocalModelPool { .. }

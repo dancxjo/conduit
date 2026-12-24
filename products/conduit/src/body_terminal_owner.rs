@@ -126,6 +126,49 @@ pub(crate) fn run(
                 .map_err(|error| format!("flush terminal evidence: {error}"))?;
             continue;
         }
+        if let Some(selection) = command.strip_prefix("mcp grant ") {
+            let Some((session_id, action_id)) = selection.split_once(' ') else {
+                writeln!(
+                    output,
+                    "Select exactly: mcp grant <waiting-session-id> todo.add"
+                )
+                .map_err(|_| "write MCP owner selection help")?;
+                continue;
+            };
+            if wardrobe["show_id"].is_null() || action_id != "todo.add" {
+                writeln!(
+                    output,
+                    "MCP selection refused: current selected Show and explicit todo.add required."
+                )
+                .map_err(|_| "write MCP owner selection refusal")?;
+                continue;
+            }
+            match crate::durable_host_control::terminal_attach::approve_mcp_action(
+                state_dir, &attached, session_id, action_id,
+            ) {
+                Ok(()) => {
+                    writeln!(output, "Selected one MCP client for todo.add. Terminal is retired; action result is not yet known.")
+                        .map_err(|_| "write MCP owner selection receipt")?;
+                    output
+                        .flush()
+                        .map_err(|_| "flush MCP owner selection receipt")?;
+                    return Ok(());
+                }
+                Err(error) if error == crate::durable_host_control::CONTROL_OUTCOME_UNKNOWN => {
+                    writeln!(output, "MCP selection outcome unknown. The terminal may be retired and no action result is established; do not repeat the selection.")
+                        .map_err(|_| "write unknown MCP selection outcome")?;
+                    output
+                        .flush()
+                        .map_err(|_| "flush unknown MCP selection outcome")?;
+                    return Err(error);
+                }
+                Err(error) => {
+                    writeln!(output, "MCP selection refused: {error}")
+                        .map_err(|_| "write MCP selection refusal")?;
+                }
+            }
+            continue;
+        }
         if command == "actions" {
             report_actions(output, &attached.face)?;
             continue;
@@ -185,7 +228,7 @@ pub(crate) fn run(
         }
         writeln!(
             output,
-            "Enter wardrobe (inspect), wardrobe wear/doff/prefer (this terminal Mask only), show to present again, actions to list choices, action <identity> [value], apply <value>, or quit to detach."
+            "Enter wardrobe (inspect), wardrobe wear/doff/prefer (this terminal Mask only), show to present again, actions to list choices, action <identity> [value], apply <value>, mcp grant <waiting-session-id> todo.add (one selected client), or quit to detach."
         )
         .map_err(|error| format!("write owner terminal help: {error}"))?;
     }

@@ -143,6 +143,8 @@ pub mod direct_spoken_template_mask;
 pub mod hosted_burn_work;
 pub mod hosted_linguistics;
 pub mod hosted_local_model;
+#[cfg(unix)]
+pub mod hosted_mcp_mask_host;
 pub mod hosted_measurement;
 pub mod hosted_messaging;
 pub mod hosted_microphone;
@@ -500,6 +502,8 @@ pub struct StdHost {
     advertisement: HostAdvertisement,
     #[cfg(unix)]
     terminal_attachment: Option<std::os::unix::net::UnixStream>,
+    #[cfg(unix)]
+    mcp_attachment: Option<hosted_mcp_mask_host::SelectedMcpProvider>,
     image_identity: Option<conduit_host_make::ImageBootIdentity>,
     playback: Option<hosted_audio::HostedPlaybackSelection>,
     _playback_memory: Option<kernel_preparation::ImageMemoryLease>,
@@ -862,6 +866,8 @@ impl StdHost {
             next_kernel_sign_sequence: 0,
             #[cfg(unix)]
             terminal_attachment: None,
+            #[cfg(unix)]
+            mcp_attachment: None,
         }
     }
 
@@ -945,6 +951,8 @@ impl StdHost {
             next_kernel_sign_sequence: 0,
             #[cfg(unix)]
             terminal_attachment: None,
+            #[cfg(unix)]
+            mcp_attachment: None,
         })
     }
 
@@ -1041,6 +1049,8 @@ impl StdHost {
             next_kernel_sign_sequence: 0,
             #[cfg(unix)]
             terminal_attachment: None,
+            #[cfg(unix)]
+            mcp_attachment: None,
         })
     }
 
@@ -1099,6 +1109,8 @@ impl StdHost {
             next_kernel_sign_sequence: 0,
             #[cfg(unix)]
             terminal_attachment: None,
+            #[cfg(unix)]
+            mcp_attachment: None,
         })
     }
 
@@ -1157,6 +1169,8 @@ impl StdHost {
             next_kernel_sign_sequence: 0,
             #[cfg(unix)]
             terminal_attachment: None,
+            #[cfg(unix)]
+            mcp_attachment: None,
         })
     }
 
@@ -1215,6 +1229,8 @@ impl StdHost {
             next_kernel_sign_sequence: 0,
             #[cfg(unix)]
             terminal_attachment: None,
+            #[cfg(unix)]
+            mcp_attachment: None,
         })
     }
 
@@ -1258,6 +1274,8 @@ impl StdHost {
             next_kernel_sign_sequence: 0,
             #[cfg(unix)]
             terminal_attachment: None,
+            #[cfg(unix)]
+            mcp_attachment: None,
         })
     }
 
@@ -1325,6 +1343,8 @@ impl StdHost {
             next_kernel_sign_sequence: 0,
             #[cfg(unix)]
             terminal_attachment: None,
+            #[cfg(unix)]
+            mcp_attachment: None,
         })
     }
 
@@ -1387,6 +1407,8 @@ impl StdHost {
             next_kernel_sign_sequence: 0,
             #[cfg(unix)]
             terminal_attachment: None,
+            #[cfg(unix)]
+            mcp_attachment: None,
         })
     }
 
@@ -1438,6 +1460,8 @@ impl StdHost {
             next_kernel_sign_sequence: 0,
             #[cfg(unix)]
             terminal_attachment: None,
+            #[cfg(unix)]
+            mcp_attachment: None,
         })
     }
 
@@ -1502,6 +1526,8 @@ impl StdHost {
             next_kernel_sign_sequence: 0,
             #[cfg(unix)]
             terminal_attachment: None,
+            #[cfg(unix)]
+            mcp_attachment: None,
         })
     }
 

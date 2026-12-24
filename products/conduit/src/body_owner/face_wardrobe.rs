@@ -295,6 +295,20 @@ impl OwnerFaceWardrobe {
         }
     }
 
+    /// The owner has already validated the live route and Show; this check
+    /// additionally refuses a former or replaced wardrobe acknowledgement.
+    pub(super) fn is_acknowledged_selected_show(
+        &self,
+        child_route_plan_id: &PlanId,
+        show: &MaskShow,
+    ) -> bool {
+        self.acknowledged.as_ref().is_some_and(|ack| {
+            &ack.child_route_plan_id == child_route_plan_id
+                && &ack.show == show
+                && self.control.selected.as_ref() == Some(&ack.selected)
+        })
+    }
+
     pub(crate) fn forget_show_for(&mut self, child_route_plan_id: &PlanId) {
         if self
             .acknowledged
