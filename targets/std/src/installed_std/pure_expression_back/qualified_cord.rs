@@ -337,7 +337,7 @@ plot second (
 ) = (.maximum-error == 0 ? "zero" : "verified")
 plot main (
  >> value: Frequency near 0.001Hz
- left: Text
+ left: Text >>
  right: Text >>
 ) {{
  computation: fold
@@ -522,11 +522,43 @@ plot main (
             )
             .unwrap();
         assert_eq!(outputs.0.len(), 2, "{report:?}");
+        assert!(outputs
+            .0
+            .iter()
+            .any(|value| value.as_slice() == b"certified"));
+        assert!(outputs
+            .0
+            .iter()
+            .any(|value| value.as_slice() == b"verified"));
         let kernel = report.kernel.unwrap();
         assert_eq!(kernel.post_play_start_allocations, 0);
         assert_eq!(
             kernel.value_allocation_capacity_before,
             kernel.value_allocation_capacity_after
         );
+    }
+
+    #[test]
+    fn ordinary_kernel_fanout_does_not_let_broad_consumer_authorize_tighter_peer() {
+        let (mut host, plan) = planned("0.01Hz");
+        let mut outputs = Outputs(Vec::with_capacity(2));
+        let refusal = host
+            .run_external_plot_to(
+                plan.fragments[0].clone(),
+                &[ExternalForeInput {
+                    front_port_id: "value".into(),
+                    track: ConnectionTrack::Payload,
+                    bytes: incoming(),
+                }],
+                &mut outputs,
+                &mut Vec::new(),
+                &mut NoTimer,
+            )
+            .unwrap_err();
+        assert!(refusal.contains("114"), "{refusal}");
+        assert!(outputs
+            .0
+            .iter()
+            .all(|value| value.as_slice() != b"verified"));
     }
 }
