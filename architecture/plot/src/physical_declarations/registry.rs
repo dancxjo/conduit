@@ -219,7 +219,7 @@ pub(crate) fn check_physical_declarations(
     }
     // Synthesize the complete finite namespace and refuse collisions even if
     // no source expression happens to use the conflicting spelling.
-    for unit in units {
+    for (index, unit) in units.iter().enumerate() {
         let definition = resolver.result.units[&unit.symbol.text];
         for (prefix_index, prefix) in prefixes.iter().enumerate() {
             if !enabled(unit.prefixes, &prefix.group.text) {
@@ -252,7 +252,10 @@ pub(crate) fn check_physical_declarations(
                     ),
                 ));
             }
-            resolver.result.unit_spans.insert(symbol.clone(), unit.span);
+            resolver
+                .result
+                .unit_declarations
+                .insert(symbol.clone(), index);
             resolver.result.aliases.insert(symbol, canonical_symbol);
             if resolver.result.units.len() > MAXIMUM_RESOLVED_UNITS {
                 return Err(refusal(
@@ -473,8 +476,8 @@ impl Resolver<'_> {
             .units
             .insert(declaration.symbol.text.clone(), value);
         self.result
-            .unit_spans
-            .insert(declaration.symbol.text.clone(), declaration.span);
+            .unit_declarations
+            .insert(declaration.symbol.text.clone(), index);
         self.states[index] = 2;
         Ok(value)
     }

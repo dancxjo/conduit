@@ -135,28 +135,19 @@ pub struct PhysicalUnitSourceOrigin {
 }
 impl StartupCatalog {
     pub fn physical_unit_source(&self, symbol: &str) -> Option<PhysicalUnitSourceOrigin> {
-        let definition = self.physical.units.get(symbol)?;
-        let span = self.physical.unit_spans.get(symbol)?;
-        self.physical_sources.iter().find_map(|source| {
-            source
-                .units
-                .iter()
-                .find(|unit| {
-                    unit.span == *span
-                        && self
-                            .physical
-                            .units
-                            .get(&unit.symbol.text)
-                            .is_some_and(|root| {
-                                root.family() == definition.family()
-                                    && root.reference_anchor() == definition.reference_anchor()
-                            })
-                })
-                .map(|unit| PhysicalUnitSourceOrigin {
+        // Registry admission flattens the documents in custody order. A local
+        // span can occur in multiple documents, even within the same family.
+        let mut index = *self.physical.unit_declarations.get(symbol)?;
+        for source in &self.physical_sources {
+            if let Some(unit) = source.units.get(index) {
+                return Some(PhysicalUnitSourceOrigin {
                     source_document_id: source.source_document_id(),
                     declaration_symbol: unit.symbol.text.clone(),
                     declaration_span: unit.span,
-                })
-        })
+                });
+            }
+            index -= source.units.len();
+        }
+        None
     }
 }
