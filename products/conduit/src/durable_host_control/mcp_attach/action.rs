@@ -13,6 +13,20 @@ pub(super) fn serve_granted_action(
     runtime: &mut DurableHostRuntime,
     grant: SelectedMcpActionGrant,
 ) -> Result<Value, String> {
+    #[cfg(test)]
+    return serve_granted_action_before_receive(state_dir, runtime, grant, || {});
+    #[cfg(not(test))]
+    serve_granted_action_before_receive(state_dir, runtime, grant)
+}
+
+/// The test-only callback is a deterministic gate immediately before the
+/// actual provider consumes input; the product build has no hook.
+fn serve_granted_action_before_receive(
+    state_dir: &Path,
+    runtime: &mut DurableHostRuntime,
+    grant: SelectedMcpActionGrant,
+    #[cfg(test)] before_receive: impl FnOnce(),
+) -> Result<Value, String> {
     let mut stream = grant.clone_selected_stream()?;
     let mut attached_here = false;
     let prepared = (|| {
@@ -53,6 +67,8 @@ pub(super) fn serve_granted_action(
             show: show.clone(),
         });
         owner.current_mcp_action_show(&grant, &seal, &show)?;
+        #[cfg(test)]
+        before_receive();
         let returned = owner
             .host
             .current_mut()
@@ -80,7 +96,11 @@ pub(super) fn serve_granted_action(
     let (id, show, interaction, resolved) = prepared?;
     // The owner cannot reuse the consumed grant or its selected session.
     drop(grant);
-    let result = runtime.submit_committed_todo_action(&show, &interaction, resolved)?;
+    let result = submitted_action_outcome(runtime.submit_committed_todo_action(
+        &show,
+        &interaction,
+        resolved,
+    ))?;
     // The response reveals only the scoped typed action's committed result and
     // proof identities, never the private owner inventory or other Todo data.
     let text = serde_json::to_string(&json!({
@@ -107,6 +127,16 @@ pub(super) fn serve_granted_action(
         .and_then(|_| stream.flush())
         .map_err(|_| super::super::CONTROL_OUTCOME_UNKNOWN)?;
     Ok(result)
+}
+
+/// Once this route has consumed the exact authority and called ordinary
+/// Body submission, any error can follow an actual commit, including readback
+/// and marker failures. Never expose such an error as a definite refusal.
+fn submitted_action_outcome(result: Result<Value, String>) -> Result<Value, String> {
+    result.map_err(|error| {
+        eprintln!("MCP action submission outcome unknown: {error}");
+        super::super::CONTROL_OUTCOME_UNKNOWN.to_owned()
+    })
 }
 
 #[cfg(test)]

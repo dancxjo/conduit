@@ -157,6 +157,8 @@ impl DurableHostRuntime {
                     &committed,
                     5_000,
                 )?;
+                #[cfg(test)]
+                after_todo_readback_before_marker(root);
                 let current = owner.host.advertisement();
                 if current.offer_generation != previous_generation {
                     crate::durable_host::refresh_offer_generation(
@@ -443,3 +445,41 @@ pub(crate) fn lull_owned_body(_state_dir: &Path, _reserve_next_play: bool) -> Re
 #[cfg(all(test, unix))]
 #[path = "body_run/renewal_tests.rs"]
 mod renewal_tests;
+
+// One-shot, test-thread-local fault at the actual committed readback boundary.
+// Never compiled into the product; tests cannot alter ordinary Play logic.
+#[cfg(test)]
+thread_local! {
+    static TODO_AFTER_READBACK: std::cell::RefCell<Option<Box<dyn FnOnce(&Path)>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn after_todo_readback_before_marker(root: &Path) {
+    if let Some(fault) = TODO_AFTER_READBACK.with(|slot| slot.borrow_mut().take()) {
+        fault(root);
+    }
+}
+
+#[cfg(test)]
+pub(super) fn with_todo_after_readback_fault<T>(
+    fault: impl FnOnce(&Path) + 'static,
+    run: impl FnOnce() -> T,
+) -> T {
+    struct Clear;
+    impl Drop for Clear {
+        fn drop(&mut self) {
+            TODO_AFTER_READBACK.with(|slot| {
+                let _ = slot.borrow_mut().take();
+            });
+        }
+    }
+    TODO_AFTER_READBACK.with(|slot| {
+        assert!(slot.borrow().is_none(), "nested Todo readback fault");
+        *slot.borrow_mut() = Some(Box::new(fault));
+    });
+    let _clear = Clear;
+    let result = run();
+    TODO_AFTER_READBACK.with(|slot| assert!(slot.borrow().is_none(), "readback fault not reached"));
+    result
+}

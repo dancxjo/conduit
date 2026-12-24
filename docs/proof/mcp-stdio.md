@@ -62,7 +62,14 @@ independently restored terminal semantics for the same action and distinct
 Shows; reject unexposed/replayed calls, missing/wrong/empty/oversized or
 ambiguous arguments, expired or mismatching grant basis, and real changed
 Host offer generation; prove a pipelined repeat and lost result cannot
-cause an additional effect. The read-only actual-child tests additionally
+cause an additional effect. A gated real service test queues a valid call and
+an extra frame, then closes every client descriptor before the selected input
+can be consumed; the prior committed receipt and Face remain unchanged.
+Linux/Android detect an actual peer write-half hangup despite queued bytes;
+other Unix Hosts conservatively refuse ambiguous trailing input. A real
+post-commit runtime marker failure, injected after verified readback, retains
+the committed Todo result but returns outcome-unknown, never a definite refusal or automatic retry.
+The read-only actual-child tests additionally
 require `cargo xtask prove mcp-stdio` as described above. Browser/spoken
 MCP equivalence, installed action stdio entry, remote discovery/session
 semantics, native Tunnel and OAuth are not proven by this checkpoint.

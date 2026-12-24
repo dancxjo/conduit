@@ -63,7 +63,13 @@ fn selected_mcp_todo_action_commits_once_and_refuses_generic_replay() {
     let (provider, peer) = UnixStream::pair().unwrap();
     let grant = owner.select_mcp_todo_add_grant(provider).unwrap();
     let call = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"todo.add","arguments":{"text":"Tea 茶"}}}"#.as_bytes();
-    let worker = thread::spawn(move || client(peer, call, true));
+    let worker = thread::spawn(move || {
+        client(
+            peer,
+            call,
+            cfg!(any(target_os = "linux", target_os = "android")),
+        )
+    });
     let committed = serve_granted_action(&root, &mut runtime, grant).unwrap();
     let response = worker.join().unwrap();
     assert_eq!(response["id"], 3);
@@ -340,4 +346,127 @@ fn equivalent_real_terminal_action_restores_the_same_todo_semantics() {
     );
     fs::remove_dir_all(root).unwrap();
     fs::remove_dir_all(terminal_root).unwrap();
+}
+
+#[test]
+fn fully_closed_peer_with_buffered_valid_call_and_extra_frame_never_consumes() {
+    use std::sync::mpsc;
+    let (mut runtime, root) = super::super::tests::runtime();
+    let HostSource::Body { owner, .. } = &runtime.host else {
+        unreachable!()
+    };
+    let before = owner.local_face_snapshot().unwrap();
+    let prior_receipt = owner.todo_verified_read_receipt().unwrap().clone();
+    let (provider, mut peer) = UnixStream::pair().unwrap();
+    let grant = owner.select_mcp_todo_add_grant(provider).unwrap();
+    let (closed, observed_close) = mpsc::channel();
+    let worker = thread::spawn(move || {
+        let reader = select_tool(&mut peer);
+        // One write contains a genuine valid call and the fifth frame. The
+        // server is stopped at its pre-consume gate; every client fd closes
+        // before the gate releases. MSG_PEEK alone sees buffered bytes.
+        peer.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"todo.add\",\"arguments\":{\"text\":\"Must not commit\"}}}\n{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"todo.add\",\"arguments\":{\"text\":\"Extra\"}}}\n").unwrap();
+        drop(reader);
+        drop(peer);
+        closed.send(()).unwrap();
+    });
+    let result = serve_granted_action_before_receive(&root, &mut runtime, grant, || {
+        observed_close.recv_timeout(Duration::from_secs(5)).unwrap();
+    });
+    worker.join().unwrap();
+    let refusal = result.unwrap_err();
+    assert!(
+        refusal.contains("MCP action provider closed")
+            || refusal.contains("MCP action trailing input"),
+        "{refusal}"
+    );
+    assert!(runtime.mcp_route.is_none());
+    assert!(!is_attached(&runtime));
+    let HostSource::Body {
+        owner,
+        running: None,
+        ..
+    } = &runtime.host
+    else {
+        panic!("workload started")
+    };
+    assert_eq!(owner.local_face_snapshot().unwrap(), before);
+    assert_eq!(owner.todo_verified_read_receipt().unwrap(), &prior_receipt);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn actual_post_commit_marker_failure_returns_unknown_not_definite_refusal() {
+    let (mut runtime, root) = super::super::tests::runtime();
+    let HostSource::Body { owner, .. } = &runtime.host else {
+        unreachable!()
+    };
+    let before = owner.local_face_snapshot().unwrap();
+    let (provider, mut peer) = UnixStream::pair().unwrap();
+    let grant = owner.select_mcp_todo_add_grant(provider).unwrap();
+    let worker = thread::spawn(move || {
+        let mut reader = select_tool(&mut peer);
+        send(
+            &mut peer,
+            json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{
+            "name":"todo.add","arguments":{"text":"Marker fault"}}}),
+        );
+        // The owner must not return a false success nor definite refusal.
+        let mut line = String::new();
+        assert_eq!(reader.read_line(&mut line).unwrap(), 0);
+    });
+    struct RestoreMarker(std::path::PathBuf);
+    impl Drop for RestoreMarker {
+        fn drop(&mut self) {
+            let marker = self.0.join("runtime.json");
+            let backup = self.0.join("runtime-before-fault.json");
+            if backup.exists() {
+                fs::remove_dir(&marker).unwrap();
+                fs::rename(backup, marker).unwrap();
+            }
+        }
+    }
+    let restore = RestoreMarker(root.clone());
+    let result = super::super::super::body_run::with_todo_after_readback_fault(
+        |root| {
+            fs::rename(
+                root.join("runtime.json"),
+                root.join("runtime-before-fault.json"),
+            )
+            .unwrap();
+            fs::create_dir(root.join("runtime.json")).unwrap();
+        },
+        || serve_granted_action(&root, &mut runtime, grant),
+    );
+    assert_eq!(
+        result.unwrap_err(),
+        super::super::super::CONTROL_OUTCOME_UNKNOWN
+    );
+    worker.join().unwrap();
+    drop(restore);
+    assert!(!is_attached(&runtime));
+    assert!(runtime.mcp_route.is_none());
+    let HostSource::Body {
+        owner,
+        running: None,
+        ..
+    } = &runtime.host
+    else {
+        unreachable!()
+    };
+    let after = owner.local_face_snapshot().unwrap();
+    assert_eq!(after.basis.body_id, before.basis.body_id);
+    assert_eq!(
+        after
+            .subjects
+            .iter()
+            .filter(|s| s.name == "Marker fault")
+            .count(),
+        1
+    );
+    assert_eq!(
+        owner.todo_verified_read_receipt().unwrap()["read_terminal"],
+        "Completed"
+    );
+    fs::remove_dir_all(root).unwrap();
 }

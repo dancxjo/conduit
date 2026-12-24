@@ -6,6 +6,7 @@ use conduit_face::{
     FaceInteraction, FaceInteractionArgument, MaskInteractionCorrelation, UTF8_TEXT_VALUE_KIND,
 };
 use serde::Deserialize;
+use std::os::fd::AsRawFd;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -200,6 +201,59 @@ impl SelectedMcpProvider {
     }
 }
 
+/// Ordinary liveness allows buffered frames during initialization and
+/// listing. Immediately before admitting the one typed return, it must not
+/// mistake buffered bytes at EOF for a healthy writable session.
+fn check_action_consume_peer(stream: &UnixStream) -> Result<(), String> {
+    fn check_hangup(stream: &UnixStream) -> Result<(), String> {
+        // Linux exposes read-half shutdown even while unread data is queued.
+        // A shutdown of the opposite (client read) half does not indicate
+        // the input sender has gone away.
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        let read_shutdown = libc::POLLRDHUP;
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        let read_shutdown = 0;
+        let terminal = libc::POLLHUP | libc::POLLERR | libc::POLLNVAL | read_shutdown;
+        let mut poll = libc::pollfd {
+            fd: stream.as_raw_fd(),
+            events: libc::POLLIN | read_shutdown,
+            revents: 0,
+        };
+        // SAFETY: a live owned fd, one initialized pollfd, zero timeout.
+        let ready = unsafe { libc::poll(&mut poll, 1, 0) };
+        if ready < 0 || poll.revents & terminal != 0 {
+            return Err("MCP action provider closed or unavailable before input".into());
+        }
+        Ok(())
+    }
+
+    check_hangup(stream)?;
+    let mut byte = [0u8];
+    // SAFETY: live owned fd and writable single-byte buffer. No input consumed.
+    let received = unsafe {
+        libc::recv(
+            stream.as_raw_fd(),
+            byte.as_mut_ptr().cast(),
+            byte.len(),
+            libc::MSG_PEEK | libc::MSG_DONTWAIT,
+        )
+    };
+    if received == 0 {
+        return Err("MCP action provider closed before input".into());
+    }
+    if received < 0 && std::io::Error::last_os_error().kind() != std::io::ErrorKind::WouldBlock {
+        return Err("MCP action provider unavailable before input".into());
+    }
+    // On other Unix platforms there is no portable RDHUP; buffered trailing
+    // bytes cannot establish that the write-half is still live. Fail closed.
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    if received > 0 {
+        return Err("MCP action trailing input before consume".into());
+    }
+    // Reobserve after the peek, including buffered data at a Linux hangup.
+    check_hangup(stream)
+}
+
 impl StdHost {
     /// Actual private owner-selected provider; the action is exact and scoped
     /// to this Face. This is not a public MCP permission issuance API.
@@ -310,9 +364,7 @@ impl StdHost {
             return Err("MCP action selection differs".into());
         }
         let (request_id, interaction) = provider.receive_action(&selected)?;
-        if !self.mcp_action_attachment_is_live()? {
-            return Err("MCP action provider closed before input".into());
-        }
+        check_action_consume_peer(&provider.stream)?;
         let correlation = selected
             .execution
             .interact(&self.advertisement, interaction)
