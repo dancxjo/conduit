@@ -44,7 +44,7 @@ fn serve_inner(
         #[cfg(unix)]
         mcp_attach::retire_closed_attachment(state_dir, &mut runtime)?;
         #[cfg(unix)]
-        mcp_attach::pending::progress(state_dir, &mut runtime);
+        mcp_attach::pending::progress(state_dir, &mut runtime)?;
         let running = foreground.is_some()
             || runtime.host.body_is_running()
             || runtime.speech_worker.is_some()

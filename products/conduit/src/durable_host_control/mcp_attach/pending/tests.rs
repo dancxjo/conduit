@@ -163,7 +163,7 @@ fn authenticated_pending_is_not_authority_owner_selected_show_grants_one_actual_
         approve_request(&mut runtime, &plan, &wrong_show, &id, ACTION, TOKEN),
         Response::Refused { .. }
     ));
-    progress(&root, &mut runtime);
+    progress(&root, &mut runtime).unwrap();
     let HostSource::Body { owner, .. } = &runtime.host else {
         unreachable!()
     };
@@ -215,7 +215,7 @@ fn authenticated_pending_is_not_authority_owner_selected_show_grants_one_actual_
         );
         read(&mut reader)
     });
-    progress(&root, &mut runtime);
+    progress(&root, &mut runtime).unwrap();
     let response = worker.join().unwrap();
     assert_eq!(response["result"]["isError"], false);
     let fact: Value =
@@ -267,7 +267,7 @@ fn pending_expiry_disconnect_early_input_and_replaced_terminal_retire_without_ef
         match fault {
             "disconnect" => {
                 drop(peer);
-                progress(&root, &mut runtime);
+                progress(&root, &mut runtime).unwrap();
             }
             "expired" => {
                 let Some(Selection::Pending(client)) = &mut runtime.mcp_action_selection else {
@@ -275,13 +275,13 @@ fn pending_expiry_disconnect_early_input_and_replaced_terminal_retire_without_ef
                 };
                 client.expires = Instant::now() + Duration::from_millis(10);
                 thread::sleep(Duration::from_millis(20));
-                progress(&root, &mut runtime);
+                progress(&root, &mut runtime).unwrap();
                 drop(peer);
             }
             "early-input" => {
                 peer.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}\n")
                     .unwrap();
-                progress(&root, &mut runtime);
+                progress(&root, &mut runtime).unwrap();
                 drop(peer);
             }
             _ => unreachable!(),
@@ -419,7 +419,7 @@ fn lost_owner_approval_response_is_unknown_before_any_action_and_never_regrants(
         );
         read(&mut reader)
     });
-    progress(&root, &mut runtime);
+    progress(&root, &mut runtime).unwrap();
     assert_eq!(worker.join().unwrap()["result"]["isError"], false);
     assert!(runtime.mcp_action_selection.is_none());
     assert!(!is_attached(&runtime));
@@ -445,5 +445,242 @@ fn lost_owner_approval_response_is_unknown_before_any_action_and_never_regrants(
         owner.todo_verified_read_receipt().unwrap()["read_terminal"],
         "Completed"
     );
+    fs::remove_dir_all(root).unwrap();
+}
+
+fn owner_approval_request(plan: &PlanId, show: &MaskShow, id: &str) -> Request {
+    Request::BodyAttachedTerminalMcpGrant {
+        protocol: PROTOCOL,
+        token: TOKEN.to_vec(),
+        route_plan_id: plan.clone(),
+        show: Box::new(show.clone()),
+        session_id: id.into(),
+        action_id: ACTION.into(),
+    }
+}
+fn assert_fenced_control(runtime: &mut DurableHostRuntime, root: &Path) {
+    assert!(runtime.require_mcp_action_service_current().is_err());
+    let (mut service, mut peer) = UnixStream::pair().unwrap();
+    serde_json::to_writer(
+        &mut peer,
+        &Request::BodyLocalFace {
+            protocol: PROTOCOL,
+            token: TOKEN.to_vec(),
+        },
+    )
+    .unwrap();
+    peer.shutdown(std::net::Shutdown::Write).unwrap();
+    let error =
+        super::super::super::client_frame::serve_client(root, &mut service, runtime, &TOKEN)
+            .unwrap_err();
+    assert!(error.contains("MCP action owner service fenced"), "{error}");
+}
+struct MarkerFault(std::path::PathBuf);
+impl MarkerFault {
+    fn install(root: &Path) -> Self {
+        fs::rename(
+            root.join("runtime.json"),
+            root.join("runtime-before-mcp-fault.json"),
+        )
+        .unwrap();
+        fs::create_dir(root.join("runtime.json")).unwrap();
+        Self(root.to_path_buf())
+    }
+}
+impl Drop for MarkerFault {
+    fn drop(&mut self) {
+        fs::remove_dir(self.0.join("runtime.json")).unwrap();
+        fs::rename(
+            self.0.join("runtime-before-mcp-fault.json"),
+            self.0.join("runtime.json"),
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn delayed_approval_refuses_actual_terminal_eof_and_buffered_junk_before_grant() {
+    let (mut runtime, root) = super::super::tests::runtime();
+    let HostSource::Body { owner, .. } = &runtime.host else {
+        unreachable!()
+    };
+    let before = owner.local_face_snapshot().unwrap();
+    let receipt = owner.todo_verified_read_receipt().unwrap().clone();
+    for mode in ["eof", "junk-at-eof"] {
+        let (mut terminal_peer, plan, show) = terminal(&mut runtime, &root);
+        let req = request(&runtime);
+        let (_pending, reply) = pending(&mut runtime, &root, req);
+        let id = session(reply);
+        let bytes = serde_json::to_vec(&owner_approval_request(&plan, &show, &id)).unwrap();
+        let (mut service, mut peer) = UnixStream::pair().unwrap();
+        let worker = thread::spawn(move || {
+            // The authentic separate control request is arriving, but the
+            // actual previously selected terminal provider closes before
+            // the rest of the frame is available for owner validation.
+            peer.write_all(&bytes[..1]).unwrap();
+            if mode == "junk-at-eof" {
+                terminal_peer
+                    .write_all(b"unexpected terminal bytes")
+                    .unwrap();
+            }
+            drop(terminal_peer);
+            peer.write_all(&bytes[1..]).unwrap();
+            peer.shutdown(std::net::Shutdown::Write).unwrap();
+            let mut response = Vec::new();
+            peer.read_to_end(&mut response).unwrap();
+            serde_json::from_slice::<Response>(&response).unwrap()
+        });
+        super::super::super::client_frame::serve_client(&root, &mut service, &mut runtime, &TOKEN)
+            .unwrap();
+        drop(service);
+        assert!(
+            matches!(worker.join().unwrap(), Response::Refused { .. }),
+            "{mode}"
+        );
+        assert!(runtime.mcp_action_selection.is_none());
+        assert!(runtime.terminal_route.is_none());
+        assert!(!is_attached(&runtime));
+        assert!(runtime.require_mcp_action_service_current().is_ok());
+        let HostSource::Body {
+            owner,
+            running: None,
+            ..
+        } = &runtime.host
+        else {
+            unreachable!()
+        };
+        assert_eq!(owner.local_face_snapshot().unwrap(), before);
+        assert_eq!(owner.todo_verified_read_receipt().unwrap(), &receipt);
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn actual_owner_terminal_retirement_marker_failure_fences_service_before_action() {
+    let (mut runtime, root) = super::super::tests::runtime();
+    let (_terminal, plan, show) = terminal(&mut runtime, &root);
+    let req = request(&runtime);
+    let (_pending, reply) = pending(&mut runtime, &root, req);
+    let id = session(reply);
+    let HostSource::Body { owner, .. } = &runtime.host else {
+        unreachable!()
+    };
+    let before = owner.local_face_snapshot().unwrap();
+    let receipt = owner.todo_verified_read_receipt().unwrap().clone();
+    // The real published marker becomes unwritable after actual terminal
+    // acknowledgment and pending registration, before mandatory retirement.
+    let fault = MarkerFault::install(&root);
+    let (mut service, mut peer) = UnixStream::pair().unwrap();
+    let request = owner_approval_request(&plan, &show, &id);
+    let worker = thread::spawn(move || {
+        serde_json::to_writer(&mut peer, &request).unwrap();
+        peer.shutdown(std::net::Shutdown::Write).unwrap();
+        let mut response = Vec::new();
+        peer.read_to_end(&mut response).unwrap();
+        serde_json::from_slice::<Response>(&response).unwrap()
+    });
+    let error =
+        super::super::super::client_frame::serve_client(&root, &mut service, &mut runtime, &TOKEN)
+            .unwrap_err();
+    assert!(
+        error.contains("selected owner terminal retirement"),
+        "{error}"
+    );
+    drop(service);
+    assert!(matches!(worker.join().unwrap(),
+        Response::Refused {code,..} if code=="MCP owner terminal retirement failed before workload"));
+    assert!(runtime.mcp_action_selection.is_none());
+    assert!(runtime.terminal_route.is_none());
+    assert!(!is_attached(&runtime));
+    assert_fenced_control(&mut runtime, &root);
+    let HostSource::Body {
+        owner,
+        running: None,
+        ..
+    } = &runtime.host
+    else {
+        unreachable!()
+    };
+    assert_eq!(owner.local_face_snapshot().unwrap(), before);
+    assert_eq!(owner.todo_verified_read_receipt().unwrap(), &receipt);
+    drop(fault);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn actual_approved_mcp_retirement_marker_failure_fences_service_before_workload() {
+    let (mut runtime, root) = super::super::tests::runtime();
+    let (_terminal, plan, show) = terminal(&mut runtime, &root);
+    let req = request(&runtime);
+    let (mut peer, reply) = pending(&mut runtime, &root, req);
+    let id = session(reply);
+    let HostSource::Body { owner, .. } = &runtime.host else {
+        unreachable!()
+    };
+    let before = owner.local_face_snapshot().unwrap();
+    let receipt = owner.todo_verified_read_receipt().unwrap().clone();
+    assert!(matches!(
+        approve_request(&mut runtime, &plan, &show, &id, ACTION, TOKEN),
+        Response::BodyAttachedTerminalMcpGrant { .. }
+    ));
+    let worker_root = root.clone();
+    let worker = thread::spawn(move || {
+        let granted: PendingReply =
+            read_frame(&mut peer, MAX_REQUEST, Instant::now() + DEADLINE).unwrap();
+        assert!(
+            matches!(granted,PendingReply::Granted{protocol:PROTOCOL,session_id} if session_id==id)
+        );
+        peer.set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+        let mut reader = BufReader::new(peer.try_clone().unwrap());
+        send(
+            &mut peer,
+            json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"retirement-fault-proof","version":"1"}}}),
+        );
+        assert_eq!(
+            read(&mut reader)["result"]["capabilities"],
+            json!({"tools":{}})
+        );
+        send(
+            &mut peer,
+            json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        );
+        send(
+            &mut peer,
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
+        );
+        assert_eq!(read(&mut reader)["result"]["tools"][0]["name"], ACTION);
+        // The actual MCP provider was published before listing. Corrupt the
+        // disposable marker only now, before the real typed action returns
+        // and mandatory provider retirement changes its offer generation.
+        let fault = MarkerFault::install(&worker_root);
+        send(
+            &mut peer,
+            json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":ACTION,"arguments":{"text":"Must never start"}}}),
+        );
+        let mut line = String::new();
+        assert_eq!(reader.read_line(&mut line).unwrap(), 0);
+        fault
+    });
+    let error = progress(&root, &mut runtime).unwrap_err();
+    assert!(
+        error.contains("selected MCP provider retirement"),
+        "{error}"
+    );
+    let fault = worker.join().unwrap();
+    assert!(runtime.mcp_action_selection.is_none());
+    assert!(!is_attached(&runtime));
+    assert_fenced_control(&mut runtime, &root);
+    let HostSource::Body {
+        owner,
+        running: None,
+        ..
+    } = &runtime.host
+    else {
+        unreachable!()
+    };
+    assert_eq!(owner.local_face_snapshot().unwrap(), before);
+    assert_eq!(owner.todo_verified_read_receipt().unwrap(), &receipt);
+    drop(fault);
     fs::remove_dir_all(root).unwrap();
 }

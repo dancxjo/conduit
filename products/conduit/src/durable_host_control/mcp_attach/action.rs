@@ -27,6 +27,7 @@ fn serve_granted_action_before_receive(
     grant: SelectedMcpActionGrant,
     #[cfg(test)] before_receive: impl FnOnce(),
 ) -> Result<Value, String> {
+    runtime.require_mcp_action_service_current()?;
     let mut stream = grant.clone_selected_stream()?;
     let mut attached_here = false;
     let prepared = (|| {
@@ -51,8 +52,13 @@ fn serve_granted_action_before_receive(
             grant.action(),
         )?;
         attached_here = true;
-        runtime.advance_selected_speech_equipment()?;
-        refresh_marker(state_dir, runtime)?;
+        if let Err(error) = runtime
+            .advance_selected_speech_equipment()
+            .and_then(|()| refresh_marker(state_dir, runtime))
+        {
+            runtime.fence_mcp_action_service(format!("selected MCP provider publication: {error}"));
+            return Err("MCP action provider publication failed before workload".into());
+        }
         let HostSource::Body { owner, .. } = &mut runtime.host else {
             unreachable!()
         };
@@ -91,16 +97,23 @@ fn serve_granted_action_before_receive(
     if attached_here {
         // All attempted returns consume the grant and actual route. Detach
         // before starting the selected Body workload, even on refusal.
-        retire(state_dir, runtime)?;
+        if let Err(error) = retire(state_dir, runtime) {
+            runtime.fence_mcp_action_service(format!("selected MCP provider retirement: {error}"));
+            return Err("MCP action provider retirement failed before workload".into());
+        }
     }
     let (id, show, interaction, resolved) = prepared?;
     // The owner cannot reuse the consumed grant or its selected session.
     drop(grant);
-    let result = submitted_action_outcome(runtime.submit_committed_todo_action(
-        &show,
-        &interaction,
-        resolved,
-    ))?;
+    let submission = runtime.submit_committed_todo_action(&show, &interaction, resolved);
+    // A failed internal submission may have committed and then failed to
+    // publish its new marker/speech inventory. Conservatively stop serving
+    // further controls rather than infer a current published generation.
+    // A lost final wire response after a successful submission is different.
+    if let Err(error) = &submission {
+        runtime.fence_mcp_action_service(format!("selected MCP committed workload: {error}"));
+    }
+    let result = submitted_action_outcome(submission)?;
     // The response reveals only the scoped typed action's committed result and
     // proof identities, never the private owner inventory or other Todo data.
     let text = serde_json::to_string(&json!({

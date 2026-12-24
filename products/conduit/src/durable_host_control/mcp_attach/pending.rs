@@ -104,6 +104,14 @@ fn current_terminal(
         .execution
         .validate_current_host(owner.host.advertisement())
         .map_err(|_| "MCP action owner terminal Host changed")?;
+    if !owner
+        .host
+        .current_mut()
+        .terminal_attachment_mut()
+        .is_some_and(|peer| quiet_peer(peer))
+    {
+        return Err("MCP action owner terminal peer is not quiet and open".into());
+    }
     let face = owner.selected_mcp_resource_face()?;
     if !face
         .actions
@@ -171,6 +179,44 @@ pub(super) fn register(
     Ok(())
 }
 
+fn retire_terminal_for_selection(runtime: &mut DurableHostRuntime) -> Result<(), String> {
+    let root = match &runtime.host {
+        HostSource::Body { root, .. } => root.clone(),
+        _ => return Err("MCP action requires installed owner".into()),
+    };
+    if let Err(error) = super::super::terminal_attach::retire(&root, runtime) {
+        runtime.fence_mcp_action_service(format!("selected owner terminal retirement: {error}"));
+        return Err("MCP owner terminal retirement failed before workload".into());
+    }
+    Ok(())
+}
+fn require_quiet_terminal_before_approval(runtime: &mut DurableHostRuntime) -> Result<(), String> {
+    let quiet = match &mut runtime.host {
+        HostSource::Body {
+            owner,
+            running: None,
+            ..
+        } if !owner.host.is_playing() => owner
+            .host
+            .current_mut()
+            .terminal_attachment_mut()
+            .is_some_and(|peer| quiet_peer(peer)),
+        _ => false,
+    };
+    if !quiet {
+        // No owner authority is consumed. Withdraw a closed/violated
+        // terminal provider as loss, not as a successful user selection.
+        if matches!(runtime.mcp_action_selection, Some(Selection::Pending(_))) {
+            runtime.mcp_action_selection = None;
+        }
+        if runtime.terminal_route.is_some() {
+            retire_terminal_for_selection(runtime)?;
+        }
+        return Err("MCP action owner terminal peer is not quiet and open".into());
+    }
+    Ok(())
+}
+
 /// The existing installed owner's selected terminal authority, not just its
 /// control token, must approve one exact pending client and checked action.
 pub(in crate::durable_host_control) fn approve(
@@ -180,10 +226,12 @@ pub(in crate::durable_host_control) fn approve(
     session_id: &str,
     action_id: &str,
 ) -> Result<(), String> {
+    runtime.require_mcp_action_service_current()?;
     expire_pending(runtime);
     if action_id != ACTION || session_id.len() > 128 {
         return Err("MCP action owner selection refused".into());
     }
+    require_quiet_terminal_before_approval(runtime)?;
     let (face, advertisement, current_plan, current_show) = current_terminal(runtime)?;
     let Some(Selection::Pending(client)) = runtime.mcp_action_selection.as_ref() else {
         return Err("MCP action client unavailable".into());
@@ -202,18 +250,17 @@ pub(in crate::durable_host_control) fn approve(
         runtime.mcp_action_selection = None;
         return Err("MCP action pending owner basis stale".into());
     }
+    // Last non-consuming observation of the actual terminal provider just
+    // before taking the pending authority. A buffered EOF/junk is not live.
+    require_quiet_terminal_before_approval(runtime)?;
     let Some(Selection::Pending(client)) = runtime.mcp_action_selection.take() else {
         unreachable!()
     };
     if expires_or_closed(&client) {
         return Err("MCP action pending client expired or closed".into());
     }
-    let root = match &runtime.host {
-        HostSource::Body { root, .. } => root.clone(),
-        _ => return Err("MCP action requires installed owner".into()),
-    };
     // Retire the actual terminal Mask before selecting a second provider.
-    super::super::terminal_attach::retire(&root, runtime)?;
+    retire_terminal_for_selection(runtime)?;
     let HostSource::Body {
         owner,
         running: None,
@@ -238,13 +285,14 @@ pub(in crate::durable_host_control) fn approve(
 pub(in crate::durable_host_control) fn progress(
     state_dir: &Path,
     runtime: &mut DurableHostRuntime,
-) {
+) -> Result<(), String> {
+    runtime.require_mcp_action_service_current()?;
     expire_pending(runtime);
     if !matches!(
         runtime.mcp_action_selection,
         Some(Selection::Granted { .. })
     ) {
-        return;
+        return Ok(());
     }
     let Some(Selection::Granted { session_id, grant }) = runtime.mcp_action_selection.take() else {
         unreachable!()
@@ -279,6 +327,7 @@ pub(in crate::durable_host_control) fn progress(
         // Trusted owner service diagnostics only, never MCP output.
         eprintln!("MCP selected action encounter ended: {error}");
     }
+    runtime.require_mcp_action_service_current()
 }
 
 #[cfg(test)]

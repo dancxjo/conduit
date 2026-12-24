@@ -82,6 +82,8 @@ pub(crate) fn serve_owner(
         mcp_route: None,
         #[cfg(unix)]
         mcp_action_selection: None,
+        #[cfg(unix)]
+        mcp_action_service_fatal: None,
         selected_speech_equipment: None,
         speech_worker: None,
         speech_terminal: None,

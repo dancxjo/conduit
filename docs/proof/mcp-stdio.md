@@ -104,3 +104,20 @@ terminal exits rather than retrying. The registered control-wire fault test
 receives the actual owner request but loses its reply, observes an unchanged
 committed Body before the selected client calls, then verifies exactly one
 ordinary committed action and refuses reapproval through the retired Show.
+
+Immediately before consuming owner approval the actual selected terminal
+provider must still be quiet and open. A delayed approval with terminal EOF,
+including queued junk before EOF, retires the lost terminal without granting
+the waiting client or starting a workload. The registered real control-frame
+test exercises both cases.
+
+Selected-provider publication and retirement are mandatory service
+boundaries. If a terminal or MCP provider changes its offered generation
+but cannot publish the current marker/speech generation, the owner service
+fences further control, with no workload started. An internal error after
+submission is still outcome-unknown and also fences the service rather than
+asserting that the published generation is current. A lost wire response
+after verified successful submission is different: one committed effect,
+unknown to the client, and no automatic retry. The real disposable marker
+fault tests exercise both terminal and MCP retirement and reject subsequent
+owner control on the fenced runtime. Diagnostics remain owner-local.

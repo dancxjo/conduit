@@ -443,6 +443,7 @@ fn actual_post_commit_marker_failure_returns_unknown_not_definite_refusal() {
         super::super::super::CONTROL_OUTCOME_UNKNOWN
     );
     worker.join().unwrap();
+    assert!(runtime.require_mcp_action_service_current().is_err());
     drop(restore);
     assert!(!is_attached(&runtime));
     assert!(runtime.mcp_route.is_none());

@@ -10,6 +10,7 @@ pub(super) fn serve_client(
     runtime: &mut DurableHostRuntime,
     token: &[u8; 32],
 ) -> Result<(), String> {
+    runtime.require_mcp_action_service_current()?;
     // A polling listener can pass nonblocking mode to an accepted client.
     // Each client uses the read and write timeouts below.
     stream
@@ -47,7 +48,7 @@ pub(super) fn serve_client(
     } else {
         serve_json(stream, first, runtime, token);
     }
-    Ok(())
+    runtime.require_mcp_action_service_current()
 }
 
 #[cfg(windows)]

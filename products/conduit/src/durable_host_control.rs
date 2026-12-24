@@ -1431,6 +1431,10 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
     if !authenticated {
         return refused("unauthorized");
     }
+    #[cfg(unix)]
+    if runtime.require_mcp_action_service_current().is_err() {
+        return refused("mcp-action-owner-service-fenced");
+    }
     #[cfg(target_os = "linux")]
     let notebook_read = matches!(
         &request,
