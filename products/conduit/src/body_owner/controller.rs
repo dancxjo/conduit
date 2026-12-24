@@ -98,6 +98,8 @@ mod remote_terminal_route;
 #[path = "wardrobe_face.rs"]
 mod wardrobe_face;
 pub(crate) use clock_interval::{is_clock_control_intent, ClockAction, CLOCK_RUN_MAXIMUM_MILLIS};
+#[path = "local_carrier_witness.rs"]
+mod local_carrier_witness;
 #[cfg(unix)]
 #[path = "terminal_route.rs"]
 mod terminal_route;
@@ -163,7 +165,7 @@ pub(crate) struct Owner {
     member_carrier: Option<Box<member_carrier::MemberCarrierCustody>>,
     invited_mask_offers: BTreeMap<conduit_core::HostId, native_mask_route::InvitedMaskOffer>,
     member_carrier_identity: Option<conduit_std_host::body_execution::StartupOwnerIdentity>,
-    attached_terminal_route: Option<conduit_face::LocalOwnerMaskRouteSeal>,
+    attached_local_route: Option<local_carrier_witness::AttachedLocalRoute>,
     direct_spoken_route: Option<conduit_face::LocalOwnerMaskRouteSeal>,
     direct_spoken_template:
         Option<conduit_std_host::direct_spoken_template_mask::PreparedDirectSpokenTemplateMask>,
@@ -289,7 +291,7 @@ impl Owner {
             member_carrier: None,
             invited_mask_offers: BTreeMap::new(),
             member_carrier_identity: None,
-            attached_terminal_route: None,
+            attached_local_route: None,
             direct_spoken_route: None,
             direct_spoken_template: None,
             llm_spoken_route: None,
@@ -333,7 +335,7 @@ impl Owner {
             member_carrier: None,
             invited_mask_offers: BTreeMap::new(),
             member_carrier_identity: None,
-            attached_terminal_route: None,
+            attached_local_route: None,
             direct_spoken_route: None,
             direct_spoken_template: None,
             llm_spoken_route: None,

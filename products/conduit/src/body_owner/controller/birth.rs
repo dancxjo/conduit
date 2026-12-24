@@ -109,7 +109,7 @@ impl Owner {
             pending_member_return: None,
             member_carrier: None,
             invited_mask_offers: Default::default(),
-            attached_terminal_route: None,
+            attached_local_route: None,
             direct_spoken_route: None,
             direct_spoken_template: None,
             llm_spoken_route: None,

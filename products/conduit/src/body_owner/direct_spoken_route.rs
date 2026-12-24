@@ -27,9 +27,9 @@ impl Owner {
     ) -> Result<LocalOwnerMaskRouteSeal, String> {
         let seal = self.admit_direct_spoken_look(look)?;
         let face = self.local_face_snapshot()?;
-        let terminal = Self::current_attached_terminal_route(
+        let terminal = Self::current_attached_local_route(
             &self.host,
-            self.attached_terminal_route.as_ref(),
+            self.attached_local_route.as_ref(),
             &self.session,
             &face,
         )?;
@@ -106,9 +106,9 @@ impl Owner {
             &prepared.authority_grants,
         )
         .map_err(|error| format!("seal owner direct spoken route: {error:?}"))?;
-        let terminal = Self::current_attached_terminal_route(
+        let terminal = Self::current_attached_local_route(
             &self.host,
-            self.attached_terminal_route.as_ref(),
+            self.attached_local_route.as_ref(),
             &self.session,
             &face,
         )?;
@@ -165,9 +165,9 @@ impl Owner {
         if !self.host.current().spoken_mask_artifact_route_is_current() {
             return Err("direct spoken artifact retained capacity is unavailable".into());
         }
-        let terminal = Self::current_attached_terminal_route(
+        let terminal = Self::current_attached_local_route(
             &self.host,
-            self.attached_terminal_route.as_ref(),
+            self.attached_local_route.as_ref(),
             &self.session,
             &face,
         )?;
@@ -332,9 +332,9 @@ impl Owner {
         if current_seal != seal {
             return Err("direct spoken child route changed before Show acknowledgement".into());
         }
-        let terminal = Self::current_attached_terminal_route(
+        let terminal = Self::current_attached_local_route(
             &self.host,
-            self.attached_terminal_route.as_ref(),
+            self.attached_local_route.as_ref(),
             &self.session,
             &face,
         )?;
