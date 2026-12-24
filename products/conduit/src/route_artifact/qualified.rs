@@ -2,11 +2,14 @@
 
 use super::{Inventory, Route, Target};
 use conduit_core::{
-    ConfigurationValue, ConnectionTrack, ExactNumericWork, FrontValueLocation, PlanFragment,
-    PlannedConnection, PlannedGear, PortDirection, PortTemporal, Quantity, RationalQuantity,
-    ValueConstraint,
+    ConfigurationValue, ConnectionTrack, ExactNumericWork, FrontValueLocation, KindId,
+    PlanFragment, PlannedConnection, PlannedGear, PortDirection, PortTemporal, Quantity,
+    RationalQuantity, ValueConstraint,
 };
-use conduit_plot::{ExpandedCanonicalPlot, PortableExpressionOperation, PortableExpressionProgram};
+use conduit_plot::{
+    CheckedConnection, ExpandedAuthoringPlot, ExpandedCanonicalPlot, PortableExpressionOperation,
+    PortableExpressionProgram,
+};
 use conduit_std_host::numerical_fore::{PreparedQualifiedReplay, QualifiedRecordRefusal};
 use std::fmt::Write;
 
@@ -20,9 +23,20 @@ pub(super) fn render(
     let qualified = inventory.routes.iter().filter(|route| {
         route.track == ConnectionTrack::Payload && &route.kind == kind.value_kind()
     });
-    // The Plan, not the retained inventory, determines which qualified Value
-    // boundaries need replay. A digest-valid packet can omit the only v5
-    // route while retaining the incoming and downstream Signs.
+    // Re-expand the checked Source independently before inspecting the Plan
+    // or deciding there is nothing to replay. A self-consistent resealed Plan
+    // can otherwise omit its qualified Cord and retained connection report.
+    let authoring = crate::plot_source::parse(&inventory.source)?.expand_entry_for_authoring()?;
+    let source = &authoring.expanded;
+    if source.source_document_id != fragment.source_document_id
+        || source.checked_plot_id != fragment.checked_plot_id
+        || source.expanded_plot_id != fragment.expanded_plot_id
+    {
+        return Err("qualified replay Source identities differ from the sealed fragment".into());
+    }
+    check_source_coverage(inventory, fragment, &authoring, kind.value_kind())?;
+    // The independently matched Plan, not the retained inventory, determines
+    // which qualified Value boundaries need replay.
     let cords = fragment.connections.iter().filter(|cord| {
         cord.track == ConnectionTrack::Payload && &cord.value_kind == kind.value_kind()
     });
@@ -73,13 +87,6 @@ pub(super) fn render(
             ));
         }
     }
-    let source = crate::plot_source::parse(&inventory.source)?.expand_entry()?;
-    if source.source_document_id != fragment.source_document_id
-        || source.checked_plot_id != fragment.checked_plot_id
-        || source.expanded_plot_id != fragment.expanded_plot_id
-    {
-        return Err("qualified replay Source identities differ from the sealed fragment".into());
-    }
     writeln!(
         text,
         "qualified checked {} expanded {}",
@@ -88,9 +95,153 @@ pub(super) fn render(
     )
     .unwrap();
     for route in qualified {
-        replay(inventory, fragment, &source, route, text)?;
+        replay(inventory, fragment, source, route, text)?;
     }
     Ok(())
+}
+
+fn cord_matches(
+    source: &CheckedConnection,
+    fragment: &PlanFragment,
+    cord: &PlannedConnection,
+) -> bool {
+    let gear = |id: &conduit_core::PlacementId| {
+        fragment
+            .placements
+            .iter()
+            .find(|placement| &placement.placement_id == id)
+    };
+    gear(&cord.source_placement_id).is_some_and(|from| from.gear_id == source.source_gear_id)
+        && gear(&cord.sink_placement_id).is_some_and(|to| to.gear_id == source.sink_gear_id)
+        && cord.source_port_id == source.source_port_id
+        && cord.sink_port_id == source.sink_port_id
+        && cord.value_kind == source.value_kind
+        && cord.track == source.track
+        && cord.temporal == source.temporal
+}
+
+fn check_source_coverage(
+    inventory: &Inventory<'_>,
+    fragment: &PlanFragment,
+    authoring: &ExpandedAuthoringPlot,
+    kind: &KindId,
+) -> Result<(), String> {
+    for source in authoring
+        .expanded
+        .connections
+        .iter()
+        .filter(|source| source.track == ConnectionTrack::Payload && &source.value_kind == kind)
+    {
+        if source.temporal != PortTemporal::Value {
+            return Err(
+                "qualified replay unverified: unsupported checked Source temporal contract".into(),
+            );
+        }
+        let mut cords = fragment
+            .connections
+            .iter()
+            .filter(|cord| cord_matches(source, fragment, cord));
+        let Some(cord) = cords.next() else {
+            return Err(
+                "qualified replay unverified: checked Source Cord absent from sealed Plan".into(),
+            );
+        };
+        if cords.next().is_some() || cord.selected_line.is_some() {
+            return Err(
+                "qualified replay unverified: checked Source Cord must map to one local Plan Cord"
+                    .into(),
+            );
+        }
+        if inventory
+            .play
+            .play
+            .connections
+            .iter()
+            .filter(|report| report.connection_id == cord.connection_id)
+            .count()
+            != 1
+        {
+            return Err(
+                "qualified replay unverified: expected qualified Cord connection report".into(),
+            );
+        }
+    }
+    for port in authoring
+        .front
+        .outputs()
+        .iter()
+        .filter(|port| &port.value_kind == kind)
+    {
+        if port.temporal != PortTemporal::Value {
+            return Err("qualified replay unverified: unsupported checked Source output Fore temporal contract".into());
+        }
+        let mut bindings = authoring.output_bindings.iter().filter(|binding| {
+            binding.front_port_id == port.port_id && binding.track == ConnectionTrack::Payload
+        });
+        let Some(binding) = bindings.next() else {
+            return Err(
+                "qualified replay unverified: checked Source output Fore binding absent".into(),
+            );
+        };
+        if bindings.next().is_some() {
+            return Err(
+                "qualified replay unverified: ambiguous checked Source output Fore binding".into(),
+            );
+        }
+        let mut fores = fragment
+            .fore_ports
+            .iter()
+            .filter(|fore| fore_matches(port, binding, fragment, fore));
+        if fores.next().is_none() || fores.next().is_some() {
+            return Err("qualified replay unverified: checked Source output Fore must map to one local Plan Fore".into());
+        }
+    }
+    // Do not admit a newly invented qualified Fore merely because its kind
+    // and producer match an otherwise valid planned computation.
+    for fore in fragment.fore_ports.iter().filter(|fore| {
+        fore.direction == PortDirection::Output
+            && fore.track == ConnectionTrack::Payload
+            && &fore.value_kind == kind
+    }) {
+        let matches = authoring
+            .front
+            .outputs()
+            .iter()
+            .filter(|port| {
+                authoring
+                    .output_bindings
+                    .iter()
+                    .any(|binding| fore_matches(port, binding, fragment, fore))
+            })
+            .count();
+        if matches != 1 {
+            return Err(
+                "qualified replay unverified: planned output Fore differs from checked Source"
+                    .into(),
+            );
+        }
+    }
+    Ok(())
+}
+
+fn fore_matches(
+    port: &conduit_core::PortDescriptor,
+    binding: &conduit_plot::AuthoringFrontBinding,
+    fragment: &PlanFragment,
+    fore: &conduit_core::PlannedForePort,
+) -> bool {
+    fore.direction == PortDirection::Output
+        && port.port_id == binding.front_port_id
+        && fore.front_port_id == binding.front_port_id
+        && fore.gear_port_id == binding.gear_port_id
+        && binding.track == ConnectionTrack::Payload
+        && fore.track == binding.track
+        && fore.value_kind == port.value_kind
+        && fore.temporal == port.temporal
+        && fore.selected_line.is_none()
+        && fragment.placements.iter().any(|placement| {
+            placement.placement_id == fore.placement_id && placement.gear_id == binding.gear_id
+        })
 }
 
 fn program(
@@ -116,24 +267,13 @@ fn check_cord(
     fragment: &PlanFragment,
     cord: &PlannedConnection,
 ) -> Result<(), String> {
-    let placement = |id: &conduit_core::PlacementId| {
-        fragment
-            .placements
-            .iter()
-            .find(|gear| &gear.placement_id == id)
-    };
-    let from =
-        placement(&cord.source_placement_id).ok_or("qualified Cord source placement missing")?;
-    let to = placement(&cord.sink_placement_id).ok_or("qualified Cord sink placement missing")?;
-    if !source.connections.iter().any(|connection| {
-        connection.source_gear_id == from.gear_id
-            && connection.source_port_id == cord.source_port_id
-            && connection.sink_gear_id == to.gear_id
-            && connection.sink_port_id == cord.sink_port_id
-            && connection.value_kind == cord.value_kind
-            && connection.track == cord.track
-            && connection.temporal == cord.temporal
-    }) {
+    if source
+        .connections
+        .iter()
+        .filter(|connection| cord_matches(connection, fragment, cord))
+        .count()
+        != 1
+    {
         return Err("qualified replay Cord differs from checked Source".into());
     }
     Ok(())

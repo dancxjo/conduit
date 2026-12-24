@@ -259,6 +259,102 @@ fn installed_qualified_cancellation_routes_and_independently_replays() {
             String::from_utf8_lossy(&refusal.stderr).contains(diagnostic),
             "{name}: {refusal:?}"
         );
+        if name == "missing-output" {
+            // Remove the same Cord from the sealed Plan and its Play report,
+            // then re-seal with the real canonical identity routines while
+            // preserving the original Source/checked/expanded identities.
+            // A standalone hash-valid Plan is not proof of its logical Source.
+            let original_play: conduit_observatory::PlayArtifact =
+                serde_json::from_value(inventory["play"].clone()).unwrap();
+            let cord = routes[*index]["target"]["Cord"].as_str().unwrap();
+            let old_play_json = serde_json::to_string(&original_play).unwrap();
+            for (name, without_cord, route_payload, diagnostic) in [
+                (
+                    "missing-sealed-cord",
+                    true,
+                    changed.as_str(),
+                    "checked Source Cord absent",
+                ),
+                (
+                    "missing-connection-report",
+                    false,
+                    payload,
+                    "expected qualified Cord connection report",
+                ),
+            ] {
+                let mut altered_play = original_play.clone();
+                let reports = altered_play.play.connections.len();
+                altered_play
+                    .play
+                    .connections
+                    .retain(|report| report.connection_id.as_str() != cord);
+                assert_eq!(altered_play.play.connections.len() + 1, reports);
+                if without_cord {
+                    let plan = &altered_play.plan;
+                    let mut fragments = plan.fragments.clone();
+                    let connections = fragments[0].connections.len();
+                    fragments[0]
+                        .connections
+                        .retain(|connection| connection.connection_id.as_str() != cord);
+                    assert_eq!(fragments[0].connections.len() + 1, connections);
+                    altered_play.plan = conduit_core::seal_plan_with_activation_entries(
+                        conduit_core::PlotIdentity {
+                            source_document_id: plan.source_document_id.clone(),
+                            checked_plot_id: plan.checked_plot_id.clone(),
+                            expanded_plot_id: plan.expanded_plot_id.clone(),
+                        },
+                        plan.completion_policy,
+                        plan.realization_backs.clone(),
+                        plan.activations.clone(),
+                        fragments,
+                    );
+                    altered_play.identity = conduit_core::bind_active_play(
+                        &altered_play.plan.plan_id,
+                        &altered_play.identity.host_id,
+                        &altered_play.identity.boot_id,
+                        altered_play.identity.play_sequence,
+                    );
+                    altered_play.play.plan_id = altered_play.plan.plan_id.clone();
+                    altered_play.play.active_play_id = altered_play.identity.active_play_id.clone();
+                    assert_ne!(altered_play.plan.plan_id, original_play.plan.plan_id);
+                }
+                assert_eq!(
+                    altered_play.plan.source_document_id,
+                    original_play.plan.source_document_id
+                );
+                assert_eq!(
+                    altered_play.plan.checked_plot_id,
+                    original_play.plan.checked_plot_id
+                );
+                assert_eq!(
+                    altered_play.plan.expanded_plot_id,
+                    original_play.plan.expanded_plot_id
+                );
+                // Prove this is self-consistent under existing standalone
+                // integrity checks; the refusal must come from Source coverage.
+                conduit_observatory::validate_play_artifact(&altered_play).unwrap();
+                let new_play_json = serde_json::to_string(&altered_play).unwrap();
+                assert!(route_payload.starts_with(&format!("{{\"play\":{old_play_json},")));
+                let changed = route_payload.replacen(&old_play_json, &new_play_json, 1);
+                let digest = serde_json::to_string(&conduit_core::semantic_digest(
+                    schema,
+                    changed.as_bytes(),
+                ))
+                .unwrap();
+                let packet = root.0.join(format!("{name}.json"));
+                fs::write(
+                    &packet,
+                    format!(r#"{{"schema":"{schema}","inventory":{changed},"digest":{digest}}}"#),
+                )
+                .unwrap();
+                let refusal = inspect(&packet);
+                assert!(!refusal.status.success() && refusal.stdout.is_empty());
+                assert!(
+                    String::from_utf8_lossy(&refusal.stderr).contains(diagnostic),
+                    "{name}: {refusal:?}"
+                );
+            }
+        }
     }
     assert_eq!(
         fs::read_to_string(artifacts.join("routes.json")).unwrap(),
