@@ -307,17 +307,15 @@ pub(super) fn install(
     startup.insert_structured_type(MODE_TYPE, mode_type())?;
     startup.insert_structured_type(RESULT_TYPE, enclosure_comparison_result_type())?;
     let kind = enclosure_comparison_contract();
-    startup
-        .insert(conduit_plot::KindSignature {
-            kind: ENCLOSURE_COMPARE_KIND.into(),
-            startup_parameters: vec![conduit_plot::StartupParameterSignature {
-                name: "request".into(),
-                value_type: REQUEST_TYPE.into(),
-                default: None,
-            }],
-        })
-        .map_err(|why| why.to_string())?;
+    startup.insert(conduit_plot::KindSignature {
+        kind: ENCLOSURE_COMPARE_KIND.into(),
+        startup_parameters: vec![conduit_plot::StartupParameterSignature {
+            name: "request".into(),
+            value_type: REQUEST_TYPE.into(),
+            default: None,
+        }],
+    })?;
     startup.insert_fore(ENCLOSURE_COMPARE_KIND, kind.checked_front())?;
-    profiles.insert_kind(kind).map_err(|why| why.to_string())?;
+    profiles.insert_kind(kind).map_err(|why| format!("{why}"))?;
     Ok(())
 }
