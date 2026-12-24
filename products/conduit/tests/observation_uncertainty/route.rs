@@ -265,8 +265,7 @@ fn checked_source_refuses_cross_kind_fores_before_placement() {
             assert!(syntax.diagnostics.is_empty());
             let document = check_syntax_document(&syntax, &startup).unwrap();
             let error = expand_canonical_plot_for_authoring(&document, ENTRY, &profile)
-                .err()
-                .expect("nominal mismatch");
+                .expect_err("nominal mismatch");
             assert_eq!(error.code, "CND-FRM-045", "{name} as {original}: {error:?}");
         }
     }
