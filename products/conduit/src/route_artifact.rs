@@ -10,6 +10,8 @@ use conduit_std_host::{RunControl, StdKernelExecutionReport, StdRouteTarget};
 use serde::{Deserialize, Serialize};
 use std::{borrow::Cow, fmt::Write as _, path::Path};
 
+mod qualified;
+
 pub(crate) const SCHEMA: &str = "conduit.routed-values/installed-std@1";
 
 pub(crate) fn check_request(
@@ -184,7 +186,7 @@ impl Selected<'_> {
             inventory,
         };
         let bytes = bounded(&artifact)?;
-        inspect(&bytes)?;
+        inspect_inventory(&bytes, false)?;
         std::fs::write(dir.join("routes.json"), bytes).map_err(|e| e.to_string())
     }
 }
@@ -230,6 +232,10 @@ impl Route<'_> {
 }
 
 pub(crate) fn inspect(bytes: &[u8]) -> Result<String, String> {
+    inspect_inventory(bytes, true)
+}
+
+fn inspect_inventory(bytes: &[u8], replay: bool) -> Result<String, String> {
     let artifact: Artifact<'_> =
         serde_json::from_slice(bytes).map_err(|e| format!("decode routed inventory: {e}"))?;
     let inv = artifact.inventory;
@@ -272,7 +278,7 @@ pub(crate) fn inspect(bytes: &[u8]) -> Result<String, String> {
         )
         .unwrap();
     }
-    for route in inv.routes {
+    for route in &inv.routes {
         route.verify(fragment)?;
         writeln!(
             text,
@@ -286,6 +292,9 @@ pub(crate) fn inspect(bytes: &[u8]) -> Result<String, String> {
             route.bytes.len()
         )
         .unwrap();
+    }
+    if replay {
+        qualified::render(&inv, fragment, &mut text)?;
     }
     Ok(text)
 }

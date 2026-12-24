@@ -753,6 +753,8 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
     let expression_documents = pure_expression_back::documents(fragment)?;
     let mut pure_expression_hosts =
         pure_expression_back::prepare_hosts(&expression_documents, fragment)?;
+    let mut qualified_custody =
+        pure_expression_back::qualified_cord::Custody::prepare(fragment, value_items.max(1))?;
     let mut image_text_hosts = image_text_back::prepare_hosts(fragment);
     let mut image_text_record_hosts = image_text_record_back::prepare_hosts(fragment);
     let mut vision_request_sequence = 0_u64;
@@ -1832,16 +1834,21 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                 continue;
             }
             if contract.as_str() == conduit_std_offers::PURE_EXPRESSION_HOST_CALL {
+                let node = usize::from(request.node.0);
+                let incoming = qualified_custody.incoming(node, input);
                 let completion = pure_expression_hosts
-                    .get_mut(usize::from(request.node.0))
+                    .get_mut(node)
                     .and_then(Option::as_mut)
                     .ok_or_else(|| "pure expression request has no admitted host".to_string())?
-                    .execute(input);
+                    .execute_with_custody(input, node, request.input.value, &mut qualified_custody);
                 let (disposition, output, failure) = match completion {
                     Ok(encoded) => {
                         let value = scheduler.store_host_value(encoded).map_err(|error| {
                             format!("store bounded pure expression output: {error:?}")
                         })?;
+                        if let Some(incoming) = incoming {
+                            qualified_custody.record(node, value, incoming)?;
+                        }
                         (
                             HostCallDisposition::Completed,
                             Some(

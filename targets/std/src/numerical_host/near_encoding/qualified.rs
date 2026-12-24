@@ -25,6 +25,16 @@ pub enum QualifiedRecordRefusal {
     Evidence(QualifiedQuantityBinary64EvidenceRefusal),
 }
 use QualifiedRecordRefusal as E;
+
+enum ExpectedIncoming<'a> {
+    Bytes(&'a [u8]),
+    Digest([u8; 32]),
+}
+
+pub(crate) fn incoming_digest(input: &[u8]) -> [u8; 32] {
+    semantic_digest("std/qualified-cord-incoming@1", input)
+}
+
 impl From<StructuredInfoRefusal> for E {
     fn from(reason: StructuredInfoRefusal) -> Self {
         match reason {
@@ -214,7 +224,25 @@ impl PreparedQualifiedRecord {
     ) -> Result<QualifiedQuantityBinary64Target, E> {
         self.verify_record(
             encoded,
-            Some((incoming, consumer_limit)),
+            Some((ExpectedIncoming::Bytes(incoming), consumer_limit)),
+            runner,
+            basis,
+            work,
+        )
+    }
+
+    pub(crate) fn verify_with_incoming_digest(
+        &mut self,
+        encoded: &[u8],
+        digest: [u8; 32],
+        consumer_limit: RationalQuantity,
+        runner: &mut PreparedQualifiedQuantityBinary64,
+        basis: ProjectionBasis<'_>,
+        work: &mut ExactNumericWork,
+    ) -> Result<QualifiedQuantityBinary64Target, E> {
+        self.verify_record(
+            encoded,
+            Some((ExpectedIncoming::Digest(digest), consumer_limit)),
             runner,
             basis,
             work,
@@ -224,7 +252,7 @@ impl PreparedQualifiedRecord {
     fn verify_record(
         &mut self,
         encoded: &[u8],
-        consumer: Option<(&[u8], RationalQuantity)>,
+        consumer: Option<(ExpectedIncoming<'_>, RationalQuantity)>,
         runner: &mut PreparedQualifiedQuantityBinary64,
         basis: ProjectionBasis<'_>,
         work: &mut ExactNumericWork,
@@ -250,7 +278,13 @@ impl PreparedQualifiedRecord {
             return Err(E::ArtifactMismatch);
         }
         let incoming = artifact("incoming")?;
-        if consumer.is_some_and(|(expected, _)| expected != incoming) {
+        if consumer
+            .as_ref()
+            .is_some_and(|(expected, _)| match expected {
+                ExpectedIncoming::Bytes(bytes) => *bytes != incoming,
+                ExpectedIncoming::Digest(digest) => *digest != incoming_digest(incoming),
+            })
+        {
             return Err(E::IncomingMismatch);
         }
         let replay = runner.execute(incoming, work).map_err(E::Computation)?;
