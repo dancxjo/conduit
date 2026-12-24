@@ -2,6 +2,11 @@ name: Measure tool acquisition
 on:
   workflow_dispatch:
     inputs:
+      validate-x86-application-map:
+        description: Standalone x86 application link diagnostic and map only (not product proof)
+        type: boolean
+        default: false
+        required: false
       validate-hosted-product:
         description: Run the real private Linux compiler-cache product recipe on Ubuntu instead of acquisition pairs
         type: boolean
@@ -27,7 +32,7 @@ env:
   CARGO_PROFILE_TEST_DEBUG: 0
 jobs:
   select:
-    if: ${{ !inputs.validate-hosted-product && !inputs.require-accepted-hosted-seed }}
+    if: ${{ !inputs.validate-x86-application-map && !inputs.validate-hosted-product && !inputs.require-accepted-hosted-seed }}
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
@@ -56,8 +61,41 @@ jobs:
       runner: ${{ matrix.runner }}
       source_sha: ${{ github.sha }}
 
+  x86-application-map:
+    if: inputs.validate-x86-application-map
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Require exclusive diagnostic selection
+        env:
+          HOSTED: ${{ inputs.validate-hosted-product }}
+          SEED: ${{ inputs.require-accepted-hosted-seed }}
+          SELECTION: ${{ inputs.targets }}
+        run: test "$HOSTED" = false && test "$SEED" = false && test "$SELECTION" = conduitos-x86_64
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.98.1
+        with:
+          targets: x86_64-unknown-none
+          components: rust-src
+      - name: Link exact source with unchanged application window and emit diagnostic map
+        run: bash tools/ci/pipeline/acquisition/x86-application-map.sh "$SOURCE_SHA" "$RUNNER_TEMP/conduit-x86-application-map-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+      - name: Retain standalone application map and failed-link evidence (not product)
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: diagnostic-x86-application-map
+          path: ${{ runner.temp }}/conduit-x86-application-map-${{ github.run_id }}-${{ github.run_attempt }}/diagnostic/
+          if-no-files-found: error
+          retention-days: 14
+
   hosted-product:
-    if: inputs.validate-hosted-product || inputs.require-accepted-hosted-seed
+    if: ${{ !inputs.validate-x86-application-map && (inputs.validate-hosted-product || inputs.require-accepted-hosted-seed) }}
     permissions:
       contents: read
       actions: read
