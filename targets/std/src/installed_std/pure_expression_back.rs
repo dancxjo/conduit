@@ -175,6 +175,13 @@ impl<'a> PureExpressionHost<'a> {
         })
     }
 
+    pub(super) fn qualified_replay_backing_bytes(&self) -> Option<usize> {
+        match &self.evaluator {
+            Evaluator::Qualified(prepared) => Some(prepared.retained_backing_bytes()),
+            _ => None,
+        }
+    }
+
     pub(super) fn execute(
         &mut self,
         input: &[u8],
