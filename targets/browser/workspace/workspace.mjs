@@ -118,6 +118,9 @@ export async function startApplication(application) {
     const inventory = readReviewedPlotInventory(host.runtime, source);
     const catalogSource = application.text('reviewed-plot-catalog');
     const catalog = readWorkspaceCatalog(catalogSource);
+    const replacementFor = resident => catalog.plots.find(plot =>
+      plot.previous?.checked_plot_id === resident.checked_plot_id &&
+      plot.previous?.source_document_id === resident.source_document_id);
     const tutorialPlot = catalog.plots.find(plot => plot.entry === 'tour');
     if (!tutorialPlot) throw new Error('The reviewed resident Tutorial Plot is absent');
     let handoff = null, handoffFailure = null;
@@ -364,6 +367,13 @@ export async function startApplication(application) {
       }
       activities.replaceChildren(...body.initial_plots.map(plot => {
         const button = document.createElement('button'); button.type = 'button';
+        const update = replacementFor(plot);
+        if (update && body.state === 'LULLED' && body.here_part_id) {
+          button.textContent = `Update ${update.title}`;
+          button.addEventListener('click', () => usePlot(update, body.workload_revision,
+            { Replace: { previous: update.previous } }).catch(fail));
+          return button;
+        }
         button.textContent = catalog.plots.find(item => item.checked_plot_id === plot.checked_plot_id)?.title ?? plot.name;
         button.dataset.checkedPlotId = plot.checked_plot_id;
         button.addEventListener('click', () => {
@@ -443,14 +453,14 @@ export async function startApplication(application) {
       } });
       showSelected();
     }
-    const usePlot = async (plot, expectedRevision) => {
+    const usePlot = async (plot, expectedRevision, edit = 'Install') => {
       if (editing) throw new Error('A body transition is already in progress');
       editing = true;
       try {
         const identity = { source_document_id: plot.source_document_id, checked_plot_id: plot.checked_plot_id };
         const installed = session.current().initial_plots.some(item => item.source_document_id === identity.source_document_id && item.checked_plot_id === identity.checked_plot_id);
         if (installed) await session.selectPlot(identity);
-        else await play.changeWorkset('Install', identity, expectedRevision);
+        else await play.changeWorkset(edit, identity, expectedRevision);
         selected = session.foreground()?.checked_plot_id;
         library.hide(); inspection.hidden = true;
         render();
@@ -517,6 +527,9 @@ export async function startApplication(application) {
     if (handoff && session.current()?.here_part_id) {
       await consumeWorkspaceHandoff({ host, applicationId: application.manifest.applicationId });
       await usePlot(handoff, session.current().workload_revision);
+    } else if (session.current()?.here_part_id && session.current().state === 'LULLED'
+        && session.current().initial_plots.some(replacementFor)) {
+      root.querySelector('#surface-guidance').textContent = 'A resident Plot has changed. Choose its update to use the reviewed version and wake this Body.';
     } else if (restored?.resume_wake && session.current()?.here_part_id && session.current().initial_plots.length) await play.wake();
     if (handoffFailure) fail(handoffFailure);
     globalThis.addEventListener('pagehide', () => { play?.close(); membership?.dispose(); });

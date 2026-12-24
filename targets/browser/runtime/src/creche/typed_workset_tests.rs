@@ -237,12 +237,25 @@ fn text_and_pattern_faces_plan_together_under_one_body() {
             sign_bytes: u32::from(limits.sign_items)
                 * core::mem::size_of::<conduit_kernel::KernelEvent>() as u32,
         };
-        let lowered = lower_local_fragment_set(
-            &fragments,
-            conduit_plan_lowering::lowering::FIXED_KERNEL_STORAGE_PROFILE,
-            bounds,
-        )
-        .unwrap();
+        assert!(fragments
+            .iter()
+            .flat_map(|fragment| &fragment.states)
+            .any(|state| { state.lifetime == conduit_core::StateLifetime::Body }));
+        assert!(matches!(
+            lower_local_fragment_set(
+                &fragments,
+                conduit_plan_lowering::lowering::FIXED_KERNEL_STORAGE_PROFILE,
+                bounds,
+            ),
+            Err(
+                conduit_plan_lowering::fragment_set::FragmentSetError::Fragment(
+                    conduit_plan_lowering::lowering::LoweringError::UnsupportedState(_)
+                )
+            )
+        ));
+        let profile = crate::installed_browser::typed_state::storage_profile();
+        let lowered = lower_local_fragment_set(&fragments, profile, bounds).unwrap();
+        assert!(lowered.state_slots > 0);
         let page_profile: serde_json::Value =
             serde_json::from_str(include_str!("../../../profiles/browser-page.profile.json"))
                 .unwrap();
@@ -254,12 +267,7 @@ fn text_and_pattern_faces_plan_together_under_one_body() {
             value_bytes: lowered.value_bytes - 1,
             ..bounds
         };
-        let refusal = lower_local_fragment_set(
-            &fragments,
-            conduit_plan_lowering::lowering::FIXED_KERNEL_STORAGE_PROFILE,
-            too_small,
-        )
-        .unwrap_err();
+        let refusal = lower_local_fragment_set(&fragments, profile, too_small).unwrap_err();
         assert!(matches!(
             refusal,
             conduit_plan_lowering::fragment_set::FragmentSetError::Capacity(_)

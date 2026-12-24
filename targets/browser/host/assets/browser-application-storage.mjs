@@ -189,7 +189,7 @@ export async function openBrowserApplicationStorage(applicationIdentity, applica
     }
   }
 
-  async function writeValue(key, encoding, value, valueBytes, immutable = false) {
+  async function writeValue(key, encoding, value, valueBytes, immutable = false, expected) {
     requireCurrent();
     exactText(key, "application storage key", MAXIMUM_KEY_BYTES);
     const transaction = database.transaction(STORE_NAME, "readwrite");
@@ -211,6 +211,22 @@ export async function openBrowserApplicationStorage(applicationIdentity, applica
       // cannot both admit the same generation, even from separate connections.
       transaction.abort();
       refuse("PublishedImmutable", "published application bytes cannot be replaced");
+    }
+    if (expected !== undefined) {
+      if (!current && records.some(record => record.key === key)) {
+        transaction.abort();
+        refuse("VersionMismatch", "retained application storage has an incompatible state version");
+      }
+      if (current && current.encoding !== "bytes") {
+        transaction.abort();
+        refuse("ValueKindMismatch", "application storage value is not bytes");
+      }
+      const matches = expected === null ? !current : current && current.valueBytes === expected.length
+        && new Uint8Array(current.value).every((byte, index) => byte === expected[index]);
+      if (!matches) {
+        transaction.abort();
+        refuse("StaleGeneration", "retained bytes changed before publication");
+      }
     }
     const nextCount = records.length + (current ? 0 : 1);
     const nextBytes = records.reduce((total, record) => total + record.valueBytes, 0)
@@ -318,7 +334,19 @@ export async function openBrowserApplicationStorage(applicationIdentity, applica
     return storeBytes(key, value, true);
   }
 
-  async function storeBytes(key, value, immutable) {
+  // Compare the entire prior generation inside the publication transaction.
+  // Null means absent. An empty generation is still a committed value.
+  async function compareExchangeBytes(key, expected, value) {
+    if (expected !== null) {
+      if (!(expected instanceof Uint8Array) || !(expected.buffer instanceof ArrayBuffer)) {
+        refuse("ValueEncoding", "expected generation must be bytes or null");
+      }
+      if (expected.byteLength > MAXIMUM_VALUE_BYTES) refuse("ValueBound", "expected generation exceeds its admitted bound");
+    }
+    return storeBytes(key, value, false, expected === null ? null : new Uint8Array(expected));
+  }
+
+  async function storeBytes(key, value, immutable, expected) {
     requireCurrent();
     exactText(key, "application storage key", MAXIMUM_KEY_BYTES);
     if (!(value instanceof Uint8Array) || !(value.buffer instanceof ArrayBuffer)) {
@@ -329,7 +357,7 @@ export async function openBrowserApplicationStorage(applicationIdentity, applica
       refuse("ValueBound", "application storage value exceeds its admitted bound");
     }
     const copy = value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength);
-    await writeValue(key, "bytes", copy, valueBytes, immutable);
+    await writeValue(key, "bytes", copy, valueBytes, immutable, expected);
   }
 
   async function deleteJson(key) {
@@ -384,6 +412,7 @@ export async function openBrowserApplicationStorage(applicationIdentity, applica
     readBytes,
     writeBytes,
     publishBytes,
+    compareExchangeBytes,
     deleteJson,
     clearApplication,
     close,

@@ -57,9 +57,9 @@ setBrowserSdkErrors({ PlanRefusalError, ResourceLossError, InvalidLifecycleError
 
 /** Validate the finite installed-executor disclosure without acquiring a Body. */
 export function checkedBrowserExecutionCapabilities(value) {
-  // The installed runtime discloses 129 executors including the PCM filter.
-  // A scoped Stem offer adds one. Membership has a separate inventory.
-  const maximumExecutionCapabilities = 129 + 1;
+  // The installed runtime discloses 130 executors, including PCM filtering and
+  // the typed document editor. A scoped Stem offer adds one. Membership is separate.
+  const maximumExecutionCapabilities = 130 + 1;
   if (value?.schema !== "conduit.browser/body-capabilities@1"
       || !Array.isArray(value.capability_ids)
       || value.capability_ids.length > maximumExecutionCapabilities

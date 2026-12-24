@@ -97,3 +97,22 @@ test("a retired editor request cannot regain authority on focus", async () => {
   assert.equal(area.readOnly, true);
   editor.close();
 });
+
+test("type-ahead cannot cross a different revision, different text, or focus loss", async () => {
+  for (const [revision, text, blur] of [["3", "a", false], ["2", "b", false], ["2", "a", true]]) {
+    const { editor, area, controller, event } = fixture();
+    const first = editor.next({ revision: "1", text: "" }, controller.signal);
+    area.value = "a";
+    area.setSelectionRange(1, 1, "none");
+    event("input");
+    await first;
+    event("keydown", { key: "b" });
+    if (blur) event("blur");
+    const second = editor.next({ revision, text }, controller.signal);
+    assert.equal(area.value, text);
+    assert.equal(area.dataset.editDisposition, "authoritative");
+    controller.abort();
+    await assert.rejects(second, /cancelled/);
+    editor.close();
+  }
+});

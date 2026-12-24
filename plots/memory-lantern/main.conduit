@@ -1,7 +1,7 @@
 plot memory_lantern {
-    message: text/edit-document(maximum-bytes = 256)
-    surface: face/editor("Message")
+    message: keep TextDocument({ revision: 0, text: "" }) <= 512B for life
+    view: face/edit-document("Message")
 
-    message.current >> surface.document
-    surface.edit >> message.edit
+    message.current >> view.document
+    view.next >> message.next
 }

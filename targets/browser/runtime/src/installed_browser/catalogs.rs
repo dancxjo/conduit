@@ -221,7 +221,12 @@ pub(crate) fn offers_for_expanded_pure_expressions(
     let mut offers = Vec::new();
     for gear in &expanded.gears {
         if let Some(offer) = super::typed_state::offer_for_expanded(gear)? {
-            offers.push(offer);
+            if !offers
+                .iter()
+                .any(|old: &CapabilityOffer| old.capability_id == offer.capability_id)
+            {
+                offers.push(offer);
+            }
             continue;
         }
         if !matches!(

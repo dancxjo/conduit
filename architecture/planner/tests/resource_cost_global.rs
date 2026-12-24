@@ -418,3 +418,6 @@ fn multiple_pools_of_one_class_defer_prefix_rejection_to_ordinary_plan() {
 
 #[path = "resource_cost_global/deadline.rs"]
 mod deadline;
+
+#[path = "resource_cost_global/oracle.rs"]
+mod oracle;

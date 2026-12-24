@@ -117,3 +117,57 @@ fn invalid_dynamic_bytes_refuse_before_staging_resources() {
         assert!(!destination.exists());
     }
 }
+
+#[test]
+fn shared_resource_storage_accepts_exact_bound_and_refuses_one_more_byte() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let template_bytes = include_bytes!("../assets/patchbay.application.template.json");
+    let template: Value = serde_json::from_slice(template_bytes).unwrap();
+    let workspace: Value = serde_json::from_slice(include_bytes!(
+        "../../workspace/workspace.application.template.json"
+    ))
+    .unwrap();
+    let resources = template["resources"].as_array().unwrap();
+    let declaration = resources
+        .iter()
+        .find(|entry| entry["role"] == "browser-resource-storage")
+        .unwrap();
+    let shared = workspace["resources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["role"] == "browser-resource-storage")
+        .unwrap();
+    let maximum = declaration["maximum_bytes"].as_u64().unwrap() as usize;
+    assert_eq!(maximum, 10_240);
+    assert_eq!(declaration["maximum_bytes"], shared["maximum_bytes"]);
+    assert_eq!(declaration["dependencies"], shared["dependencies"]);
+    assert_eq!(declaration["kind"], shared["kind"]);
+    let storage_path = declaration["path"].as_str().unwrap();
+    let mut sources = std::collections::BTreeMap::new();
+    for entry in resources {
+        let path = entry["path"].as_str().unwrap();
+        let bytes = match entry["source"].as_str().unwrap() {
+            "generated:theme" => conduit_browser_patchbay_workbench::application_look_css(),
+            "supplied:runtime" => b"\0asm\x01\0\0\0".to_vec(),
+            source => std::fs::read(root.join(source)).unwrap(),
+        };
+        sources.insert(path, bytes);
+    }
+    let seal = |sources: &std::collections::BTreeMap<&str, Vec<u8>>| {
+        conduit_browser_host::application_package::build_manifest(template_bytes, |path| {
+            sources.get(path).map(Vec::as_slice)
+        })
+    };
+    assert!(seal(&sources).is_ok());
+    let mut at_limit = sources[storage_path].clone();
+    assert!(at_limit.len() < maximum);
+    at_limit.resize(maximum, b' ');
+    sources.insert(storage_path, at_limit);
+    assert!(seal(&sources).is_ok());
+    sources.get_mut(storage_path).unwrap().push(b' ');
+    assert_eq!(
+        seal(&sources).unwrap_err(),
+        "browser application resource browser-resource-storage exceeds its admitted bound"
+    );
+}

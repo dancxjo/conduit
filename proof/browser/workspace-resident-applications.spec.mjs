@@ -145,7 +145,7 @@ test("resident canonical Patchbay inspects a typed subject and retains an unhand
   const cord = board.getByRole('button', { name: /^Cord current/ });
   await cord.press('Enter');
   await expect(inspector).toContainText('source-port: port/memory_lantern/message/output/current');
-  await expect(inspector).toContainText('sink-port: port/memory_lantern/surface/input/document');
+  await expect(inspector).toContainText('sink-port: port/memory_lantern/view/input/document');
   await board.getByRole('button', {name:'Linear view'}).click();
   await menu.locator(':scope > summary').click();
   const lantern = page.getByRole('navigation', { name: 'Your plots' })

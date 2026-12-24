@@ -22,6 +22,7 @@ pub(crate) mod ambient_home;
 pub(crate) mod ambient_home_route_tests;
 pub(crate) mod ambient_wallpaper;
 pub(crate) mod ambient_wallpaper_face;
+pub(crate) mod body_state;
 mod face;
 mod factory;
 mod final_normalized_pattern;

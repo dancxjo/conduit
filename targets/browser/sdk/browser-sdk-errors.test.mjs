@@ -44,15 +44,15 @@ test("external Body executor accepts semantic editing within its exact finite en
     "browser/kernel-text-edit-document@1", "browser/dom-text-editor@1",
     "browser/patchbay-accept-interaction@1", "browser/ambient-wallpaper@1",
     "browser/face-ambient-wallpaper@1", "browser/kernel-audio-apply-gain@1",
-    "browser/kernel-audio-low-pass-q14@1");
-  assert.equal(installed.length, 129);
+    "browser/kernel-audio-low-pass-q14@1", "browser/dom-edit-document@1");
+  assert.equal(installed.length, 130);
   const disclosure = { schema: "conduit.browser/body-capabilities@1", capability_ids: installed };
   const accepted = checkedBrowserExecutionCapabilities(disclosure);
   assert.deepEqual(accepted, installed);
   assert(Object.isFrozen(accepted));
   assert.notEqual(accepted, installed);
   assert.equal(checkedBrowserExecutionCapabilities({ ...disclosure,
-    capability_ids: [...installed, "browser/stem-prepare@1"] }).length, 130);
+    capability_ids: [...installed, "browser/stem-prepare@1"] }).length, 131);
   for (const invalid of [
     { ...disclosure, capability_ids: [...installed, "browser/stem-prepare@1", "capability/overflow"] },
     { ...disclosure, schema: "wrong" },
