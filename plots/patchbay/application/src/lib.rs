@@ -50,7 +50,9 @@ pub use interaction_contract::{
 mod resident_actions;
 mod resident_mask_face;
 pub use resident_actions::PatchbayFaceProjectionError;
+mod checked_reply;
 mod projected_open;
+pub use checked_reply::SourceInspectionRefusal;
 mod resident_canvas;
 mod resident_command;
 mod resident_execution;

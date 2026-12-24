@@ -58,8 +58,41 @@ pub(crate) struct JoinedLineObservation {
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct PlanningAuthority {
-    pub browser_audio: bool,
+    pub browser_audio: BrowserAudioAuthority,
 }
+/// Existing boolean requests cover both directions. A saved-Plot audition
+/// only authorizes the output and drain operations on the browser speaker.
+#[derive(Clone, Copy, Default, serde::Deserialize)]
+#[serde(from = "AudioRequest")]
+pub(crate) enum BrowserAudioAuthority {
+    #[default]
+    None,
+    Output,
+    Duplex,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum AudioRequest {
+    Legacy(bool),
+    Scoped(AudioScope),
+}
+#[derive(serde::Deserialize)]
+enum AudioScope {
+    #[serde(rename = "output-only")]
+    Output,
+}
+
+impl From<AudioRequest> for BrowserAudioAuthority {
+    fn from(request: AudioRequest) -> Self {
+        match request {
+            AudioRequest::Legacy(false) => Self::None,
+            AudioRequest::Legacy(true) => Self::Duplex,
+            AudioRequest::Scoped(AudioScope::Output) => Self::Output,
+        }
+    }
+}
+
 mod spore;
 pub(crate) use spore::{prepare_workspace_browser, prepare_workspace_physical};
 mod spore_target;

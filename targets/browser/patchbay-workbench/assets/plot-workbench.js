@@ -1,4 +1,6 @@
 // Maker-facing chrome over the current canonical snapshot. No graph or edit state lives here.
+import { audition } from "./plot-audition.js";
+
 function fact(face, subject, name) {
   const value = face.properties.find(item => item.subject === subject && item.name === name)?.value;
   return value?.Identity ?? value?.Text ?? value?.Count ?? value?.Flag ?? null;
@@ -47,7 +49,7 @@ export function selectionFacts(snapshot, subject) {
   return null;
 }
 
-export function installPlotWorkbench({ open, invoke, navigate, inspect }) {
+export function installPlotWorkbench({ open, invoke, navigate, inspect, bytes, saved }) {
   const heading = document.querySelector(".canvas-heading");
   const toolbar = document.createElement("div");
   toolbar.id = "maker-toolbar";
@@ -70,8 +72,52 @@ export function installPlotWorkbench({ open, invoke, navigate, inspect }) {
   const views = document.createElement("details"); views.id = "maker-views";
   const viewsLabel = document.createElement("summary"); viewsLabel.textContent = "Views and diagnostics";
   views.append(viewsLabel);
+  const playbackDetails = document.createElement("details");
+  const playbackLabel = document.createElement("summary");
+  playbackLabel.textContent = "Last audio preview";
+  const playbackFacts = document.createElement("pre");
+  playbackFacts.id = "audio-preview-evidence";
+  playbackDetails.append(playbackLabel, playbackFacts);
+  playbackDetails.hidden = true;
+  views.append(playbackDetails);
   new ResizeObserver(() => document.body.style.setProperty("--maker-heading-bottom", `${Math.ceil(heading.getBoundingClientRect().bottom + 8)}px`)).observe(heading);
   let current = null, pending = false, feedback = null, priorInteraction = null, makerEncounter = false;
+  let preview = null;
+  const matches = basis => current?.authoring?.source_revision === basis.source_revision &&
+    current.authoring.saved_revision === basis.saved_revision &&
+    current.authoring.source_document_id === basis.source_document_id &&
+    current.authoring.checked_plot_id === basis.checked_plot_id &&
+    current.authoring.expanded_plot_id === basis.expanded_plot_id &&
+    current.navigation?.cursor.place !== "Entrance";
+  function stopPreview() {
+    const active = preview;
+    preview = null;
+    const receipt = active?.session?.stop();
+    if (receipt?.disposition === "failed") throw new Error("Playback failed");
+  }
+  window.addEventListener("pagehide", stopPreview);
+  async function startPreview(basis) {
+    if (preview || !matches(basis)) throw new Error("The selected Plot changed");
+    const active = { basis };
+    preview = active;
+    try {
+      active.session = await audition({ bytes, saved, basis, current: () => preview === active && matches(basis),
+        observe(evidence) {
+          playbackFacts.textContent = JSON.stringify(evidence, null, 2);
+          playbackDetails.hidden = false;
+        },
+        finished(error) {
+          if (preview !== active) return;
+          preview = null;
+          feedback = error?.message ?? null;
+          render(current);
+        },
+      });
+    } catch (error) {
+      if (preview === active) preview = null;
+      throw error;
+    }
+  }
   function button(parent, key, label, run, unavailable = null) {
     let control = controls.get(key);
     if (!control) {
@@ -79,8 +125,9 @@ export function installPlotWorkbench({ open, invoke, navigate, inspect }) {
       control.dataset.makerAction = key; controls.set(key, control); parent.append(control);
     }
     control.textContent = label; control.disabled = pending || unavailable !== null;
-    control.title = unavailable ?? "";
+    control.title = unavailable ?? (key === "preview" ? "Play through a temporary browser Body using speaker output only" : "");
     control.onclick = async () => {
+      if (pending) return;
       pending = true; feedback = null; control.disabled = true;
       status.textContent = `${label} pending…`;
       try {
@@ -93,6 +140,9 @@ export function installPlotWorkbench({ open, invoke, navigate, inspect }) {
   }
   function render(snapshot) {
     current = snapshot;
+    if (preview && !matches(preview.basis)) {
+      try { stopPreview(); } catch (error) { feedback = error.message; }
+    }
     makerEncounter ||= snapshot.face.basis.body_id === null || !!snapshot.authoring;
     if (!makerEncounter) {
       document.body.dataset.makerMode = "legacy";
@@ -139,6 +189,14 @@ export function installPlotWorkbench({ open, invoke, navigate, inspect }) {
         document.body.dataset.paletteOpen = "true";
         document.querySelector("#toggle-palette").setAttribute("aria-expanded", "true");
       });
+      if (preview?.session) {
+        add("stop-preview", "Stop audio", stopPreview);
+      } else if (bytes?.length > 8 && snapshot.face.properties.some(item =>
+        item.name === "kind-id" && ["audio/continuous-play", "audio/play"].includes(item.value.Identity ?? item.value.Text))) {
+        const basis = snapshot.authoring;
+        add("preview", "Play saved audio", () => startPreview(basis),
+          basis.saved_revision === basis.source_revision ? null : "Save the Plot before playback");
+      }
       if (plot) add("inspect", "Inspect Plot", () => inspect(plot.identity));
     }
     const basis = snapshot.face.basis;
@@ -171,6 +229,10 @@ export function installPlotWorkbench({ open, invoke, navigate, inspect }) {
       : terminal ? `Play ${String(terminal).toLowerCase()} · ${signCount} execution Sign${signCount === 1 ? "" : "s"}. Inspect execution for the exact evidence.`
       : basis.active_play_id ? "Play active." : basis.plan_id ? "Plan ready. Choose Play Plot to execute."
       : basis.wake_id ? "Body awake. Choose Plan Plot to prepare execution." : "Body created. Wake is explicit.");
+    if (preview?.session && !feedback) {
+      status.textContent = "Playing saved audio in a temporary browser Body. Editing the Plot stops playback.";
+      status.title = preview.session.play.active_play_id;
+    } else status.removeAttribute("title");
     status.dataset.refused = String(feedback !== null);
   }
   return { render, notice(text, component) {

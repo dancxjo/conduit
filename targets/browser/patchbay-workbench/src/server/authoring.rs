@@ -9,6 +9,12 @@ use std::net::TcpStream;
 #[derive(Deserialize)]
 #[serde(tag = "query", rename_all = "kebab-case", deny_unknown_fields)]
 enum AuthoringQuery {
+    SavedSource {
+        revision: u64,
+        source_document_id: conduit_core::SourceDocumentId,
+        checked_plot_id: conduit_core::CheckedPlotId,
+        expanded_plot_id: ExpandedPlotId,
+    },
     Connections {
         revision: u64,
         expanded_plot_id: ExpandedPlotId,
@@ -77,6 +83,27 @@ impl PatchbayHtmlServer {
             .opened_plot_editor()
             .ok_or("no checked Plot is open")?;
         match query {
+            AuthoringQuery::SavedSource {
+                revision,
+                source_document_id,
+                checked_plot_id,
+                expanded_plot_id,
+            } => {
+                let view = editor.view();
+                if revision != view.revision || revision != view.saved_revision {
+                    return Err("Save the current Plot before playback".into());
+                }
+                let graph = editor
+                    .patchbay_graph_for_authoring(&view.open_plot)
+                    .map_err(|error| error.to_string())?;
+                if graph.source_document_id != source_document_id
+                    || graph.checked_plot_id != checked_plot_id
+                    || graph.expanded_plot_id != expanded_plot_id
+                {
+                    return Err("The saved Plot changed before playback".into());
+                }
+                Ok(serde_json::json!({ "source": view.source, "entry": view.open_plot }))
+            }
             AuthoringQuery::Connections {
                 revision,
                 expanded_plot_id,
