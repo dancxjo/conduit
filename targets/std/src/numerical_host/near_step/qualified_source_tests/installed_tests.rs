@@ -89,7 +89,7 @@ fn installed_qualified_kernel_replays_cancellation_sensitive_arithmetic() {
         qualified::PROFILE
     );
     let supplier = incoming("0.1Hz", "0.001Hz", NearQuantityAlgorithm::Binary32);
-    let input = supplier.state.encoding.encoded().to_vec();
+    let input = supplier.state.encoding.encoded();
     let mut outputs = Outputs(Vec::with_capacity(1));
     let report = host
         .run_external_plot_to(
@@ -97,7 +97,7 @@ fn installed_qualified_kernel_replays_cancellation_sensitive_arithmetic() {
             &[ExternalForeInput {
                 front_port_id: "value".into(),
                 track: ConnectionTrack::Payload,
-                bytes: input,
+                bytes: input.to_vec(),
             }],
             &mut outputs,
             &mut Vec::new(),
@@ -118,15 +118,33 @@ fn installed_qualified_kernel_replays_cancellation_sensitive_arithmetic() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     let mut reader = crate::numerical_fore::PreparedQualifiedRecord::new(32768).unwrap();
+    let tolerance = |value| {
+        RationalQuantity::from_quantity(Quantity::parse_plot_literal(value).unwrap(), &mut work())
+            .unwrap()
+    };
+    let basis = qualified::qualified_basis(&identity);
     let value = reader
-        .verify(
+        .verify_with_incoming(
             &outputs.0[0],
+            input,
+            tolerance("0.2Hz"),
             &mut consumer,
-            qualified::qualified_basis(&identity),
+            basis,
             &mut work(),
         )
         .unwrap();
     assert_eq!(value.coordinate().bits(), 0);
+    assert_eq!(
+        reader.verify_with_incoming(
+            &outputs.0[0],
+            input,
+            tolerance("0.01Hz"),
+            &mut consumer,
+            basis,
+            &mut work(),
+        ),
+        Err(crate::numerical_fore::QualifiedRecordRefusal::InsufficientTolerance)
+    );
     let PortableExpressionOperation::QualifiedQuantity { output, .. } = &program.root.operation
     else {
         panic!()

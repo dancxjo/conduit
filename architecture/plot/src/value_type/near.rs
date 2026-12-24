@@ -18,10 +18,23 @@ pub(super) fn qualification(
         return Err(StructuredInfoRefusal::WrongType);
     }
     let source_kind = checked_value_kind(base.trim(), catalog)?;
-    let limit = Quantity::parse_plot_literal(tolerance.trim())
-        .map_err(|_| StructuredInfoRefusal::WrongType)?;
+    let tolerance = tolerance.trim();
+    let (schema_name, tolerance, maximum_bytes) = match tolerance.split_once(char::is_whitespace) {
+        Some(("computed", limit)) => (
+            COMPUTED_OUTPUT,
+            limit.trim(),
+            conduit_core::MAXIMUM_STRUCTURED_CANONICAL_BYTES,
+        ),
+        _ => (
+            "NearQuantity",
+            tolerance,
+            conduit_core::NEAR_QUANTITY_EVIDENCE_MAX_BYTES,
+        ),
+    };
+    let limit =
+        Quantity::parse_plot_literal(tolerance).map_err(|_| StructuredInfoRefusal::WrongType)?;
     let schema = catalog
-        .structured_type("NearQuantity")
+        .structured_type(schema_name)
         .ok_or(StructuredInfoRefusal::WrongType)?
         .clone();
     let constraint = ValueConstraint::NearQuantity {
@@ -31,7 +44,7 @@ pub(super) fn qualification(
     };
     CheckedValueContract::new(
         schema.profile()?.value_kind().clone(),
-        conduit_core::NEAR_QUANTITY_EVIDENCE_MAX_BYTES as u32,
+        maximum_bytes as u32,
         alloc::vec![constraint.clone()],
     )
     .map_err(|_| StructuredInfoRefusal::WrongType)?;
@@ -71,8 +84,8 @@ pub(super) fn checked_refinements(
     Ok((maximum, constraints))
 }
 
-// This registration is a checking profile, never a Source-visible type alias.
-// Keep the legacy qualification for inputs and identity/pass-through outputs.
+// The computed qualifier opts into this schema without exposing its registry key.
+// Plain near keeps its existing direct evidence schema.
 const COMPUTED_OUTPUT: &str = "@qualified-arithmetic-output";
 impl StartupCatalog {
     pub fn install_qualified_arithmetic_output(

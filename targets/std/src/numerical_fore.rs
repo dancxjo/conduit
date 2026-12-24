@@ -10,6 +10,7 @@ use crate::numerical_host::near_step::NEAR_NUMERICAL_WORK;
 pub use crate::numerical_host::near_step::{
     NearRefusal, NumericalProjectionReplay, NumericalReplayWork, ProjectionFrames,
 };
+pub use crate::numerical_host::qualified::PreparedQualifiedReplay;
 use crate::{
     body_execution::{BodyForeOutputAdapter, BodyRunReport, BodyRunRequest},
     BodyLiveForeAdmission, BodyLiveForeQueue, ExternalForeDelivery, RunControl,

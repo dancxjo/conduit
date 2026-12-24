@@ -121,3 +121,93 @@ fn installed_routes_are_opt_in_bounded_and_correlated() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn installed_qualified_cancellation_routes_and_independently_replays() {
+    struct Scratch(std::path::PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let root =
+        std::env::temp_dir().join(format!("conduit-qualified-routed-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let root = Scratch(root);
+    let source = include_str!("fixtures/qualified_cancellation.conduit");
+    let path = root.0.join("main.conduit");
+    let run = |name: &str, source: &str, budget: usize| {
+        fs::write(&path, source).unwrap();
+        let artifacts = root.0.join(name);
+        let output = Command::new(env!("CARGO_BIN_EXE_conduit"))
+            .arg("run")
+            .arg(&path)
+            .arg("--artifacts")
+            .arg(&artifacts)
+            .arg("--routed-bytes")
+            .arg(budget.to_string())
+            .output()
+            .unwrap();
+        (output, artifacts)
+    };
+    let route_budget = 64 * 1024 * 1024;
+    let (broad, artifacts) = run("broad", source, route_budget);
+    assert!(
+        broad.status.success(),
+        "{}",
+        String::from_utf8_lossy(&broad.stderr)
+    );
+    assert!(String::from_utf8_lossy(&broad.stdout).contains("certified"));
+    let fresh = inspect(&artifacts.join("routes.json"));
+    assert!(
+        fresh.status.success(),
+        "{}",
+        String::from_utf8_lossy(&fresh.stderr)
+    );
+    let replay = String::from_utf8(fresh.stdout).unwrap();
+    assert!(replay.contains("verified qualified replay input Sign"));
+    assert!(replay.contains("binary64 0000000000000000"));
+    assert!(replay.contains("representation binary32"));
+
+    let tight_source = source.replace("near computed 0.2Hz", "near computed 0.01Hz");
+    let (tight, _) = run("tight", &tight_source, route_budget);
+    assert!(!tight.status.success());
+    assert!(!String::from_utf8_lossy(&tight.stdout).contains("certified"));
+    let diagnostic = String::from_utf8_lossy(&tight.stderr);
+    assert!(diagnostic.contains("114"), "{diagnostic}");
+
+    let legacy_source = source.replace("near computed 0.2Hz <= 32768B", "near 0.2Hz");
+    let (legacy, _) = run("legacy", &legacy_source, route_budget);
+    assert!(!legacy.status.success());
+    assert!(String::from_utf8_lossy(&legacy.stderr).contains("CND-FRM-045"));
+
+    let exact_source = tight_source.replace("= (0.1Hz)", "= (0Hz)");
+    let (exact, artifacts) = run("exact", &exact_source, route_budget);
+    assert!(
+        exact.status.success(),
+        "{}",
+        String::from_utf8_lossy(&exact.stderr)
+    );
+    assert!(String::from_utf8_lossy(&exact.stdout).contains("exact"));
+    let exact_replay = inspect(&artifacts.join("routes.json"));
+    assert!(
+        exact_replay.status.success(),
+        "{}",
+        String::from_utf8_lossy(&exact_replay.stderr)
+    );
+    assert!(String::from_utf8_lossy(&exact_replay.stdout).contains("binary64 0000000000000000"));
+
+    let outside_allowance = source.replace("= (0.1Hz)", "= (0.5Hz)");
+    let (outside, _) = run("outside", &outside_allowance, route_budget);
+    assert!(!outside.status.success());
+    let diagnostic = String::from_utf8_lossy(&outside.stderr);
+    assert!(
+        diagnostic.contains("214") && diagnostic.contains("main/computation"),
+        "{diagnostic}"
+    );
+
+    let (pressure, artifacts) = run("pressure", source, 1);
+    assert!(!pressure.status.success());
+    assert!(!String::from_utf8_lossy(&pressure.stdout).contains("certified"));
+    assert!(!artifacts.exists());
+}

@@ -313,7 +313,9 @@ fn computation_profile_preserves_identity_and_changes_only_arithmetic_output() {
         .install_qualified_arithmetic_output(qualified_near_quantity_type())
         .unwrap();
     for (body, computed) in [(".", false), ("(. + 1Hz)", true)] {
-        let source=format!("plot example (\n >> input: Frequency near 0.01Hz\n result: Frequency near 0.2Hz >>\n) = {body}\n");
+        let source = format!(
+            "plot example (\n >> input: Frequency near 0.01Hz\n result: Frequency near 0.2Hz >>\n) = {body}\n"
+        );
         let checked = check_syntax_document(&parse_syntax_document(&source), &startup).unwrap();
         let front = checked.plots[0].checked_front();
         let expected = if computed {
@@ -331,4 +333,25 @@ fn computation_profile_preserves_identity_and_changes_only_arithmetic_output() {
         );
         expand_canonical_plot_for_authoring(&checked, "example", &profile).unwrap();
     }
+}
+
+#[test]
+fn computed_fore_explicitly_selects_the_qualified_schema() {
+    let mut startup = StartupCatalog::new();
+    let mut profiles = ProfileCatalog::new();
+    install_numerical_catalogs(&mut startup, &mut profiles).unwrap();
+    startup
+        .install_qualified_arithmetic_output(qualified_near_quantity_type())
+        .unwrap();
+
+    let source = "plot consumer (\n >> input: Frequency near computed 0.2Hz <= 32768B\n) {\n}\n";
+    let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
+    let front = checked.plots[0].checked_front();
+    assert_eq!(
+        &front.inputs()[0].value_kind,
+        qualified_near_quantity_type()
+            .profile()
+            .unwrap()
+            .value_kind()
+    );
 }

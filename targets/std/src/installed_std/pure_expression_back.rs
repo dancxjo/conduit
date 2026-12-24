@@ -24,6 +24,7 @@ pub(super) static FILTER_FACTORY: BackFactory = BackFactory {
 };
 
 pub(super) use conduit_semantic_catalog::PureExpressionBack;
+pub(super) mod qualified_cord;
 
 pub(super) struct PureExpressionHost<'a> {
     guards: Option<native::Guards<'a>>,
@@ -34,6 +35,7 @@ pub(super) struct PureExpressionHost<'a> {
 enum Evaluator {
     Ordinary(Box<conduit_plot::PreparedPortableExpressionEvaluator>),
     Qualified(Box<qualified::Prepared>),
+    QualifiedConsumer(Box<conduit_plot::PreparedPortableExpressionEvaluator>),
 }
 impl Evaluator {
     fn evaluate(
@@ -43,6 +45,9 @@ impl Evaluator {
         match self {
             Self::Ordinary(e) => e.evaluate(input),
             Self::Qualified(e) => e.execute(input),
+            Self::QualifiedConsumer(_) => {
+                Err(conduit_plot::PortableExpressionEvaluationRefusal::InvalidInput)
+            }
         }
     }
 }
@@ -101,6 +106,18 @@ impl<'a> PureExpressionHost<'a> {
             return Ok(Self {
                 guards: None,
                 evaluator: Evaluator::Qualified(Box::new(qualified::Prepared::new(&program)?)),
+                filter_output: None,
+            });
+        }
+        if placement.execution_profile_id.as_str() == qualified::CONSUMER_PROFILE {
+            let body = qualified::consumer_body(&program)?;
+            return Ok(Self {
+                guards: None,
+                evaluator: Evaluator::QualifiedConsumer(Box::new(
+                    conduit_plot::PreparedPortableExpressionEvaluator::new(&body).map_err(
+                        |error| format!("prepare qualified consumer evaluator: {error:?}"),
+                    )?,
+                )),
                 filter_output: None,
             });
         }
@@ -182,6 +199,22 @@ impl<'a> PureExpressionHost<'a> {
         Ok(result)
     }
 
+    pub(super) fn execute_with_custody(
+        &mut self,
+        input: &[u8],
+        node: usize,
+        value: conduit_kernel::ValueRef,
+        custody: &mut qualified_cord::Custody,
+    ) -> Result<&[u8], conduit_plot::PortableExpressionEvaluationRefusal> {
+        if custody.verify(node, value, input)? {
+            return match &mut self.evaluator {
+                Evaluator::QualifiedConsumer(evaluator) => evaluator.evaluate(input),
+                _ => Err(conduit_plot::PortableExpressionEvaluationRefusal::InvalidProgram),
+            };
+        }
+        self.execute(input)
+    }
+
     pub(super) fn execute_filter(
         &mut self,
         input: &[u8],
@@ -244,6 +277,14 @@ fn validate_placement(
             || placement.realization_properties != expected.realization_properties
         {
             return Err("qualified arithmetic binding differs from checked offer".into());
+        }
+        expected
+    } else if qualified::consumer_contract(program).is_some() {
+        let expected = qualified::consumer_offer(program, temporal)?;
+        if placement.capability_id != expected.capability_id
+            || placement.realization_properties != expected.realization_properties
+        {
+            return Err("qualified consumer selection differs from its checked offer".into());
         }
         expected
     } else if automatic {

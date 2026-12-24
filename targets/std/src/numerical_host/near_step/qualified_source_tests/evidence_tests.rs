@@ -309,13 +309,27 @@ fn staged_record_replays_every_field_and_refuses_short_output_without_growth() {
     let basis = input(&result, &target, &facts).basis;
     let mut writer = PreparedQualifiedRecord::new(MAXIMUM_STRUCTURED_CANONICAL_BYTES).unwrap();
     let mut reader = PreparedQualifiedRecord::new(MAXIMUM_STRUCTURED_CANONICAL_BYTES).unwrap();
+    let tolerance = |literal| {
+        RationalQuantity::from_quantity(Quantity::parse_plot_literal(literal).unwrap(), &mut work())
+            .unwrap()
+    };
+    let broad = tolerance("0.15Hz");
+    let tight = tolerance("0.01Hz");
     let guard = crate::allocation_probe::begin();
     let bytes = writer.stage(&result, basis).unwrap();
     assert_eq!(
-        reader.verify(bytes, &mut consumer, basis, &mut work()),
+        reader.verify_with_incoming(bytes, frame, broad, &mut consumer, basis, &mut work()),
         Ok(target)
     );
     assert_eq!(guard.finish(), 0);
+    assert_eq!(
+        reader.verify_with_incoming(bytes, &[], broad, &mut consumer, basis, &mut work()),
+        Err(E::IncomingMismatch)
+    );
+    assert_eq!(
+        reader.verify_with_incoming(bytes, frame, tight, &mut consumer, basis, &mut work()),
+        Err(E::InsufficientTolerance)
+    );
     assert!(reader.prepared_heap_bytes() >= bytes.len());
     let mut short = PreparedQualifiedRecord::new(bytes.len() - 1).unwrap();
     assert_eq!(short.stage(&result, basis), Err(E::Extent));
