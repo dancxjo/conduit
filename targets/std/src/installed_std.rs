@@ -35,6 +35,7 @@ pub(crate) use enclosure_back::{offer as enclosure_offer, owns_offer as owns_enc
 pub(crate) use enclosure_comparison_back::{
     offer as enclosure_comparison_offer, owns_offer as owns_enclosure_comparison_offer,
     validate_fragment as validate_enclosure_comparison_fragment,
+    validate_result_routes as validate_enclosure_comparison_result_routes,
 };
 mod count_backs;
 mod creche_back;

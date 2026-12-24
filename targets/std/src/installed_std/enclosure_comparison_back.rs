@@ -40,7 +40,21 @@ fn require_fragment(
     Err("enclosure comparison preparation requires both sealed producer Cords".into())
 }
 
+pub(crate) fn validate_result_routes(fragment: &PlanFragment) -> Result<(), String> {
+    // Reject permanent route shortage across the entire fragment before
+    // preparing either verifier or reconstituting the selected offers.
+    for gear in fragment
+        .placements
+        .iter()
+        .filter(|gear| gear.implementation_id.as_str() == IMPLEMENTATION)
+    {
+        validate_output_extent(fragment, gear)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn validate_fragment(fragment: &PlanFragment) -> Result<(), String> {
+    validate_result_routes(fragment)?;
     let mut retained = 0usize;
     for gear in fragment
         .placements
@@ -55,6 +69,35 @@ pub(crate) fn validate_fragment(fragment: &PlanFragment) -> Result<(), String> {
         for producer in enclosure_producers(fragment, gear)? {
             super::enclosure_back::admitted_requirements(producer)?;
         }
+    }
+    Ok(())
+}
+
+fn validate_output_extent(fragment: &PlanFragment, gear: &PlannedGear) -> Result<(), String> {
+    let [output] = gear.outputs.as_slice() else {
+        return Err("enclosure comparison requires exactly one result outlet".into());
+    };
+    let underfunded = |items, bytes| items == 0 || bytes < ENCLOSURE_COMPARE_OUTPUT_MAX_BYTES;
+    let short_cord = fragment.connections.iter().any(|cord| {
+        cord.source_placement_id == gear.placement_id
+            && cord.source_port_id == output.port_id
+            && cord.track == ConnectionTrack::Payload
+            && cord.temporal == PortTemporal::Value
+            && underfunded(cord.item_capacity, cord.byte_capacity)
+    });
+    if short_cord {
+        return Err("enclosure comparison result Cord lacks its reserved extent".into());
+    }
+    let short_fore = fragment.fore_ports.iter().any(|fore| {
+        fore.direction == PortDirection::Output
+            && fore.placement_id == gear.placement_id
+            && fore.gear_port_id == output.port_id
+            && fore.track == ConnectionTrack::Payload
+            && fore.temporal == PortTemporal::Value
+            && underfunded(fore.item_capacity, fore.byte_capacity)
+    });
+    if short_fore {
+        return Err("enclosure comparison result Fore lacks its reserved extent".into());
     }
     Ok(())
 }
@@ -138,6 +181,7 @@ pub(super) fn prepare(
     gear: &PlannedGear,
     checked_encloser: impl Fn(&PlannedGear) -> Result<MathematicalEnclosureRequirements, String>,
 ) -> Result<EnclosureComparisonBack, String> {
+    validate_output_extent(fragment, gear)?;
     verify_placement(gear)?;
     let [left, right] = enclosure_producers(fragment, gear)?;
     let schema = mathematical_enclosure_type();
@@ -224,3 +268,7 @@ fn hex(bytes: [u8; 32]) -> String {
     }
     result
 }
+
+#[cfg(test)]
+#[path = "enclosure_comparison_back_tests.rs"]
+mod tests;

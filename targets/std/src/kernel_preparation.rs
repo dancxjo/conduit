@@ -139,6 +139,7 @@ impl KernelResourceLedger {
             return Err("local workload partition count exceeds the admitted profile".into());
         }
         for (index, (fragment, _)) in partitions.iter().enumerate() {
+            crate::installed_std::validate_enclosure_comparison_result_routes(fragment)?;
             if partitions[..index].iter().any(|(prior, _)| {
                 prior.plan_id == fragment.plan_id && prior.fragment_id == fragment.fragment_id
             }) {

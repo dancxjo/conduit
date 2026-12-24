@@ -42,9 +42,6 @@ impl EnclosureComparisonBack {
         {
             return Err("invalid enclosure comparison extent or work grant");
         }
-        // Every admitted alternative fits after this conservative readiness
-        // check. The property ceiling need not be filled merely to emit it.
-        let maximum_output_bytes = outputs.iter().map(Vec::len).max().unwrap() as u32;
         let back = Self {
             comparator: Box::new(comparator),
             outputs,

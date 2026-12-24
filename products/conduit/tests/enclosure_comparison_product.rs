@@ -132,7 +132,9 @@ fn installed_refusals_preserve_witness_width_and_correlation_boundaries() {
 }
 
 #[test]
-fn installed_comparison_distinguishes_exact_decimal_from_ieee_denotation() {
+fn installed_comparison_distinguishes_decimal_from_its_represented_rational() {
+    // Both producers use exact mathematical values. The second literal
+    // denotes the rational of binary64 bits 0x3fb999999999999a.
     let source = SOURCE
         .replace(
             "value:pi,maximum-error:0.000000000001",

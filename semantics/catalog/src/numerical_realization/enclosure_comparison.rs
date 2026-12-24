@@ -3,6 +3,8 @@ use super::*;
 
 pub const ENCLOSURE_COMPARE_KIND: &str = "math/compare-enclosures";
 pub const ENCLOSURE_COMPARE_INPUTS: [&str; 4] = ["left", "left-source", "right", "right-source"];
+/// Fixed reservation per result route. Frames may be smaller, but a receiver
+/// must reserve this whole extent for any outcome before Play starts.
 pub const ENCLOSURE_COMPARE_OUTPUT_MAX_BYTES: u32 = 512;
 const REQUEST_MAX_BYTES: u32 = 4096;
 const REQUEST_TYPE: &str = "EnclosureComparisonRequest";
