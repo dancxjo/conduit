@@ -1,48 +1,10 @@
-# Declared input only. The seed supplies a trigger, never the reading.
-type DeclaredRange = {
-    reading: Quantity
-    half-width: Quantity
-    resolution: Quantity
-    lineage: Text <= 64B
-    clock: Text <= 64B
-    tick: U64
-    calibration: Text <= 64B
-}
-
-plot declare-range (
-    >> trigger: MathematicalValue
-    result: DeclaredRange >>
-) = ({reading: 0.3m, half-width: 0.05m, resolution: 0.01m, lineage: "sample/1", clock: "declared-clock", tick: 42, calibration: "scale/2"})
-
-plot double-range (
-    >> input: DeclaredRange
-    result: DeclaredRange >>
-) = ({reading: 2 * .reading, half-width: 2 * .half-width, resolution: 2 * .resolution, lineage: .lineage, clock: .clock, tick: .tick, calibration: .calibration})
-
-plot explain-range (
-    >> input: DeclaredRange
-    result: Text >>
-) = ((.reading == 0.6m && .half-width == 0.10m && .resolution == 0.02m && .lineage == "sample/1" && .clock == "declared-clock" && .tick == 42 && .calibration == "scale/2") ? "0.6m +/- 0.10m" : "wrong")
-
-plot explain-rounding (
-    >> input: NearQuantity
-    result: Text >>
-) = ((.source == 3 / 5 && .maximum-error == 1 / 41943040) ? "binary32 error retained" : "wrong")
-
-plot main {
-    seed: math/realize(request={value:0,maximum-error:0})
-    original: declare-range
-    scaled: double-range
-    check: explain-range
-    projected: math/near(limit=0.000001m)
-    rounding: explain-rounding
-    reading: face/text("Declared range")
-    error: face/text("Computation")
-    seed.result >> (.source) >> original.trigger
-    original.result >> scaled.input
-    scaled.result >> check.input
-    scaled.result >> (.reading) >> projected.value
-    projected.result >> rounding.input
-    check.result >> reading
-    rounding.result >> error
+# One caller-supplied declared observation including its clock and lineage.
+# The selected operation checks the source-specific calibration and request.
+plot scaled-observation (
+    >> sample: DeclaredDistance <= 8192B
+    result: ProjectedDistance <= 16384B >>
+) {
+    scale: data/double-declared-distance(half-width=0.05m, limit=0.000001m, reading=0.3m, resolution=0.01m)
+    sample >> scale.sample
+    scale.result >> result
 }.

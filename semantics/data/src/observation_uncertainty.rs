@@ -14,6 +14,9 @@ use conduit_core::{
 };
 use conduit_plot::rust_binding::{BoundedBytes, BoundedSequence, NativeRustBinding};
 
+mod wire;
+pub use wire::*;
+
 pub const DECLARED_DISTANCE: &str = "data/declared-distance-sample@1";
 pub const DOUBLE_DISTANCE: &str = "data/exact-double-distance@1";
 
@@ -51,6 +54,15 @@ pub fn distance_payload(
         return Err(Refusal::NegativeBound);
     }
     if resolution.coefficient() <= 0 {
+        return Err(Refusal::Resolution);
+    }
+    // Nearest-step declared acquisition. This is a necessary lower bound,
+    // not an assertion that the sensor was physically calibrated.
+    if exact_double(bound)?
+        .compare(resolution)
+        .map_err(|_| Refusal::Resolution)?
+        .is_lt()
+    {
         return Err(Refusal::Resolution);
     }
     let mut bytes = sample.clone().encode().map_err(|_| Refusal::Payload)?;
@@ -198,15 +210,7 @@ impl<'a> ScaledDistance<'a> {
         limit: RationalQuantity,
         work: &mut ExactNumericWork,
     ) -> Result<DistanceProjection, Refusal> {
-        let nominal = RationalQuantity::from_quantity(self.sample.value, work)
-            .map_err(Refusal::NumericalInput)?;
-        let numeric = PreparedQuantityBinary32Projection::prepare(
-            nominal,
-            Binary32Rounding::NearestTiesEven,
-            limit,
-            work,
-        )
-        .map_err(Refusal::Projection)?;
+        let numeric = project_nominal(self.sample.value, limit, work)?;
         Ok(DistanceProjection {
             observation: self.derived.identity,
             numeric,
@@ -250,4 +254,21 @@ impl DistanceProjection {
     pub fn numeric(&self) -> &PreparedQuantityBinary32Projection {
         &self.numeric
     }
+}
+
+fn project_nominal(
+    reading: Quantity,
+    limit: RationalQuantity,
+    work: &mut ExactNumericWork,
+) -> Result<PreparedQuantityBinary32Projection, Refusal> {
+    let nominal =
+        RationalQuantity::from_quantity(reading, work).map_err(Refusal::NumericalInput)?;
+    let numeric = PreparedQuantityBinary32Projection::prepare(
+        nominal,
+        Binary32Rounding::NearestTiesEven,
+        limit,
+        work,
+    )
+    .map_err(Refusal::Projection)?;
+    Ok(numeric)
 }

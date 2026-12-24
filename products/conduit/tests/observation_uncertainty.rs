@@ -196,6 +196,8 @@ fn invalid_metadata_and_nonmatching_payloads_fail_closed() {
         (Some("1s"), Refusal::UnitOrRole),
         (Some("1°C"), Refusal::UnitOrRole),
         (Some("0.04m"), Refusal::Payload),
+        (Some("0.004m"), Refusal::Resolution),
+        (Some("0m"), Refusal::Resolution),
     ] {
         let mut d = Declaration::new(42);
         d.sample.uncertainty = uncertainty.map(q);
@@ -240,68 +242,5 @@ fn confidence_numerical_certificate_and_sample_are_not_interchangeable() {
     assert_ne!(confidence.value_type(), numerical.value_type());
 }
 
-#[test]
-fn product_projects_only_the_scaled_nominal() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/numerical_scaled_observation.conduit");
-    let directory =
-        std::env::temp_dir().join(format!("conduit-scaled-observation-{}", std::process::id()));
-    std::fs::create_dir(&directory).unwrap();
-    let report = directory.join("report.json");
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_conduit"))
-        .arg("run")
-        .arg(path)
-        .arg("--await-terminal")
-        .arg("--report")
-        .arg(&report)
-        .output()
-        .unwrap();
-    let bytes = std::fs::read(&report);
-    if bytes.is_ok() {
-        std::fs::remove_file(&report).unwrap();
-    }
-    std::fs::remove_dir(directory).unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    assert!(
-        stdout.contains("Declared range: 0.6m +/- 0.10m"),
-        "{stdout}"
-    );
-    assert!(
-        stdout.contains("Computation: binary32 error retained"),
-        "{stdout}"
-    );
-    let report: serde_json::Value = serde_json::from_slice(&bytes.unwrap()).unwrap();
-    assert_eq!(report["plans"].as_array().unwrap().len(), 1);
-    assert_eq!(report["plays"].as_array().unwrap().len(), 1);
-    let plan: conduit_core::Plan = serde_json::from_value(report["plans"][0].clone()).unwrap();
-    assert!(conduit_core::verify_plan(&plan));
-    assert_eq!(
-        plan.source_document_id,
-        conduit_plot::parse_syntax_document(include_str!(
-            "fixtures/numerical_scaled_observation.conduit"
-        ))
-        .source_document_id()
-    );
-    let observations: Vec<conduit_core::Observation> =
-        serde_json::from_value(report["observations"].clone()).unwrap();
-    assert!(matches!(
-        observations.last().map(|o| &o.kind),
-        Some(conduit_core::ObservationKind::PlanTerminal {
-            disposition: conduit_core::TerminalDisposition::Completed
-        })
-    ));
-    assert!(observations
-        .iter()
-        .all(|o| o.plan_id.as_ref() == Some(&plan.plan_id) && o.active_play_id.is_some()));
-    assert!(plan
-        .fragments
-        .iter()
-        .flat_map(|f| &f.placements)
-        .any(|g| g.kind_id.as_str() == "math/near"
-            && g.execution_profile_id.as_str() == "std/quantity-near-binary32-single-round@1"));
-}
+#[path = "observation_uncertainty/route.rs"]
+mod route;
