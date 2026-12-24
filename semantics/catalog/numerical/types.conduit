@@ -9,6 +9,10 @@ type QuantityCoordinateEvidence = {
     projection-evidence-tail: Bytes <= 65536B
 }
 
+type AngularFrequencyEvidence = {
+    transformation: Bytes <= 65536B
+}
+
 type NumericalRequest = {
     value: MathematicalValue
     maximum-error: MathematicalValue

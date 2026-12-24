@@ -13,10 +13,22 @@ pub struct QuantityCoordinateBack {
     staged: bool,
     complete: bool,
 }
+enum Operation {
+    Coordinates(PreparedQuantityCoordinateConversion),
+    Cyclic(PreparedCyclicFrequency),
+}
+impl Operation {
+    fn extra_bytes(&self) -> usize {
+        match self {
+            Self::Coordinates(c) => c.retained_payload_bytes() - core::mem::size_of_val(c),
+            Self::Cyclic(c) => c.retained_payload_bytes() - core::mem::size_of_val(c),
+        }
+    }
+}
 struct State {
     target: Unit,
     profile: QuantityValueProfile,
-    converter: PreparedQuantityCoordinateConversion,
+    operation: Operation,
     output: Vec<u8>,
     output_len: usize,
     evidence: Vec<u8>,
@@ -47,25 +59,63 @@ impl QuantityCoordinateBack {
         Self::for_profile(target, QuantityValueProfile::Mathematical)
     }
     pub fn for_profile(target: Unit, profile: QuantityValueProfile) -> Result<Self, String> {
+        Self::prepare(target, profile, false)
+    }
+    pub fn cyclic(target: Unit) -> Result<Self, String> {
+        if target != Unit::TurnPerSecond && target != Unit::RadianPerSecond {
+            return Err("physical/angular-frequency-unit-required@1".into());
+        }
+        Self::prepare(target, QuantityValueProfile::Exact, true)
+    }
+    fn prepare(target: Unit, profile: QuantityValueProfile, cyclic: bool) -> Result<Self, String> {
         Ok(Self {
             state: Box::new(State {
                 target,
                 profile,
-                converter: PreparedQuantityCoordinateConversion::new(500000, COORDINATE_WORK)
-                    .map_err(|why| format!("coordinates/converter-preparation@1: {why:?}"))?,
-                output: vec![0; profile.maximum_encoded_bytes()],
+                operation: if cyclic {
+                    Operation::Cyclic(
+                        PreparedCyclicFrequency::new(500000)
+                            .map_err(|why| format!("frequency/preparation@1: {why:?}"))?,
+                    )
+                } else {
+                    Operation::Coordinates(
+                        PreparedQuantityCoordinateConversion::new(500000, COORDINATE_WORK)
+                            .map_err(|why| {
+                                format!("coordinates/converter-preparation@1: {why:?}")
+                            })?,
+                    )
+                },
+                output: vec![
+                    0;
+                    if cyclic {
+                        MATHEMATICAL_QUANTITY_MAX_ENCODED_BYTES
+                    } else {
+                        profile.maximum_encoded_bytes()
+                    }
+                ],
                 output_len: 0,
-                evidence: vec![0; QUANTITY_COORDINATE_CONVERSION_EVIDENCE_LIMITS.total_bytes],
-                encoding: CoordinateEncoding::new()
-                    .map_err(|why| format!("coordinates/encoding-preparation@1: {why:?}"))?,
+                evidence: vec![
+                    0;
+                    if cyclic {
+                        ANGULAR_FREQUENCY_EVIDENCE_MAX_BYTES
+                    } else {
+                        QUANTITY_COORDINATE_CONVERSION_EVIDENCE_LIMITS.total_bytes
+                    }
+                ],
+                encoding: if cyclic {
+                    CoordinateEncoding::angular_frequency()
+                } else {
+                    CoordinateEncoding::new()
+                }
+                .map_err(|why| format!("coordinates/encoding-preparation@1: {why:?}"))?,
             }),
             staged: false,
             complete: false,
         })
     }
     pub fn retained_capacity_bytes(&self) -> usize {
-        core::mem::size_of::<State>() + self.state.converter.retained_payload_bytes()
-            - core::mem::size_of::<PreparedQuantityCoordinateConversion>()
+        core::mem::size_of::<State>()
+            + self.state.operation.extra_bytes()
             + self.state.output.capacity()
             + self.state.evidence.capacity()
             + self.state.encoding.retained_bytes()
@@ -80,6 +130,26 @@ impl QuantityCoordinateBack {
             return Err(1);
         }
         let mut work = ExactNumericWork::new(COORDINATE_WORK);
+        let converter = match &mut state.operation {
+            Operation::Coordinates(c) => c,
+            Operation::Cyclic(c) => {
+                let (n, m) = c
+                    .execute(
+                        bytes,
+                        state.target,
+                        &mut state.output,
+                        &mut state.evidence,
+                        &mut work,
+                    )
+                    .map_err(refusal::cyclic)?;
+                state
+                    .encoding
+                    .encode(&state.evidence[..m])
+                    .map_err(|_| 5u16)?;
+                state.output_len = n;
+                return Ok(());
+            }
+        };
         // The exact v1/v2 Fore cannot publish a symbolic Pi factor. Keep
         // this a physical refusal, even if a short v3 result would fit.
         if state.profile == QuantityValueProfile::Exact
@@ -101,8 +171,7 @@ impl QuantityCoordinateBack {
                 return Err(2);
             }
         }
-        let receipt = state
-            .converter
+        let receipt = converter
             .execute(bytes, state.target, &mut state.output, &mut work)
             .map_err(refusal::conversion)?;
         let output = &state.output[..receipt.encoded_bytes()];
@@ -200,7 +269,14 @@ impl<const PORTS: usize> StepBack<PORTS> for QuantityCoordinateBack {
                 binding[32..].copy_from_slice(&self.state.target.encode());
                 let terminal = TerminalInfo::new(
                     TerminalCategory::RefusalOrAdmission,
-                    semantic_digest("physical/coordinate-incompatible@1", &binding),
+                    semantic_digest(
+                        if matches!(self.state.operation, Operation::Cyclic(_)) {
+                            "physical/cyclic-frequency-incompatible@1"
+                        } else {
+                            "physical/coordinate-incompatible@1"
+                        },
+                        &binding,
+                    ),
                 );
                 self.complete = true;
                 return StepOutcome::Abnormal {

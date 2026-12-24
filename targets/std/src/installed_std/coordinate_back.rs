@@ -24,13 +24,11 @@ fn hex(digest: [u8; 32]) -> String {
 fn bounds(
     profile: QuantityValueProfile,
     back: &QuantityCoordinateBack,
+    input: QuantityValueProfile,
 ) -> Result<StructuredConfigurationValue, String> {
     let integer = StructuredInfoType::leaf(kind_id("value/u64")).unwrap();
     let fields = [
-        (
-            "maximum-input-bytes",
-            profile.maximum_encoded_bytes() as u64,
-        ),
+        ("maximum-input-bytes", input.maximum_encoded_bytes() as u64),
         (
             "maximum-output-bytes",
             u64::from(QUANTITY_COORDINATES_EVIDENCE_MAX_BYTES),
@@ -79,8 +77,17 @@ fn bounds(
 fn wire(kind: &str) -> Result<QuantityValueProfile, String> {
     match kind {
         QUANTITY_COORDINATES_KIND => Ok(QuantityValueProfile::Exact),
-        MATHEMATICAL_COORDINATES_KIND => Ok(QuantityValueProfile::Mathematical),
+        MATHEMATICAL_COORDINATES_KIND | CYCLIC_FREQUENCY_KIND => {
+            Ok(QuantityValueProfile::Mathematical)
+        }
         _ => Err("physical/coordinates-wrong-kind@1".into()),
+    }
+}
+fn configured(kind: &str, unit: Unit) -> Result<QuantityCoordinateBack, String> {
+    if kind == CYCLIC_FREQUENCY_KIND {
+        QuantityCoordinateBack::cyclic(unit)
+    } else {
+        QuantityCoordinateBack::for_profile(unit, wire(kind)?)
     }
 }
 pub(crate) fn offer(
@@ -89,7 +96,12 @@ pub(crate) fn offer(
 ) -> Result<CapabilityOffer, String> {
     let req = quantity_coordinate_target(configuration)?;
     let profile = wire(kind)?;
-    let back = QuantityCoordinateBack::for_profile(req, profile)?;
+    let input = if kind == CYCLIC_FREQUENCY_KIND {
+        QuantityValueProfile::Exact
+    } else {
+        profile
+    };
+    let back = configured(kind, req)?;
     let ConfigurationValue::Structured(binding) = &configuration[0].value else {
         unreachable!()
     };
@@ -99,6 +111,8 @@ pub(crate) fn offer(
     ));
     let artifact = hex(semantic_digest("std/coordinate-artifact@1", concat!(
         include_str!("coordinate_back.rs"),
+        include_str!("../../../../architecture/core/src/exact_numeric/cyclic_frequency.rs"),
+        include_str!("../../../../architecture/core/definitions/physical.conduit"),
         include_str!("../numerical_host/coordinate_step.rs"),
         include_str!("../numerical_host/coordinate_step/refusal.rs"),
         include_str!("../numerical_host/coordinate_encoding.rs"),
@@ -122,7 +136,9 @@ pub(crate) fn offer(
         include_str!("../../../../architecture/core/src/exact_numeric/natural.rs")
     ).as_bytes()));
     let mut result = BackOfferBuilder::new(
-        if profile == QuantityValueProfile::Exact {
+        if kind == CYCLIC_FREQUENCY_KIND {
+            cyclic_frequency_semantic_contract()
+        } else if profile == QuantityValueProfile::Exact {
             quantity_coordinates_semantic_contract()
         } else {
             mathematical_coordinates_semantic_contract()
@@ -140,9 +156,9 @@ pub(crate) fn offer(
     .build();
     result.realization_properties = vec![
         binding.clone(),
-        bounds(profile, &back)?,
+        bounds(profile, &back, input)?,
         QuantityWireContract::new(
-            vec![(port_id("value"), profile)],
+            vec![(port_id("value"), input)],
             vec![(port_id("result"), profile)],
         )
         .map_err(|why| format!("coordinates/wire-profile@1: {why:?}"))?
@@ -163,7 +179,6 @@ pub(crate) fn owns_offer(offer: &CapabilityOffer) -> bool {
         && offer.implementation.execution_profile_id.as_str() == PROFILE
 }
 fn admitted(gear: &PlannedGear) -> Result<QuantityCoordinateBack, String> {
-    let profile = wire(gear.kind_id.as_str())?;
     let expected = offer(gear.kind_id.as_str(), &gear.configuration)?;
     if gear.kind_contract_revision != expected.kind_contract_revision
         || gear.capability_id != expected.capability_id
@@ -185,7 +200,10 @@ fn admitted(gear: &PlannedGear) -> Result<QuantityCoordinateBack, String> {
     {
         return Err("physical/coordinates-planned-realization-differs@1".into());
     }
-    QuantityCoordinateBack::for_profile(quantity_coordinate_target(&gear.configuration)?, profile)
+    configured(
+        gear.kind_id.as_str(),
+        quantity_coordinate_target(&gear.configuration)?,
+    )
 }
 fn budget(gear: &PlannedGear) -> Result<BackBudget, String> {
     let _ = admitted(gear)?;

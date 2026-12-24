@@ -235,6 +235,8 @@ impl Unit {
     pub const Hand: Self = Self(crate::BUILTIN_HAND);
     pub const Hectare: Self = Self(crate::BUILTIN_HECTARE);
     pub const Hertz: Self = Self(crate::BUILTIN_HERTZ);
+    pub const TurnPerSecond: Self = Self(crate::BUILTIN_TURN_PER_SECOND);
+    pub const RadianPerSecond: Self = Self(crate::BUILTIN_RADIAN_PER_SECOND);
     pub const Hour: Self = Self(crate::BUILTIN_HOUR);
     pub const Inch: Self = Self(crate::BUILTIN_INCH);
     pub const Joule: Self = Self(crate::BUILTIN_JOULE);
