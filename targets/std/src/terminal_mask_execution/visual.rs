@@ -1,6 +1,7 @@
 //! Finite attached raster carrier. The provider owns drawing and commits a bounded
 //! pixel frame before this module completes either renderer or supplement call.
 use super::*;
+use carrier::RASTER_CARRIER;
 use conduit_core::*;
 use sha2::{Digest, Sha256};
 
@@ -56,7 +57,7 @@ impl HostedVisualMaskExecution {
             offer.implementation.artifact_id = "std/raster-mask@1".into();
             if suffix == "render" {
                 offer.implementation.implementation_id = "face/renderer-raster@1".into();
-                offer.host_calls[0].target_kind = Some(kind_id(VISUAL_TARGET));
+                offer.host_calls[0].target_kind = Some(kind_id(RASTER_CARRIER.renderer_target));
             } else if suffix == "input" {
                 offer.implementation.implementation_id = "face/raster-input@1".into();
             }
@@ -72,10 +73,10 @@ impl HostedVisualMaskExecution {
         }
         offers.push(crate::flow_activation::parsec_instruction_source_offer::offer()?);
         let mut effect = parsec_instruction_effect::offer()?;
-        effect.capability_id = VISUAL_EFFECT.into();
+        effect.capability_id = RASTER_CARRIER.instruction_effect.into();
         effect.implementation.execution_profile_id = "std/raster-mask@1".into();
         effect.implementation.artifact_id = "std/raster-mask@1".into();
-        effect.implementation.implementation_id = VISUAL_EFFECT.into();
+        effect.implementation.implementation_id = RASTER_CARRIER.instruction_effect.into();
         effect.resource_requirements[0].class_id =
             "conduit.resource/raster-instruction-operation@1".into();
         offers.push(effect);
@@ -95,17 +96,8 @@ impl HostedVisualMaskExecution {
     }
     pub(crate) fn new_attached(host: &HostAdvertisement) -> Result<Self, TerminalError> {
         let required = Self::attached_capabilities().map_err(error)?;
-        if required
-            .iter()
-            .any(|offer| !host.capabilities.contains(offer))
-            || Self::attached_resources()
-                .iter()
-                .any(|resource| !host.resources.contains(resource))
-        {
-            return Err(error(
-                "current Host lacks exact attached raster provider offers",
-            ));
-        }
+        carrier::require_attached_offers(host, &required, &Self::attached_resources())
+            .map_err(|_| error("current Host lacks exact attached raster provider offers"))?;
         // Select this actual provider, rather than competing terminal/browser
         // renderer offers that may also exist on the same Host.
         let mut selected = host.clone();
@@ -122,8 +114,8 @@ impl HostedVisualMaskExecution {
             .replace("parsec/terminal-mask", "parsec/raster-mask");
         let planned =
             planning::plan_on_host_source(host, &selected, &source, "parsec/raster-mask")?;
-        let mut execution = HostedTerminalMaskExecution::with_plan(host, planned, false)?;
-        execution.visual = true;
+        let execution =
+            HostedTerminalMaskExecution::with_plan(host, planned, false, RASTER_CARRIER)?;
         Ok(Self {
             execution,
             last_frame_digest: None,

@@ -46,7 +46,8 @@ impl HostedTerminalMaskExecution {
         {
             return Err(error("remote terminal route differs from the attached Mask or lacks its typed return Line"));
         }
-        let mut execution = Self::with_plan(host, route.planned_mask.clone(), false)?;
+        let mut execution =
+            Self::with_plan(host, route.planned_mask.clone(), false, TERMINAL_CARRIER)?;
         execution.remote_face = Some(RemoteFaceBasis {
             identity: route.face_id.clone(),
             revision: route.face_revision,
