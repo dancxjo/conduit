@@ -169,6 +169,102 @@ fn installed_qualified_cancellation_routes_and_independently_replays() {
     assert!(replay.contains("binary64 0000000000000000"));
     assert!(replay.contains("representation binary32"));
 
+    // Remove one complete retained route, recomputing the real inventory
+    // digest. Preserve the untouched canonical record bytes (serde_json::Value
+    // would reorder fields). The successful downstream text is still retained.
+    let original = fs::read_to_string(artifacts.join("routes.json")).unwrap();
+    let artifact: serde_json::Value = serde_json::from_str(&original).unwrap();
+    let inventory = &artifact["inventory"];
+    let routes = inventory["routes"].as_array().unwrap();
+    let v5 = conduit_semantic_catalog::qualified_near_quantity_type()
+        .profile()
+        .unwrap()
+        .value_kind()
+        .as_str()
+        .to_owned();
+    let v1 = conduit_semantic_catalog::near_quantity_type()
+        .profile()
+        .unwrap()
+        .value_kind()
+        .as_str()
+        .to_owned();
+    let schema = artifact["schema"].as_str().unwrap();
+    let (_, tail) = original.split_once("\"inventory\":").unwrap();
+    let (payload, _) = tail.rsplit_once(",\"digest\":").unwrap();
+    assert_eq!(
+        artifact["digest"],
+        serde_json::to_value(conduit_core::semantic_digest(schema, payload.as_bytes())).unwrap()
+    );
+    let (head, records) = payload.rsplit_once("\"routes\":[").unwrap();
+    let records = records.strip_suffix("]}").unwrap();
+    // Route is serialized with kernel_sequence first. No other nested field
+    // contains that key. Check the raw segment count against parsed routes.
+    let starts: Vec<_> = records
+        .match_indices("{\"kernel_sequence\":")
+        .map(|(at, _)| at)
+        .collect();
+    assert_eq!(starts.len(), routes.len());
+    assert_eq!(starts[0], 0);
+    for (name, kind, diagnostic) in [
+        ("missing-output", &v5, "qualified replay unverified"),
+        (
+            "missing-incoming",
+            &v1,
+            "qualified producer input was not retained",
+        ),
+    ] {
+        let indexes: Vec<_> = routes
+            .iter()
+            .enumerate()
+            .filter(|(_, route)| route["kind"].as_str() == Some(kind.as_str()))
+            .map(|(index, _)| index)
+            .collect();
+        let [index] = indexes.as_slice() else {
+            panic!("expected a single {kind} route");
+        };
+        let (start, end) = if *index + 1 < starts.len() {
+            (starts[*index], starts[*index + 1])
+        } else {
+            (starts[*index] - 1, records.len())
+        };
+        let changed = format!(
+            "{head}\"routes\":[{}{}]}}",
+            &records[..start],
+            &records[end..]
+        );
+        let edited: serde_json::Value = serde_json::from_str(&changed).unwrap();
+        let edited_routes = edited["routes"].as_array().unwrap();
+        assert_eq!(edited_routes.len() + 1, routes.len());
+        assert_eq!(
+            edited_routes,
+            &routes
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| i != index)
+                .map(|(_, route)| route.clone())
+                .collect::<Vec<_>>()
+        );
+        let digest =
+            serde_json::to_string(&conduit_core::semantic_digest(schema, changed.as_bytes()))
+                .unwrap();
+        let packet = root.0.join(format!("{name}.json"));
+        fs::write(
+            &packet,
+            format!(r#"{{"schema":"{schema}","inventory":{changed},"digest":{digest}}}"#),
+        )
+        .unwrap();
+        let refusal = inspect(&packet);
+        assert!(!refusal.status.success() && refusal.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&refusal.stderr).contains(diagnostic),
+            "{name}: {refusal:?}"
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(artifacts.join("routes.json")).unwrap(),
+        original
+    );
+
     let tight_source = source.replace("near computed 0.2Hz", "near computed 0.01Hz");
     let (tight, _) = run("tight", &tight_source, route_budget);
     assert!(!tight.status.success());

@@ -3,7 +3,8 @@
 use super::{Inventory, Route, Target};
 use conduit_core::{
     ConfigurationValue, ConnectionTrack, ExactNumericWork, FrontValueLocation, PlanFragment,
-    PlannedConnection, PlannedGear, PortTemporal, Quantity, RationalQuantity, ValueConstraint,
+    PlannedConnection, PlannedGear, PortDirection, PortTemporal, Quantity, RationalQuantity,
+    ValueConstraint,
 };
 use conduit_plot::{ExpandedCanonicalPlot, PortableExpressionOperation, PortableExpressionProgram};
 use conduit_std_host::numerical_fore::{PreparedQualifiedReplay, QualifiedRecordRefusal};
@@ -19,11 +20,58 @@ pub(super) fn render(
     let qualified = inventory.routes.iter().filter(|route| {
         route.track == ConnectionTrack::Payload && &route.kind == kind.value_kind()
     });
-    if qualified.clone().next().is_none() {
+    // The Plan, not the retained inventory, determines which qualified Value
+    // boundaries need replay. A digest-valid packet can omit the only v5
+    // route while retaining the incoming and downstream Signs.
+    let cords = fragment.connections.iter().filter(|cord| {
+        cord.track == ConnectionTrack::Payload && &cord.value_kind == kind.value_kind()
+    });
+    let fores = fragment.fore_ports.iter().filter(|fore| {
+        fore.direction == PortDirection::Output
+            && fore.track == ConnectionTrack::Payload
+            && &fore.value_kind == kind.value_kind()
+    });
+    if cords.clone().next().is_none()
+        && fores.clone().next().is_none()
+        && qualified.clone().next().is_none()
+    {
         return Ok(());
     }
     if inventory.gap.is_some() {
         return Err("qualified replay requires complete routed retention".into());
+    }
+    // One retained emission per planned Value Cord/Fore. This deliberately
+    // refuses to certify a path that never emitted or was not retained: the
+    // local route inventory cannot distinguish those explanations by itself.
+    // Do not require one payload per kernel event (events also contain Signs
+    // unrelated to payload delivery).
+    for cord in cords {
+        if cord.temporal != PortTemporal::Value
+            || qualified
+                .clone()
+                .filter(
+                    |route| matches!(&route.target, Target::Cord(id) if id == &cord.connection_id),
+                )
+                .count()
+                != 1
+        {
+            return Err(format!(
+                "qualified replay unverified: expected exactly one retained Value for Cord {}",
+                cord.connection_id.as_str()
+            ));
+        }
+    }
+    for fore in fores {
+        if fore.temporal != PortTemporal::Value
+            || qualified.clone().filter(|route| {
+                matches!(&route.target, Target::OutputFore(id) if id == &fore.front_port_id)
+            }).count() != 1
+        {
+            return Err(format!(
+                "qualified replay unverified: expected exactly one retained Value for Fore {}",
+                fore.front_port_id.as_str()
+            ));
+        }
     }
     let source = crate::plot_source::parse(&inventory.source)?.expand_entry()?;
     if source.source_document_id != fragment.source_document_id
@@ -212,14 +260,15 @@ fn replay(
             )
         }
 
-        Err(QualifiedRecordRefusal::InsufficientTolerance) => writeln!(
-            text,
+        // Routed artifact publication follows successful semantic completion.
+        // A reconstructed refusal is not a certified output of that consumer.
+        Err(QualifiedRecordRefusal::InsufficientTolerance) => return Err(format!(
             "qualified replay refused consumer tolerance input Sign {} Cord {} output Sign {} {:?}",
             frame.kernel_sequence,
             input.connection_id.as_str(),
             route.kernel_sequence,
             route.target
-        ),
+        )),
         Err(error) => return Err(format!("qualified route replay refused: {error:?}")),
     }
     .map_err(|e| e.to_string())
