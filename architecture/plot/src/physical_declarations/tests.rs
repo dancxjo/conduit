@@ -195,6 +195,41 @@ fn independent_exact_origins_are_explicit_and_duplicate_named_origins_refuse() {
     );
 }
 
+// Independently admit the static inventory into the checked language catalogue.
+// A generated binding is either a declared Unit or a specifically selected
+// convenience spelling. Other valid dynamic prefix/alias spellings do not
+// belong in the bootstrap table merely because the checked catalogue knows them.
+fn verify_generated_units(
+    expected: &alloc::collections::BTreeSet<&str>,
+    checked: &CheckedPhysicalCatalogue,
+    entries: &[(&str, conduit_core::UnitDefinition)],
+) -> core::result::Result<(), String> {
+    let mut seen = alloc::collections::BTreeSet::new();
+    for (symbol, generated) in entries {
+        if !seen.insert(*symbol) {
+            return Err(alloc::format!("duplicate generated Unit '{symbol}'"));
+        }
+        if !expected.contains(*symbol) {
+            return Err(alloc::format!("unexpected generated Unit '{symbol}'"));
+        }
+        let authored = checked.units.get(*symbol).ok_or_else(|| {
+            alloc::format!("generated Unit '{symbol}' has no checked source definition")
+        })?;
+        if generated.symbol() != *symbol
+            || authored.encode() != generated.encode()
+            || authored.identity() != generated.identity()
+        {
+            return Err(alloc::format!(
+                "generated Unit '{symbol}' differs from its authoritative checked source"
+            ));
+        }
+    }
+    if let Some(missing) = expected.difference(&seen).next() {
+        return Err(alloc::format!("missing generated Unit '{missing}'"));
+    }
+    Ok(())
+}
+
 #[test]
 fn checked_builtin_language_is_the_authority_for_every_generated_capsule() {
     let document = crate::parse_syntax_document(conduit_core::BUILTIN_PHYSICAL_SOURCE);
@@ -220,17 +255,64 @@ fn checked_builtin_language_is_the_authority_for_every_generated_capsule() {
         &document.units,
     )
     .unwrap();
-    for (symbol, generated) in conduit_core::BUILTIN_UNIT_DEFINITIONS {
-        let authored = checked.units.get(*symbol).unwrap_or_else(|| {
-            panic!("generated unit '{symbol}' has no checked source definition")
-        });
-        assert_eq!(
-            authored.encode(),
-            generated.encode(),
-            "generated unit '{symbol}' differs from its authoritative checked source"
+    let mut expected = alloc::collections::BTreeSet::new();
+    for declaration in &document.units {
+        let symbol = declaration.symbol.text.as_str();
+        assert!(
+            expected.insert(symbol),
+            "duplicate authored Unit '{symbol}'"
         );
-        assert_eq!(authored.identity(), generated.identity());
     }
+    for line in conduit_core::BUILTIN_PHYSICAL_SOURCE.lines().map(str::trim) {
+        if let Some((_, symbol)) = line
+            .strip_prefix("# binding ")
+            .and_then(|binding| binding.split_once('='))
+        {
+            let symbol = symbol.trim();
+            assert!(
+                expected.insert(symbol),
+                "duplicate authored convenience Unit '{symbol}'"
+            );
+        }
+    }
+    let generated = conduit_core::BUILTIN_UNIT_DEFINITIONS;
+    verify_generated_units(&expected, &checked, generated).unwrap();
+
+    // Exercise the real invariant, not merely a changed total: an omitted entry,
+    // a same-length omission plus duplicate, a valid but unselected alias, and
+    // a self-consistent capsule with the right symbol but a foreign meaning.
+    let mut omitted = generated.to_vec();
+    omitted.remove(0);
+    assert!(verify_generated_units(&expected, &checked, &omitted)
+        .unwrap_err()
+        .contains("missing generated Unit"));
+    let mut duplicate = generated.to_vec();
+    duplicate[0] = duplicate[1];
+    assert!(verify_generated_units(&expected, &checked, &duplicate)
+        .unwrap_err()
+        .contains("duplicate generated Unit"));
+    let (alias, canonical) = checked
+        .aliases
+        .iter()
+        .find(|(alias, _)| !expected.contains(alias.as_str()))
+        .expect("source admits a non-bootstrap alias");
+    let alias_definition = checked.units[canonical].with_symbol_alias(alias).unwrap();
+    let mut extra = generated.to_vec();
+    extra.push((alias.as_str(), alias_definition));
+    assert!(verify_generated_units(&expected, &checked, &extra)
+        .unwrap_err()
+        .contains("unexpected generated Unit"));
+    let mut stale = generated.to_vec();
+    let foreign = stale[1].1.with_symbol_alias(stale[0].0).unwrap();
+    assert_ne!(stale[0].1.encode(), foreign.encode());
+    assert_eq!(
+        conduit_core::UnitDefinition::decode(&foreign.encode()),
+        Ok(foreign)
+    );
+    stale[0].1 = foreign;
+    assert!(verify_generated_units(&expected, &checked, &stale)
+        .unwrap_err()
+        .contains("differs from its authoritative checked source"));
     for (family_name, generated) in conduit_core::BUILTIN_DEFAULT_UNIT_DEFINITIONS {
         let authored = checked
             .units
