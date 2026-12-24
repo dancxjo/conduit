@@ -187,7 +187,7 @@ fn installed_qualified_cancellation_routes_and_independently_replays() {
         "{}",
         String::from_utf8_lossy(&exact.stderr)
     );
-    assert!(String::from_utf8_lossy(&exact.stdout).contains("certified"));
+    assert!(String::from_utf8_lossy(&exact.stdout).contains("exact"));
     let exact_replay = inspect(&artifacts.join("routes.json"));
     assert!(
         exact_replay.status.success(),

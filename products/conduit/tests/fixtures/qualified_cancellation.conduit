@@ -11,7 +11,7 @@ plot fold (
 plot consumer (
     >> value: Frequency near computed 0.2Hz <= 32768B
     result: Text >>
-) = (.maximum-error < 1 / 5 ? "certified" : "wrong")
+) = (.maximum-error == 0 ? "exact" : "certified")
 
 plot main {
     seed: math/realize(request={value:0,maximum-error:0})
