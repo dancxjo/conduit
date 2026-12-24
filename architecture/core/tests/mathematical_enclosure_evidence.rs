@@ -236,3 +236,221 @@ fn exact_consumer_accepts_only_recomputed_zero_width() {
     assert_eq!(checked.target().lower(), q(3, 10));
     assert_eq!(checked.width(), ExactRational::ZERO);
 }
+
+const COMPARISON_WORK: u64 = 1_600_000_000;
+
+fn comparison_work() -> ExactNumericWork {
+    ExactNumericWork::new(COMPARISON_WORK)
+}
+
+fn comparison_input<'a>(
+    envelope: &'a [u8],
+    expected_source: &'a [u8],
+) -> EnclosureComparisonInput<'a> {
+    EnclosureComparisonInput {
+        envelope,
+        expected_source,
+    }
+}
+
+#[test]
+fn comparison_distinguishes_identity_equality_and_inclusive_thresholds() {
+    use EnclosureComparison as O;
+    use EnclosureComparisonPolicy as P;
+    use EnclosureCorrelation::{Independent, SameCanonicalSource};
+    let ty = schema("test/enclosure@1");
+    let pi = pi();
+    let interval = PreparedMathematicalEnclosure::prepare(&pi, req(), &mut comparison_work())
+        .unwrap()
+        .target();
+    let midpoint = interval
+        .lower()
+        .checked_add(interval.upper(), &mut comparison_work())
+        .unwrap()
+        .checked_divide(q(2, 1), &mut comparison_work())
+        .unwrap();
+    let pi_frame = envelope(&ty, &pi, None);
+    let pi_source = bytes(&pi);
+    let zero = MathematicalValue::rational(ExactRational::ZERO);
+    let zero_frame = envelope(&ty, &zero, None);
+    let zero_source = bytes(&zero);
+    let compare = |policy, a, b| {
+        PreparedEnclosureComparison::new(
+            verifier(&ty),
+            verifier(&ty),
+            [ExactRational::ONE; 2],
+            COMPARISON_WORK,
+            policy,
+        )
+        .unwrap()
+        .compare(a, b, &mut comparison_work())
+    };
+    let a = || comparison_input(&pi_frame, &pi_source);
+    let b = || comparison_input(&zero_frame, &zero_source);
+    assert_eq!(
+        compare(P::SourceByteIdentity, a(), a()),
+        Ok(O::IdenticalSourceBytes)
+    );
+    assert_eq!(
+        compare(P::SourceByteIdentity, a(), b()),
+        Ok(O::DifferentSourceBytes)
+    );
+    assert_eq!(
+        compare(P::MathematicalEquality(Independent), a(), a()),
+        Ok(O::Indeterminate)
+    );
+    assert_eq!(
+        compare(P::MathematicalEquality(SameCanonicalSource), a(), a()),
+        Ok(O::ProvedEqual)
+    );
+    assert_eq!(
+        compare(P::MathematicalEquality(Independent), b(), b()),
+        Ok(O::ProvedEqual)
+    );
+    assert_eq!(
+        compare(P::MathematicalEquality(Independent), a(), b()),
+        Ok(O::ProvedDifferent)
+    );
+    assert_eq!(
+        compare(P::MathematicalEquality(SameCanonicalSource), a(), b()),
+        Err(EnclosureComparisonRefusal::CorrelationMismatch),
+    );
+    let within = |tolerance| P::WithinAbsoluteTolerance {
+        tolerance,
+        correlation: Independent,
+    };
+    assert_eq!(
+        compare(within(interval.upper()), a(), b()),
+        Ok(O::WithinTolerance)
+    );
+    assert_eq!(compare(within(midpoint), a(), b()), Ok(O::Indeterminate));
+    assert_eq!(compare(within(q(3, 1)), b(), a()), Ok(O::OutsideTolerance));
+}
+
+#[test]
+fn comparison_requires_both_sources_and_policies_and_meters_replay() {
+    use EnclosureComparisonPolicy::MathematicalEquality;
+    use EnclosureComparisonRefusal as C;
+    use EnclosureCorrelation::Independent;
+    let ty = schema("test/enclosure@1");
+    let source = pi();
+    let original = bytes(&source);
+    let unrelated = bytes(&MathematicalValue::rational(ExactRational::ONE));
+    let valid = envelope(&ty, &source, None);
+    let forged = envelope(&ty, &source, Some(("upper", ExactRational::ONE)));
+    let changed_policy = envelope(&ty, &source, Some(("maximum-width", ExactRational::ONE)));
+    let make = |right, width, work| {
+        PreparedEnclosureComparison::new(
+            verifier(&ty),
+            right,
+            [ExactRational::ONE, width],
+            work,
+            MathematicalEquality(Independent),
+        )
+        .unwrap()
+    };
+    let a = || comparison_input(&valid, &original);
+    let mut compare = make(verifier(&ty), ExactRational::ONE, COMPARISON_WORK);
+    assert_eq!(
+        compare.compare(
+            a(),
+            comparison_input(&valid, &unrelated),
+            &mut comparison_work()
+        ),
+        Err(C::Right(R::Enclosure(
+            MathematicalEnclosureRefusal::SourceMismatch
+        ))),
+    );
+    assert_eq!(
+        compare.compare(
+            a(),
+            comparison_input(&forged, &original),
+            &mut comparison_work()
+        ),
+        Err(C::Right(R::Enclosure(
+            MathematicalEnclosureRefusal::InvalidClaim
+        ))),
+    );
+    assert_eq!(
+        compare.compare(
+            comparison_input(&changed_policy, &original),
+            a(),
+            &mut comparison_work()
+        ),
+        Err(C::Left(R::PolicyMismatch)),
+    );
+    let mut narrow = make(verifier(&ty), ExactRational::ZERO, COMPARISON_WORK);
+    assert_eq!(
+        narrow.compare(a(), a(), &mut comparison_work()),
+        Err(C::Right(R::InsufficientTolerance))
+    );
+    let mut bounded = make(
+        verifier(&ty),
+        ExactRational::ONE,
+        MATHEMATICAL_ENCLOSURE_EVIDENCE_VALIDATION_WORK - 1,
+    );
+    assert_eq!(
+        bounded.compare(a(), a(), &mut comparison_work()),
+        Err(C::Left(R::Numeric(ExactNumericRefusal::WorkLimit))),
+    );
+    let exact_constant_policy = MathematicalEnclosureRequirements {
+        maximum_leaf_width: ExactRational::ZERO,
+        ..req()
+    };
+    let exact_verifier =
+        PreparedMathematicalEnclosureVerifier::new(&ty, exact_constant_policy, 800_000_000, 131072)
+            .unwrap();
+    let mut unsupported = make(exact_verifier, ExactRational::ONE, COMPARISON_WORK);
+    assert_eq!(
+        unsupported.compare(a(), a(), &mut comparison_work()),
+        Err(C::UnsupportedSymbolicEnclosure)
+    );
+    let (outcome, allocations) = observe(|| compare.compare(a(), a(), &mut comparison_work()));
+    assert_eq!(outcome, Ok(EnclosureComparison::Indeterminate));
+    assert_eq!(allocations, 0);
+}
+
+#[test]
+fn exact_and_ieee_denotations_can_be_close_without_being_equal() {
+    use EnclosureComparison as O;
+    use EnclosureComparisonPolicy as P;
+    use EnclosureCorrelation::Independent;
+    let ty = schema("test/enclosure@1");
+    let one_tenth = MathematicalValue::rational(q(1, 10));
+    let binary = ExactRational::from_binary64(
+        IeeeF64::from_bits(0x3fb9_9999_9999_999a),
+        &mut comparison_work(),
+    )
+    .unwrap();
+    let represented = MathematicalValue::rational(binary);
+    let a = envelope(&ty, &one_tenth, None);
+    let b = envelope(&ty, &represented, None);
+    let sa = bytes(&one_tenth);
+    let sb = bytes(&represented);
+    let compare = |policy| {
+        PreparedEnclosureComparison::new(
+            verifier(&ty),
+            verifier(&ty),
+            [ExactRational::ZERO; 2],
+            COMPARISON_WORK,
+            policy,
+        )
+        .unwrap()
+        .compare(
+            comparison_input(&a, &sa),
+            comparison_input(&b, &sb),
+            &mut comparison_work(),
+        )
+    };
+    assert_eq!(
+        compare(P::MathematicalEquality(Independent)),
+        Ok(O::ProvedDifferent)
+    );
+    assert_eq!(
+        compare(P::WithinAbsoluteTolerance {
+            tolerance: q(1, 10_000_000_000_000_000),
+            correlation: Independent,
+        }),
+        Ok(O::WithinTolerance)
+    );
+}
