@@ -122,6 +122,37 @@ fn complete_inventory_scores_attempts_and_unknown_native_bytes_survive_canonical
     });
     assert_eq!(allocations, 0);
     reader::complete_inventory(&wire[..length]);
+    // Full nonempty inventory golden from the original v1 encoder.
+    assert_eq!(
+        projection_evidence_digest(&wire[..length]),
+        Ok([
+            22, 114, 31, 148, 50, 155, 157, 199, 229, 46, 155, 75, 130, 242, 76, 195, 68, 31, 122,
+            93, 64, 64, 77, 251, 178, 62, 25, 253, 187, 245, 2, 12,
+        ])
+    );
+    // The entire inventory, including the terminal summary, participates in
+    // bounded measurement before any staged output is touched.
+    let mut tight = limits();
+    tight.total_bytes = length;
+    let mut tight_wire = [0xa5; 4096];
+    assert_eq!(
+        encode_projection_evidence(&report, &codec, tight, &mut tight_wire),
+        Ok(length)
+    );
+    assert_eq!(&tight_wire[..length], &wire[..length]);
+    assert!(tight_wire[length..].iter().all(|byte| *byte == 0xa5));
+    verify_projection_evidence(&report, &codec, tight, &tight_wire[..length]).unwrap();
+    tight.total_bytes -= 1;
+    let mut untouched = [0xa5; 4096];
+    assert_eq!(
+        encode_projection_evidence(&report, &codec, tight, &mut untouched),
+        Err(ProjectionEvidenceRefusal::Extent)
+    );
+    assert_eq!(untouched, [0xa5; 4096]);
+    assert_eq!(
+        verify_projection_evidence(&report, &codec, tight, &wire[..length]),
+        Err(ProjectionEvidenceRefusal::Extent)
+    );
     assert!(wire[..length]
         .windows(native[0].bytes.len())
         .any(|w| w == native[0].bytes));
