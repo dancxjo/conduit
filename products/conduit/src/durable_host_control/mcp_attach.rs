@@ -201,6 +201,11 @@ pub(super) fn serve(
             },
             super::MAXIMUM_LOCAL_CONTROL_FRAME_BYTES,
         )?;
+        // The selected read-only Fore is already closed. Nothing else can
+        // use this provider, including a pipelined fifth line left unread.
+        // Withdraw the exact route immediately, independent of peer liveness.
+        retire(state_dir, runtime)?;
+        attached_here = false;
         Ok::<(), String>(())
     })();
     if let Err(code) = result {

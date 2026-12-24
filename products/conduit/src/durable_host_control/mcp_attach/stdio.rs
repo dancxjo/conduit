@@ -60,7 +60,12 @@ pub(crate) fn run(state_dir: &Path) -> Result<(), String> {
             .try_clone_to_owned()
             .map_err(|_| "MCP stdin unavailable")?,
     );
-    let mut output = io::stdout().lock();
+    let mut output = BoundedOutput::new(File::from(
+        io::stdout()
+            .as_fd()
+            .try_clone_to_owned()
+            .map_err(|_| "MCP stdout unavailable")?,
+    ))?;
     bridge(&mut stream, &mut input, &mut output, &face, &before)
 }
 
@@ -115,14 +120,72 @@ fn read_protocol_line(stream: &mut UnixStream) -> Result<Vec<u8>, String> {
         }
     }
 }
-fn flush(output: &mut impl Write, bytes: &[u8]) -> Result<(), String> {
-    output
-        .write_all(bytes)
-        .and_then(|()| output.flush())
-        .map_err(|_| "MCP stdout write failed".into())
+/// Unbuffered, finite output on pipes/sockets/terminals. The duplicate
+/// shares descriptor status flags, so restore them when the bridge retires.
+struct BoundedOutput {
+    file: File,
+    flags: libc::c_int,
 }
-fn invalid_request(output: &mut impl Write) -> Result<(), String> {
-    flush(output, b"{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"}}\n")?;
+impl BoundedOutput {
+    fn new(file: File) -> Result<Self, String> {
+        // SAFETY: the File owns a live descriptor.
+        let flags = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFL) };
+        if flags < 0
+            || unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0
+        {
+            return Err("MCP stdout nonblocking mode unavailable".into());
+        }
+        Ok(Self { file, flags })
+    }
+
+    fn send(&mut self, mut bytes: &[u8]) -> Result<(), String> {
+        let deadline = Instant::now() + DEADLINE;
+        while !bytes.is_empty() {
+            let timeout = remaining(deadline)?.as_millis().clamp(1, i32::MAX as u128) as i32;
+            let mut poll = libc::pollfd {
+                fd: self.file.as_raw_fd(),
+                events: libc::POLLOUT,
+                revents: 0,
+            };
+            // SAFETY: one initialized pollfd with the owned descriptor.
+            let ready = unsafe { libc::poll(&mut poll, 1, timeout) };
+            if ready == 0 {
+                return Err("MCP stdout deadline".into());
+            }
+            if ready < 0 {
+                if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return Err("MCP stdout poll failed".into());
+            }
+            match self.file.write(bytes) {
+                Ok(0) => return Err("MCP stdout closed".into()),
+                Ok(n) => bytes = &bytes[n..],
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock
+                    ) =>
+                {
+                    continue
+                }
+                Err(_) => return Err("MCP stdout write failed".into()),
+            }
+        }
+        // File writes are not userspace-buffered.
+        Ok(())
+    }
+}
+impl Drop for BoundedOutput {
+    fn drop(&mut self) {
+        // SAFETY: restore status flags on our still-owned descriptor.
+        unsafe {
+            libc::fcntl(self.file.as_raw_fd(), libc::F_SETFL, self.flags);
+        }
+    }
+}
+fn invalid_request(output: &mut BoundedOutput) -> Result<(), String> {
+    output.send(b"{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"}}\n")?;
     Err("MCP malformed stdio request".into())
 }
 
@@ -131,7 +194,7 @@ fn invalid_request(output: &mut impl Write) -> Result<(), String> {
 fn bridge(
     stream: &mut UnixStream,
     input: &mut (impl Read + AsRawFd),
-    output: &mut impl Write,
+    output: &mut BoundedOutput,
     face: &Face,
     before: &conduit_core::HostAdvertisement,
 ) -> Result<(), String> {
@@ -140,7 +203,7 @@ fn bridge(
         let request: Value = match serde_json::from_slice(&line) {
             Ok(value) => value,
             Err(_) => {
-                flush(output, b"{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"Parse error\"}}\n")?;
+                output.send(b"{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"Parse error\"}}\n")?;
                 return Err("MCP malformed stdio JSON".into());
             }
         };
@@ -180,7 +243,7 @@ fn bridge(
             return Err("MCP owner response correlation failed".into());
         }
         if value.get("error").is_some() {
-            flush(output, &response)?;
+            output.send(&response)?;
             return Err("MCP owner refused request".into());
         }
         if turn == 3 {
@@ -216,8 +279,13 @@ fn bridge(
             {
                 return Err("MCP owner Show differs from selected carrier".into());
             }
+            // Retire the private peer before writing to arbitrary inherited
+            // stdout, even if its reader never drains the pipe.
+            stream
+                .shutdown(std::net::Shutdown::Both)
+                .map_err(|_| "MCP owner disconnect failed")?;
         }
-        flush(output, &response)?;
+        output.send(&response)?;
     }
     // Closing the affine owner connection retires the provider in its service
     // loop. There is no retry or second resource read through this Show.

@@ -249,6 +249,10 @@ impl DurableHostRuntime {
         if super::terminal_attach::is_attached(self) {
             return Err("terminal-attachment-must-detach-before-start".into());
         }
+        #[cfg(unix)]
+        if super::mcp_attach::is_attached(self) {
+            return Err("mcp-attachment-must-detach-before-start".into());
+        }
         let HostSource::Body {
             owner,
             root,

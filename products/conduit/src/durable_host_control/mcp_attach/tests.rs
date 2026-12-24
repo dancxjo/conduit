@@ -151,16 +151,12 @@ fn installed_todo_owner_serves_selected_mcp_fact_and_withdraws_on_loss() {
     assert_eq!(returned["face"], json!(before.identity));
     assert_eq!(show.face_id, before.identity);
     assert_eq!(show.show.target_subject, "mcp/resource");
-    assert_eq!(
-        runtime.mcp_route.as_ref().unwrap().seal.route_plan_id,
-        route_plan_id
-    );
+    assert!(!route_plan_id.as_str().is_empty());
+    assert!(runtime.mcp_route.is_none());
+    assert!(!is_attached(&runtime));
     let HostSource::Body { owner, .. } = &runtime.host else {
         unreachable!()
     };
-    assert!(owner
-        .current_mcp_resource_show(&runtime.mcp_route.as_ref().unwrap().seal, &show)
-        .is_ok());
     assert_eq!(owner.selected_mcp_resource_face().unwrap(), before);
     // Even an authenticated local caller cannot use the read-only MCP Show
     // as a typed action return. The ordinary Face still describes the action.
@@ -453,7 +449,8 @@ fn actual_stdio_child_serves_one_selected_resource_and_retires_on_exit() {
                 .unwrap();
             assert_eq!(resource["value"], json!(fact.value));
             assert_eq!(resource["face"], json!(before.identity));
-            assert!(runtime.mcp_route.is_some());
+            assert!(runtime.mcp_route.is_none());
+            assert!(!is_attached(&runtime));
         } else {
             assert!(!output.status.success());
             assert!(frames
@@ -474,6 +471,233 @@ fn actual_stdio_child_serves_one_selected_resource_and_retires_on_exit() {
         };
         assert_eq!(owner.selected_mcp_resource_face().unwrap(), before);
         drop(listener);
+        fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
+fn selected_mcp_provider_refuses_owner_start_before_detach() {
+    let (mut runtime, root) = runtime();
+    let (provider, _peer) = UnixStream::pair().unwrap();
+    let HostSource::Body { owner, .. } = &mut runtime.host else {
+        unreachable!()
+    };
+    let before = owner.selected_mcp_resource_face().unwrap();
+    owner
+        .host
+        .current_mut()
+        .attach_mcp_resource_mask(
+            provider,
+            &before,
+            "todo/list".into(),
+            "remaining-count".into(),
+        )
+        .unwrap();
+    assert_eq!(
+        runtime.start_owned_body(5000, None).unwrap_err(),
+        "mcp-attachment-must-detach-before-start"
+    );
+    let HostSource::Body { owner, .. } = &mut runtime.host else {
+        unreachable!()
+    };
+    assert_eq!(owner.selected_mcp_resource_face().unwrap(), before);
+    owner.host.current_mut().detach_mcp_resource_mask().unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// A real service loop, not a manual call to the retirement helper. The
+/// finite one-shot provider must withdraw even when a peer pipelines data
+/// that will never be read or the child cannot write its inherited stdout.
+#[test]
+#[ignore = "requires CONDUIT_MCP_STDIO_TEST_BIN naming the separately built exact product binary"]
+fn actual_stdio_stalled_output_and_raw_pipelining_release_service() {
+    use std::{
+        fs::File,
+        os::{
+            fd::{AsRawFd, FromRawFd},
+            unix::fs::PermissionsExt,
+        },
+        process::{Command, Stdio},
+        sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        },
+    };
+
+    fn full_pipe(writer: &mut File) {
+        // SAFETY: the live owned descriptor is the pipe write end.
+        let fd = writer.as_raw_fd();
+        let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+        assert!(flags >= 0);
+        assert_eq!(
+            unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) },
+            0
+        );
+        while writer.write(&[b'x'; 4096]).is_ok() {}
+        while writer.write(&[b'x']).is_ok() {}
+        assert_eq!(unsafe { libc::fcntl(fd, libc::F_SETFL, flags) }, 0);
+    }
+    let executable = std::env::var_os("CONDUIT_MCP_STDIO_TEST_BIN").unwrap();
+    let init = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"stdio-pressure","version":"1"}}});
+    let ready = json!({"jsonrpc":"2.0","method":"notifications/initialized"});
+    let list = json!({"jsonrpc":"2.0","id":2,"method":"resources/list"});
+    let read_request = json!({"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"conduit://selected-face/fact"}});
+    fn write_json(output: &mut impl Write, value: &Value) {
+        serde_json::to_writer(&mut *output, value).unwrap();
+        output.write_all(b"\n").unwrap();
+        output.flush().unwrap();
+    }
+
+    for case in ["blocked-init", "blocked-final", "raw-pipeline"] {
+        let (runtime, root) = runtime();
+        let token = [7; 32];
+        fs::write(root.join("control.token"), token).unwrap();
+        fs::set_permissions(
+            root.join("control.token"),
+            fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
+        let initial = request(&runtime, &token);
+        let generation = runtime.host.advertisement().offer_generation;
+        let HostSource::Body { owner, .. } = &runtime.host else {
+            unreachable!()
+        };
+        let before = owner.selected_mcp_resource_face().unwrap();
+        let retired = Arc::new(AtomicBool::new(false));
+        let done = Arc::new(AtomicBool::new(false));
+        let worker_retired = retired.clone();
+        let worker_done = done.clone();
+        let worker_root = root.clone();
+        let (init, ready, list, read_request) = (
+            init.clone(),
+            ready.clone(),
+            list.clone(),
+            read_request.clone(),
+        );
+        let executable = executable.clone();
+        let worker = thread::spawn(move || {
+            // Actual service creates and owns the socket.
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !worker_root.join("control.sock").exists() {
+                assert!(Instant::now() < deadline);
+                thread::sleep(Duration::from_millis(5));
+            }
+            if case == "raw-pipeline" {
+                let mut peer = UnixStream::connect(worker_root.join("control.sock")).unwrap();
+                peer.set_read_timeout(Some(Duration::from_secs(10)))
+                    .unwrap();
+                peer.write_all(MAGIC).unwrap();
+                write_frame(&mut peer, &initial, MAX_REQUEST).unwrap();
+                let ack: AttachReply = read_frame(
+                    &mut peer,
+                    super::super::MAXIMUM_LOCAL_CONTROL_FRAME_BYTES,
+                    Instant::now() + DEADLINE,
+                )
+                .unwrap();
+                assert!(matches!(ack, AttachReply::Attached { .. }));
+                // All five frames arrive before any protocol response is read.
+                for frame in [
+                    &init,
+                    &ready,
+                    &list,
+                    &read_request,
+                    &json!({"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"conduit://selected-face/fact"}}),
+                ] {
+                    send(&mut peer, frame.clone());
+                }
+                let mut reader = BufReader::new(peer);
+                assert_eq!(read(&mut reader)["id"], 1);
+                assert_eq!(read(&mut reader)["id"], 2);
+                assert_eq!(read(&mut reader)["id"], 3);
+                assert!(matches!(
+                    read_frame_buffered(&mut reader),
+                    AttachReply::Show { .. }
+                ));
+                // Keep the socket open with the unread fifth frame while the
+                // actual service loop observes withdrawal, then drop it.
+                while !worker_retired.load(Ordering::Acquire) {
+                    assert!(Instant::now() < deadline);
+                    thread::sleep(Duration::from_millis(5));
+                }
+                drop(reader);
+            } else {
+                let mut descriptors = [-1; 2];
+                // SAFETY: pipe initializes two independent descriptors on success.
+                assert_eq!(unsafe { libc::pipe(descriptors.as_mut_ptr()) }, 0);
+                let (reader, mut writer) = unsafe {
+                    (
+                        File::from_raw_fd(descriptors[0]),
+                        File::from_raw_fd(descriptors[1]),
+                    )
+                };
+                if case == "blocked-init" {
+                    full_pipe(&mut writer);
+                }
+                let mut child = Command::new(executable)
+                    .args(["body", "mcp", "--state-dir"])
+                    .arg(&worker_root)
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::from(writer.try_clone().unwrap()))
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .unwrap();
+                let mut stdin = child.stdin.take().unwrap();
+                let mut reader = BufReader::new(reader);
+                write_json(&mut stdin, &init);
+                if case == "blocked-final" {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    assert_eq!(serde_json::from_str::<Value>(&line).unwrap()["id"], 1);
+                    write_json(&mut stdin, &ready);
+                    write_json(&mut stdin, &list);
+                    line.clear();
+                    reader.read_line(&mut line).unwrap();
+                    assert_eq!(serde_json::from_str::<Value>(&line).unwrap()["id"], 2);
+                    full_pipe(&mut writer);
+                    write_json(&mut stdin, &read_request);
+                }
+                // Hold the full pipe and stdin; neither EOF nor draining can
+                // rescue the child. The real service must nevertheless retire.
+                while !worker_retired.load(Ordering::Acquire) || child.try_wait().unwrap().is_none()
+                {
+                    if Instant::now() >= deadline {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        panic!("{case}: child or selected route did not retire on deadline");
+                    }
+                    thread::sleep(Duration::from_millis(5));
+                }
+                assert!(!child.wait().unwrap().success());
+                drop(reader);
+                drop(writer);
+                drop(stdin);
+            }
+            worker_done.store(true, Ordering::Release);
+        });
+        let deadline = Instant::now() + Duration::from_secs(12);
+        let result =
+            super::super::service::serve_with_test_foreground(&root, runtime, &mut |runtime| {
+                if !is_attached(runtime)
+                    && runtime.mcp_route.is_none()
+                    && runtime.host.advertisement().offer_generation.0 >= generation.0 + 2
+                {
+                    retired.store(true, Ordering::Release);
+                    let HostSource::Body { owner, .. } = &runtime.host else {
+                        unreachable!()
+                    };
+                    assert_eq!(owner.selected_mcp_resource_face().unwrap(), before);
+                }
+                if done.load(Ordering::Acquire) {
+                    return Err("pressure-proof-complete".into());
+                }
+                if Instant::now() >= deadline {
+                    return Err("pressure-proof-timeout".into());
+                }
+                Ok(())
+            });
+        assert_eq!(result.unwrap_err(), "pressure-proof-complete", "{case}");
+        worker.join().unwrap();
+        assert!(retired.load(Ordering::Acquire));
         fs::remove_dir_all(root).unwrap();
     }
 }

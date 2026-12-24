@@ -62,23 +62,47 @@ pub(super) fn run(arguments: &[String]) -> Result<(), String> {
     if !executable.is_file() {
         return Err("MCP stdio product executable is missing".into());
     }
-    let proof = Command::new("cargo")
-        .args(["test", "--locked", "-p", "conduit", "--bin", "conduit",
-            "durable_host_control::mcp_attach::tests::actual_stdio_child_serves_one_selected_resource_and_retires_on_exit",
-            "--", "--ignored", "--exact", "--test-threads=1"])
-        .env("CONDUIT_MCP_STDIO_TEST_BIN", executable)
-        .current_dir(root)
-        .stderr(Stdio::inherit())
-        .output()
-        .map_err(|error| format!("run actual MCP stdio child proof: {error}"))?;
-    let receipt = String::from_utf8(proof.stdout).map_err(|_| "MCP proof output is not UTF-8")?;
-    print!("{receipt}");
-    if !proof.status.success() {
-        return Err("actual MCP stdio child proof failed".into());
-    }
-    if !receipt.lines().any(|line| line == "test durable_host_control::mcp_attach::tests::actual_stdio_child_serves_one_selected_resource_and_retires_on_exit ... ok")
-        || !receipt.lines().any(|line| line.starts_with("test result: ok. 1 passed; 0 failed; 0 ignored;")) {
-        return Err("actual MCP stdio child proof did not execute exactly one test".into());
+    for name in [
+        "actual_stdio_child_serves_one_selected_resource_and_retires_on_exit",
+        "actual_stdio_stalled_output_and_raw_pipelining_release_service",
+    ] {
+        let test = format!("durable_host_control::mcp_attach::tests::{name}");
+        let proof = Command::new("cargo")
+            .args([
+                "test",
+                "--locked",
+                "-p",
+                "conduit",
+                "--bin",
+                "conduit",
+                &test,
+                "--",
+                "--ignored",
+                "--exact",
+                "--test-threads=1",
+            ])
+            .env("CONDUIT_MCP_STDIO_TEST_BIN", executable)
+            .current_dir(&root)
+            .stderr(Stdio::inherit())
+            .output()
+            .map_err(|error| format!("run actual MCP stdio child proof: {error}"))?;
+        let receipt =
+            String::from_utf8(proof.stdout).map_err(|_| "MCP proof output is not UTF-8")?;
+        print!("{receipt}");
+        if !proof.status.success() {
+            return Err(format!("actual MCP stdio child proof failed: {test}"));
+        }
+        if !receipt
+            .lines()
+            .any(|line| line == format!("test {test} ... ok"))
+            || !receipt
+                .lines()
+                .any(|line| line.starts_with("test result: ok. 1 passed; 0 failed; 0 ignored;"))
+        {
+            return Err(format!(
+                "actual MCP stdio child proof did not execute exactly one test: {test}"
+            ));
+        }
     }
     Ok(())
 }
