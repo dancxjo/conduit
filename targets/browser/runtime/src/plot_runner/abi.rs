@@ -37,7 +37,7 @@ const ERROR_PROJECTION: i32 = -408;
 thread_local! {
     pub(super) static SESSION: RefCell<Option<TourSession>> = const { RefCell::new(None) };
     static INPUT: RefCell<[u8; INPUT_BYTES]> = const { RefCell::new([0; INPUT_BYTES]) };
-    static OUTPUT: RefCell<Box<[u8]>> = RefCell::new(vec![0; OUTPUT_BYTES].into_boxed_slice());
+    static OUTPUT: RefCell<Box<[u8]>> = RefCell::new(vec![0; patchbay::OBSERVATION_BYTES].into_boxed_slice());
     static OUTPUT_LEN: RefCell<usize> = const { RefCell::new(0) };
     static SOURCE_INTERACTION: RefCell<Option<crate::source_interaction::SourceInteractionEvidence>> = const { RefCell::new(None) };
 }

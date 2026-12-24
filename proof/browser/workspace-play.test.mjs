@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { openWorkspacePlay } from "../../targets/browser/workspace/workspace-play.mjs";
+import { patchbayComposition } from "../../targets/browser/workspace/workspace-play-owner.mjs";
 
 const terminal = disposition => ({ schema: "conduit.tour/manifestation-receipt@3",
   disposition, active_play_id: "body-play", terminal_sign_id: `sign/${disposition}` });
@@ -255,4 +256,43 @@ test('Workspace rejects ambiguous or incomplete choice tables before owner submi
     { name: 'subject', value_kind: 'value/text', value: [0xe8, 0x8c, 0xb6] },
   ]);
   f.play.close();
+});
+
+test('Patchbay omits stale, absent and unobserved composition facts', () => {
+  const face = { identity: 'face', revision: 2, properties: [] };
+  const view = { face_id: 'face', face_revision: '2', subjects: [], relationships: [] };
+  assert.equal(patchbayComposition(view, null), null);
+  assert.equal(patchbayComposition(view, { ...face, revision: 1 }), null);
+  assert.equal(patchbayComposition(view, { ...face, identity: 'other' }), null);
+  const empty = patchbayComposition(view, face);
+  assert.deepEqual(empty.residents, []);
+  assert.deepEqual(empty.currentPath(['plot/gone']), []);
+  view.subjects.push({ role: 'Plot', identity: 'plot/current', flags: [{ name:'patchbay-selected', value:true }] },
+    { role:'Plot', identity:'provenance' }, { role:'Cord', identity:'cord/1' },
+    { role:'Port', identity:'port/1' });
+  face.properties.push({ subject:'plot/current', name:'workload-membership', value:{ Text:'resident' } });
+  view.relationships.push({ kind:'Connects', source:'cord/1', target:'port/1' });
+  const graph = patchbayComposition(view, face);
+  assert.equal(graph.residents.length, 1);
+  assert.deepEqual(graph.currentPath(['plot/current', 'gear/gone']), ['plot/current']);
+  assert.deepEqual(graph.children('plot/current','Gear'), []);
+  assert.equal(graph.edges[0].source, null);
+  assert.equal(graph.edges[0].sink, null);
+});
+
+test('Patchbay follows arbitrary inline paths without manufacturing action targets', () => {
+  const view = { face_id:'face', face_revision:'1', subjects:[
+    { role:'Plot', identity:'plot/current', flags:[{ name:'patchbay-selected', value:true }] },
+    { role:'Gear', identity:'gear/leaf' },
+  ], relationships:[{kind:'Contains', source:'plot/current', target:'gear/leaf'}] };
+  const graph = patchbayComposition(view, { identity:'face', revision:1, properties:[
+    { subject:'plot/current', name:'workload-membership', value:{ Text:'resident' } },
+    { subject:'gear/leaf', name:'plot-path', value:{ Text:'root / one / two' } },
+  ] });
+  const [one] = graph.children('plot/current','Gear');
+  const [two] = graph.children(one.identity,'Gear');
+  assert.equal(one.name, 'one');
+  assert.equal(two.name, 'two');
+  assert.deepEqual(graph.children(two.identity,'Gear'), [view.subjects[1]]);
+  assert.equal(view.subjects.length, 2);
 });

@@ -189,7 +189,8 @@ impl PlotEditor {
         };
         let plot = self.open_graph_plot()?;
         let close = plot_close(&self.source, plot)?;
-        let statement = format!("    {source_reference} >> {sink_reference}\n");
+        let statement =
+            patchbay_graph::authoring::cord_statement(&source_reference, &sink_reference);
         let mut candidate = self.source.clone();
         candidate.insert_str(close, &statement);
         self.apply_candidate(candidate)
