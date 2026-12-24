@@ -49,6 +49,10 @@ pub(crate) enum Command {
         /// Retain separately validated Plan, Play, and Sign artifacts in a new directory.
         #[arg(long)]
         artifacts: Option<PathBuf>,
+        /// Retain private Source and routed bytes for a finite local Std Play.
+        /// Supply the additional pre-Play storage ceiling in bytes.
+        #[arg(long, requires = "artifacts")]
+        routed_bytes: Option<usize>,
         /// Exact canonical Body construction source used for Host and Line truth.
         #[arg(long)]
         body: Option<PathBuf>,
@@ -101,6 +105,19 @@ pub(crate) enum Command {
     Inspect {
         /// Artifact whose schema identifies the truth to render.
         thing: PathBuf,
+        /// Verify a reconstructed Near CPE against this accepted input inventory.
+        #[arg(long, requires = "invocation")]
+        inputs: Option<PathBuf>,
+        /// Zero-based accepted invocation for numerical reconstruction.
+        #[arg(long, requires = "inputs")]
+        invocation: Option<u16>,
+        /// Cap numerical limb work for the complete inventory and one reconstruction.
+        /// Defaults to the exact sum of the required allowances.
+        #[arg(long, requires_all = ["inputs", "invocation"])]
+        replay_work: Option<u64>,
+        /// Require the selected receipt to satisfy this physical error limit too.
+        #[arg(long, requires_all = ["inputs", "invocation"])]
+        consumer_limit: Option<String>,
     },
 }
 
@@ -763,7 +780,7 @@ mod public_surface_tests {
             Cli::try_parse_from(["conduit", "inspect", "run.json"])
                 .expect("artifact inspection parses")
                 .command,
-            Some(Command::Inspect { thing }) if thing == std::path::Path::new("run.json")
+            Some(Command::Inspect { thing, .. }) if thing == std::path::Path::new("run.json")
         ));
     }
 

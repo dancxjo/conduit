@@ -41,7 +41,7 @@ impl<'a> BodyKernel<'a> {
         } else {
             scan_route::prepare(partitions, parent_play)?
         };
-        let mut each = each_route::prepare(partitions, parent_play, fore_inputs.len())?;
+        let mut each = each_route::prepare(partitions, parent_play, fore_inputs.len(), live)?;
         if scans.len() == 1 {
             let conduit_core::PlannedActivationEntry::Scan(planned) =
                 &partitions[scans[0].partition].plan.activations[0]

@@ -26,9 +26,17 @@ pub enum NearQuantityEvidenceRefusal {
     WorkLimit,
     InsufficientTolerance,
     ExactnessRequired,
+    ProjectionEvidence(crate::projection::ProjectionEvidenceRefusal),
 }
 type Refusal = NearQuantityEvidenceRefusal;
 pub const NEAR_QUANTITY_EVIDENCE_MAX_BYTES: usize = 16_384;
+mod rational_report;
+mod reported;
+pub use reported::*;
+mod identities;
+pub use identities::*;
+mod mathematical;
+pub use mathematical::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VerifiedNearRepresentation {
     ExactRational,
@@ -42,6 +50,7 @@ pub enum VerifiedNearRepresentation {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VerifiedNearQuantity {
     source: RationalQuantity,
+    requested_limit: crate::Quantity,
     representation: VerifiedNearRepresentation,
     maximum_error: ExactRational,
     source_wire_digest: [u8; 32],
@@ -49,6 +58,10 @@ pub struct VerifiedNearQuantity {
 impl VerifiedNearQuantity {
     pub const fn source(&self) -> RationalQuantity {
         self.source
+    }
+    /// Original physical request before conversion to the source Unit.
+    pub const fn requested_limit(&self) -> crate::Quantity {
+        self.requested_limit
     }
     pub const fn representation(&self) -> VerifiedNearRepresentation {
         self.representation
@@ -76,7 +89,7 @@ impl PreparedNearQuantityVerifier {
     /// The caller supplies the exact declared evidence schema. Validation covers
     /// the numerical protocol, not unrelated nominal laws of a custom schema.
     pub fn new(schema: &StructuredInfoType) -> Result<Self, Refusal> {
-        if !protocol_schema(schema) {
+        if !protocol_schema(schema, false) {
             return Err(Refusal::Schema);
         }
         Ok(Self {
@@ -119,10 +132,29 @@ impl PreparedNearQuantityVerifier {
         if encoded.len() > NEAR_QUANTITY_EVIDENCE_MAX_BYTES {
             return Err(Refusal::Extent);
         }
-        let value = validate_canonical_structured_value(encoded).map_err(|_| Refusal::Malformed)?;
-        if value.type_bytes() != schema {
-            return Err(Refusal::Schema);
+        let value = validate_pinned_frame(schema, encoded)?;
+        // A checked computation output may carry an inline report. This
+        // ordinary reader has no independently prepared program to replay it.
+        if value.record_field_count().map_err(|_| Refusal::Malformed)? != 9 {
+            return Err(Refusal::UnsupportedRepresentation);
         }
+        Self::verify_validated(
+            value,
+            quantity_kind,
+            consumer_limit,
+            expected_source_wire_digest,
+            work,
+        )
+    }
+    // The caller must first validate the complete canonical frame and pin its
+    // schema. Shared by the explicit prepared all-form consumer dispatch.
+    fn verify_validated(
+        value: Value<'_>,
+        quantity_kind: &str,
+        consumer_limit: RationalQuantity,
+        expected_source_wire_digest: Option<[u8; 32]>,
+        work: &mut ExactNumericWork,
+    ) -> Result<VerifiedNearQuantity, Refusal> {
         let wire = leaf(field(value, "source-wire")?)?;
         let view = crate::QuantityValueProfile::Exact
             .decode(quantity_kind, wire, work)
@@ -161,9 +193,10 @@ impl PreparedNearQuantityVerifier {
         if coordinate != source.coordinate() || unit != source.unit() || role != expected_role {
             return Err(Refusal::SourceMismatch);
         }
-        let requested = crate::Quantity::decode(leaf(field(value, "requested-limit")?)?)
+        let requested_limit = crate::Quantity::decode(leaf(field(value, "requested-limit")?)?)
             .map_err(|_| Refusal::InvalidLimit)?;
-        let requested = RationalQuantity::from_quantity(requested, work).map_err(rational_error)?;
+        let requested =
+            RationalQuantity::from_quantity(requested_limit, work).map_err(rational_error)?;
         let limit = effective_limit(requested, source, work)?;
         if number(field(value, "limit")?, work)? != limit.coordinate() {
             return Err(Refusal::InvalidLimit);
@@ -250,11 +283,21 @@ impl PreparedNearQuantityVerifier {
         }
         Ok(VerifiedNearQuantity {
             source,
+            requested_limit,
             representation,
             maximum_error,
             source_wire_digest: digest,
         })
     }
+}
+// The admitted numerical work assumes the fixed Near leaf inventory. Reject
+// unrelated self-describing types before their primitive validators can run.
+// Canonical schemas are self-delimiting and were checked during preparation.
+fn validate_pinned_frame<'a>(schema: &[u8], encoded: &'a [u8]) -> Result<Value<'a>, Refusal> {
+    if !encoded.starts_with(schema) {
+        return Err(Refusal::Schema);
+    }
+    validate_canonical_structured_value(encoded).map_err(|_| Refusal::Malformed)
 }
 fn effective_limit(
     limit: RationalQuantity,
@@ -343,91 +386,7 @@ fn projection_error(why: QuantityBinary32ProjectionRefusal) -> Refusal {
         _ => Refusal::InvalidClaim,
     }
 }
-fn type_field<'a>(ty: &'a StructuredInfoType, name: &str) -> Option<&'a StructuredInfoType> {
-    let Shape::Record { fields, .. } = ty.shape() else {
-        return None;
-    };
-    fields
-        .iter()
-        .find(|f| f.name() == name)
-        .map(|f| f.value_type())
-}
-fn leaf_type(ty: &StructuredInfoType, id: &str) -> bool {
-    matches!(ty.shape(),Shape::Leaf(kind) if kind.as_str()==id)
-}
-fn empty_cases(ty: &StructuredInfoType, tags: &[&str]) -> bool {
-    let Shape::Variant { cases, .. } = ty.shape() else {
-        return false;
-    };
-    cases.len() == tags.len()
-        && cases
-            .iter()
-            .all(|c| tags.contains(&c.tag()) && leaf_type(c.payload_type(), crate::EMPTY_INFO_ID))
-}
-fn protocol_schema(ty: &StructuredInfoType) -> bool {
-    let Shape::Record { fields, .. } = ty.shape() else {
-        return false;
-    };
-    if fields.len() != 9 {
-        return false;
-    }
-    for (name, id) in [
-        ("source", crate::MATHEMATICAL_VALUE_ID),
-        ("source-wire", crate::BYTES_INFO_ID),
-        ("unit", crate::UNIT_INFO_ID),
-        ("requested-limit", crate::QUANTITY_INFO_ID),
-        ("limit", crate::MATHEMATICAL_VALUE_ID),
-        ("maximum-error", crate::MATHEMATICAL_VALUE_ID),
-    ] {
-        if !type_field(ty, name).is_some_and(|t| leaf_type(t, id)) {
-            return false;
-        }
-    }
-    if !type_field(ty, "role").is_some_and(|t| empty_cases(t, &["linear", "point", "delta"]))
-        || !type_field(ty, "claim")
-            .is_some_and(|t| empty_cases(t, &["exact_distance", "certified_bound"]))
-    {
-        return false;
-    }
-    let Some(rep) = type_field(ty, "representation") else {
-        return false;
-    };
-    let Shape::Variant { cases, .. } = rep.shape() else {
-        return false;
-    };
-    if cases.len() != 2 {
-        return false;
-    }
-    for c in cases {
-        match c.tag() {
-            "exact_rational" if leaf_type(c.payload_type(), crate::MATHEMATICAL_VALUE_ID) => (),
-            "binary32" => {
-                let Shape::Record { fields, .. } = c.payload_type().shape() else {
-                    return false;
-                };
-                if fields.len() != 2
-                    || !type_field(c.payload_type(), "target")
-                        .is_some_and(|t| leaf_type(t, crate::F32_INFO_ID))
-                    || !type_field(c.payload_type(), "rounding").is_some_and(|t| {
-                        empty_cases(
-                            t,
-                            &[
-                                "nearest_ties_even",
-                                "toward_zero",
-                                "toward_positive",
-                                "toward_negative",
-                            ],
-                        )
-                    })
-                {
-                    return false;
-                }
-            }
-            _ => return false,
-        }
-    }
-    true
-}
-
+mod schema;
+use schema::protocol_schema;
 #[cfg(test)]
 mod tests;

@@ -7,7 +7,7 @@ import { CacheRefusal } from './refusal.mjs';
 import { hashFile, snapshotInventory, assertSupportedPackage } from './cargo-snapshot.mjs';
 import { SCCACHE_ENGINE } from './engine.mjs';
 import { HOSTED_SNAPSHOT_LIMITS, proceduralMacroBypassNames } from './hosted-snapshot.mjs';
-import { verifyHostedSelectedRecipe } from './hosted-recipe.mjs';
+import { HOSTED_X86_RELEASE_CONFIG, verifyHostedProductCommand, verifyHostedSelectedRecipe } from './hosted-recipe.mjs';
 import { sharedCompatibilityInventory, verifyHostedAdmission } from './hosted-admission.mjs';
 
 const fail = code => { throw new CacheRefusal(code); };
@@ -56,7 +56,7 @@ export const HOSTED_SHARED_RUSTC_WRAPPER = HOSTED_RUSTC_WRAPPER.replace('exec /e
 export const HOSTED_METADATA_SCRIPT = '#!/bin/sh\nset -eu\n/toolchain/bin/cargo metadata --frozen --offline --config /closure/cargo-config.toml --manifest-path /source/Cargo.toml --format-version 1 > /task/resolved-metadata.json\n';
 export const HOSTED_CARGO_SANDBOX_SCRIPT = CARGO_SANDBOX_SCRIPT.replace(
   '/toolchain/bin/cargo build --frozen --offline --manifest-path /source/Cargo.toml --target-dir /task/target --lib -j 1',
-  '/toolchain/bin/cargo build --locked --frozen --offline --config /closure/cargo-config.toml --manifest-path /source/Cargo.toml --target-dir /task/target --release -p conduit --bin conduit -j 2');
+  `/toolchain/bin/cargo build --locked --frozen --offline --config /closure/cargo-config.toml --manifest-path /source/Cargo.toml --target-dir /task/target --release --config '${HOSTED_X86_RELEASE_CONFIG}' -p conduit --bin conduit -j 2`);
 async function canonicalDestination(value) {
   let existing = path.resolve(value); const missing=[];
   for (;;) { try { return path.join(await fs.realpath(existing),...missing.reverse()); }
@@ -145,6 +145,7 @@ export function cargoSandboxArgs({snapshotRoot,taskRoot,cacheObjects,namespace,m
 
 async function deriveCargoPolicy(snapshot,input,{maxCacheBytes,cacheMode}) {
   const hosted=snapshot.schema==='hosted-linux-cargo-snapshot-v1';
+  if(hosted)verifyHostedProductCommand(snapshot.package);
   const frozenMode=hosted?(snapshot.cacheMode??'exact-snapshot'):'exact-snapshot';
   if(cacheMode!==frozenMode||!['exact-snapshot','audited-dependencies'].includes(frozenMode))fail('hosted-cache-mode-mismatch');
   const shared=hosted&&frozenMode==='audited-dependencies';
@@ -158,6 +159,7 @@ async function deriveCargoPolicy(snapshot,input,{maxCacheBytes,cacheMode}) {
 // cache restoration never authorizes a different snapshot/task/source receipt.
 export async function hostedCachePolicy(snapshot,{maxCacheBytes=4*1024**3,cacheMode=snapshot?.cacheMode??'exact-snapshot'}={}) {
   if(snapshot?.schema!=='hosted-linux-cargo-snapshot-v1'||!path.isAbsolute(snapshot.root??'')||!Number.isSafeInteger(maxCacheBytes)||maxCacheBytes<=0)fail('invalid-hosted-cache-policy');
+  verifyHostedProductCommand(snapshot.package);
   const input=await snapshotInventory(snapshot.root,HOSTED_SNAPSHOT_LIMITS);if(input.sha256!==snapshot.sha256)fail('cargo-snapshot-mismatch');
   return deriveCargoPolicy(snapshot,input,{maxCacheBytes,cacheMode});
 }
@@ -172,6 +174,7 @@ export async function runCompositorCargoCache({snapshot,cacheRoot,taskRoot,maxCa
   const inventoryOptions=hosted?HOSTED_SNAPSHOT_LIMITS:undefined;
   const script=hosted?HOSTED_CARGO_SANDBOX_SCRIPT:CARGO_SANDBOX_SCRIPT;
   if((!hosted&&snapshot?.schema!=='compositor-cargo-snapshot-v1')||![snapshot.root,cacheRoot,taskRoot].every(value=>typeof value==='string'&&path.isAbsolute(value))||[maxCacheBytes,maxTaskBytes,reserveBytes].some(value=>!Number.isSafeInteger(value)||value<=0))fail('invalid-cargo-cache-policy');
+  if(hosted)verifyHostedProductCommand(snapshot.package);
   const [sourceRoot,cache,task]=await Promise.all([fs.realpath(snapshot.root),canonicalDestination(cacheRoot),canonicalDestination(taskRoot)]);
   if([sourceRoot,cache,task].some((first,index,roots)=>roots.some((second,other)=>index!==other&&(first===second||first.startsWith(`${second}/`)))))fail('overlapping-cargo-roots');
   if(!hosted)await assertSupportedPackage(path.join(sourceRoot,'source'));

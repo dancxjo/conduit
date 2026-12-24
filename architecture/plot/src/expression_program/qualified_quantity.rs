@@ -77,7 +77,14 @@ pub(super) fn validate(
             PortableExpressionOperation::Unary {
                 operator: U::Negate,
                 operand,
-            } => operand.value_type == node.value_type && body(operand, input),
+            } => {
+                // Scalar is the only signed primitive in this physical grammar.
+                // A matching Quantity tag does not authorize unary negation.
+                matches!(node.value_type.shape(), conduit_core::StructuredInfoTypeShape::Leaf(kind)
+                    if kind.as_str() == conduit_core::SCALAR_INFO_ID)
+                    && operand.value_type == node.value_type
+                    && body(operand, input)
+            }
             PortableExpressionOperation::Binary {
                 operator: op @ (B::Add | B::Subtract | B::Multiply | B::Divide),
                 left,

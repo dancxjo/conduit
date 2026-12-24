@@ -35,6 +35,9 @@ mod canonical_expansion;
 mod checked_syntax;
 mod diagnostic;
 mod ecmascript_binding;
+pub use mathematical_value::mathematical_arithmetic_failure_detail;
+mod expression_square_root;
+pub use expression_square_root::square_root_failure_detail;
 mod expression_angle_reference;
 mod expression_check;
 mod expression_definition;
@@ -49,11 +52,13 @@ mod expression_numeric_type;
 mod expression_prepared;
 mod expression_program;
 mod expression_program_decode;
+mod qualified_quantity_binary64;
 pub use arithmetic_evidence::{
     ArithmeticBackAnchor, ArithmeticDisposition, ArithmeticEvidence, ArithmeticEvidenceRefusal,
     ArithmeticOperation, ArithmeticSite, FiniteRecurrenceEvidence, FiniteRecurrenceRefusal,
     FixedCollectionIndex, VerifiedArithmeticEvidence,
 };
+pub use qualified_quantity_binary64::*;
 mod expression_proof;
 mod expression_quantity;
 mod expression_semantic_call;

@@ -78,11 +78,12 @@ pub(super) fn prepare_scoped(
                     | BinaryOperator::Divide
             ) =>
         {
-            PreparedOperation::RationalBinary {
+            PreparedOperation::MathematicalBinary {
+                writer: Box::new(crate::mathematical_value::PreparedArithmetic::new()?),
                 operator: *operator,
                 left: Box::new(child(left)?),
                 right: Box::new(child(right)?),
-                output: vec![0; conduit_core::EXACT_RATIONAL_MAX_ENCODED_BYTES + 3],
+                output: vec![0; conduit_core::MATHEMATICAL_VALUE_MAX_ENCODED_BYTES],
             }
         }
         PortableExpressionOperation::Binary {
@@ -141,6 +142,11 @@ pub(super) fn prepare_scoped(
             when_true: Box::new(child(when_true)?),
             when_false: Box::new(child(when_false)?),
         },
+        PortableExpressionOperation::SemanticCall { kind, arguments }
+            if kind == crate::expression_square_root::CALL =>
+        {
+            square_root::prepare(node, arguments, input_type, prepared_input, locals)?
+        }
         PortableExpressionOperation::SemanticCall { kind, arguments }
             if crate::expression_inverse_trigonometry::function(kind).is_some() =>
         {

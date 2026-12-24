@@ -193,12 +193,12 @@ fn predicate_bounds_are_sealed_and_missing_or_modified_facts_refuse_installation
     assert!(read("retained-near-schema-bytes") > 0);
     assert!(read("canonical-contract-bytes") > read("retained-near-schema-bytes"));
     assert_eq!(read("maximum-validated-input-bytes"), 16384);
-    assert!(crate::installed_std::pure_expression_back::prepare_hosts(fragment).is_ok());
+    assert!(prepare_expressions(fragment).is_ok());
     let mut missing = fragment.clone();
     missing.placements[0]
         .realization_properties
         .retain(|p| p.profile() != &profile);
-    assert!(crate::installed_std::pure_expression_back::prepare_hosts(&missing).is_err());
+    assert!(prepare_expressions(&missing).is_err());
     let mut modified = fragment.clone();
     let field = modified.placements[0]
         .realization_properties
@@ -208,18 +208,18 @@ fn predicate_bounds_are_sealed_and_missing_or_modified_facts_refuse_installation
     let mut bytes = field.canonical_value().to_vec();
     *bytes.last_mut().unwrap() ^= 1;
     *field = StructuredConfigurationValue::new(profile, bytes).unwrap();
-    assert!(crate::installed_std::pure_expression_back::prepare_hosts(&modified).is_err());
+    assert!(prepare_expressions(&modified).is_err());
     let mut dropped_law = fragment.clone();
     dropped_law.placements[0]
         .semantic_contract
         .laws
         .retain(|law| !matches!(law, KindSemanticLaw::ValueContracts(_)));
-    assert!(crate::installed_std::pure_expression_back::prepare_hosts(&dropped_law).is_err());
+    assert!(prepare_expressions(&dropped_law).is_err());
     let (_, different) = prepared_fore(&source.replace("0.1Hz", "0.2Hz"), None).unwrap();
     let mut stale_program = fragment.clone();
     stale_program.placements[0].configuration =
         different.fragments[0].placements[0].configuration.clone();
-    assert!(crate::installed_std::pure_expression_back::prepare_hosts(&stale_program).is_err());
+    assert!(prepare_expressions(&stale_program).is_err());
 }
 
 #[test]
@@ -353,3 +353,9 @@ fn canonical_forged_or_wrong_physical_packets_refuse_before_qualified_fore_ingre
 
 #[path = "near_fore_cost_tests.rs"]
 mod cost;
+
+fn prepare_expressions(fragment: &conduit_core::PlanFragment) -> Result<(), String> {
+    use crate::installed_std::pure_expression_back::{documents, prepare_hosts};
+    let docs = documents(fragment)?;
+    prepare_hosts(&docs, fragment).map(drop)
+}

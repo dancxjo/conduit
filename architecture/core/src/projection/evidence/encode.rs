@@ -68,6 +68,36 @@ pub(super) fn report<D: ProjectionDomain, C: ProjectionEvidenceCodec<D>>(
             }
         }
     }
+    inventory(
+        &Inventory {
+            native: input.native,
+            scores: input.scores,
+            admitted: input.admitted,
+            attempts: input.attempts,
+            selected_attempt: input.selected_attempt,
+            mechanism: input.mechanism,
+            diagnostics: input.diagnostics,
+            summary: report.summary(),
+        },
+        out,
+    )
+}
+
+// All fields after typed facts share the same canonical framing for every
+// domain. Keep their encoder out of each domain/codec monomorphization.
+struct Inventory<'a> {
+    native: &'a [ProjectionNativeFact<'a>],
+    scores: &'a [ProjectionScore<'a>],
+    admitted: &'a [ProjectionRealization<'a>],
+    attempts: &'a [ProjectionAttempt<'a>],
+    selected_attempt: Option<usize>,
+    mechanism: ProjectionMechanism,
+    diagnostics: &'a [ProjectionText<'a>],
+    summary: ProjectionSummary,
+}
+
+#[inline(never)]
+fn inventory(input: &Inventory<'_>, out: &mut W<'_>) -> Result<(), E> {
     out.count(input.native.len())?;
     for native in input.native {
         for text in [
@@ -124,7 +154,7 @@ pub(super) fn report<D: ProjectionDomain, C: ProjectionEvidenceCodec<D>>(
     for item in input.diagnostics {
         out.text(item.as_str())?;
     }
-    let summary = report.summary();
+    let summary = input.summary;
     match summary.disposition {
         ProjectionDisposition::Completed(ProjectionFidelity::Exact) => out.tag(0)?,
         ProjectionDisposition::Completed(ProjectionFidelity::PermittedLossy) => out.tag(1)?,

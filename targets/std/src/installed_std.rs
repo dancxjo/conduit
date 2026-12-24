@@ -27,6 +27,9 @@ mod calendar_provider_host;
 mod catalog;
 mod committed_chat_face_back;
 pub(super) mod contract;
+mod coordinate_back;
+mod enclosure_back;
+pub(crate) use enclosure_back::{offer as enclosure_offer, owns_offer as owns_enclosure_offer};
 mod count_backs;
 mod creche_back;
 mod deadline_host;
@@ -70,6 +73,7 @@ mod indicator_host;
 mod input_semantic_backs;
 mod instrument_map_back;
 mod ipa_constructor_back;
+pub(crate) use coordinate_back::{offer as coordinate_offer, owns_offer as owns_coordinate_offer};
 mod near_back;
 mod numerical_back;
 mod patchbay_interaction_factory;
@@ -88,7 +92,8 @@ mod startup_source_back;
 mod temporal_evidence_back;
 pub(crate) use ieee_back::{offer as ieee_offer, owns_offer as owns_ieee_offer};
 pub(crate) use near_back::{
-    admitted as prepare_near_value, offers as near_offers, owns_offer as owns_near_offer,
+    admitted as prepare_near_value, algorithm as near_algorithm,
+    enclosed_offers as enclosed_near_offers, offers as near_offers, owns_offer as owns_near_offer,
     IMPLEMENTATION as NEAR_VALUE_IMPLEMENTATION,
 };
 mod committed_fore;
@@ -563,7 +568,7 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
     sign_items = sign_items
         .checked_add(remote_sign_items)
         .ok_or_else(|| "external Fore Sign capacity overflow".to_string())?;
-    let mut sign = fore_sign_storage::prepare(sign_items, !lowered.fore_ports.is_empty())?;
+    let mut sign = fore_sign_storage::prepare_installed(sign_items, &lowered, control)?;
     if let Some(body) = &control.debug_body {
         use conduit_kernel::debug_observation::{
             DebugExecutionIdentity, DebugNodeBinding, DebugObservationBuffer,
@@ -745,7 +750,9 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
         })
         .collect::<Result<Vec<_>, String>>()?;
     let mut structured_selector_hosts = structured_selector_back::prepare_hosts(fragment)?;
-    let mut pure_expression_hosts = pure_expression_back::prepare_hosts(fragment)?;
+    let expression_documents = pure_expression_back::documents(fragment)?;
+    let mut pure_expression_hosts =
+        pure_expression_back::prepare_hosts(&expression_documents, fragment)?;
     let mut image_text_hosts = image_text_back::prepare_hosts(fragment);
     let mut image_text_record_hosts = image_text_record_back::prepare_hosts(fragment);
     let mut vision_request_sequence = 0_u64;
@@ -3924,6 +3931,7 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
             logical_invocations: scheduler.logical_invocations(),
             kernel_events: scheduler.signs().len(),
             kernel_sign: scheduler.signs().events().collect(),
+            routed_values: None,
             debug_history: scheduler.signs().debug_history(),
             value_allocation_capacity_before: value_allocation_before,
             value_allocation_capacity_after: value_allocation_after,
@@ -3952,5 +3960,5 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                 })
         })
         .count();
-    retained_run::finish(report, scheduler, graceful_state_count)
+    retained_run::finish(report, scheduler, graceful_state_count, lowered.identity)
 }

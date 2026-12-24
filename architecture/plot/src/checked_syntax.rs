@@ -15,6 +15,7 @@ pub use crate::native_type::law_custody::{
     NativeFamilyAnchor, NativeFamilyMaterial, NativeFamilyMember, NativeLawContext,
     NativeLawCustodyRefusal, NativeLawMaterial, NativeLawWitness,
 };
+pub use crate::native_type::native_record_requires_witness;
 use crate::prelude::*;
 use crate::{PlotCompletionPolicy, RuntimePort, Span};
 use alloc::collections::BTreeMap;
@@ -436,5 +437,20 @@ impl SyntaxCheckError {
 impl CheckedSyntaxDocument {
     pub fn native_law_witness(&self, name: &str) -> Option<&NativeLawWitness> {
         self.native_law_custody.get(name)
+    }
+
+    pub fn native_law_witness_for_type(
+        &self,
+        value_type: &conduit_core::StructuredInfoType,
+    ) -> Result<Option<&NativeLawWitness>, String> {
+        let mut matches = self
+            .native_law_custody
+            .values()
+            .filter(|witness| &witness.checked_type().value_type == value_type);
+        let first = matches.next();
+        if first.is_some_and(|root| matches.any(|other| other != root)) {
+            return Err("ambiguous native expression root witness".into());
+        }
+        Ok(first)
     }
 }

@@ -3,6 +3,7 @@
 use conduit_core::{ActivePlayIdentity, Observation, SignIdentity};
 
 pub(super) struct RuntimeArtifactIdentity {
+    pub(super) routed: Option<Box<conduit_std_host::StdKernelExecutionReport>>,
     pub(super) observations: Vec<Observation>,
     pub(super) active_play: Option<ActivePlayIdentity>,
     pub(super) sign_identities: Vec<SignIdentity>,
@@ -15,6 +16,7 @@ pub(super) fn from_std_report(
         return Ok(RuntimeArtifactIdentity {
             observations: report.observations,
             active_play: None,
+            routed: None,
             sign_identities: Vec::new(),
         });
     };
@@ -46,9 +48,15 @@ pub(super) fn from_std_report(
             Ok(identity)
         })
         .collect::<Result<Vec<_>, String>>()?;
+    let (play, routed) = if kernel.routed_values.is_some() {
+        (kernel.active_play.clone(), Some(Box::new(kernel)))
+    } else {
+        (kernel.active_play, None)
+    };
     Ok(RuntimeArtifactIdentity {
         observations: report.observations,
-        active_play: Some(kernel.active_play),
+        active_play: Some(play),
+        routed,
         sign_identities,
     })
 }

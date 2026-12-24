@@ -77,17 +77,20 @@ pub(super) fn validate_capacity(
     contracts: &BTreeMap<GearId, QuantityWireContract>,
     byte_capacity: u32,
 ) -> Result<(), PlannerError> {
+    let producer = contracts
+        .get(&connection.source_gear_id)
+        .map_or(QuantityValueProfile::Decimal, |contract| {
+            contract.output(&connection.source_port_id)
+        });
     if connection.track == conduit_core::ConnectionTrack::Payload
-        && contracts
-            .get(&connection.source_gear_id)
-            .is_some_and(|c| c.output(&connection.source_port_id) == QuantityValueProfile::Exact)
-        && byte_capacity < conduit_core::QUANTITY_VALUE_MAX_ENCODED_BYTES as u32
+        && producer != QuantityValueProfile::Decimal
+        && byte_capacity < producer.maximum_encoded_bytes() as u32
     {
         return Err(PlannerError::InvalidConnectionBudget(alloc::format!(
             "quantity/wire-storage-bound@1: '{}:{}' requires {} bytes before Play",
             connection.source_gear_id.as_str(),
             connection.source_port_id.as_str(),
-            conduit_core::QUANTITY_VALUE_MAX_ENCODED_BYTES,
+            producer.maximum_encoded_bytes(),
         )));
     }
     Ok(())
@@ -154,6 +157,23 @@ mod tests {
             conduit_core::QUANTITY_VALUE_MAX_ENCODED_BYTES as u32
         )
         .is_ok());
+        let symbolic = QuantityValueProfile::Mathematical;
+        contracts.insert(
+            "source".into(),
+            QuantityWireContract::new(vec![], vec![("result".into(), symbolic)]).unwrap(),
+        );
+        assert!(matches!(
+            validate_connection(&connection, &contracts),
+            Err(PlannerError::QuantityWireProfileMismatch(_))
+        ));
+        contracts.insert(
+            "sink".into(),
+            QuantityWireContract::new(vec![("input".into(), symbolic)], vec![]).unwrap(),
+        );
+        assert!(validate_connection(&connection, &contracts).is_ok());
+        let required = symbolic.maximum_encoded_bytes() as u32;
+        assert!(validate_capacity(&connection, &contracts, required - 1).is_err());
+        assert!(validate_capacity(&connection, &contracts, required).is_ok());
         connection.track = ConnectionTrack::NormalClose;
         contracts.remove(&connection.sink_gear_id);
         assert!(validate_connection(&connection, &contracts).is_ok());

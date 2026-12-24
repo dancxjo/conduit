@@ -178,7 +178,7 @@ pub(crate) fn checked_front(
     let mut inputs = Vec::new();
     let mut outputs = Vec::new();
     for port in &plot.front.runtime_ports {
-        let descriptor = PortDescriptor {
+        let mut descriptor = PortDescriptor {
             port_id: conduit_core::port_id(&port.name.text),
             value_kind: checked_value_kind_with_modality(
                 &port.value_type.text,
@@ -201,7 +201,7 @@ pub(crate) fn checked_front(
             abnormal_kind: None,
         };
         if port.maximum_bytes.is_some() || !port.refinements.is_empty() {
-            let (maximum_bytes, constraints) = near::checked_refinements(
+            let (maximum_bytes, mut constraints) = near::checked_refinements(
                 &port.value_type.text,
                 &port.refinements,
                 port.maximum_bytes,
@@ -209,6 +209,20 @@ pub(crate) fn checked_front(
                 port.value_type.span,
                 catalog,
             )?;
+            if matches!(port.direction, RuntimePortDirection::Output) {
+                near::bind_arithmetic_output(
+                    plot,
+                    &port.name.text,
+                    &mut descriptor.value_kind,
+                    &mut constraints,
+                    catalog,
+                )
+                .map_err(|_| SyntaxCheckDiagnostic {
+                    code: "CND-FRM-053",
+                    span: port.value_type.span,
+                    message: "qualified computation output exceeds canonical bounds".into(),
+                })?;
+            }
             value_contracts.push(FrontValueContract {
                 location: match port.direction {
                     RuntimePortDirection::Input => {

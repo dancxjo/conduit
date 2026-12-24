@@ -7,6 +7,7 @@ fn absolute_frequency_fore_keeps_certified_source_and_error_in_one_product_play(
         "Near frequency",
         "certified",
     );
+    assert_native_text_consumer(&plan, Some(&conduit_semantic_catalog::near_quantity_type()));
     let gears = plan
         .fragments
         .iter()

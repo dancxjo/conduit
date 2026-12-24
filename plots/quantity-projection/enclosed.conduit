@@ -1,0 +1,17 @@
+# Mathematical coordinate and Unit on each line, such as pi rad.
+plot quantity-projection/value (
+    >> value: Quantity <= 33829B
+    mapped: EnclosedNearQuantity <= 131072B >>
+) {
+    near: math/near-enclosed(limit = 0.000001rad)
+    value >> near.value
+    near.result >> mapped
+}
+plot quantity-projection/main (
+    >> values: Quantity...| <= 33829B
+    results: EnclosedNearQuantity...| <= 131072B >>
+) {
+    project: activate(maximum-items = 4) quantity-projection/value()
+    values >> project.value
+    project.mapped >> results
+}.
