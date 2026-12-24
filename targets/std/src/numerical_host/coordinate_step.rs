@@ -15,6 +15,7 @@ pub struct QuantityCoordinateBack {
 }
 struct State {
     target: Unit,
+    sine: Option<(Unit, Vec<u8>)>,
     profile: QuantityValueProfile,
     converter: PreparedQuantityCoordinateConversion,
     output: Vec<u8>,
@@ -50,6 +51,7 @@ impl QuantityCoordinateBack {
         Ok(Self {
             state: Box::new(State {
                 target,
+                sine: None,
                 profile,
                 converter: PreparedQuantityCoordinateConversion::new(500000, COORDINATE_WORK)
                     .map_err(|why| format!("coordinates/converter-preparation@1: {why:?}"))?,
@@ -63,10 +65,23 @@ impl QuantityCoordinateBack {
             complete: false,
         })
     }
+    pub fn sine(unit: Unit) -> Result<Self, String> {
+        if unit.family() != Unit::Turn.family() {
+            return Err("physical/sine-angle-unit-required@1".into());
+        }
+        let mut back = Self::for_profile(Unit::Turn, QuantityValueProfile::Mathematical)?;
+        back.state.sine = Some((unit, vec![0; MATHEMATICAL_VALUE_MAX_ENCODED_BYTES]));
+        Ok(back)
+    }
     pub fn retained_capacity_bytes(&self) -> usize {
         core::mem::size_of::<State>() + self.state.converter.retained_payload_bytes()
             - core::mem::size_of::<PreparedQuantityCoordinateConversion>()
             + self.state.output.capacity()
+            + self
+                .state
+                .sine
+                .as_ref()
+                .map_or(0, |(_, bytes)| bytes.capacity())
             + self.state.evidence.capacity()
             + self.state.encoding.retained_bytes()
     }
@@ -101,10 +116,28 @@ impl QuantityCoordinateBack {
                 return Err(2);
             }
         }
-        let receipt = state
-            .converter
-            .execute(bytes, state.target, &mut state.output, &mut work)
-            .map_err(refusal::conversion)?;
+        let (receipt, sine_len) = if let Some((unit, result)) = &mut state.sine {
+            let (receipt, n) = state
+                .converter
+                .encode_angle_denotation(
+                    AngleTrigonometricFunction::Sine,
+                    bytes,
+                    *unit,
+                    &mut state.output,
+                    result,
+                    &mut ExactNumericWork::new(2 * COORDINATE_WORK),
+                )
+                .map_err(refusal::sine)?;
+            (receipt, Some(n))
+        } else {
+            (
+                state
+                    .converter
+                    .execute(bytes, state.target, &mut state.output, &mut work)
+                    .map_err(refusal::conversion)?,
+                None,
+            )
+        };
         let output = &state.output[..receipt.encoded_bytes()];
         // Validation and canonical report passes have separately admitted work.
         let target = state
@@ -153,7 +186,7 @@ impl QuantityCoordinateBack {
             .encoding
             .encode(&state.evidence[..n])
             .map_err(|_| 5u16)?;
-        state.output_len = output.len();
+        state.output_len = sine_len.unwrap_or(output.len());
         Ok(())
     }
 }
@@ -189,7 +222,7 @@ impl<const PORTS: usize> StepBack<PORTS> for QuantityCoordinateBack {
             return io_failure(why);
         }
         if let Err(why) = self.evaluate(input) {
-            if why == 2 {
+            if matches!(why, 2 | 8 | 9) {
                 if let Err(why) = io.consume(PortId(0)) {
                     return io_failure(why);
                 }
@@ -197,10 +230,20 @@ impl<const PORTS: usize> StepBack<PORTS> for QuantityCoordinateBack {
                 // execution custody. No producer/Plan/Sign identity is invented.
                 let mut binding = [0; 32 + UNIT_ENCODED_LEN];
                 binding[..32].copy_from_slice(&semantic_digest(QUANTITY_INFO_ID, input));
-                binding[32..].copy_from_slice(&self.state.target.encode());
+                let expected = self
+                    .state
+                    .sine
+                    .as_ref()
+                    .map_or(self.state.target, |(unit, _)| *unit);
+                binding[32..].copy_from_slice(&expected.encode());
+                let domain = match why {
+                    8 => "physical/sine-unexpected-unit@1",
+                    9 => "physical/sine-nonrational-turns@1",
+                    _ => "physical/coordinate-incompatible@1",
+                };
                 let terminal = TerminalInfo::new(
                     TerminalCategory::RefusalOrAdmission,
-                    semantic_digest("physical/coordinate-incompatible@1", &binding),
+                    semantic_digest(domain, &binding),
                 );
                 self.complete = true;
                 return StepOutcome::Abnormal {
@@ -229,7 +272,14 @@ impl<const PORTS: usize> StepBack<PORTS> for QuantityCoordinateBack {
         }
         match port {
             PortId(0) => Some(self.state.encoding.encoded()),
-            PortId(1) => Some(&self.state.output[..self.state.output_len]),
+            PortId(1) => {
+                let bytes = self
+                    .state
+                    .sine
+                    .as_ref()
+                    .map_or(&self.state.output, |(_, result)| result);
+                Some(&bytes[..self.state.output_len])
+            }
             _ => None,
         }
     }

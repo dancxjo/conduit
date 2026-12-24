@@ -24,6 +24,7 @@ fn hex(digest: [u8; 32]) -> String {
 fn bounds(
     profile: QuantityValueProfile,
     back: &QuantityCoordinateBack,
+    sine: bool,
 ) -> Result<StructuredConfigurationValue, String> {
     let integer = StructuredInfoType::leaf(kind_id("value/u64")).unwrap();
     let fields = [
@@ -37,9 +38,21 @@ fn bounds(
         ),
         (
             "maximum-result-bytes",
-            profile.maximum_encoded_bytes() as u64,
+            if sine {
+                MATHEMATICAL_VALUE_MAX_ENCODED_BYTES as u64
+            } else {
+                profile.maximum_encoded_bytes() as u64
+            },
         ),
-        ("maximum-numerical-limb-work", COORDINATE_TOTAL_WORK),
+        (
+            "maximum-numerical-limb-work",
+            COORDINATE_TOTAL_WORK
+                + if sine {
+                    crate::numerical_host::coordinate_step::COORDINATE_WORK
+                } else {
+                    0
+                },
+        ),
         ("maximum-numeric-bits", EXACT_NUMERIC_MAX_BITS as u64),
         (
             "retained-prepared-payload-bytes",
@@ -79,8 +92,17 @@ fn bounds(
 fn wire(kind: &str) -> Result<QuantityValueProfile, String> {
     match kind {
         QUANTITY_COORDINATES_KIND => Ok(QuantityValueProfile::Exact),
-        MATHEMATICAL_COORDINATES_KIND => Ok(QuantityValueProfile::Mathematical),
+        MATHEMATICAL_COORDINATES_KIND | MATHEMATICAL_SINE_KIND => {
+            Ok(QuantityValueProfile::Mathematical)
+        }
         _ => Err("physical/coordinates-wrong-kind@1".into()),
+    }
+}
+fn configured(kind: &str, unit: Unit) -> Result<QuantityCoordinateBack, String> {
+    if kind == MATHEMATICAL_SINE_KIND {
+        QuantityCoordinateBack::sine(unit)
+    } else {
+        QuantityCoordinateBack::for_profile(unit, wire(kind)?)
     }
 }
 pub(crate) fn offer(
@@ -89,7 +111,8 @@ pub(crate) fn offer(
 ) -> Result<CapabilityOffer, String> {
     let req = quantity_coordinate_target(configuration)?;
     let profile = wire(kind)?;
-    let back = QuantityCoordinateBack::for_profile(req, profile)?;
+    let sine = kind == MATHEMATICAL_SINE_KIND;
+    let back = configured(kind, req)?;
     let ConfigurationValue::Structured(binding) = &configuration[0].value else {
         unreachable!()
     };
@@ -99,6 +122,8 @@ pub(crate) fn offer(
     ));
     let artifact = hex(semantic_digest("std/coordinate-artifact@1", concat!(
         include_str!("coordinate_back.rs"),
+        include_str!("../../../../architecture/core/src/exact_numeric/trigonometry.rs"),
+        include_str!("../../../../architecture/core/src/exact_numeric/symbolic/trigonometry.rs"),
         include_str!("../numerical_host/coordinate_step.rs"),
         include_str!("../numerical_host/coordinate_step/refusal.rs"),
         include_str!("../numerical_host/coordinate_encoding.rs"),
@@ -122,7 +147,9 @@ pub(crate) fn offer(
         include_str!("../../../../architecture/core/src/exact_numeric/natural.rs")
     ).as_bytes()));
     let mut result = BackOfferBuilder::new(
-        if profile == QuantityValueProfile::Exact {
+        if sine {
+            mathematical_sine_semantic_contract()
+        } else if profile == QuantityValueProfile::Exact {
             quantity_coordinates_semantic_contract()
         } else {
             mathematical_coordinates_semantic_contract()
@@ -140,10 +167,14 @@ pub(crate) fn offer(
     .build();
     result.realization_properties = vec![
         binding.clone(),
-        bounds(profile, &back)?,
+        bounds(profile, &back, sine)?,
         QuantityWireContract::new(
             vec![(port_id("value"), profile)],
-            vec![(port_id("result"), profile)],
+            if sine {
+                vec![]
+            } else {
+                vec![(port_id("result"), profile)]
+            },
         )
         .map_err(|why| format!("coordinates/wire-profile@1: {why:?}"))?
         .to_property()
@@ -163,7 +194,6 @@ pub(crate) fn owns_offer(offer: &CapabilityOffer) -> bool {
         && offer.implementation.execution_profile_id.as_str() == PROFILE
 }
 fn admitted(gear: &PlannedGear) -> Result<QuantityCoordinateBack, String> {
-    let profile = wire(gear.kind_id.as_str())?;
     let expected = offer(gear.kind_id.as_str(), &gear.configuration)?;
     if gear.kind_contract_revision != expected.kind_contract_revision
         || gear.capability_id != expected.capability_id
@@ -185,7 +215,10 @@ fn admitted(gear: &PlannedGear) -> Result<QuantityCoordinateBack, String> {
     {
         return Err("physical/coordinates-planned-realization-differs@1".into());
     }
-    QuantityCoordinateBack::for_profile(quantity_coordinate_target(&gear.configuration)?, profile)
+    configured(
+        gear.kind_id.as_str(),
+        quantity_coordinate_target(&gear.configuration)?,
+    )
 }
 fn budget(gear: &PlannedGear) -> Result<BackBudget, String> {
     let _ = admitted(gear)?;
