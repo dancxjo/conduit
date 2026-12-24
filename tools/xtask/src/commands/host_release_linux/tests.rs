@@ -7,9 +7,24 @@ fn args(command: &Command) -> Vec<String> {
 }
 #[test]
 fn default_product_commands_retain_exact_existing_targets_and_features() {
+    let mut expected = vec!["build", "--locked", "--release", "-p", "conduit"];
+    if cfg!(all(target_arch = "x86_64", target_os = "linux")) {
+        expected.extend(["--config", "profile.release.lto=\"thin\""]);
+    }
+    assert_eq!(args(&command_for(None, false, None)), expected);
     assert_eq!(
-        args(&command_for(None, false, None)),
-        ["build", "--locked", "--release", "-p", "conduit"]
+        args(&command_for(Some("x86_64-unknown-linux-gnu"), false, None)),
+        [
+            "build",
+            "--locked",
+            "--release",
+            "-p",
+            "conduit",
+            "--config",
+            "profile.release.lto=\"thin\"",
+            "--target",
+            "x86_64-unknown-linux-gnu"
+        ]
     );
     let cross = command_for(Some("aarch64-unknown-linux-gnu"), false, None);
     assert_eq!(
@@ -42,6 +57,8 @@ fn native_feature_uses_same_locked_producer_and_only_explicit_linker_search() {
             "--release",
             "-p",
             "conduit",
+            "--config",
+            "profile.release.lto=\"thin\"",
             "--target",
             "x86_64-unknown-linux-gnu",
             "--features",

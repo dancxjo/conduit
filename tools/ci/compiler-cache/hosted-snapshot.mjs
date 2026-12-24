@@ -8,6 +8,7 @@ import { SCCACHE_ENGINE } from './engine.mjs';
 import { canonicalHostedMetadata } from './hosted-metadata.mjs';
 import { captureHostedNativeClosure } from './hosted-native.mjs';
 import { buildHostedAdmission } from './hosted-admission.mjs';
+import { HOSTED_X86_PRODUCT_COMMAND } from './hosted-recipe.mjs';
 
 export const HOSTED_SNAPSHOT_LIMITS = Object.freeze({ maxBytes: 6 * 1024 ** 3, maxFiles: 150000 });
 const fail = code => { throw new CacheRefusal(code); };
@@ -163,7 +164,7 @@ export async function prepareHostedSnapshot({ repositoryRoot, toolchainRoot, eng
     await fs.writeFile(path.join(destination,'shared-admission.sh'),script,{flag:'wx',mode:0o444});
   }
   const snapshot=await snapshotInventory(destination,HOSTED_SNAPSHOT_LIMITS);
-  return {schema:'hosted-linux-cargo-snapshot-v1',root:destination,host:'x86_64-unknown-linux-gnu',sourceCommit,sourceTree,cacheMode,...snapshot,acquisitionReceipt,native,vendor:vendorReceipt,procMacroBypass:bypassNames,package:{name:'conduit',command:['build','--locked','--release','-p','conduit','--bin','conduit'],proceduralMacroPolicy:'Bypass all transitive procedural-macro dependencies, including reexports; response files refuse'},acquisitionPolicySha256:digest(VENDOR)};
+  return {schema:'hosted-linux-cargo-snapshot-v1',root:destination,host:'x86_64-unknown-linux-gnu',sourceCommit,sourceTree,cacheMode,...snapshot,acquisitionReceipt,native,vendor:vendorReceipt,procMacroBypass:bypassNames,package:{name:'conduit',command:HOSTED_X86_PRODUCT_COMMAND,proceduralMacroPolicy:'Bypass all transitive procedural-macro dependencies, including reexports; response files refuse'},acquisitionPolicySha256:digest(VENDOR)};
 }
 
 // Resolver features intentionally overapproximate the fixed package build.
