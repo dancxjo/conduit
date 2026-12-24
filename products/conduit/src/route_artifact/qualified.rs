@@ -3,7 +3,7 @@
 use super::{Inventory, Route, Target};
 use conduit_core::{
     ConfigurationValue, ConnectionTrack, ExactNumericWork, FrontValueLocation, PlanFragment,
-    PlannedGear, PortTemporal, Quantity, ValueConstraint,
+    PlannedConnection, PlannedGear, PortTemporal, Quantity, ValueConstraint,
 };
 use conduit_plot::{ExpandedCanonicalPlot, PortableExpressionOperation, PortableExpressionProgram};
 use conduit_std_host::numerical_fore::{PreparedQualifiedReplay, QualifiedRecordRefusal};
@@ -63,7 +63,36 @@ fn program(
     PortableExpressionProgram::from_canonical_hex(encoded).map_err(|e| format!("{e:?}"))
 }
 
+fn check_cord(
+    source: &ExpandedCanonicalPlot,
+    fragment: &PlanFragment,
+    cord: &PlannedConnection,
+) -> Result<(), String> {
+    let placement = |id: &conduit_core::PlacementId| {
+        fragment
+            .placements
+            .iter()
+            .find(|gear| &gear.placement_id == id)
+    };
+    let from =
+        placement(&cord.source_placement_id).ok_or("qualified Cord source placement missing")?;
+    let to = placement(&cord.sink_placement_id).ok_or("qualified Cord sink placement missing")?;
+    if !source.connections.iter().any(|connection| {
+        connection.source_gear_id == from.gear_id
+            && connection.source_port_id == cord.source_port_id
+            && connection.sink_gear_id == to.gear_id
+            && connection.sink_port_id == cord.sink_port_id
+            && connection.value_kind == cord.value_kind
+            && connection.track == cord.track
+            && connection.temporal == cord.temporal
+    }) {
+        return Err("qualified replay Cord differs from checked Source".into());
+    }
+    Ok(())
+}
+
 fn consumer_limit(
+    source: &ExpandedCanonicalPlot,
     fragment: &PlanFragment,
     route: &Route<'_>,
     program: &PortableExpressionProgram,
@@ -80,12 +109,23 @@ fn consumer_limit(
                 .iter()
                 .find(|cord| &cord.connection_id == id && cord.temporal == PortTemporal::Value)
                 .ok_or("qualified route has no sealed Value Cord")?;
+            check_cord(source, fragment, cord)?;
             let sink = fragment
                 .placements
                 .iter()
                 .find(|gear| gear.placement_id == cord.sink_placement_id)
                 .ok_or("qualified route consumer is absent")?;
-            &sink
+            let checked = source
+                .gears
+                .iter()
+                .find(|gear| gear.gear_id == sink.gear_id && gear.kind_id == sink.kind_id)
+                .ok_or("qualified consumer is absent from checked Source")?;
+            if checked.semantic_contract.value_contracts()
+                != sink.semantic_contract.value_contracts()
+            {
+                return Err("qualified consumer tolerance differs from checked Source".into());
+            }
+            &checked
                 .semantic_contract
                 .value_contracts()
                 .iter()
@@ -126,6 +166,7 @@ fn replay(
     let input = inputs
         .next()
         .ok_or("qualified producer has no incoming Value Cord")?;
+    check_cord(source, fragment, input)?;
     if inputs.next().is_some() {
         return Err("qualified producer has ambiguous incoming Value Cords".into());
     }
@@ -140,7 +181,7 @@ fn replay(
     }
     let program = program(source, producer)?;
     let mut verifier = PreparedQualifiedReplay::for_placement(producer, &program)?;
-    let limit = consumer_limit(fragment, route, &program)?;
+    let limit = consumer_limit(source, fragment, route, &program)?;
     let mut work = ExactNumericWork::new(PreparedQualifiedReplay::work_per_record());
     match verifier.verify(&route.bytes, &frame.bytes, limit, &mut work) {
         Ok(target) => {
