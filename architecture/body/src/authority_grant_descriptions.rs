@@ -1,9 +1,10 @@
 //! Structural grant descriptions are usable without authenticated transport.
 //! These checks confer neither attribution nor native execution possession.
-use crate::{MAX_CANDIDATE_CAPABILITIES, MAX_LIFECYCLE_ID_BYTES};
+use crate::MAX_LIFECYCLE_ID_BYTES;
 use conduit_core::{AuthorityGrant, HostAdvertisement};
 use core::borrow::Borrow;
-pub const MAX_MEMBER_RETURN_IMAGE_GRANTS: usize = MAX_CANDIDATE_CAPABILITIES;
+// Authority remains independently bounded: adding an executor offer grants no authority.
+pub const MAX_MEMBER_RETURN_IMAGE_GRANTS: usize = 146;
 pub const MAX_MEMBER_RETURN_IMAGE_GRANT_ID_BYTES: usize = 4096;
 #[derive(Debug)]
 pub(crate) struct Refusal;

@@ -73,6 +73,7 @@ pub(super) struct TourScheduler {
     keymaps: Vec<Option<crate::installed_browser::keymap::PreparedKeymap>>,
     pub(super) saved_choices:
         Vec<Option<crate::installed_browser::saved_choice::SavedChoiceConfiguration>>,
+    pub(super) body_states: Vec<Option<Box<crate::installed_browser::body_state::Cell>>>,
     text_states: Vec<Option<Box<crate::installed_browser::text_state::PreparedTextState>>>,
     deliveries: Vec<Option<conduit_net::BoundedRecordDeliveryStatusCodec>>,
     histories: Vec<Option<crate::installed_browser::historical::PreparedHistory>>,
@@ -355,6 +356,16 @@ fn drive_with_boundary<'a>(
                 return Ok(DriveStatus::Effect(PendingHostEffect {
                     request,
                     effect: BrowserHostEffect::PitchTone { hertz },
+                }));
+            }
+            if operation.contract_id.as_str() == crate::installed_browser::body_state::HOST_CALL {
+                scheduler.body_states[usize::from(request.node.0)]
+                    .as_mut()
+                    .ok_or("Body State was not prepared")?
+                    .begin(&input)?;
+                return Ok(DriveStatus::Effect(PendingHostEffect {
+                    request,
+                    effect: BrowserHostEffect::BodyState,
                 }));
             }
             if operation.contract_id.as_str() == crate::installed_browser::text_editor::HOST_CALL {

@@ -15,7 +15,7 @@
       "role": "application-module",
       "kind": "module",
       "path": "workspace.mjs",
-      "maximum_bytes": 32768,
+      "maximum_bytes": 34816,
       "dependencies": [
         { "role": "workspace-room", "specifier": "./workspace-room.mjs" },
         { "role": "workspace-host-configuration", "specifier": "./workspace-host-configuration.mjs" },
@@ -625,7 +625,7 @@
       "role": "browser-resource-storage",
       "kind": "module",
       "path": "browser-resource-storage.mjs",
-      "maximum_bytes": 4096,
+      "maximum_bytes": 10240,
       "dependencies": [
         {
           "role": "browser-application-storage",

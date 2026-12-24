@@ -122,6 +122,15 @@ impl<const BYTES: usize, const PORTS: usize> StepBack<PORTS> for StateBack<BYTES
 }
 
 impl<const BYTES: usize> StateBack<BYTES> {
+    /// The scheduler has copied the prepared output onto its Cords. A
+    /// Step-lived cell must not promote that output to a later Step's State.
+    pub fn finish_step_local(&mut self) {
+        if let Some(length) = self.state.candidate_len.take() {
+            self.state.candidate[..length].fill(0);
+        }
+        self.prepared_staged = false;
+    }
+
     fn step_refusal(&mut self, code: FailureCode, detail: u16) -> StepOutcome {
         self.state.abort_step(false);
         self.terminal = true;
@@ -199,5 +208,27 @@ impl<const BYTES: usize> StateBack<BYTES> {
 
     pub const fn next_port(&self) -> PortId {
         self.next
+    }
+}
+
+#[cfg(test)]
+mod step_local_tests {
+    use super::*;
+
+    #[test]
+    fn published_candidate_expires_instead_of_becoming_next_current() {
+        let state = StateDelay::<8>::externally_continued(0, 8, b"initial").unwrap();
+        let mut back = StateBack::new_prepared(state, PortId(0), PortId(0)).unwrap();
+        back.state.offer_next(b"next").unwrap();
+        back.prepared_staged = true;
+        assert_eq!(
+            <StateBack<8> as StepBack<1>>::prepared_output(&back, PortId(0)),
+            Some(b"next".as_slice())
+        );
+        back.finish_step_local();
+        assert_eq!(back.state().current(), b"initial");
+        assert_eq!(back.state.candidate_len, None);
+        assert_eq!(back.state.candidate, [0; 8]);
+        assert_eq!(back.state.generation, 0);
     }
 }

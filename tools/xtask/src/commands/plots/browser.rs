@@ -269,6 +269,7 @@ mod tests {
             initial_body_order: None,
             initial_body_face_profile: 0,
             workspace_catalog: true,
+            previous_source: None,
             deterministic: None,
             deterministic_not_applicable: None,
             browser_safe: None,

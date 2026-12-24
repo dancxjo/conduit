@@ -40,12 +40,40 @@ fn captured() -> (HostId, BootId, Vec<u8>, Vec<u8>) {
 }
 #[test]
 fn full_owner_membership_fits_the_body_discovery_envelope() {
-    let ad = host("full-owner".into(), "full-boot".into());
-    assert_eq!(ad.capabilities.len(), 146);
-    assert!(ad.capabilities.len() <= conduit_body::MAX_CANDIDATE_CAPABILITIES);
-    assert!(
-        serde_json::to_vec(&ad).unwrap().len()
-            <= conduit_body::MAX_CANDIDATE_ADVERTISEMENT_BYTES as usize
+    let ad = host("h".repeat(128).into(), "b".repeat(128).into());
+    assert_eq!(ad.capabilities.len(), 147);
+    assert_eq!(
+        ad.capabilities.len(),
+        conduit_body::MAX_CANDIDATE_CAPABILITIES
+    );
+    let bytes = serde_json::to_vec(&ad).unwrap();
+    assert!(bytes.len() <= conduit_body::MAX_CANDIDATE_ADVERTISEMENT_BYTES as usize);
+    assert!(ad.resources.len() <= conduit_body::MAX_CANDIDATE_RESOURCES);
+    assert_eq!(conduit_body::MAX_MEMBER_RETURN_IMAGE_GRANTS, 146);
+    let body = conduit_body::Body::born(
+        conduit_core::SourceDocumentId::from("source/full-owner-membership-budget"),
+        conduit_core::CheckedPlotId::from("checked/full-owner-membership-budget"),
+        1,
+        conduit_core::SignId::from("sign/full-owner-membership-budget"),
+    )
+    .unwrap();
+    let mut inventory = conduit_body::CandidateInventory::new(body.body_id).unwrap();
+    let observation = conduit_body::CandidateObservation {
+        advertisement: ad.clone(),
+        friendly_label: "Full browser owner".into(),
+        observed_binding_id: conduit_core::LinkBindingId::from("line/full-owner-budget"),
+        observation_sign_id: conduit_core::SignId::from("sign/full-owner-observed"),
+        proof_id: conduit_body::DiscoveryProofId::bind("proof/full-owner-budget").unwrap(),
+        freshness_sequence: 1,
+        encoded_bytes: u32::try_from(bytes.len()).unwrap(),
+    };
+    inventory.observe(observation).unwrap();
+    assert_eq!(inventory.candidates[0].observation.advertisement, ad);
+    eprintln!(
+        "full owner membership: {} bytes, {} capabilities, {} resources",
+        bytes.len(),
+        ad.capabilities.len(),
+        ad.resources.len()
     );
 }
 
