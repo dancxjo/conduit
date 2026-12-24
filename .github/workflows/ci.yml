@@ -250,7 +250,8 @@ jobs:
         id: tools
         env:
           TARGET: ${{ matrix.id }}
-        run: cargo xtask ci pipeline acquisition-key "$TARGET"
+        # The key hashes tool inputs; do not resolve the Cargo workspace before acquisition.
+        run: node tools/ci/pipeline/cli.mjs acquisition-key "$TARGET"
       - uses: actions/cache/restore@v6.1.0
         if: steps.tools.outputs.cacheable == 'true'
         id: tools-cache
