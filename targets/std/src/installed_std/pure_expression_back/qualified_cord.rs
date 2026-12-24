@@ -2,8 +2,9 @@
 use super::{program_from_placement, qualified};
 use crate::numerical_fore::QualifiedRecordRefusal;
 use conduit_core::{
-    ConnectionTrack, ExactNumericWork, NearQuantityEvidenceRefusal, PlanFragment, PortTemporal,
-    RationalQuantity, RationalQuantityRefusal, ValueConstraint, ValueConstraintRefusal,
+    ConnectionTrack, ExactNumericRefusal, ExactNumericWork, NearQuantityEvidenceRefusal,
+    PlanFragment, PortTemporal, RationalQuantity, RationalQuantityRefusal, ValueConstraint,
+    ValueConstraintRefusal,
 };
 use conduit_kernel::ValueRef;
 use conduit_plot::PortableExpressionEvaluationRefusal as Refusal;
@@ -175,9 +176,14 @@ fn refusal(error: QualifiedRecordRefusal) -> Refusal {
         QualifiedRecordRefusal::Schema => N::Schema,
         QualifiedRecordRefusal::IncomingMismatch => N::SourceMismatch,
         QualifiedRecordRefusal::InvalidConsumerLimit => N::InvalidLimit,
-        QualifiedRecordRefusal::ConsumerArithmetic(RationalQuantityRefusal::Numeric(_)) => {
-            N::WorkLimit
+        QualifiedRecordRefusal::ConsumerArithmetic(RationalQuantityRefusal::Numeric(
+            ExactNumericRefusal::WorkLimit,
+        )) => N::WorkLimit,
+        QualifiedRecordRefusal::ConsumerArithmetic(RationalQuantityRefusal::Unit(_))
+        | QualifiedRecordRefusal::ConsumerArithmetic(RationalQuantityRefusal::InvalidRole) => {
+            N::Physical
         }
+        QualifiedRecordRefusal::Computation(reason) => return qualified::refusal(reason),
         _ => N::InvalidClaim,
     };
     Refusal::InputValueConstraint(ValueConstraintRefusal::NearQuantity(reason))

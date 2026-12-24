@@ -341,7 +341,7 @@ pub(crate) fn qualified_basis(identity: &str) -> ProjectionBasis<'_> {
 fn output(e: NearQuantityEvidenceRefusal) -> Failure {
     Failure::OutputValueConstraint(ValueConstraintRefusal::NearQuantity(e))
 }
-fn refusal(e: R) -> Failure {
+pub(crate) fn refusal(e: R) -> Failure {
     use NearQuantityEvidenceRefusal as N;
     match e {
         R::Evidence(why) => {
@@ -409,6 +409,35 @@ pub(crate) fn consumer_offer(
     offer.implementation.execution_profile_id = CONSUMER_PROFILE.into();
     offer.implementation.artifact_id = consumer_artifact();
     offer.host_calls[0].maximum_input_bytes = input.maximum_bytes;
+    let work_profile = kind_id("std/qualified-consumer-limb-work@1");
+    let work_type = StructuredInfoType::leaf(kind_id("value/u64")).map_err(|e| format!("{e:?}"))?;
+    let field = StructuredFieldType::new("maximum-replay-work", work_type.clone())
+        .map_err(|e| format!("{e:?}"))?;
+    let ty = StructuredInfoType::record(work_profile, vec![field]).map_err(|e| format!("{e:?}"))?;
+    let leaf = StructuredInfoValue::leaf(
+        work_type,
+        LIMITS.maximum_numerical_work.to_le_bytes().to_vec(),
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    let record = StructuredInfoValue::record(
+        ty,
+        vec![StructuredFieldValue::new("maximum-replay-work", leaf).map_err(|e| format!("{e:?}"))?],
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    let profile_kind = record
+        .value_type()
+        .profile()
+        .map_err(|e| format!("{e:?}"))?
+        .value_kind()
+        .clone();
+    let bytes = record.canonical_bytes().map_err(|e| format!("{e:?}"))?;
+    offer.realization_properties.push(
+        StructuredConfigurationValue::new(profile_kind, bytes)
+            .ok_or("qualified consumer work property is invalid")?,
+    );
+    offer
+        .realization_properties
+        .sort_by(|a, b| a.profile().cmp(b.profile()));
     Ok(offer)
 }
 
