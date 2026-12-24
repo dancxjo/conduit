@@ -63,8 +63,12 @@ fn ty(value: &StructuredInfoType, owners: Owners<'_>) -> Result<(), String> {
 fn from_guarded_input(value: &PortableExpressionNode) -> bool {
     match &value.operation {
         Op::Input => true,
-        Op::Projection { value, .. } | Op::ValueContract { value, .. } => {
-            from_guarded_input(value)
+        // Projection is checked by the evaluator against the exact selected
+        // member's representation. A contract only checks bytes and returns
+        // the same value; also require the same node type here.
+        Op::Projection { value, .. } => from_guarded_input(value),
+        Op::ValueContract { value: inner, .. } => {
+            value.value_type == inner.value_type && from_guarded_input(inner)
         }
         _ => false,
     }
@@ -123,7 +127,9 @@ fn node(
         | Op::Collection(values)
         | Op::SemanticCall {
             arguments: values, ..
-        } => values.iter().try_for_each(|v| node(v, checked, owners, read_only_native)),
+        } => values
+            .iter()
+            .try_for_each(|v| node(v, checked, owners, read_only_native)),
         Op::Record(fields) => fields
             .iter()
             .try_for_each(|(_, value)| node(value, checked, owners, read_only_native)),

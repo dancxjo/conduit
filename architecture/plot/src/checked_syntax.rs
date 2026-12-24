@@ -442,9 +442,15 @@ impl CheckedSyntaxDocument {
     pub fn native_law_witness_for_type(
         &self,
         value_type: &conduit_core::StructuredInfoType,
-    ) -> Option<&NativeLawWitness> {
-        self.native_law_custody
+    ) -> Result<Option<&NativeLawWitness>, String> {
+        let mut matches = self
+            .native_law_custody
             .values()
-            .find(|witness| &witness.checked_type().value_type == value_type)
+            .filter(|witness| &witness.checked_type().value_type == value_type);
+        let first = matches.next();
+        if first.is_some_and(|root| matches.any(|other| other != root)) {
+            return Err("ambiguous native expression root witness".into());
+        }
+        Ok(first)
     }
 }

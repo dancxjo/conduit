@@ -238,17 +238,25 @@ fn declared_observation_uncertainty_is_retained_separately_from_numeric_error() 
         "uncertainty retained independently",
     );
     let consumer = assert_native_text_consumer(&plan, None);
-    assert!(plan.fragments.iter().flat_map(|f| &f.placements).any(|gear| {
-        gear.execution_profile_id.as_str() == "std/pure-expression-native-checked-integer@1"
-            && gear.configuration.iter().any(|entry| {
-                let conduit_core::ConfigurationValue::Text(encoded) = &entry.value else {
-                    return false;
-                };
-                conduit_plot::PortableExpressionProgram::from_canonical_hex(encoded)
-                    .is_ok_and(|p| p.input_type == conduit_semantic_catalog::numerical_result_type()
-                        && p.output_type == consumer)
-            })
-    }), "the authored wrapper must preserve its own checked Native root");
+    assert!(
+        plan.fragments
+            .iter()
+            .flat_map(|f| &f.placements)
+            .any(|gear| {
+                gear.execution_profile_id.as_str() == "std/pure-expression-native-checked-integer@1"
+                    && gear.configuration.iter().any(|entry| {
+                        let conduit_core::ConfigurationValue::Text(encoded) = &entry.value else {
+                            return false;
+                        };
+                        conduit_plot::PortableExpressionProgram::from_canonical_hex(encoded)
+                            .is_ok_and(|p| {
+                                p.input_type == conduit_semantic_catalog::numerical_result_type()
+                                    && p.output_type == consumer
+                            })
+                    })
+            }),
+        "the authored wrapper must preserve its own checked Native root"
+    );
     let projection = plan
         .fragments
         .iter()

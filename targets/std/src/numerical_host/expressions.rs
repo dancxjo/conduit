@@ -142,7 +142,8 @@ impl StdHost {
                         Ok(offer) => offer,
                         Err(why)
                             if !filter
-                                && why == "std/source-expression/native-law-witness-unavailable@1" =>
+                                && why
+                                    == "std/source-expression/native-law-witness-unavailable@1" =>
                         {
                             let Some((checked, startup)) = source else {
                                 return Err(why);

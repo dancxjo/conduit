@@ -241,10 +241,16 @@ impl StartupCatalog {
     pub fn native_law_witness_for_type(
         &self,
         value_type: &conduit_core::StructuredInfoType,
-    ) -> Option<&crate::NativeLawWitness> {
-        self.native_law_custody
+    ) -> Result<Option<&crate::NativeLawWitness>, String> {
+        let mut matches = self
+            .native_law_custody
             .values()
-            .find(|witness| &witness.checked_type().value_type == value_type)
+            .filter(|witness| &witness.checked_type().value_type == value_type);
+        let first = matches.next();
+        if first.is_some_and(|root| matches.any(|other| other != root)) {
+            return Err("ambiguous native expression root witness".into());
+        }
+        Ok(first)
     }
     /// Transactional registration of an already verified exact native witness.
     pub fn insert_native_law_witness(

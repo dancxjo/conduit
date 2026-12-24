@@ -126,9 +126,15 @@ pub(super) fn source_offer(
         if expected == &program.output_type && primitive_output(program).is_some() {
             continue;
         }
-        let witness = checked
-            .native_law_witness_for_type(expected)
-            .or_else(|| startup.native_law_witness_for_type(expected))
+        let checked_root = checked.native_law_witness_for_type(expected)?;
+        let startup_root = startup.native_law_witness_for_type(expected)?;
+        if let (Some(local), Some(installed)) = (checked_root, startup_root) {
+            if local != installed {
+                return Err("ambiguous native expression root witness".into());
+            }
+        }
+        let witness = checked_root
+            .or(startup_root)
             .ok_or("native expression root witness unavailable")?;
         roots.push(witness);
     }
@@ -368,8 +374,11 @@ mod numerical_source_tests {
         let bytes = |number: u64| {
             let field = conduit_core::StructuredFieldValue::new(
                 "number",
-                Value::leaf(fields[0].value_type().clone(), number.to_le_bytes().to_vec())
-                    .unwrap(),
+                Value::leaf(
+                    fields[0].value_type().clone(),
+                    number.to_le_bytes().to_vec(),
+                )
+                .unwrap(),
             )
             .unwrap();
             Value::record(input.clone(), vec![field])
@@ -392,8 +401,7 @@ mod numerical_source_tests {
             },
         };
         assert_eq!(
-            super::super::reference_validation::with_roots(&fabricated, &selected_doc)
-                .unwrap_err(),
+            super::super::reference_validation::with_roots(&fabricated, &selected_doc).unwrap_err(),
             "std/source-expression/unguarded-native-intermediate@1"
         );
     }
