@@ -112,7 +112,7 @@ pub(super) fn serve(
 }
 
 impl DurableHostRuntime {
-    fn advance_selected_speech_equipment(&mut self) -> Result<(), String> {
+    pub(super) fn advance_selected_speech_equipment(&mut self) -> Result<(), String> {
         let Some(equipment) = &mut self.selected_speech_equipment else {
             return Ok(());
         };

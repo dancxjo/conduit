@@ -74,6 +74,9 @@ impl HostedMcpMaskExecution {
             MCP_CARRIER,
         )?))
     }
+    pub(crate) fn planned_mask(&self) -> &PlannedMaskPlot {
+        self.0.planned_mask()
+    }
     pub(crate) fn begin(
         &mut self,
         host: &HostAdvertisement,

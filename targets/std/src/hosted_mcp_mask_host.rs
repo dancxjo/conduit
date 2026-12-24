@@ -265,12 +265,26 @@ impl StdHost {
         Ok(())
     }
 
+    pub fn mcp_resource_attachment_selected(&self) -> bool {
+        self.mcp_attachment.is_some()
+    }
+
     pub fn mcp_resource_attachment_is_live(&self) -> Result<bool, String> {
         self.mcp_attachment
             .as_ref()
             .map(|provider| crate::hosted_terminal_mask_host::peer_is_live(&provider.stream))
             .transpose()
             .map(|live| live.unwrap_or(false))
+    }
+
+    /// Owner-side sealing observes only the exact currently selected provider.
+    pub fn prepare_mcp_resource_mask_plan(&self) -> Result<conduit_face::PlannedMaskPlot, String> {
+        if !self.mcp_resource_attachment_is_live()? {
+            return Err("MCP attachment unavailable".into());
+        }
+        mcp::HostedMcpMaskExecution::new_attached(&self.advertisement)
+            .map(|execution| execution.planned_mask().clone())
+            .map_err(|error| format!("plan MCP Mask: {error:?}"))
     }
 
     /// The ordinary checked Mask receives the exact authoritative Face.

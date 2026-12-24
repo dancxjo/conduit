@@ -1,0 +1,313 @@
+use super::*;
+use conduit_std_host::{hosted_terminal_mask_host::receive_terminal_frame_and_ack, StdHost};
+use serde_json::{json, Value};
+use std::{
+    fs,
+    io::{BufRead, BufReader},
+    path::PathBuf,
+    thread,
+};
+
+fn runtime() -> (DurableHostRuntime, PathBuf) {
+    let (owner, root) = crate::durable_host::owner::published_todo_test_fixture();
+    let mut runtime = DurableHostRuntime::new("test".into(), "test".into(), StdHost::new());
+    runtime.host = HostSource::Body {
+        owner: Box::new(owner),
+        root: root.clone(),
+        running: None,
+    };
+    let host = runtime.host.advertisement();
+    fs::write(
+        root.join("runtime.json"),
+        serde_json::to_vec(&json!({
+            "schema":"conduit.install/durable-host-runtime@1",
+            "host_id":host.host_id.as_str(), "boot_id":host.boot_id.as_str(),
+            "offer_generation":host.offer_generation.0, "process_id":std::process::id(),
+            "release_bundle_sha256":"test", "body_id":null
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    (runtime, root)
+}
+fn request(runtime: &DurableHostRuntime, token: &[u8; 32]) -> AttachRequest {
+    let HostSource::Body { owner, .. } = &runtime.host else {
+        unreachable!()
+    };
+    let face = owner.selected_mcp_resource_face().unwrap();
+    let host = owner.host.advertisement();
+    AttachRequest {
+        protocol: PROTOCOL,
+        token: token.to_vec(),
+        body_id: face.basis.body_id.unwrap(),
+        host_id: host.host_id.clone(),
+        boot_id: host.boot_id.clone(),
+        offer_generation: host.offer_generation,
+        face_id: face.identity,
+        face_revision: face.revision,
+    }
+}
+fn send(stream: &mut UnixStream, frame: Value) {
+    serde_json::to_writer(&mut *stream, &frame).unwrap();
+    stream.write_all(b"\n").unwrap();
+    stream.flush().unwrap();
+}
+fn read(reader: &mut BufReader<UnixStream>) -> Value {
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    serde_json::from_str(&line).unwrap()
+}
+fn client(
+    mut stream: UnixStream,
+    request: AttachRequest,
+    uri: &str,
+) -> (UnixStream, Value, AttachReply) {
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    stream.write_all(MAGIC).unwrap();
+    write_frame(&mut stream, &request, MAX_REQUEST).unwrap();
+    assert!(matches!(
+        read_frame::<AttachReply>(
+            &mut stream,
+            super::super::MAXIMUM_LOCAL_CONTROL_FRAME_BYTES,
+            Instant::now() + DEADLINE
+        )
+        .unwrap(),
+        AttachReply::Attached { .. }
+    ));
+    let mut reader = BufReader::new(stream.try_clone().unwrap());
+    send(
+        &mut stream,
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"disposable","version":"1"}}}),
+    );
+    assert!(read(&mut reader)["result"]["capabilities"]
+        .get("tools")
+        .is_none());
+    send(
+        &mut stream,
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+    );
+    send(
+        &mut stream,
+        json!({"jsonrpc":"2.0","id":2,"method":"resources/list"}),
+    );
+    assert_eq!(
+        read(&mut reader)["result"]["resources"][0]["uri"],
+        "conduit://selected-face/fact"
+    );
+    send(
+        &mut stream,
+        json!({"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":uri}}),
+    );
+    // Read exactly the MCP line; BufReader could otherwise prefetch private
+    // binary owner receipt following it, so recover any buffered bytes.
+    let response = read(&mut reader);
+    let reply = read_frame_buffered(&mut reader);
+    (stream, response, reply)
+}
+fn read_frame_buffered(reader: &mut BufReader<UnixStream>) -> AttachReply {
+    let mut len = [0; 4];
+    reader.read_exact(&mut len).unwrap();
+    let count = u32::from_le_bytes(len) as usize;
+    assert!(count <= super::super::MAXIMUM_LOCAL_CONTROL_FRAME_BYTES);
+    let mut bytes = vec![0; count];
+    reader.read_exact(&mut bytes).unwrap();
+    serde_json::from_slice(&bytes).unwrap()
+}
+
+#[test]
+fn installed_todo_owner_serves_selected_mcp_fact_and_withdraws_on_loss() {
+    let (mut runtime, root) = runtime();
+    let token = [7; 32];
+    let initial_request = request(&runtime, &token);
+    let HostSource::Body { owner, .. } = &runtime.host else {
+        unreachable!()
+    };
+    let before = owner.selected_mcp_resource_face().unwrap();
+    let fact = before
+        .properties
+        .iter()
+        .find(|p| p.subject == "todo/list" && p.name == "remaining-count")
+        .unwrap();
+    let expected = serde_json::to_value(&fact.value).unwrap();
+    let (mut service, peer) = UnixStream::pair().unwrap();
+    let worker =
+        thread::spawn(move || client(peer, initial_request, "conduit://selected-face/fact"));
+    super::super::client_frame::serve_client(&root, &mut service, &mut runtime, &token).unwrap();
+    let (peer, response, receipt) = worker.join().unwrap();
+    let AttachReply::Show {
+        route_plan_id,
+        show,
+        ..
+    } = receipt
+    else {
+        panic!("{receipt:?}")
+    };
+    let returned: Value =
+        serde_json::from_str(response["result"]["contents"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(returned["value"], expected);
+    assert_eq!(returned["body"], json!(before.basis.body_id));
+    assert_eq!(returned["face"], json!(before.identity));
+    assert_eq!(show.face_id, before.identity);
+    assert_eq!(show.show.target_subject, "mcp/resource");
+    assert_eq!(
+        runtime.mcp_route.as_ref().unwrap().seal.route_plan_id,
+        route_plan_id
+    );
+    let HostSource::Body { owner, .. } = &runtime.host else {
+        unreachable!()
+    };
+    assert!(owner
+        .current_mcp_resource_show(&runtime.mcp_route.as_ref().unwrap().seal, &show)
+        .is_ok());
+    assert_eq!(owner.selected_mcp_resource_face().unwrap(), before);
+    // Even an authenticated local caller cannot use the read-only MCP Show
+    // as a typed action return. The ordinary Face still describes the action.
+    let action = before
+        .actions
+        .iter()
+        .find(|a| a.identity == "todo.complete.task-1")
+        .unwrap();
+    let interaction = conduit_face::FaceInteraction::new(
+        &before,
+        &show,
+        &action.identity,
+        &action.target,
+        vec![],
+        1,
+    )
+    .unwrap();
+    assert_eq!(
+        runtime
+            .owned_body_local_interaction(&show, &interaction)
+            .unwrap_err(),
+        "mcp-resource-route-read-only"
+    );
+    drop(peer);
+    retire_closed_attachment(&root, &mut runtime).unwrap();
+    assert!(runtime.mcp_route.is_none());
+    assert!(!is_attached(&runtime));
+    assert_eq!(
+        runtime
+            .owned_body_local_interaction(&show, &interaction)
+            .unwrap_err(),
+        "mcp-resource-route-read-only"
+    );
+    let HostSource::Body { owner, .. } = &runtime.host else {
+        unreachable!()
+    };
+    assert_eq!(owner.selected_mcp_resource_face().unwrap(), before);
+    // Real terminal attachment through the same authenticated listener, not
+    // reusing a terminal Show for MCP. Both expose the same Body Face.
+    let request = request(&runtime, &token);
+    let (mut service, mut terminal) = UnixStream::pair().unwrap();
+    let worker = thread::spawn(move || {
+        terminal.write_all(b"CDTERM01").unwrap();
+        write_frame(&mut terminal, &request, MAX_REQUEST).unwrap();
+        let ack: Value = read_frame(
+            &mut terminal,
+            super::super::MAXIMUM_LOCAL_CONTROL_FRAME_BYTES,
+            Instant::now() + DEADLINE,
+        )
+        .unwrap();
+        assert_eq!(ack["outcome"], "attached");
+        let mut output = Vec::new();
+        receive_terminal_frame_and_ack(&mut terminal, &mut output).unwrap();
+        let reply: Value = read_frame(
+            &mut terminal,
+            super::super::MAXIMUM_LOCAL_CONTROL_FRAME_BYTES,
+            Instant::now() + DEADLINE,
+        )
+        .unwrap();
+        (terminal, reply, output)
+    });
+    super::super::client_frame::serve_client(&root, &mut service, &mut runtime, &token).unwrap();
+    let (peer, reply, output) = worker.join().unwrap();
+    assert!(!output.is_empty());
+    let terminal_show: MaskShow = serde_json::from_value(reply["show"].clone()).unwrap();
+    assert_eq!(terminal_show.face_id, show.face_id);
+    assert_eq!(terminal_show.face_revision, show.face_revision);
+    assert_ne!(terminal_show.show_id, show.show_id);
+    assert_ne!(terminal_show.show.target_subject, show.show.target_subject);
+    drop(peer);
+    super::super::terminal_attach::retire_closed_attachment(&root, &mut runtime).unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn installed_mcp_refuses_wrong_token_basis_replay_and_unexposed_resource() {
+    let (mut runtime, root) = runtime();
+    let token = [7; 32];
+    for fault in ["token", "host", "boot", "revision", "body", "generation"] {
+        let mut req = request(&runtime, &token);
+        match fault {
+            "token" => req.token[0] = 8,
+            "host" => req.host_id = "host/not-selected".into(),
+            "boot" => req.boot_id = "boot/not-selected".into(),
+            "revision" => req.face_revision += 1,
+            "generation" => req.offer_generation.0 += 1,
+            "body" => {
+                req.body_id = conduit_body::Body::born(
+                    "source/mcp-other".into(),
+                    "checked/mcp-other".into(),
+                    1,
+                    "sign/mcp-other".into(),
+                )
+                .unwrap()
+                .body_id
+            }
+            _ => unreachable!(),
+        }
+        let (mut service, mut peer) = UnixStream::pair().unwrap();
+        let worker = thread::spawn(move || {
+            peer.write_all(MAGIC).unwrap();
+            write_frame(&mut peer, &req, MAX_REQUEST).unwrap();
+            read_frame::<AttachReply>(
+                &mut peer,
+                super::super::MAXIMUM_LOCAL_CONTROL_FRAME_BYTES,
+                Instant::now() + DEADLINE,
+            )
+            .unwrap()
+        });
+        let before = runtime.host.advertisement().clone();
+        super::super::client_frame::serve_client(&root, &mut service, &mut runtime, &token)
+            .unwrap();
+        assert!(matches!(
+            worker.join().unwrap(),
+            AttachReply::Refused { .. }
+        ));
+        assert_eq!(runtime.host.advertisement(), &before);
+        assert!(runtime.mcp_route.is_none());
+    }
+    let req = request(&runtime, &token);
+    let old_generation = req.offer_generation;
+    let (mut service, peer) = UnixStream::pair().unwrap();
+    let worker = thread::spawn(move || client(peer, req, "conduit://unexposed"));
+    super::super::client_frame::serve_client(&root, &mut service, &mut runtime, &token).unwrap();
+    let (_, response, receipt) = worker.join().unwrap();
+    assert!(response["error"].is_object());
+    assert!(matches!(receipt, AttachReply::Refused { .. }));
+    assert!(runtime.mcp_route.is_none());
+    assert!(!is_attached(&runtime));
+    let mut replay = request(&runtime, &token);
+    replay.offer_generation = old_generation;
+    let (mut service, mut peer) = UnixStream::pair().unwrap();
+    let worker = thread::spawn(move || {
+        peer.write_all(MAGIC).unwrap();
+        write_frame(&mut peer, &replay, MAX_REQUEST).unwrap();
+        read_frame::<AttachReply>(
+            &mut peer,
+            super::super::MAXIMUM_LOCAL_CONTROL_FRAME_BYTES,
+            Instant::now() + DEADLINE,
+        )
+        .unwrap()
+    });
+    super::super::client_frame::serve_client(&root, &mut service, &mut runtime, &token).unwrap();
+    assert!(matches!(
+        worker.join().unwrap(),
+        AttachReply::Refused { .. }
+    ));
+    assert!(runtime.mcp_route.is_none());
+    fs::remove_dir_all(root).unwrap();
+}

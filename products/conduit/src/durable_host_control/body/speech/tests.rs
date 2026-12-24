@@ -471,6 +471,8 @@ fn runtime(owner: Owner, root: &std::path::Path) -> DurableHostRuntime {
         cancellation_signal: None,
         next_observation_sequence: 0,
         terminal_route: None,
+        #[cfg(unix)]
+        mcp_route: None,
         selected_speech_equipment: None,
         speech_worker: None,
         speech_terminal: None,

@@ -10,6 +10,7 @@ use conduit_face::{Face, LocalOwnerMaskRouteSeal};
 #[derive(Clone, Copy)]
 enum LocalCarrier {
     Terminal,
+    McpResource,
 }
 
 #[cfg(unix)]
@@ -43,6 +44,31 @@ impl AttachedLocalRoute {
         })
     }
 
+    /// Selected owner-local MCP route, never inferred from a terminal Show.
+    pub(super) fn mcp_resource(
+        host: &OwnerHost,
+        session: &BodyLifecycleSession,
+        face: &Face,
+        seal: &LocalOwnerMaskRouteSeal,
+    ) -> Result<Self, String> {
+        if host.is_playing() {
+            return Err("attached MCP witness is not current".into());
+        }
+        if host.prepare_mcp_resource_mask_plan()? != seal.planned_mask {
+            return Err("attached MCP witness differs from selected provider".into());
+        }
+        seal.validate_current(session, face, host.advertisement())
+            .map_err(|error| format!("attached MCP witness invalid: {error:?}"))?;
+        Ok(Self {
+            carrier: LocalCarrier::McpResource,
+            seal: seal.clone(),
+        })
+    }
+
+    pub(super) fn matches_mcp_resource(&self, seal: &LocalOwnerMaskRouteSeal) -> bool {
+        matches!(self.carrier, LocalCarrier::McpResource) && &self.seal == seal
+    }
+
     pub(super) fn matches_terminal(&self, seal: &LocalOwnerMaskRouteSeal) -> bool {
         matches!(self.carrier, LocalCarrier::Terminal) && &self.seal == seal
     }
@@ -53,24 +79,27 @@ impl AttachedLocalRoute {
         session: &BodyLifecycleSession,
         face: &Face,
     ) -> Result<Option<&LocalOwnerMaskRouteSeal>, String> {
-        match self.carrier {
-            LocalCarrier::Terminal => {
-                if host.is_playing() || !host.current().terminal_attachment_is_live()? {
-                    return Ok(None);
-                }
-                match self
-                    .seal
-                    .validate_current(session, face, host.advertisement())
-                {
-                    Ok(()) => Ok(Some(&self.seal)),
-                    Err(
-                        LocalOwnerMaskRouteError::StaleBody
-                        | LocalOwnerMaskRouteError::StaleFace
-                        | LocalOwnerMaskRouteError::StaleHost,
-                    ) => Ok(None),
-                    Err(error) => Err(format!("attached terminal witness invalid: {error:?}")),
-                }
-            }
+        if host.is_playing() {
+            return Ok(None);
+        }
+        let (live, carrier) = match self.carrier {
+            LocalCarrier::Terminal => (host.current().terminal_attachment_is_live()?, "terminal"),
+            LocalCarrier::McpResource => (host.current().mcp_resource_attachment_is_live()?, "MCP"),
+        };
+        if !live {
+            return Ok(None);
+        }
+        match self
+            .seal
+            .validate_current(session, face, host.advertisement())
+        {
+            Ok(()) => Ok(Some(&self.seal)),
+            Err(
+                LocalOwnerMaskRouteError::StaleBody
+                | LocalOwnerMaskRouteError::StaleFace
+                | LocalOwnerMaskRouteError::StaleHost,
+            ) => Ok(None),
+            Err(error) => Err(format!("attached {carrier} witness invalid: {error:?}")),
         }
     }
 }

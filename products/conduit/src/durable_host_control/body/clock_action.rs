@@ -71,6 +71,11 @@ impl DurableHostRuntime {
         show: &MaskShow,
         interaction: &FaceInteraction,
     ) -> Result<serde_json::Value, String> {
+        // This selected MCP carrier has a closed interaction Fore. Its read
+        // receipt cannot be repurposed as an action through another control path.
+        if show.show.presenter_implementation_id.as_str() == "face/renderer-mcp-resource@1" {
+            return Err("mcp-resource-route-read-only".into());
+        }
         if interaction.action_id == conduit_chat::CHAT_SEND_ACTION {
             let HostSource::Body { owner, .. } = &mut self.host else {
                 return Err("installed Host does not own a live Body session".into());

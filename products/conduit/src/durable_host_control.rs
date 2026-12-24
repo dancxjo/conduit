@@ -124,6 +124,9 @@ pub(crate) mod direct_spoken {
     }
 }
 #[cfg(unix)]
+#[path = "durable_host_control/mcp_attach.rs"]
+mod mcp_attach;
+#[cfg(unix)]
 #[path = "durable_host_control/terminal_attach.rs"]
 pub(crate) mod terminal_attach;
 pub(crate) use body::local_wardrobe;

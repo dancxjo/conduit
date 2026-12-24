@@ -40,6 +40,8 @@ pub(super) fn serve_client(
     }
     if first[0] == terminal_attach::MAGIC[0] {
         terminal_attach::serve(state_dir, stream, runtime, token, first[0])?;
+    } else if first[0] == mcp_attach::MAGIC[0] {
+        mcp_attach::serve(state_dir, stream, runtime, token, first[0])?;
     } else if first[0] == speech_route::MAGIC[0] {
         speech_route::serve(stream, runtime, token, first[0])?;
     } else {

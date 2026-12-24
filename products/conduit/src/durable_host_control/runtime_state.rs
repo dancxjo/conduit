@@ -22,6 +22,8 @@ pub(crate) struct DurableHostRuntime {
     pub(super) next_observation_sequence: u64,
     #[cfg(unix)]
     pub(super) terminal_route: Option<terminal_attach::AttachedTerminalRoute>,
+    #[cfg(unix)]
+    pub(super) mcp_route: Option<mcp_attach::AttachedMcpRoute>,
     pub(super) selected_speech_equipment:
         Option<crate::durable_host::selected_speech::AttachedEquipment>,
     pub(super) speech_worker: Option<body::speech::SpeechWorker>,
@@ -77,6 +79,8 @@ impl DurableHostRuntime {
             next_observation_sequence: 0,
             #[cfg(unix)]
             terminal_route: None,
+            #[cfg(unix)]
+            mcp_route: None,
             selected_speech_equipment: None,
             speech_worker: None,
             speech_terminal: None,
