@@ -143,15 +143,27 @@ fn replay(
     let limit = consumer_limit(fragment, route, &program)?;
     let mut work = ExactNumericWork::new(PreparedQualifiedReplay::work_per_record());
     match verifier.verify(&route.bytes, &frame.bytes, limit, &mut work) {
-        Ok(target) => writeln!(
-            text,
-            "verified qualified replay input Sign {} Cord {} output Sign {} {:?} binary64 {:016x}",
-            frame.kernel_sequence,
-            input.connection_id.as_str(),
-            route.kernel_sequence,
-            route.target,
-            target.coordinate().bits()
-        ),
+        Ok(target) => {
+            let incoming = conduit_core::validate_canonical_structured_value(&frame.bytes)
+                .map_err(|error| format!("qualified incoming record: {error:?}"))?;
+            let representation = incoming
+                .record_field("representation")
+                .map_err(|error| format!("qualified incoming representation: {error:?}"))?
+                .ok_or("qualified incoming frame has no representation")?
+                .variant_tag()
+                .map_err(|error| format!("qualified incoming variant: {error:?}"))?;
+            writeln!(
+                text,
+                "verified qualified replay input Sign {} Cord {} representation {} output Sign {} {:?} binary64 {:016x}",
+                frame.kernel_sequence,
+                input.connection_id.as_str(),
+                representation,
+                route.kernel_sequence,
+                route.target,
+                target.coordinate().bits()
+            )
+        }
+
         Err(QualifiedRecordRefusal::InsufficientTolerance) => writeln!(
             text,
             "qualified replay refused consumer tolerance input Sign {} Cord {} output Sign {} {:?}",
