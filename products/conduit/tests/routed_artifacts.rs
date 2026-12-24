@@ -197,6 +197,15 @@ fn installed_qualified_cancellation_routes_and_independently_replays() {
     );
     assert!(String::from_utf8_lossy(&exact_replay.stdout).contains("binary64 0000000000000000"));
 
+    let outside_allowance = source.replace("= (0.1Hz)", "= (0.5Hz)");
+    let (outside, _) = run("outside", &outside_allowance, route_budget);
+    assert!(!outside.status.success());
+    let diagnostic = String::from_utf8_lossy(&outside.stderr);
+    assert!(
+        diagnostic.contains("214") && diagnostic.contains("main/computation"),
+        "{diagnostic}"
+    );
+
     let (pressure, artifacts) = run("pressure", source, 1);
     assert!(!pressure.status.success());
     assert!(!String::from_utf8_lossy(&pressure.stdout).contains("certified"));
