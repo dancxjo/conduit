@@ -97,6 +97,31 @@ fn installed_enclosers_prove_disjoint_singleton_overlap_and_correlation() {
 }
 
 #[test]
+fn installed_source_byte_identity_is_distinct_from_comparison_and_widths() {
+    let identity = with_mode(SOURCE, "source-byte-identity(empty)");
+    expect_outcome(&identity, "different bytes");
+    let same_source = identity
+        .replace(
+            "value:3,maximum-error:0",
+            "value:pi,maximum-error:0.000000000001",
+        )
+        .replace(
+            "right: math/enclose(request={maximum-width:0.000001})",
+            "right: math/enclose(request={maximum-width:0.00000001})",
+        )
+        .replace(
+            "right-maximum-width:0.000001",
+            "right-maximum-width:0.0000001",
+        );
+    expect_outcome(&same_source, "identical bytes");
+    let stronger = same_source.replace("right-maximum-width:0.0000001", "right-maximum-width:0");
+    let error = conduit::execute_hosted_plot(&stronger, &mut Vec::new())
+        .err()
+        .expect("non-singleton right operand must refuse the exact width");
+    assert!(error.contains("detail: 5"), "{error}");
+}
+
+#[test]
 fn installed_threshold_distinguishes_within_outside_and_straddling() {
     for (tolerance, outcome) in [
         ("0.15", "within"),

@@ -192,6 +192,63 @@ fn permanently_short_result_cord_and_fore_refuse_before_play() {
 }
 
 #[test]
+fn resealed_producer_policy_change_refuses_under_original_offer() {
+    let (mut host, plan) = selected();
+    let mut fragment = plan.fragments[0].clone();
+    let producer = fragment
+        .placements
+        .iter_mut()
+        .find(|gear| gear.kind_id.as_str() == MATHEMATICAL_ENCLOSE_KIND)
+        .unwrap();
+    let alternate_source = SOURCE.replace(
+        "request={maximum-width:0}",
+        "request={maximum-width:0.000001}",
+    );
+    let mut startup = StartupCatalog::new();
+    let mut profiles = ProfileCatalog::new();
+    install_numerical_catalogs(&mut startup, &mut profiles).unwrap();
+    let checked =
+        check_syntax_document(&parse_syntax_document(&alternate_source), &startup).unwrap();
+    let alternate = expand_canonical_plot_for_authoring(&checked, "validate", &profiles).unwrap();
+    let request = &alternate
+        .expanded
+        .gears
+        .iter()
+        .find(|gear| gear.kind_id.as_str() == MATHEMATICAL_ENCLOSE_KIND)
+        .unwrap()
+        .configuration;
+    assert_ne!(&producer.configuration, request);
+    producer.configuration.clone_from(request);
+    let resealed = seal_plan_with_completion(
+        PlotIdentity {
+            source_document_id: plan.source_document_id,
+            checked_plot_id: plan.checked_plot_id,
+            expanded_plot_id: plan.expanded_plot_id,
+        },
+        plan.completion_policy,
+        vec![fragment],
+    );
+    assert!(verify_plan(&resealed));
+    let mut outputs = Outputs(Vec::new());
+    let error = host
+        .run_external_plot_to(
+            resealed.fragments[0].clone(),
+            &inputs(),
+            &mut outputs,
+            &mut Vec::new(),
+            &mut NoTimer,
+        )
+        .err()
+        .expect("the selected producer cannot change its width policy");
+    assert!(
+        error.contains("enclose-planned-realization-differs")
+            || error.contains("exact realization property"),
+        "{error}"
+    );
+    assert!(outputs.0.is_empty());
+}
+
+#[test]
 fn admitted_result_cord_and_fore_publish_without_hot_allocation() {
     let (mut host, plan) = selected();
     let mut outputs = Outputs(Vec::with_capacity(2));
