@@ -95,6 +95,27 @@ impl PreparedQualifiedReplay {
             .map(|_| ())
     }
 
+    /// Retained Rust backing, including all nested runner, record and identity
+    /// buffers (not allocator bookkeeping or transient preparation scratch).
+    pub(crate) fn retained_backing_bytes(&self) -> usize {
+        self.0.retained_backing_bytes()
+    }
+
+    /// Fixed conservative envelope for any producer admitted by this profile.
+    /// Record staging owns thirteen composers (each a bounded schema, output
+    /// and at most 64 field spans), plus the schema, evidence and eight tags.
+    /// The runner's independent ceiling already includes its inline backing.
+    pub(crate) const fn maximum_retained_backing_bytes() -> usize {
+        let composer = 2 * MAXIMUM_STRUCTURED_CANONICAL_BYTES
+            + MAXIMUM_STRUCTURED_RECORD_FIELDS * 4 * core::mem::size_of::<u32>();
+        let record = 13 * composer + 10 * MAXIMUM_STRUCTURED_CANONICAL_BYTES;
+        LIMITS.maximum_retained_payload_bytes as usize
+            + record
+            + 64
+            + core::mem::size_of::<Prepared>()
+            - core::mem::size_of::<Runner>()
+    }
+
     pub const fn work_per_record() -> u64 {
         LIMITS.maximum_numerical_work
     }
@@ -246,17 +267,21 @@ impl Prepared {
             )
             .map(|_| ())
     }
+    pub(crate) fn retained_backing_bytes(&self) -> usize {
+        // Runner's own meter already includes its inline representation.
+        self.runner.retained_payload_bytes() - core::mem::size_of::<Runner>()
+            + self.identity.capacity()
+            + self.record.prepared_heap_bytes()
+            + core::mem::size_of::<Self>()
+    }
+
     fn property(&self) -> Result<StructuredConfigurationValue, StructuredInfoRefusal> {
         let role = match self.runner.coordinate_role() {
             QuantityRole::Linear => 0,
             QuantityRole::Delta => 2,
             QuantityRole::Point => return Err(StructuredInfoRefusal::WrongType),
         };
-        // Runner's own meter already includes its inline representation.
-        let size = self.runner.retained_payload_bytes() - core::mem::size_of::<Runner>()
-            + self.identity.capacity()
-            + self.record.prepared_heap_bytes()
-            + core::mem::size_of::<Self>();
+        let size = self.retained_backing_bytes();
         let fields = [
             ("program", self.runner.program_digest().to_vec()),
             ("unit", self.runner.coordinate_unit().encode().to_vec()),
@@ -396,6 +421,43 @@ pub(crate) fn consumer_contract(program: &Program) -> Option<&CheckedValueContra
     (program.input_type == ty && ty.canonical_bytes().as_ref() == Ok(schema)).then_some(input)
 }
 
+/// The selected consumer's independent replay backing is bounded separately
+/// from its value-store byte budget. The installed fragment checks this exact
+/// property and reserves the actual checked producer's backing against the
+/// owner-defined aggregate profile before allocating any replay.
+pub(crate) fn consumer_replay_memory_property() -> Result<StructuredConfigurationValue, String> {
+    let u64_type = StructuredInfoType::leaf(kind_id("value/u64")).map_err(|e| format!("{e:?}"))?;
+    let name = "maximum-retained-replay-bytes";
+    let field = StructuredFieldType::new(name, u64_type.clone()).map_err(|e| format!("{e:?}"))?;
+    let ty = StructuredInfoType::record(
+        kind_id("std/qualified-consumer-replay-memory@1"),
+        vec![field],
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    let leaf = StructuredInfoValue::leaf(
+        u64_type,
+        (PreparedQualifiedReplay::maximum_retained_backing_bytes() as u64)
+            .to_le_bytes()
+            .to_vec(),
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    let record = StructuredInfoValue::record(
+        ty,
+        vec![StructuredFieldValue::new(name, leaf).map_err(|e| format!("{e:?}"))?],
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    StructuredConfigurationValue::new(
+        record
+            .value_type()
+            .profile()
+            .map_err(|e| format!("{e:?}"))?
+            .value_kind()
+            .clone(),
+        record.canonical_bytes().map_err(|e| format!("{e:?}"))?,
+    )
+    .ok_or_else(|| "qualified consumer replay memory property is invalid".into())
+}
+
 pub(crate) fn consumer_offer(
     program: &Program,
     temporal: PortTemporal,
@@ -436,6 +498,9 @@ pub(crate) fn consumer_offer(
         StructuredConfigurationValue::new(profile_kind, bytes)
             .ok_or("qualified consumer work property is invalid")?,
     );
+    offer
+        .realization_properties
+        .push(consumer_replay_memory_property()?);
     offer
         .realization_properties
         .sort_by(|a, b| a.profile().cmp(b.profile()));
