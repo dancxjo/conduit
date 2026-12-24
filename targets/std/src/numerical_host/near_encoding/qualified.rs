@@ -16,6 +16,10 @@ pub enum QualifiedRecordRefusal {
     Schema,
     Malformed,
     ArtifactMismatch,
+    IncomingMismatch,
+    InvalidConsumerLimit,
+    InsufficientTolerance,
+    ConsumerArithmetic(RationalQuantityRefusal),
     RecordMismatch,
     Computation(QualifiedQuantityBinary64Refusal),
     Evidence(QualifiedQuantityBinary64EvidenceRefusal),
@@ -195,6 +199,36 @@ impl PreparedQualifiedRecord {
         basis: ProjectionBasis<'_>,
         work: &mut ExactNumericWork,
     ) -> Result<QualifiedQuantityBinary64Target, E> {
+        self.verify_record(encoded, None, runner, basis, work)
+    }
+
+    /// Bind full replay to the separately obtained original incoming frame.
+    pub fn verify_with_incoming(
+        &mut self,
+        encoded: &[u8],
+        incoming: &[u8],
+        consumer_limit: RationalQuantity,
+        runner: &mut PreparedQualifiedQuantityBinary64,
+        basis: ProjectionBasis<'_>,
+        work: &mut ExactNumericWork,
+    ) -> Result<QualifiedQuantityBinary64Target, E> {
+        self.verify_record(
+            encoded,
+            Some((incoming, consumer_limit)),
+            runner,
+            basis,
+            work,
+        )
+    }
+
+    fn verify_record(
+        &mut self,
+        encoded: &[u8],
+        consumer: Option<(&[u8], RationalQuantity)>,
+        runner: &mut PreparedQualifiedQuantityBinary64,
+        basis: ProjectionBasis<'_>,
+        work: &mut ExactNumericWork,
+    ) -> Result<QualifiedQuantityBinary64Target, E> {
         if encoded.len() > self.maximum_bytes {
             return Err(E::Extent);
         }
@@ -215,11 +249,32 @@ impl PreparedQualifiedRecord {
         if artifact("program")? != runner.canonical_program() {
             return Err(E::ArtifactMismatch);
         }
-        let replay = runner
-            .execute(artifact("incoming")?, work)
-            .map_err(E::Computation)?;
+        let incoming = artifact("incoming")?;
+        if consumer.is_some_and(|(expected, _)| expected != incoming) {
+            return Err(E::IncomingMismatch);
+        }
+        let replay = runner.execute(incoming, work).map_err(E::Computation)?;
         if self.stage(&replay, basis)? != encoded {
             return Err(E::RecordMismatch);
+        }
+        if let Some((_, limit)) = consumer {
+            let source = replay.source();
+            if limit.coordinate().is_negative() || limit.role() != source.role() {
+                return Err(E::InvalidConsumerLimit);
+            }
+            let limit = limit
+                .convert_to_unit(source.unit(), work)
+                .map_err(E::ConsumerArithmetic)?;
+            if replay
+                .algorithm()
+                .maximum_error()
+                .checked_compare(limit.coordinate(), work)
+                .map_err(RationalQuantityRefusal::Numeric)
+                .map_err(E::ConsumerArithmetic)?
+                == core::cmp::Ordering::Greater
+            {
+                return Err(E::InsufficientTolerance);
+            }
         }
         Ok(replay.target())
     }
