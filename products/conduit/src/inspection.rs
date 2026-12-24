@@ -4,20 +4,79 @@ use conduit_observatory::{build_report, render_text_report};
 use std::{fmt::Write as _, path::Path};
 
 mod arithmetic;
+mod projection;
 
-const MAX_ARTIFACT_BYTES: usize = 8 * 1024 * 1024;
+pub(crate) const MAX_ARTIFACT_BYTES: usize = 8 * 1024 * 1024;
 const BODY_BIOGRAPHY_SCHEMA: &str = "conduit.body/biography-evidence@2";
 
 pub(crate) fn inspect(path: &Path) -> Result<String, String> {
     if path.extension().and_then(std::ffi::OsStr::to_str) == Some("conduit") {
         return inspect_plot(path);
     }
-    let bytes = std::fs::read(path)
-        .map_err(|error| format!("read inspection artifact {}: {error}", path.display()))?;
-    if bytes.len() > MAX_ARTIFACT_BYTES {
-        return Err("inspection artifact exceeds the 8 MiB product bound".into());
+    let bytes = read_bounded(path)?;
+    if bytes.starts_with(b"CPE") {
+        return projection::render(&bytes);
     }
     inspect_json(path, &bytes)
+}
+
+pub(crate) fn replay(
+    path: &Path,
+    inputs: &Path,
+    index: u16,
+    maximum: Option<u64>,
+    consumer_limit: Option<&str>,
+) -> Result<String, String> {
+    let bytes = read_bounded(path)?;
+    let limit = consumer_limit
+        .map(|s| {
+            if s.len() > 1024 {
+                return Err("consumer limit exceeds numerical literal bound".to_string());
+            }
+            conduit_core::Quantity::parse_plot_literal(s)
+                .map_err(|e| format!("consumer limit {e:?}"))
+        })
+        .transpose()?;
+    let verified = crate::numerical_run::inputs::replay(
+        &read_bounded(inputs)?,
+        index,
+        &bytes,
+        maximum,
+        limit,
+    )?;
+    let rendered = projection::render_verified(&bytes)?;
+    Ok(format!("{verified}\n{rendered}"))
+}
+
+fn read_bounded(path: &Path) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let read_error = |error| format!("read inspection artifact {}: {error}", path.display());
+    let mut file = std::fs::File::open(path).map_err(read_error)?;
+    let mut bytes = Vec::new();
+    file.by_ref()
+        .take(3)
+        .read_to_end(&mut bytes)
+        .map_err(read_error)?;
+    let evidence = bytes == b"CPE";
+    let bound = if evidence {
+        conduit_core::projection::MAX_PROJECTION_EVIDENCE_BYTES
+    } else {
+        MAX_ARTIFACT_BYTES
+    };
+    // A single excess byte distinguishes oversize from a valid prefix. Do
+    // not rely on metadata or buffer an unbounded file before admission.
+    file.take((bound + 1 - bytes.len()) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(read_error)?;
+    if bytes.len() > bound {
+        return Err(if evidence {
+            "projection evidence exceeds the 1 MiB framing bound"
+        } else {
+            "inspection artifact exceeds the 8 MiB product bound"
+        }
+        .into());
+    }
+    Ok(bytes)
 }
 
 fn inspect_plot(path: &Path) -> Result<String, String> {
@@ -58,6 +117,8 @@ fn inspect_json(path: &Path, bytes: &[u8]) -> Result<String, String> {
         .and_then(serde_json::Value::as_str)
         .ok_or("inspection artifact does not identify its schema")?;
     match schema {
+        crate::route_artifact::SCHEMA => crate::route_artifact::inspect(bytes),
+        crate::numerical_run::inputs::SCHEMA => crate::numerical_run::inputs::inspect(bytes),
         conduit_observatory::SNAPSHOT_SCHEMA => inspect_report(bytes),
         conduit_observatory::PLAN_ARTIFACT_SCHEMA => inspect_plan(bytes),
         conduit_observatory::PLAY_ARTIFACT_SCHEMA => inspect_play(bytes),

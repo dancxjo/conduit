@@ -15,14 +15,19 @@ pub(super) fn validate_definition(
     limit: &Quantity,
 ) -> Result<(), ConstraintDefinitionError> {
     let invalid = || ConstraintDefinitionError::InvalidNearQuantity;
-    if maximum_bytes == 0 || maximum_bytes as usize > crate::NEAR_QUANTITY_EVIDENCE_MAX_BYTES {
+    if maximum_bytes == 0 || maximum_bytes as usize > crate::MAXIMUM_STRUCTURED_CANONICAL_BYTES {
         return Err(invalid());
     }
     let ty = crate::StructuredInfoType::from_canonical_bytes(schema).map_err(|_| invalid())?;
     if ty.profile().map_err(|_| invalid())?.value_kind().as_str() != value_kind {
         return Err(invalid());
     }
-    PreparedNearQuantityVerifier::new(&ty).map_err(|_| invalid())?;
+    if !crate::PreparedReportedNearVerifier::supports_computation(&ty) {
+        if maximum_bytes as usize > crate::NEAR_QUANTITY_EVIDENCE_MAX_BYTES {
+            return Err(invalid());
+        }
+        PreparedNearQuantityVerifier::new(&ty).map_err(|_| invalid())?;
+    }
     if limit.role() == QuantityRole::Point {
         return Err(invalid());
     }

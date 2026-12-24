@@ -38,6 +38,7 @@ mod angle_reference;
 mod inverse_trigonometry;
 mod owned_program;
 mod owned_storage;
+mod square_root;
 mod storage_bound;
 pub use owned_program::QualifiedExpressionProgramStorage;
 pub use owned_storage::{QualifiedExpressionStorage, QualifiedExpressionStorageRefusal};
@@ -200,6 +201,11 @@ struct PreparedNode {
 }
 
 enum PreparedOperation {
+    SquareRoot {
+        argument: Box<PreparedNode>,
+        writer: Box<crate::expression_square_root::Writer>,
+        output: Vec<u8>,
+    },
     InverseTrigonometry {
         function: crate::expression_inverse_trigonometry::Function,
         left: Box<PreparedNode>,
@@ -222,7 +228,8 @@ enum PreparedOperation {
         right: Box<PreparedNode>,
         output: Vec<u8>,
     },
-    RationalBinary {
+    MathematicalBinary {
+        writer: Box<crate::mathematical_value::PreparedArithmetic>,
         operator: BinaryOperator,
         left: Box<PreparedNode>,
         right: Box<PreparedNode>,

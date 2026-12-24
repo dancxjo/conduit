@@ -119,6 +119,7 @@ fn actual_std_run_writes_a_read_only_observatory_report() {
         .iter()
         .any(|observation| observation["active_play_id"].as_str().is_some()));
 
+    assert!(!artifact_directory.join("routes.json").exists());
     let retained = std::fs::read_dir(&artifact_directory)
         .expect("standalone execution artifact directory must exist")
         .map(|entry| entry.unwrap().path())

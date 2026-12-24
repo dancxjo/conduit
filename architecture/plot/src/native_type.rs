@@ -14,6 +14,7 @@ pub(crate) use catalog_preparation::check as check_native_types_borrowed;
 pub(crate) mod family;
 mod generic;
 mod identity;
+pub use identity::native_record_requires_witness;
 mod invariant;
 pub(crate) mod law_custody;
 mod use_contract;

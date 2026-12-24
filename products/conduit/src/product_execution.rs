@@ -28,6 +28,8 @@ pub(crate) struct ProductExecution {
     pub(crate) active_plays: Vec<conduit_core::ActivePlayIdentity>,
     #[allow(dead_code)]
     pub(crate) sign_identities: Vec<conduit_core::SignIdentity>,
+    #[allow(dead_code)]
+    pub(crate) routed: Option<Box<conduit_std_host::StdKernelExecutionReport>>,
 }
 
 pub(crate) enum ProductRuntime {
@@ -414,11 +416,13 @@ impl ProductExecutionContext {
                 observations,
                 active_plays: Vec::new(),
                 sign_identities: Vec::new(),
+                routed: None,
             });
         }
         let mut observations = Vec::new();
         let mut active_plays = Vec::new();
         let mut sign_identities = Vec::new();
+        let mut routed = None;
         for fragment in plan.fragments.iter().cloned() {
             let runtime = self
                 .runtimes
@@ -426,6 +430,11 @@ impl ProductExecutionContext {
                 .find(|runtime| runtime.advertisement().host_id == fragment.host_id)
                 .expect("every runtime was admitted before execution");
             let execution = runtime.execute(fragment, output, control)?;
+            if let Some(kernel) = execution.routed {
+                if routed.replace(kernel).is_some() {
+                    return Err("multiple routed fragment reports".into());
+                }
+            }
             observations.extend(execution.observations);
             active_plays.extend(execution.active_play);
             sign_identities.extend(execution.sign_identities);
@@ -437,6 +446,7 @@ impl ProductExecutionContext {
             observations,
             active_plays,
             sign_identities,
+            routed,
         })
     }
 

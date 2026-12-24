@@ -62,7 +62,12 @@ impl NumericalPreparationCache {
         // No hash-only key, caller cache token, or cached refusal is trusted.
         // The pure installed factory owns current artifact/version identities.
         let offers: Arc<[CapabilityOffer]> =
-            crate::installed_std::near_offers(&gear.configuration)?.into();
+            if gear.kind_id.as_str() == conduit_semantic_catalog::ENCLOSED_NEAR_KIND {
+                crate::installed_std::enclosed_near_offers(&gear.configuration)?
+            } else {
+                crate::installed_std::near_offers(&gear.configuration)?
+            }
+            .into();
         if self.entries.len() == MAX_FRAGMENTS {
             self.entries.remove(0);
         }
