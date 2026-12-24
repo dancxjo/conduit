@@ -93,11 +93,53 @@ pub(super) fn numerical_source_offer(
     offer(program, baseline, &[root])
 }
 
+/// Text explanations use the existing Core UTF-8 codec, not a Native
+/// declaration. Keep the MathematicalValue exemption restricted to the exact
+/// catalogue Source projection; other output families still require a root.
+fn primitive_output(program: &Program) -> Option<&str> {
+    if numerical_source_projection(program) {
+        return Some(conduit_core::MATHEMATICAL_VALUE_ID);
+    }
+    if program.root.value_type != program.output_type {
+        return None;
+    }
+    match program.output_type.shape() {
+        conduit_core::StructuredInfoTypeShape::Leaf(kind)
+            if kind.as_str() == conduit_core::TEXT_INFO_ID =>
+        {
+            Some(kind.as_str())
+        }
+        _ => None,
+    }
+}
+
+/// Select only independently compiler-verified roots matching the exact
+/// boundary representation, never a caller's declaration name or field shape.
+pub(super) fn source_offer(
+    program: &Program,
+    baseline: CapabilityOffer,
+    checked: &Document,
+    startup: &StartupCatalog,
+) -> Result<CapabilityOffer, String> {
+    let mut roots = Vec::with_capacity(2);
+    for expected in [&program.input_type, &program.output_type] {
+        if expected == &program.output_type && primitive_output(program).is_some() {
+            continue;
+        }
+        let witness = checked
+            .native_law_witness_for_type(expected)
+            .or_else(|| startup.native_law_witness_for_type(expected))
+            .ok_or("native expression root witness unavailable")?;
+        roots.push(witness);
+    }
+    offer(program, baseline, &roots)
+}
+
 fn closure(program: &Program, witnesses: &[&Witness]) -> Result<String, String> {
     let mut source = String::new();
     let mut seen = std::collections::BTreeMap::new();
     for expected in [&program.input_type, &program.output_type] {
-        if expected == &program.output_type && numerical_source_projection(program) {
+        if expected == &program.output_type && primitive_output(program).is_some() {
             continue;
         }
         let root = witnesses
@@ -220,6 +262,7 @@ pub(crate) fn selected(
 pub(crate) struct Guards<'a> {
     pub input: Admission<'a>,
     pub output: Option<Admission<'a>>,
+    pub primitive_output: Option<conduit_core::KindId>,
 }
 impl<'a> Guards<'a> {
     pub fn new(doc: &'a Document, p: &Program) -> Result<Self, String> {
@@ -241,13 +284,15 @@ impl<'a> Guards<'a> {
             )
             .map_err(|e| format!("native expression admission: {e:?}"))
         };
+        let primitive_output = primitive_output(p).map(kind_id);
         Ok(Self {
             input: prepare(&p.input_type)?,
-            output: if numerical_source_projection(p) {
+            output: if primitive_output.is_some() {
                 None
             } else {
                 Some(prepare(&p.output_type)?)
             },
+            primitive_output,
         })
     }
 }
@@ -271,6 +316,87 @@ mod numerical_source_tests {
         PortableExpressionNode as Node, PortableExpressionOperation as Op,
         PortableExpressionProjection as Member,
     };
+
+    #[test]
+    fn source_text_explanation_keeps_native_input_guard_even_when_unused() {
+        let startup = StartupCatalog::new();
+        let doc = check_syntax_document(
+            &parse_syntax_document("type Positive = {\n number: U64\n where .number > 0\n}\n"),
+            &startup,
+        )
+        .unwrap();
+        let root = doc.native_law_witness("Positive").unwrap();
+        let input = root.checked_type().value_type.clone();
+        let text = Type::leaf(kind_id(conduit_core::TEXT_INFO_ID)).unwrap();
+        let program = Program {
+            input_type: input.clone(),
+            input_maximum_bytes: None,
+            output_type: text.clone(),
+            root: Node {
+                value_type: text,
+                operation: Op::Literal("ok".into()),
+            },
+        };
+        let baseline = conduit_std_offers::pure_expression_std_offer(
+            &program,
+            conduit_core::PortTemporal::Value,
+        )
+        .unwrap();
+        let foreign = check_syntax_document(
+            &parse_syntax_document("type Positive = {\n number: U64\n}\n"),
+            &startup,
+        )
+        .unwrap();
+        assert!(source_offer(&program, baseline.clone(), &foreign, &startup).is_err());
+        assert!(super::super::automatic_offer(&program, baseline.clone()).is_err());
+        let selected_offer = source_offer(&program, baseline.clone(), &doc, &startup).unwrap();
+        let selected_doc = decode(&program, &selected_offer.realization_properties).unwrap();
+        assert_eq!(
+            selected(&program, baseline, &selected_doc).unwrap(),
+            selected_offer
+        );
+        assert!(decode(&program, &[]).is_err());
+        let mut guards = Guards::new(&selected_doc, &program).unwrap();
+        assert!(guards.output.is_none());
+        assert_eq!(
+            guards.primitive_output.as_ref().unwrap().as_str(),
+            conduit_core::TEXT_INFO_ID
+        );
+        let conduit_core::StructuredInfoTypeShape::Record { fields, .. } = input.shape() else {
+            panic!("record")
+        };
+        let bytes = |number: u64| {
+            let field = conduit_core::StructuredFieldValue::new(
+                "number",
+                Value::leaf(fields[0].value_type().clone(), number.to_le_bytes().to_vec())
+                    .unwrap(),
+            )
+            .unwrap();
+            Value::record(input.clone(), vec![field])
+                .unwrap()
+                .canonical_bytes()
+                .unwrap()
+        };
+        admit(&mut guards.input, &bytes(1)).unwrap();
+        assert!(admit(&mut guards.input, &bytes(0)).is_err());
+
+        let mut fabricated = program.clone();
+        fabricated.root = Node {
+            value_type: program.output_type.clone(),
+            operation: Op::Binding {
+                initializer: Box::new(Node {
+                    value_type: input.clone(),
+                    operation: Op::Constant(Value::from_canonical_bytes(&bytes(0)).unwrap()),
+                }),
+                body: Box::new(program.root.clone()),
+            },
+        };
+        assert_eq!(
+            super::super::reference_validation::with_roots(&fabricated, &selected_doc)
+                .unwrap_err(),
+            "std/source-expression/unguarded-native-intermediate@1"
+        );
+    }
 
     #[test]
     fn catalogue_projection_replays_witness_and_refuses_missing_or_changed_source() {
@@ -342,5 +468,18 @@ mod numerical_source_tests {
         *member = Member::Field("lower".into());
         assert!(!numerical_source_projection(&other));
         assert!(decode(&other, &selected.realization_properties).is_err());
+        // Even the new Source-aware fallback cannot substitute a foreign
+        // document or an empty catalogue for an exact boundary root.
+        let empty = check_syntax_document(
+            &parse_syntax_document("plot empty {\n}\n"),
+            &StartupCatalog::new(),
+        )
+        .unwrap();
+        let baseline = conduit_std_offers::pure_expression_std_offer(
+            &other,
+            conduit_core::PortTemporal::Value,
+        )
+        .unwrap();
+        assert!(source_offer(&other, baseline, &empty, &StartupCatalog::new()).is_err());
     }
 }

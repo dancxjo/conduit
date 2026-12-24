@@ -171,7 +171,11 @@ impl<'a> PureExpressionHost<'a> {
             if let Some(output) = &mut guards.output {
                 native::admit(output, result).map_err(|_| Refusal::InvalidProgram)?;
             } else {
-                conduit_core::validate_primitive_info(conduit_core::MATHEMATICAL_VALUE_ID, result)
+                let kind = guards
+                    .primitive_output
+                    .as_ref()
+                    .ok_or(Refusal::InvalidProgram)?;
+                conduit_core::validate_primitive_info(kind.as_str(), result)
                     .map_err(|_| Refusal::InvalidProgram)?;
             }
         }

@@ -29,7 +29,14 @@ fn validate(program: &PortableExpressionProgram, owners: Owners<'_>) -> Result<b
             | Shape::Collection { .. }
             | Shape::Sequence { .. }
     );
-    node(&program.root, &mut checked, owners)?;
+    // New primitive Text output has no Native output guard. Only allow
+    // witness-bearing values that are borrowed from the already guarded input.
+    // Constructing an unguarded temporary Native value and inspecting it must
+    // not become legal merely because the final output is Text.
+    let read_only_native = owners.is_some()
+        && matches!(program.output_type.shape(), Shape::Leaf(kind)
+            if kind.as_str() == conduit_core::TEXT_INFO_ID);
+    node(&program.root, &mut checked, owners, read_only_native)?;
     Ok(checked)
 }
 fn ty(value: &StructuredInfoType, owners: Owners<'_>) -> Result<(), String> {
@@ -53,21 +60,35 @@ fn ty(value: &StructuredInfoType, owners: Owners<'_>) -> Result<(), String> {
         Shape::Collection { element, .. } | Shape::Sequence { element, .. } => ty(element, owners),
     }
 }
+fn from_guarded_input(value: &PortableExpressionNode) -> bool {
+    match &value.operation {
+        Op::Input => true,
+        Op::Projection { value, .. } | Op::ValueContract { value, .. } => {
+            from_guarded_input(value)
+        }
+        _ => false,
+    }
+}
+
 fn node(
     value: &PortableExpressionNode,
     checked: &mut bool,
     owners: Owners<'_>,
+    read_only_native: bool,
 ) -> Result<(), String> {
     ty(&value.value_type, owners)?;
+    if read_only_native && ty(&value.value_type, None).is_err() && !from_guarded_input(value) {
+        return Err("std/source-expression/unguarded-native-intermediate@1".into());
+    }
     match &value.operation {
         Op::Match { scrutinee, arms } => {
-            node(scrutinee, checked, owners)?;
+            node(scrutinee, checked, owners, read_only_native)?;
             arms.iter()
-                .try_for_each(|(_, body)| node(body, checked, owners))
+                .try_for_each(|(_, body)| node(body, checked, owners, read_only_native))
         }
         Op::Binding { initializer, body } => {
-            node(initializer, checked, owners)?;
-            node(body, checked, owners)
+            node(initializer, checked, owners, read_only_native)?;
+            node(body, checked, owners, read_only_native)
         }
         Op::Input | Op::Local(_) | Op::Literal(_) | Op::CanonicalLiteral(_) | Op::Constant(_) => {
             Ok(())
@@ -78,7 +99,7 @@ fn node(
         Op::ValueContract { value, .. }
         | Op::Projection { value, .. }
         | Op::Unary { operand: value, .. }
-        | Op::Variant { payload: value, .. } => node(value, checked, owners),
+        | Op::Variant { payload: value, .. } => node(value, checked, owners, read_only_native),
         Op::Binary {
             proven,
             left,
@@ -86,26 +107,26 @@ fn node(
             ..
         } => {
             *checked |= *proven;
-            node(left, checked, owners)?;
-            node(right, checked, owners)
+            node(left, checked, owners, read_only_native)?;
+            node(right, checked, owners, read_only_native)
         }
         Op::Conditional {
             condition,
             when_true,
             when_false,
         } => {
-            node(condition, checked, owners)?;
-            node(when_true, checked, owners)?;
-            node(when_false, checked, owners)
+            node(condition, checked, owners, read_only_native)?;
+            node(when_true, checked, owners, read_only_native)?;
+            node(when_false, checked, owners, read_only_native)
         }
         Op::Tuple(values)
         | Op::Collection(values)
         | Op::SemanticCall {
             arguments: values, ..
-        } => values.iter().try_for_each(|v| node(v, checked, owners)),
+        } => values.iter().try_for_each(|v| node(v, checked, owners, read_only_native)),
         Op::Record(fields) => fields
             .iter()
-            .try_for_each(|(_, value)| node(value, checked, owners)),
+            .try_for_each(|(_, value)| node(value, checked, owners, read_only_native)),
     }
 }
 

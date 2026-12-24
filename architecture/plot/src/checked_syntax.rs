@@ -438,4 +438,13 @@ impl CheckedSyntaxDocument {
     pub fn native_law_witness(&self, name: &str) -> Option<&NativeLawWitness> {
         self.native_law_custody.get(name)
     }
+
+    pub fn native_law_witness_for_type(
+        &self,
+        value_type: &conduit_core::StructuredInfoType,
+    ) -> Option<&NativeLawWitness> {
+        self.native_law_custody
+            .values()
+            .find(|witness| &witness.checked_type().value_type == value_type)
+    }
 }

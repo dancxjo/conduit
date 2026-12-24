@@ -237,6 +237,15 @@ impl StartupCatalog {
     pub fn native_law_witness(&self, name: &str) -> Option<&crate::NativeLawWitness> {
         self.native_law_custody.get(name)
     }
+
+    pub fn native_law_witness_for_type(
+        &self,
+        value_type: &conduit_core::StructuredInfoType,
+    ) -> Option<&crate::NativeLawWitness> {
+        self.native_law_custody
+            .values()
+            .find(|witness| &witness.checked_type().value_type == value_type)
+    }
     /// Transactional registration of an already verified exact native witness.
     pub fn insert_native_law_witness(
         &mut self,

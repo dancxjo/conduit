@@ -19,7 +19,21 @@ impl StdHost {
         &mut self,
         plot: &ExpandedCanonicalPlot,
     ) -> Result<(), String> {
-        self.prepare_expressions(plot, None)
+        self.prepare_expressions(plot, None, None)
+    }
+
+    /// Product Source preparation may recover a missing Native declaration
+    /// from the exact checked document or its admitted startup catalogue.
+    pub fn prepare_source_expression_realizations(
+        &mut self,
+        plot: &ExpandedCanonicalPlot,
+        checked: &conduit_plot::CheckedSyntaxDocument,
+        startup: &conduit_plot::StartupCatalog,
+    ) -> Result<(), String> {
+        if plot.source_document_id != checked.source_document_id {
+            return Err("expression Source witness identity mismatch".into());
+        }
+        self.prepare_expressions(plot, None, Some((checked, startup)))
     }
     /// Select checked arithmetic with independently replayed Native input and output declarations.
     pub fn prepare_native_expression_realizations(
@@ -30,12 +44,16 @@ impl StdHost {
         if witnesses.len() > 64 {
             return Err("native expression root capacity".into());
         }
-        self.prepare_expressions(plot, Some(witnesses))
+        self.prepare_expressions(plot, Some(witnesses), None)
     }
     fn prepare_expressions(
         &mut self,
         plot: &ExpandedCanonicalPlot,
         witnesses: Option<&[&conduit_plot::NativeLawWitness]>,
+        source: Option<(
+            &conduit_plot::CheckedSyntaxDocument,
+            &conduit_plot::StartupCatalog,
+        )>,
     ) -> Result<(), String> {
         plot.validate_expansion()
             .map_err(|why| format!("expression source identity: {why}"))?;
@@ -120,7 +138,19 @@ impl StdHost {
             } else {
                 match witnesses {
                     Some(roots) => native::offer(&program, baseline, roots)?,
-                    None => automatic_offer(&program, baseline)?,
+                    None => match automatic_offer(&program, baseline.clone()) {
+                        Ok(offer) => offer,
+                        Err(why)
+                            if !filter
+                                && why == "std/source-expression/native-law-witness-unavailable@1" =>
+                        {
+                            let Some((checked, startup)) = source else {
+                                return Err(why);
+                            };
+                            native::source_offer(&program, baseline, checked, startup)?
+                        }
+                        Err(why) => return Err(why),
+                    },
                 }
             };
             advertisement.capabilities.push(offer);

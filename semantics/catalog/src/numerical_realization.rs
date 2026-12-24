@@ -158,10 +158,19 @@ pub fn install_numerical_catalogs(
     startup: &mut StartupCatalog,
     profile: &mut ProfileCatalog,
 ) -> Result<(), String> {
-    for ty in types() {
-        startup
-            .insert_structured_type(&ty.name, ty.value_type)
-            .map_err(|why| format!("numeric Type: {why:?}"))?;
+    let document = conduit_plot::check_syntax_document(
+        &conduit_plot::parse_syntax_document(NUMERICAL_TYPES_SOURCE),
+        &StartupCatalog::new(),
+    )
+    .map_err(|why| format!("numeric Types: {why:?}"))?;
+    for ty in &document.native_types {
+        if let Some(witness) = document.native_law_witness(&ty.name) {
+            startup.insert_native_law_witness(&ty.name, witness)?;
+        } else {
+            // A Type without recoverable custody remains a shape, not
+            // authority to select an evaluator requiring its Native laws.
+            startup.insert_structured_type(&ty.name, ty.value_type.clone())?;
+        }
     }
     let presenter = numerical_face_semantic_contract();
     startup
