@@ -43,6 +43,9 @@ impl PreparedQualifiedReplay {
         };
         if Program::from_canonical_hex(encoded).as_ref() != Ok(program)
             || placement.kind_id != expected.kind_id
+            || placement.kind_contract_revision != expected.kind_contract_revision
+            || placement.capability_id != expected.capability_id
+            || placement.semantic_contract.laws != expected.semantic_contract.laws
             || placement.execution_profile_id != expected.implementation.execution_profile_id
             || placement.implementation_id != expected.implementation.implementation_id
             || placement.artifact_id != expected.implementation.artifact_id
