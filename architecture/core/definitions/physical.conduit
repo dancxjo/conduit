@@ -47,6 +47,7 @@ dimension mass
 
 type Duration = quantity { dimension: time }
 type Frequency = quantity { dimension: { time: -1 } }
+type AngularFrequency = quantity { dimension: { angle: 1, time: -1 } }
 type Voltage = quantity { dimension: { mass: 1, length: 2, time: -3, current: -1 } }
 type Current = quantity { dimension: current }
 type TemperatureDelta = quantity { dimension: temperature }
@@ -71,6 +72,10 @@ type Pressure = quantity { dimension: { mass: 1, length: -1, time: -2 } }
 unit s : Duration = { reference: origin, scale: 1, prefixes: si }
 # binding Hertz
 unit Hz : Frequency = { reference: origin, scale: 1, prefixes: si }
+# binding TurnPerSecond
+unit turn/s : AngularFrequency = { reference: origin, scale: 1 }
+# binding RadianPerSecond
+unit rad/s : AngularFrequency = { reference: origin(radian), scale: 1 }
 # binding Volt
 unit V : Voltage = { reference: origin, scale: 1, prefixes: si }
 # binding Ampere

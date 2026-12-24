@@ -73,6 +73,7 @@ impl StdHost {
                     conduit_semantic_catalog::QUANTITY_COORDINATES_KIND
                         | conduit_semantic_catalog::MATHEMATICAL_COORDINATES_KIND
                         | conduit_semantic_catalog::MATHEMATICAL_SINE_KIND
+                        | conduit_semantic_catalog::CYCLIC_FREQUENCY_KIND
                 )
             })
             .take(33)

@@ -1,16 +1,21 @@
-//! One complete shared CPE frame in two bounded primitive Bytes leaves.
+//! Coordinate CPE uses two bounded leaves. The distinct cyclic law uses one.
 use conduit_core::*;
 use conduit_semantic_catalog::{
     quantity_coordinate_evidence_type, QUANTITY_COORDINATES_EVIDENCE_MAX_BYTES,
 };
 pub(super) struct CoordinateEncoding {
     head: PreparedStructuredComposer,
-    tail: PreparedStructuredComposer,
+    tail: Option<PreparedStructuredComposer>,
     record: PreparedStructuredComposer,
 }
 impl CoordinateEncoding {
     pub fn new() -> Result<Self, StructuredInfoRefusal> {
-        let ty = quantity_coordinate_evidence_type();
+        Self::for_type(quantity_coordinate_evidence_type())
+    }
+    pub fn angular_frequency() -> Result<Self, StructuredInfoRefusal> {
+        Self::for_type(conduit_semantic_catalog::angular_frequency_evidence_type())
+    }
+    fn for_type(ty: StructuredInfoType) -> Result<Self, StructuredInfoRefusal> {
         let StructuredInfoTypeShape::Record { fields, .. } = ty.shape() else {
             unreachable!()
         };
@@ -22,7 +27,7 @@ impl CoordinateEncoding {
         };
         Ok(Self {
             head: leaf(&fields[0])?,
-            tail: leaf(&fields[1])?,
+            tail: fields.get(1).map(leaf).transpose()?,
             record: PreparedStructuredComposer::new(
                 &ty,
                 QUANTITY_COORDINATES_EVIDENCE_MAX_BYTES as usize,
@@ -31,7 +36,10 @@ impl CoordinateEncoding {
     }
     pub fn retained_bytes(&self) -> usize {
         self.head.prepared_heap_bytes()
-            + self.tail.prepared_heap_bytes()
+            + self
+                .tail
+                .as_ref()
+                .map_or(0, PreparedStructuredComposer::prepared_heap_bytes)
             + self.record.prepared_heap_bytes()
     }
     pub fn encode(&mut self, frame: &[u8]) -> Result<(), StructuredInfoRefusal> {
@@ -40,7 +48,15 @@ impl CoordinateEncoding {
         }
         let split = frame.len().min(65536);
         let head = self.head.leaf(&frame[..split])?;
-        let tail = self.tail.leaf(&frame[split..])?;
+        let Some(tail) = self.tail.as_mut() else {
+            if split != frame.len() {
+                return Err(StructuredInfoRefusal::CanonicalEncodingTooLarge);
+            }
+            self.record
+                .record(&[validate_canonical_structured_value(head)?])?;
+            return Ok(());
+        };
+        let tail = tail.leaf(&frame[split..])?;
         self.record.record(&[
             validate_canonical_structured_value(head)?,
             validate_canonical_structured_value(tail)?,

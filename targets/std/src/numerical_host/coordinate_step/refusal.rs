@@ -70,3 +70,21 @@ pub(super) fn sine(why: AngleDenotationRefusal) -> u16 {
         R::Denotation(n) => mathematical(n),
     }
 }
+
+pub(super) fn cyclic(why: CyclicFrequencyRefusal) -> u16 {
+    use CyclicFrequencyRefusal as R;
+    match why {
+        R::Input(
+            QuantityValueContractRefusal::WrongFamily | QuantityValueContractRefusal::WrongRole,
+        )
+        | R::Unit => 2,
+        R::Input(n) => conversion(QuantityCoordinateConversionRefusal::Input(n)),
+        R::Source(n) => encoding(n),
+        R::Physical(n) => rational(n),
+        R::Numeric(n) => numeric(n),
+        R::Symbolic(n) => mathematical(n),
+        R::Target(n) => quantity(n),
+        R::Storage | R::Output | R::Evidence => 5,
+        R::ForeignResult => 1,
+    }
+}

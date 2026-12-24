@@ -288,3 +288,5 @@ mod physical;
 
 #[path = "coordinate_back_tests/chain.rs"]
 mod chain;
+#[path = "coordinate_back_tests/frequency.rs"]
+mod frequency;

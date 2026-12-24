@@ -59,6 +59,17 @@ pub fn mathematical_sine_semantic_contract() -> Kind {
         MATHEMATICAL_QUANTITY_MAX_ENCODED_BYTES as u32,
     )
 }
+pub const CYCLIC_FREQUENCY_KIND: &str = "math/cyclic-to-angular";
+pub fn angular_frequency_evidence_type() -> StructuredInfoType {
+    super::named("AngularFrequencyEvidence")
+}
+pub fn cyclic_frequency_semantic_contract() -> Kind {
+    coordinate_contract(
+        CYCLIC_FREQUENCY_KIND,
+        "physical/cyclic-to-angular@1",
+        MATHEMATICAL_QUANTITY_MAX_ENCODED_BYTES as u32,
+    )
+}
 fn coordinate_contract(name: &str, revision: &str, extent: u32) -> Kind {
     let (result, result_extent) = if name == MATHEMATICAL_SINE_KIND {
         (
@@ -73,11 +84,16 @@ fn coordinate_contract(name: &str, revision: &str, extent: u32) -> Kind {
         .unwrap()
         .value_kind()
         .clone();
-    let evidence = quantity_coordinate_evidence_type()
-        .profile()
-        .unwrap()
-        .value_kind()
-        .clone();
+    let cyclic = name == CYCLIC_FREQUENCY_KIND;
+    let evidence = if cyclic {
+        angular_frequency_evidence_type()
+    } else {
+        quantity_coordinate_evidence_type()
+    }
+    .profile()
+    .unwrap()
+    .value_kind()
+    .clone();
     let port = |name: &str, kind: KindId, direction| PortDescriptor {
         port_id: port_id(name),
         value_kind: kind,
@@ -131,7 +147,11 @@ fn coordinate_contract(name: &str, revision: &str, extent: u32) -> Kind {
                 contract(
                     FrontValueLocation::Input(port_id("value")),
                     kind_id(QUANTITY_INFO_ID),
-                    extent,
+                    if cyclic {
+                        QUANTITY_VALUE_MAX_ENCODED_BYTES as u32
+                    } else {
+                        extent
+                    },
                 ),
                 contract(
                     FrontValueLocation::Output(port_id("result")),
@@ -196,6 +216,7 @@ pub(super) fn install(
         quantity_coordinates_semantic_contract(),
         mathematical_coordinates_semantic_contract(),
         mathematical_sine_semantic_contract(),
+        cyclic_frequency_semantic_contract(),
     ] {
         let name = kind.kind_id.as_str();
         startup

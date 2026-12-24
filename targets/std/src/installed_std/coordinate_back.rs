@@ -25,13 +25,11 @@ fn bounds(
     profile: QuantityValueProfile,
     back: &QuantityCoordinateBack,
     sine: bool,
+    input: QuantityValueProfile,
 ) -> Result<StructuredConfigurationValue, String> {
     let integer = StructuredInfoType::leaf(kind_id("value/u64")).unwrap();
     let fields = [
-        (
-            "maximum-input-bytes",
-            profile.maximum_encoded_bytes() as u64,
-        ),
+        ("maximum-input-bytes", input.maximum_encoded_bytes() as u64),
         (
             "maximum-output-bytes",
             u64::from(QUANTITY_COORDINATES_EVIDENCE_MAX_BYTES),
@@ -92,7 +90,7 @@ fn bounds(
 fn wire(kind: &str) -> Result<QuantityValueProfile, String> {
     match kind {
         QUANTITY_COORDINATES_KIND => Ok(QuantityValueProfile::Exact),
-        MATHEMATICAL_COORDINATES_KIND | MATHEMATICAL_SINE_KIND => {
+        MATHEMATICAL_COORDINATES_KIND | MATHEMATICAL_SINE_KIND | CYCLIC_FREQUENCY_KIND => {
             Ok(QuantityValueProfile::Mathematical)
         }
         _ => Err("physical/coordinates-wrong-kind@1".into()),
@@ -101,6 +99,8 @@ fn wire(kind: &str) -> Result<QuantityValueProfile, String> {
 fn configured(kind: &str, unit: Unit) -> Result<QuantityCoordinateBack, String> {
     if kind == MATHEMATICAL_SINE_KIND {
         QuantityCoordinateBack::sine(unit)
+    } else if kind == CYCLIC_FREQUENCY_KIND {
+        QuantityCoordinateBack::cyclic(unit)
     } else {
         QuantityCoordinateBack::for_profile(unit, wire(kind)?)
     }
@@ -112,6 +112,11 @@ pub(crate) fn offer(
     let req = quantity_coordinate_target(configuration)?;
     let profile = wire(kind)?;
     let sine = kind == MATHEMATICAL_SINE_KIND;
+    let input = if kind == CYCLIC_FREQUENCY_KIND {
+        QuantityValueProfile::Exact
+    } else {
+        profile
+    };
     let back = configured(kind, req)?;
     let ConfigurationValue::Structured(binding) = &configuration[0].value else {
         unreachable!()
@@ -124,6 +129,8 @@ pub(crate) fn offer(
         include_str!("coordinate_back.rs"),
         include_str!("../../../../architecture/core/src/exact_numeric/trigonometry.rs"),
         include_str!("../../../../architecture/core/src/exact_numeric/symbolic/trigonometry.rs"),
+        include_str!("../../../../architecture/core/src/exact_numeric/cyclic_frequency.rs"),
+        include_str!("../../../../architecture/core/definitions/physical.conduit"),
         include_str!("../numerical_host/coordinate_step.rs"),
         include_str!("../numerical_host/coordinate_step/refusal.rs"),
         include_str!("../numerical_host/coordinate_encoding.rs"),
@@ -149,6 +156,8 @@ pub(crate) fn offer(
     let mut result = BackOfferBuilder::new(
         if sine {
             mathematical_sine_semantic_contract()
+        } else if kind == CYCLIC_FREQUENCY_KIND {
+            cyclic_frequency_semantic_contract()
         } else if profile == QuantityValueProfile::Exact {
             quantity_coordinates_semantic_contract()
         } else {
@@ -167,9 +176,9 @@ pub(crate) fn offer(
     .build();
     result.realization_properties = vec![
         binding.clone(),
-        bounds(profile, &back, sine)?,
+        bounds(profile, &back, sine, input)?,
         QuantityWireContract::new(
-            vec![(port_id("value"), profile)],
+            vec![(port_id("value"), input)],
             if sine {
                 vec![]
             } else {
