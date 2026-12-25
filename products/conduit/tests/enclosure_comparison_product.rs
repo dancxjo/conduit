@@ -20,7 +20,7 @@ fn run_hosted(source: &str) -> Result<(conduit::HostedPlotExecution, Vec<u8>), S
     })
 }
 
-fn expect_outcome(source: &str, expected: &str) {
+fn expect_outcome(source: &str, expected: &str) -> conduit::HostedPlotExecution {
     let (run, output) = run_hosted(source).unwrap();
     let output = String::from_utf8(output).unwrap();
     assert!(
@@ -90,6 +90,7 @@ fn expect_outcome(source: &str, expected: &str) {
                 }
             )
     }));
+    run
 }
 
 fn with_mode(source: &str, mode: &str) -> String {
@@ -191,6 +192,88 @@ fn installed_comparison_distinguishes_decimal_from_its_represented_rational() {
         ),
         "within",
     );
+}
+
+fn ieee_source(member: &str) -> String {
+    SOURCE
+        .replace("(.source)", &format!("(.{member})"))
+        .replace(
+            "value:pi,maximum-error:0.000000000001",
+            "value:0.1,maximum-error:0",
+        )
+        .replace(
+            "value:3,maximum-error:0",
+            "value:0.1,maximum-error:0.000000000000001",
+        )
+}
+
+#[test]
+fn installed_comparison_uses_actual_exact_and_ieee_back_endpoints() {
+    use conduit_core::{
+        ExactNumericWork, ExactRational, MathematicalValue, NumericalAlgorithm, NumericalTarget,
+        PreparedNumericalRealization,
+    };
+    let exact =
+        MathematicalValue::parse_literal("0.1", &mut ExactNumericWork::new(100_000_000)).unwrap();
+    for (member, expected) in [
+        ("source", "equal"),
+        ("lower", "different"),
+        ("upper", "different"),
+    ] {
+        let source = ieee_source(member);
+        let run = expect_outcome(&source, expected);
+        let certificates: Vec<_> = run
+            .plan
+            .fragments
+            .iter()
+            .flat_map(|f| &f.placements)
+            .filter(|g| g.kind_id.as_str() == "math/realize")
+            .map(|g| {
+                PreparedNumericalRealization::from_property(
+                    &g.realization_properties[0],
+                    &mut ExactNumericWork::new(100_000_000),
+                )
+                .unwrap()
+            })
+            .collect();
+        assert_eq!(certificates.len(), 2);
+        assert!(certificates.iter().all(|c| c.source() == &exact));
+        let rational = certificates
+            .iter()
+            .find(|c| c.algorithm() == NumericalAlgorithm::ExactRational)
+            .unwrap();
+        assert_eq!(rational.maximum_error(), ExactRational::ZERO);
+        let floating = certificates
+            .iter()
+            .find(|c| {
+                matches!(
+                    c.algorithm(),
+                    NumericalAlgorithm::Binary64 {
+                        rounding: conduit_core::Binary64Rounding::NearestTiesEven
+                    }
+                )
+            })
+            .unwrap();
+        let NumericalTarget::Binary64(algorithm) = floating.target() else {
+            panic!("actual IEEE Back")
+        };
+        assert_eq!(algorithm.target().bits(), 0x3fb999999999999a);
+        let represented = ExactRational::from_binary64(
+            algorithm.target(),
+            &mut ExactNumericWork::new(100_000_000),
+        )
+        .unwrap();
+        assert_ne!(Some(represented), exact.as_rational());
+        assert_ne!(floating.maximum_error(), ExactRational::ZERO);
+        if member != "source" {
+            for (tolerance, outcome) in [
+                ("0.0000000000000001", "within"),
+                ("0.000000000000000001", "outside"),
+            ] {
+                expect_outcome(&with_mode(&source, &format!("within-absolute-tolerance({{same-source:false,tolerance:{tolerance}}})")), outcome);
+            }
+        }
+    }
 }
 
 #[test]
