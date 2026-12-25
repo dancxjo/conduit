@@ -53,3 +53,38 @@ pub(super) fn conversion(why: QuantityCoordinateConversionRefusal) -> u16 {
         },
     }
 }
+
+pub(super) fn sine(why: AngleDenotationRefusal) -> u16 {
+    use AngleDenotationRefusal as R;
+    match why {
+        R::UnexpectedUnit => 8,
+        R::Input(
+            QuantityValueContractRefusal::WrongFamily | QuantityValueContractRefusal::WrongRole,
+        ) => 2,
+        R::Input(n) => conversion(QuantityCoordinateConversionRefusal::Input(n)),
+        R::Conversion(n) => conversion(n),
+        R::Turns(QuantityValueRefusal::Mathematical(
+            MathematicalQuantityRefusal::NonRationalCoordinate,
+        )) => 9,
+        R::Turns(n) => encoding(n),
+        R::Denotation(n) => mathematical(n),
+    }
+}
+
+pub(super) fn cyclic(why: CyclicFrequencyRefusal) -> u16 {
+    use CyclicFrequencyRefusal as R;
+    match why {
+        R::Input(
+            QuantityValueContractRefusal::WrongFamily | QuantityValueContractRefusal::WrongRole,
+        )
+        | R::Unit => 2,
+        R::Input(n) => conversion(QuantityCoordinateConversionRefusal::Input(n)),
+        R::Source(n) => encoding(n),
+        R::Physical(n) => rational(n),
+        R::Numeric(n) => numeric(n),
+        R::Symbolic(n) => mathematical(n),
+        R::Target(n) => quantity(n),
+        R::Storage | R::Output | R::Evidence => 5,
+        R::ForeignResult => 1,
+    }
+}

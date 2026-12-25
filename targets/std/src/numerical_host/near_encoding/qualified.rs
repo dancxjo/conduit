@@ -16,11 +16,25 @@ pub enum QualifiedRecordRefusal {
     Schema,
     Malformed,
     ArtifactMismatch,
+    IncomingMismatch,
+    InvalidConsumerLimit,
+    InsufficientTolerance,
+    ConsumerArithmetic(RationalQuantityRefusal),
     RecordMismatch,
     Computation(QualifiedQuantityBinary64Refusal),
     Evidence(QualifiedQuantityBinary64EvidenceRefusal),
 }
 use QualifiedRecordRefusal as E;
+
+enum ExpectedIncoming<'a> {
+    Bytes(&'a [u8]),
+    Digest([u8; 32]),
+}
+
+pub(crate) fn incoming_digest(input: &[u8]) -> [u8; 32] {
+    semantic_digest("std/qualified-cord-incoming@1", input)
+}
+
 impl From<StructuredInfoRefusal> for E {
     fn from(reason: StructuredInfoRefusal) -> Self {
         match reason {
@@ -195,6 +209,54 @@ impl PreparedQualifiedRecord {
         basis: ProjectionBasis<'_>,
         work: &mut ExactNumericWork,
     ) -> Result<QualifiedQuantityBinary64Target, E> {
+        self.verify_record(encoded, None, runner, basis, work)
+    }
+
+    /// Bind full replay to the separately obtained original incoming frame.
+    pub fn verify_with_incoming(
+        &mut self,
+        encoded: &[u8],
+        incoming: &[u8],
+        consumer_limit: RationalQuantity,
+        runner: &mut PreparedQualifiedQuantityBinary64,
+        basis: ProjectionBasis<'_>,
+        work: &mut ExactNumericWork,
+    ) -> Result<QualifiedQuantityBinary64Target, E> {
+        self.verify_record(
+            encoded,
+            Some((ExpectedIncoming::Bytes(incoming), consumer_limit)),
+            runner,
+            basis,
+            work,
+        )
+    }
+
+    pub(crate) fn verify_with_incoming_digest(
+        &mut self,
+        encoded: &[u8],
+        digest: [u8; 32],
+        consumer_limit: RationalQuantity,
+        runner: &mut PreparedQualifiedQuantityBinary64,
+        basis: ProjectionBasis<'_>,
+        work: &mut ExactNumericWork,
+    ) -> Result<QualifiedQuantityBinary64Target, E> {
+        self.verify_record(
+            encoded,
+            Some((ExpectedIncoming::Digest(digest), consumer_limit)),
+            runner,
+            basis,
+            work,
+        )
+    }
+
+    fn verify_record(
+        &mut self,
+        encoded: &[u8],
+        consumer: Option<(ExpectedIncoming<'_>, RationalQuantity)>,
+        runner: &mut PreparedQualifiedQuantityBinary64,
+        basis: ProjectionBasis<'_>,
+        work: &mut ExactNumericWork,
+    ) -> Result<QualifiedQuantityBinary64Target, E> {
         if encoded.len() > self.maximum_bytes {
             return Err(E::Extent);
         }
@@ -215,11 +277,39 @@ impl PreparedQualifiedRecord {
         if artifact("program")? != runner.canonical_program() {
             return Err(E::ArtifactMismatch);
         }
-        let replay = runner
-            .execute(artifact("incoming")?, work)
-            .map_err(E::Computation)?;
+        let incoming = artifact("incoming")?;
+        if consumer
+            .as_ref()
+            .is_some_and(|(expected, _)| match expected {
+                ExpectedIncoming::Bytes(bytes) => *bytes != incoming,
+                ExpectedIncoming::Digest(digest) => *digest != incoming_digest(incoming),
+            })
+        {
+            return Err(E::IncomingMismatch);
+        }
+        let replay = runner.execute(incoming, work).map_err(E::Computation)?;
         if self.stage(&replay, basis)? != encoded {
             return Err(E::RecordMismatch);
+        }
+        if let Some((_, limit)) = consumer {
+            let source = replay.source();
+            if limit.coordinate().is_negative() || limit.role() != source.role() {
+                return Err(E::InvalidConsumerLimit);
+            }
+            let limit = limit
+                .convert_to_unit(source.unit(), work)
+                .map_err(E::ConsumerArithmetic)?;
+            if replay
+                .algorithm()
+                .error()
+                .maximum()
+                .checked_compare(limit.coordinate(), work)
+                .map_err(RationalQuantityRefusal::Numeric)
+                .map_err(E::ConsumerArithmetic)?
+                == core::cmp::Ordering::Greater
+            {
+                return Err(E::InsufficientTolerance);
+            }
         }
         Ok(replay.target())
     }

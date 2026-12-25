@@ -150,7 +150,10 @@ mod tests {
     }
     #[test]
     fn all_generated_source_capsules_are_independently_checked() {
-        assert_eq!(BUILTIN_UNIT_DEFINITIONS.len(), 134);
+        // The AngularFrequency family adds exactly two authored Units.
+        assert_eq!(BUILTIN_UNIT_DEFINITIONS.len(), 136);
+        assert!(BUILTIN_UNIT_DEFINITIONS.contains(&("turn/s", BUILTIN_TURN_PER_SECOND)));
+        assert!(BUILTIN_UNIT_DEFINITIONS.contains(&("rad/s", BUILTIN_RADIAN_PER_SECOND)));
         for &(symbol, definition) in BUILTIN_UNIT_DEFINITIONS {
             assert_eq!(definition.symbol(), symbol);
             assert_eq!(
