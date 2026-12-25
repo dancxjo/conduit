@@ -1,5 +1,10 @@
 //! One independently verified immutable receipt for a closed ordinary numeric
 //! Plan. No reservations, effects or live Back state can survive a Play here.
+//! Separate Host-owned retained preparation backing (not a Play reservation):
+//! one exact-sized immutable receipt of at most NUMERICAL_RESULT_MAX_BYTES (8192),
+//! six independently bounded identity strings (128 bytes each), fixed scope and
+//! Arc metadata. No certificate scratch, Plan clone, or resource grant is held.
+//! Each fresh Back's own output storage remains covered by its ordinary budget.
 use super::{back::InstalledBack, factory::BackBudget, numerical_back};
 use conduit_core::*;
 use conduit_semantic_catalog::{

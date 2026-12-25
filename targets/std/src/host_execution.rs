@@ -419,8 +419,8 @@ impl StdHost {
                         direct_spoken_mask,
                         durable_state,
                         hosted_frame: self.hosted_frame.as_ref(),
+                        closed_numerical: closed_numerical.as_deref(),
                     },
-                    closed_numerical.as_deref(),
                 )
             } else {
                 if control.requested_stop().is_some() {

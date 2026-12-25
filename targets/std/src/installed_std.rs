@@ -350,7 +350,6 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
     _output: &mut W,
     timer: &mut T,
     lifecycle: RunLifecycle<'_, '_, '_>,
-    closed_numerical: Option<&closed_numerical_scope::ClosedNumericalScope>,
 ) -> Result<crate::state_value::RetainedStdRun, String> {
     timer.observe_kernel_phase(crate::KernelTimingPhase::PreparationStarted);
     let RunLifecycle {
@@ -368,6 +367,7 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
         direct_spoken_mask,
         durable_state,
         hosted_frame,
+        closed_numerical,
     } = lifecycle;
     let current_output_capacity = external_fore
         .as_ref()
