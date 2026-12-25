@@ -180,8 +180,7 @@ fn permanently_short_result_cord_and_fore_refuse_before_play() {
                 &mut Vec::new(),
                 &mut NoTimer,
             )
-            .err()
-            .expect("undersized result route must refuse");
+            .expect_err("undersized result route must refuse");
         let route = if fore { "Fore" } else { "Cord" };
         assert!(
             error.contains(&format!("result {route} lacks its reserved extent")),
@@ -238,8 +237,7 @@ fn resealed_producer_policy_change_refuses_under_original_offer() {
             &mut Vec::new(),
             &mut NoTimer,
         )
-        .err()
-        .expect("the selected producer cannot change its width policy");
+        .expect_err("the selected producer cannot change its width policy");
     assert!(
         error.contains("enclose-planned-realization-differs")
             || error.contains("exact realization property"),

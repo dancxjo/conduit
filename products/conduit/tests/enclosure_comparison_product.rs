@@ -132,8 +132,8 @@ fn installed_source_byte_identity_is_distinct_from_comparison_and_widths() {
     expect_outcome(&same_source, "identical bytes");
     let stronger = same_source.replace("right-maximum-width:0.0000001", "right-maximum-width:0");
     let error = run_hosted(&stronger)
-        .err()
-        .expect("non-singleton right operand must refuse the exact width");
+        .map(|_| ())
+        .expect_err("non-singleton right operand must refuse the exact width");
     assert!(error.contains("detail: 5"), "{error}");
 }
 
@@ -157,13 +157,15 @@ fn installed_refusals_preserve_witness_width_and_correlation_boundaries() {
         "right-source.source >> compare.left-source",
     );
     let error = run_hosted(&substituted)
-        .err()
-        .expect("comparison must refuse");
+        .map(|_| ())
+        .expect_err("comparison must refuse");
     assert!(error.contains("not a fan-out"), "{error}");
     let correlation = with_mode(SOURCE, "mathematical-equality(true)");
     let tight = SOURCE.replace("left-maximum-width:0.000001", "left-maximum-width:0");
     for (source, detail) in [(&correlation, 2), (&tight, 4)] {
-        let error = run_hosted(source).err().expect("comparison must refuse");
+        let error = run_hosted(source)
+            .map(|_| ())
+            .expect_err("comparison must refuse");
         assert!(error.contains(&format!("detail: {detail}")), "{error}");
     }
 }
