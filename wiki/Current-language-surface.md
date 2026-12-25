@@ -7,6 +7,11 @@ Source tests linked below establish grammar and checking;
 target tests establish the named execution paths. Published products can lag
 `dev`. Detailed semantic laws live on the topic pages in the sidebar.
 
+For the separately reviewed 24 December 2026 numerical examples and their
+exact development/Candidate/local proof boundaries, see
+[[Numerical Conduitese|Numerical-Conduitese]]. This does not revise the review
+date of the whole language reference or claim that pending candidates ship.
+
 ## Declarations and status
 
 - `plot` declares executable composition; its parenthesized **fore** is the callable signature
