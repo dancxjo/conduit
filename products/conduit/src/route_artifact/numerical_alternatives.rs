@@ -57,10 +57,38 @@ fn matches(
         && !planned.implementation_id.as_str().is_empty()
         && !planned.artifact_id.as_str().is_empty()
         && !planned.execution_profile_id.as_str().is_empty()
-        && planned.host_calls.is_empty()
-        && planned.resources.is_empty()
         && planned.authority.is_empty()
-        && planned.base.is_none()
+}
+// Recipients are not duplicated. The actual reviewed numerical Face owns a
+// bounded presentation HostCall and one ordinary Face resource, neither of
+// which is authority or proof of current resource availability.
+fn recorded_consumer_matches(gear: &PlannedGear) -> bool {
+    if gear.kind_id.as_str() != conduit_semantic_catalog::NUMERICAL_FACE_KIND {
+        return false;
+    }
+    let offer = conduit_std_offers::numerical_face_std_offer();
+    gear.capability_id == offer.capability_id
+        && gear.execution_profile_id == offer.implementation.execution_profile_id
+        && gear.implementation_id == offer.implementation.implementation_id
+        && gear.artifact_id == offer.implementation.artifact_id
+        && gear.limits == offer.limits
+        && gear.host_calls == offer.host_calls
+        && offer.authority_requirements.is_empty()
+        && gear.resources.len() == offer.resource_requirements.len()
+        && offer.resource_requirements.iter().all(|need| {
+            gear.resources
+                .iter()
+                .filter(|binding| {
+                    binding.class_id == need.class_id
+                        && binding.units == need.units
+                        && !binding.pool_id.as_str().is_empty()
+                        && binding.protected.is_none()
+                        && binding.compute.is_none()
+                        && binding.content.is_none()
+                })
+                .count()
+                == 1
+        })
 }
 pub(super) fn render(
     inventory: &Inventory<'_>,
@@ -129,6 +157,9 @@ pub(super) fn render(
     )?;
     for selected in producers {
         if !matches(source, fragment, original, selected)
+            || !selected.host_calls.is_empty()
+            || !selected.resources.is_empty()
+            || selected.base.is_some()
             || !conduit_core::valid_realization_properties(&selected.realization_properties)
             || selected.realization_properties.len() != 1
         {
@@ -170,10 +201,9 @@ pub(super) fn render(
             .iter()
             .find(|g| g.gear_id == endpoints.2)
             .ok_or("checked consumer missing")?;
-        let mut consumers = fragment
-            .placements
-            .iter()
-            .filter(|p| matches(source, fragment, original_consumer, p));
+        let mut consumers = fragment.placements.iter().filter(|p| {
+            matches(source, fragment, original_consumer, p) && recorded_consumer_matches(p)
+        });
         let consumer = consumers
             .next()
             .filter(|_| consumers.next().is_none())

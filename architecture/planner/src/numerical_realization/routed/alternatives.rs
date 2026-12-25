@@ -209,12 +209,24 @@ pub fn plan_closed_numerical_alternatives(
         let mut sinks = host
             .capabilities
             .iter()
-            .filter(|o| pure(o) && target.accepts_realization(o))
+            .filter(|o| {
+                target.accepts_realization(o)
+                    && o.authority_requirements.is_empty()
+                    && o.limits.max_active_instances > 0
+                    && o.limits.max_queue_items > 0
+                    && o.limits.max_queue_bytes > 0
+                    && o.resource_requirements
+                        .iter()
+                        .all(|r| r.protected_role.is_none())
+            })
             .collect::<Vec<_>>();
         sinks.sort_by(|a, b| a.capability_id.cmp(&b.capability_id));
-        let sink = sinks
-            .first()
-            .ok_or_else(|| invalid(&target.gear_id, "no installed pure direct consuming offer"))?;
+        let sink = sinks.first().ok_or_else(|| {
+            invalid(
+                &target.gear_id,
+                "no installed direct consuming offer with ordinary bounded presentation resources",
+            )
+        })?;
         let mut eligible = Vec::new();
         let mut refusals = Vec::new();
         for (offer, certificate) in &prepared {
@@ -448,11 +460,8 @@ pub fn validate_split_fragment(fragment: &PlanFragment) -> Result<bool, PlannerE
         if !marker(&consumer.semantic_contract)
             || consumer.inputs.len() != 1
             || !consumer.outputs.is_empty()
-            || !consumer.host_calls.is_empty()
-            || !consumer.resources.is_empty()
             || !consumer.authority.is_empty()
             || !consumer.pool_references.is_empty()
-            || consumer.base.is_some()
             || consumer.host_id != fragment.host_id
             || consumer.boot_id != fragment.boot_id
             || consumer.offer_generation != fragment.offer_generation
