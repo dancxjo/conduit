@@ -14,6 +14,14 @@ Use [[Current language surface|Current-language-surface]] for proof limits and
 [current product truth](https://dancxjo.github.io/conduit/current-product.html)
 for the published product's exact release.
 
+## Numerical examples (separate 24 December 2026 review)
+
+See [[Numerical Conduitese|Numerical-Conduitese]] for exact and IEEE arithmetic,
+physical roles, symbolic angles, numerical enclosures, qualified replay,
+uncertainty, and the planned demand/geometry/performance work. The chapter
+links actual Source and proof class, including pending candidates and local
+proofs; it is not a re-review of the entire October language inventory.
+
 ## Meaning, composition and execution
 
 | Current feature | Example in this handbook |
