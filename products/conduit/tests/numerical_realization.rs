@@ -396,3 +396,141 @@ fn unavailable_or_conflicting_policies_refuse_before_play() {
         assert!(output.is_empty());
     }
 }
+
+#[test]
+fn fresh_inspector_replays_the_sealed_demand_and_refuses_resealed_false_claim() {
+    use conduit_core::*;
+    use std::{fs, process::Command};
+    let root = std::env::temp_dir().join(format!(
+        "conduit-numeric-demand-inspect-{}",
+        std::process::id()
+    ));
+    fs::create_dir(&root).unwrap();
+    struct Scratch(std::path::PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let root = Scratch(root);
+    let source = root.0.join("main.conduit");
+    let artifacts = root.0.join("artifacts");
+    let demand = explicit_demand(
+        "inherited(empty)",
+        "represented({lower:0,upper:1})",
+        "binary64(empty)",
+        "nearest_ties_even(empty)",
+        "refuse(empty)",
+        "canonical-certificate-replay(empty)",
+        100_000_000,
+        2_000_000,
+    );
+    fs::write(&source, demand_source("0.3", "1", &demand)).unwrap();
+    let binary = env!("CARGO_BIN_EXE_conduit");
+    let result = Command::new(binary)
+        .arg("run")
+        .arg(&source)
+        .arg("--artifacts")
+        .arg(&artifacts)
+        .args(["--routed-bytes", "67108864"])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let path = fs::read_dir(&artifacts)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| {
+            p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("plan-")
+        })
+        .unwrap();
+    let inspected = Command::new(binary)
+        .args(["inspect"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(
+        inspected.status.success(),
+        "{}",
+        String::from_utf8_lossy(&inspected.stderr)
+    );
+    let report = String::from_utf8(inspected.stdout).unwrap();
+    assert!(
+        report.contains("numerical demand verified")
+            && report.contains("explicit refinement of checked request")
+            && report.contains("independently certified error")
+            && report.contains("represented [0/1..1/1]"),
+        "{report}"
+    );
+    let artifact: conduit_observatory::PlanArtifact =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let old = artifact.plan;
+    let strict = conduit::execute_hosted_plot(
+        &demand_source("0.3", "1", ",numerical-demand=precision-only(exact(empty))"),
+        &mut Vec::new(),
+    )
+    .unwrap();
+    let strong = strict
+        .plan
+        .fragments
+        .iter()
+        .flat_map(|f| &f.placements)
+        .find(|g| g.kind_id.as_str() == conduit_semantic_catalog::NUMERICAL_REALIZE_KIND)
+        .unwrap()
+        .configuration
+        .iter()
+        .find(|e| e.key == NUMERICAL_DEMAND_KEY)
+        .unwrap()
+        .clone();
+    let mut fragments = old.fragments.clone();
+    let placement = fragments
+        .iter_mut()
+        .flat_map(|f| &mut f.placements)
+        .find(|g| g.kind_id.as_str() == conduit_semantic_catalog::NUMERICAL_REALIZE_KIND)
+        .unwrap();
+    *placement
+        .configuration
+        .iter_mut()
+        .find(|e| e.key == NUMERICAL_DEMAND_KEY)
+        .unwrap() = strong;
+    // The new identity is hashes of real canonical structured config, but that
+    // cannot turn a different actual error into a certificate of exactness.
+    let forged = seal_plan_with_activation_entries(
+        PlotIdentity {
+            source_document_id: old.source_document_id,
+            checked_plot_id: old.checked_plot_id,
+            expanded_plot_id: old.expanded_plot_id,
+        },
+        old.completion_policy,
+        old.realization_backs,
+        old.activations,
+        fragments,
+    );
+    assert!(verify_plan(&forged));
+    assert_ne!(forged.plan_id, old.plan_id);
+    let forged = conduit_observatory::PlanArtifact {
+        schema: conduit_observatory::PLAN_ARTIFACT_SCHEMA.into(),
+        plan: forged,
+    };
+    conduit_observatory::validate_plan_artifact(&forged).unwrap();
+    let path = root.0.join("resealed.json");
+    fs::write(&path, serde_json::to_vec(&forged).unwrap()).unwrap();
+    let inspected = Command::new(binary)
+        .arg("inspect")
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(!inspected.status.success());
+    assert!(inspected.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&inspected.stderr).contains("ToleranceExceeded"),
+        "{}",
+        String::from_utf8_lossy(&inspected.stderr)
+    );
+}

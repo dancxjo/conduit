@@ -94,8 +94,12 @@ impl NumericalDemandPolicy {
         if value.canonical_value().len() > NUMERICAL_DEMAND_MAX_BYTES as usize {
             return Err(R::InvalidPolicy);
         }
-        let value = StructuredInfoValue::from_canonical_bytes(value.canonical_value())
-            .map_err(|_| R::InvalidPolicy)?;
+        let canonical = value.canonical_value();
+        let value =
+            StructuredInfoValue::from_canonical_bytes(canonical).map_err(|_| R::InvalidPolicy)?;
+        if value.canonical_bytes().map_err(|_| R::InvalidPolicy)? != canonical {
+            return Err(R::InvalidPolicy);
+        }
         let (origin, payload) = variant(&value)?;
         if origin == "inherited" {
             empty(payload)?;
