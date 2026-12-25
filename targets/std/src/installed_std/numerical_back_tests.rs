@@ -119,3 +119,97 @@ fn point_factory_accepts_its_float_but_rejects_relabelled_arithmetic_order() {
         "a point implementation cannot claim a different valid arithmetic program"
     );
 }
+
+fn demand_for(
+    representation: NumericalRepresentationDemand,
+    work: u64,
+    backing: usize,
+) -> NumericalDemandPolicy {
+    NumericalDemandPolicy::Explicit(Box::new(NumericalConsumerDemand {
+        precision: NumericalPrecisionDemand::Inherited,
+        range: NumericalRangeDemand::Unrestricted,
+        representation,
+        rounding: None,
+        overflow: NumericalOverflowDemand::Refuse,
+        reproducibility: NumericalReproducibilityDemand::CanonicalCertificateReplay,
+        maximum_admitted_limb_work: work,
+        maximum_retained_payload_bytes: backing,
+    }))
+}
+
+#[test]
+fn demand_preflights_real_backing_and_work_without_losing_eligible_alternative() {
+    let source = MathematicalValue::parse_literal("0.3", &mut ExactNumericWork::new(WORK)).unwrap();
+    let request = NumericalRealizationRequest::new(source.clone(), ExactRational::ONE).unwrap();
+    let exact = PreparedNumericalRealization::prepare(
+        &source,
+        NumericalAlgorithm::ExactRational,
+        ExactRational::ONE,
+        &mut ExactNumericWork::new(1),
+    )
+    .unwrap();
+    let exact_bytes = exact.retained_payload_bytes();
+    assert_eq!(
+        PreparedNumericalRealization::closed_retained_payload_bound(
+            &source,
+            NumericalAlgorithm::ExactRational
+        ),
+        exact_bytes
+    );
+    let offered = offers(
+        &request,
+        &demand_for(NumericalRepresentationDemand::Any, 1, exact_bytes),
+    )
+    .unwrap();
+    assert_eq!(offered.len(), 1);
+    assert_eq!(offered[0].implementation.implementation_id.as_str(), EXACT);
+    let exact_only = offers(
+        &request,
+        &demand_for(
+            NumericalRepresentationDemand::ExactRational,
+            1,
+            exact_bytes - 1,
+        ),
+    )
+    .unwrap_err();
+    assert!(exact_only.contains("Backing"), "{exact_only}");
+    let algorithm = NumericalAlgorithm::Binary64 {
+        rounding: Binary64Rounding::NearestTiesEven,
+    };
+    let prepared = PreparedNumericalRealization::prepare(
+        &source,
+        algorithm,
+        ExactRational::ONE,
+        &mut ExactNumericWork::new(WORK),
+    )
+    .unwrap();
+    let bytes = prepared.retained_payload_bytes();
+    let spent = prepared.spent_limb_work();
+    assert!(spent > 0);
+    assert_eq!(
+        PreparedNumericalRealization::closed_retained_payload_bound(&source, algorithm),
+        bytes
+    );
+    let demand = demand_for(NumericalRepresentationDemand::Binary64, spent, bytes);
+    let offered = offers(&request, &demand).unwrap();
+    assert_eq!(offered.len(), 1);
+    let picked = PreparedNumericalRealization::from_property(
+        &offered[0].realization_properties[0],
+        &mut ExactNumericWork::new(WORK),
+    )
+    .unwrap();
+    assert_eq!(picked.admitted_limb_work(), spent);
+    assert_eq!(picked.spent_limb_work(), spent);
+    let error = offers(
+        &request,
+        &demand_for(NumericalRepresentationDemand::Binary64, spent - 1, bytes),
+    )
+    .unwrap_err();
+    assert!(error.contains("WorkLimit"), "{error}");
+    assert!(offers(
+        &request,
+        &demand_for(NumericalRepresentationDemand::Binary64, spent, bytes - 1)
+    )
+    .unwrap_err()
+    .contains("Backing"));
+}

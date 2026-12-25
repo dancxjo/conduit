@@ -191,3 +191,208 @@ fn missing_numerical_result_name_refuses_before_play() {
     assert!(conduit::execute_hosted_plot(&source, &mut output).is_err());
     assert!(output.is_empty());
 }
+
+fn demand_source(value: &str, legacy: &str, demand: &str) -> String {
+    format!("plot main {{\n value: math/realize(request={{value:{value},maximum-error:{legacy}}}{demand})\n show: face/numerical-result(\"Numerical requirement\")\n value.result >> show.input\n}}.\n")
+}
+fn explicit_demand(
+    precision: &str,
+    range: &str,
+    representation: &str,
+    rounding: &str,
+    overflow: &str,
+    repro: &str,
+    work: u64,
+    backing: u64,
+) -> String {
+    format!(",numerical-demand=explicit({{precision:{precision},range:{range},representation:{representation},rounding:{rounding},overflow:{overflow},reproducibility:{repro},budget:{{work:{work},backing:{backing}}}}})")
+}
+#[test]
+fn ordinary_checked_demand_selects_and_replays_all_supported_realizations() {
+    use conduit_core::*;
+    let exact = NumericalAlgorithm::ExactRational;
+    let ieee = NumericalAlgorithm::Binary64 {
+        rounding: Binary64Rounding::NearestTiesEven,
+    };
+    let enclosure = NumericalAlgorithm::EnclosedBinary64 {
+        rounding: Binary64Rounding::NearestTiesEven,
+    };
+    for (value, legacy, policy, expected) in [
+        (
+            "0.3",
+            "1",
+            ",numerical-demand=precision-only(exact(empty))".to_string(),
+            exact,
+        ),
+        (
+            "0.3",
+            "1",
+            explicit_demand(
+                "absolute(0.000000000000001)",
+                "represented({lower:0,upper:1})",
+                "binary64(empty)",
+                "nearest_ties_even(empty)",
+                "refuse(empty)",
+                "canonical-certificate-replay(empty)",
+                100_000_000,
+                2_000_000,
+            ),
+            ieee,
+        ),
+        (
+            "0.3",
+            "1",
+            explicit_demand(
+                "inherited(empty)",
+                "represented({lower:0,upper:1})",
+                "outward_i64(empty)",
+                "any(empty)",
+                "refuse(empty)",
+                "canonical-certificate-replay(empty)",
+                100_000_000,
+                2_000_000,
+            ),
+            NumericalAlgorithm::OutwardI64,
+        ),
+        (
+            "pi",
+            "0.000000000001",
+            explicit_demand(
+                "inherited(empty)",
+                "represented({lower:3,upper:4})",
+                "enclosed_binary64(empty)",
+                "nearest_ties_even(empty)",
+                "refuse(empty)",
+                "canonical-certificate-replay(empty)",
+                100_000_000,
+                2_000_000,
+            ),
+            enclosure,
+        ),
+    ] {
+        let source = demand_source(value, legacy, &policy);
+        let mut output = vec![];
+        let run = conduit::execute_hosted_plot(&source, &mut output).unwrap();
+        assert!(verify_plan(&run.plan));
+        let gear = run
+            .plan
+            .fragments
+            .iter()
+            .flat_map(|f| &f.placements)
+            .find(|g| g.kind_id.as_str() == conduit_semantic_catalog::NUMERICAL_REALIZE_KIND)
+            .unwrap();
+        let mut work = ExactNumericWork::new(NUMERICAL_DEMAND_MAX_WORK);
+        let (request, demand) = conduit_semantic_catalog::numerical_realize_configuration(
+            gear.kind_contract_revision.as_str(),
+            &gear.configuration,
+            &mut work,
+        )
+        .unwrap();
+        assert!(matches!(demand, NumericalDemandPolicy::Explicit(_)));
+        let cert =
+            PreparedNumericalRealization::from_property(&gear.realization_properties[0], &mut work)
+                .unwrap();
+        assert_eq!(cert.algorithm(), expected);
+        demand.admits(&request, &cert, &mut work).unwrap();
+        assert!(run.observations.iter().any(|o|matches!(&o.kind,ObservationKind::ValuePresented{value,..} if value.encoded==conduit_semantic_catalog::numerical_result_value(&cert).unwrap().canonical_bytes().unwrap())));
+    }
+}
+#[test]
+fn unavailable_or_conflicting_policies_refuse_before_play() {
+    let default = |precision, range, representation, rounding, overflow, repro| {
+        explicit_demand(
+            precision,
+            range,
+            representation,
+            rounding,
+            overflow,
+            repro,
+            100_000_000,
+            2_000_000,
+        )
+    };
+    let inherit = "inherited(empty)";
+    let range = "unrestricted(empty)";
+    let any = "any(empty)";
+    let refuse = "refuse(empty)";
+    let replay = "canonical-certificate-replay(empty)";
+    for (policy, reason) in [
+        (
+            ",numerical-demand=precision-only(relative(0.1))".to_string(),
+            "UnsupportedPrecision",
+        ),
+        (
+            ",numerical-demand=precision-only(ulps({reference:binary64(empty),maximum:1}))"
+                .to_string(),
+            "UnsupportedPrecision",
+        ),
+        (
+            ",numerical-demand=precision-only(absolute(2))".to_string(),
+            "ConflictingPrecision",
+        ),
+        (
+            default(
+                inherit,
+                "dynamic-input-domain({lower:0,upper:1})",
+                any,
+                any,
+                refuse,
+                replay,
+            ),
+            "UnsupportedDomain",
+        ),
+        (
+            default(
+                inherit,
+                "represented({lower:0,upper:0})",
+                any,
+                any,
+                refuse,
+                replay,
+            ),
+            "Range",
+        ),
+        (
+            default(inherit, range, "fixed_point(empty)", any, refuse, replay),
+            "Algorithm",
+        ),
+        (
+            default(
+                inherit,
+                range,
+                "binary64(empty)",
+                "toward_zero(empty)",
+                refuse,
+                replay,
+            ),
+            "Rounding",
+        ),
+        (
+            default(inherit, range, any, any, "wrap(empty)", replay),
+            "UnsupportedOverflow",
+        ),
+        (
+            default(inherit, range, any, any, "saturate(empty)", replay),
+            "UnsupportedOverflow",
+        ),
+        (
+            default(
+                inherit,
+                range,
+                any,
+                any,
+                refuse,
+                "cross-host-execution(empty)",
+            ),
+            "UnsupportedReproducibility",
+        ),
+    ] {
+        let source = demand_source("0.3", "1", &policy);
+        let mut output = vec![];
+        let error = conduit::execute_hosted_plot(&source, &mut output)
+            .map(|_| ())
+            .expect_err("unsupported demand must refuse");
+        assert!(error.contains(reason), "expected {reason}: {error}");
+        assert!(output.is_empty());
+    }
+}

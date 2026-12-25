@@ -378,3 +378,88 @@ fn binary64_receipt_keeps_ieee_bits_rounding_status_and_error_kind() {
         receipt
     );
 }
+
+#[test]
+fn explicit_precision_rejects_cheaper_candidate_and_manual_override() {
+    use conduit_planner::{
+        HardRealizationRequirements, PlacementChoice, PlacementChoices, RealizationPolicy,
+    };
+    let mut startup = StartupCatalog::new();
+    let mut profile = ProfileCatalog::new();
+    install_numerical_catalogs(&mut startup, &mut profile).unwrap();
+    let checked = |demand: &str| {
+        conduit_plot::parse_with_startup(&format!("plot demand {{\n value: math/realize(request={{value:0.3,maximum-error:1}}{demand})\n}}\n"),&startup,&profile).unwrap()
+    };
+    let inherited = checked("");
+    let strict = checked(",numerical-demand=precision-only(exact(empty))");
+    let mut hosts = [
+        host(NumericalAlgorithm::OutwardI64, "a-cheap"),
+        host(NumericalAlgorithm::ExactRational, "z-exact"),
+    ];
+    // The same valid Front, but a cheaper candidate with incorrect actual precision.
+    hosts[0].capabilities[0].limits.max_queue_items = 8;
+    let policy = RealizationPolicy {
+        preferences: vec![conduit_planner::RealizationPreference::MaximizeQueueItems],
+    };
+    let select = |plot: &conduit_plot::CheckedPlot| {
+        conduit_planner::select_realization_with_policy(
+            &plot.gears[0],
+            &hosts,
+            &HardRealizationRequirements::default(),
+            &policy,
+        )
+        .unwrap()
+    };
+    assert_eq!(select(&inherited).host_id.as_str(), "a-cheap");
+    let chosen = select(&strict);
+    assert_eq!(chosen.host_id.as_str(), "z-exact");
+    let plan = |plot: &conduit_plot::CheckedPlot, choice: PlacementChoice| {
+        let mut by_gear = std::collections::BTreeMap::new();
+        by_gear.insert(plot.gears[0].gear_id.clone(), choice);
+        conduit_planner::plan(
+            plot,
+            &hosts,
+            &PlacementChoices { by_gear },
+            &[BaseImplementationId::from("conduit.base/local@1")],
+        )
+    };
+    let valid = plan(&strict, chosen).unwrap();
+    assert!(verify_plan(&valid));
+    assert!(plan(&strict, select(&inherited)).is_err());
+    let default = plan(&inherited, select(&inherited)).unwrap();
+    assert_ne!(valid.plan_id, default.plan_id);
+    let gear = &valid.fragments[0].placements[0];
+    let (request, demand) = numerical_realize_configuration(
+        gear.kind_contract_revision.as_str(),
+        &gear.configuration,
+        &mut ExactNumericWork::new(100_000_000),
+    )
+    .unwrap();
+    assert!(matches!(demand, NumericalDemandPolicy::Explicit(_)));
+    let certificate = PreparedNumericalRealization::from_property(
+        &gear.realization_properties[0],
+        &mut ExactNumericWork::new(100_000_000),
+    )
+    .unwrap();
+    demand
+        .admits(
+            &request,
+            &certificate,
+            &mut ExactNumericWork::new(100_000_000),
+        )
+        .unwrap();
+    assert_eq!(certificate.maximum_error(), ExactRational::ZERO);
+    let legacy = gear
+        .configuration
+        .iter()
+        .filter(|entry| entry.key == "request")
+        .cloned()
+        .collect::<Vec<_>>();
+    let (_, legacy_policy) = numerical_realize_configuration(
+        NUMERICAL_REALIZE_LEGACY_REVISION,
+        &legacy,
+        &mut ExactNumericWork::new(100_000_000),
+    )
+    .unwrap();
+    assert_eq!(legacy_policy, NumericalDemandPolicy::Inherited);
+}

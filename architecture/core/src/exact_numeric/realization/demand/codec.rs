@@ -58,6 +58,34 @@ fn u64_value(v: &StructuredInfoValue) -> Result<u64, R> {
             .map_err(|_| R::InvalidPolicy)?,
     ))
 }
+fn precision(
+    value: &StructuredInfoValue,
+    work: &mut ExactNumericWork,
+) -> Result<NumericalPrecisionDemand, R> {
+    Ok(match variant(value)? {
+        ("inherited", v) => {
+            empty(v)?;
+            NumericalPrecisionDemand::Inherited
+        }
+        ("exact", v) => {
+            empty(v)?;
+            NumericalPrecisionDemand::Exact
+        }
+        ("absolute", v) => NumericalPrecisionDemand::Absolute(math(v, work)?),
+        ("relative", v) => NumericalPrecisionDemand::Relative(math(v, work)?),
+        ("ulps", v) => {
+            let reference = match tag(field(v, "reference", 2)?)? {
+                "binary32" => NumericalUlpReference::Binary32,
+                "binary64" => NumericalUlpReference::Binary64,
+                _ => return Err(R::InvalidPolicy),
+            };
+            let maximum =
+                u32::try_from(u64_value(field(v, "maximum", 2)?)?).map_err(|_| R::InvalidPolicy)?;
+            NumericalPrecisionDemand::Ulps { reference, maximum }
+        }
+        _ => return Err(R::InvalidPolicy),
+    })
+}
 impl NumericalDemandPolicy {
     pub fn from_configuration(
         value: &StructuredConfigurationValue,
@@ -73,33 +101,23 @@ impl NumericalDemandPolicy {
             empty(payload)?;
             return Ok(Self::Inherited);
         }
+        if origin == "precision-only" {
+            return Ok(Self::Explicit(Box::new(NumericalConsumerDemand {
+                precision: precision(payload, work)?,
+                representation: NumericalRepresentationDemand::Any,
+                rounding: None,
+                range: NumericalRangeDemand::Unrestricted,
+                overflow: NumericalOverflowDemand::Refuse,
+                reproducibility: NumericalReproducibilityDemand::CanonicalCertificateReplay,
+                maximum_admitted_limb_work: NUMERICAL_DEMAND_MAX_WORK,
+                maximum_retained_payload_bytes: NUMERICAL_DEMAND_MAX_BACKING,
+            })));
+        }
         if origin != "explicit" {
             return Err(R::InvalidPolicy);
         }
         let get = |name| field(payload, name, 7);
-        let precision = match variant(get("precision")?)? {
-            ("inherited", v) => {
-                empty(v)?;
-                NumericalPrecisionDemand::Inherited
-            }
-            ("exact", v) => {
-                empty(v)?;
-                NumericalPrecisionDemand::Exact
-            }
-            ("absolute", v) => NumericalPrecisionDemand::Absolute(math(v, work)?),
-            ("relative", v) => NumericalPrecisionDemand::Relative(math(v, work)?),
-            ("ulps", v) => {
-                let reference = match tag(field(v, "reference", 2)?)? {
-                    "binary32" => NumericalUlpReference::Binary32,
-                    "binary64" => NumericalUlpReference::Binary64,
-                    _ => return Err(R::InvalidPolicy),
-                };
-                let maximum = u32::try_from(u64_value(field(v, "maximum", 2)?)?)
-                    .map_err(|_| R::InvalidPolicy)?;
-                NumericalPrecisionDemand::Ulps { reference, maximum }
-            }
-            _ => return Err(R::InvalidPolicy),
-        };
+        let precision = precision(get("precision")?, work)?;
         let range = match variant(get("range")?)? {
             ("unrestricted", v) => {
                 empty(v)?;
