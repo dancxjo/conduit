@@ -6,6 +6,7 @@
 - [[Conduitese]]
 - [[Conduitese by example|Conduitese-by-example]]
 - [[Units and quantities|Units-and-quantities]]
+- [[Numerical Conduitese|Numerical-Conduitese]]
 - [[Feature example index|Conduitese-feature-coverage]]
 - [[Plot diagrams|Plot-diagrams]]
 - [[Glossary]]
