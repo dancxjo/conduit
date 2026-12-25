@@ -205,7 +205,7 @@ fn inspect_plan(bytes: &[u8]) -> Result<String, String> {
             return Err("numerical consumer inspection exceeds 32 routed demands".into());
         }
         for evidence in verified {
-            writeln!(report,"numerical consumer demand verified consuming gear {} via Cord {} producer {} cumulative absolute limit {} independently certified error {} cumulative work {} certificate backing {} bytes",evidence.consumer.as_str(),evidence.connection_id.as_str(),evidence.producer.as_str(),numerical_ratio(evidence.cumulative_error),numerical_ratio(evidence.certified_error),evidence.admitted_work,evidence.admitted_backing).unwrap();
+            writeln!(report,"numerical consumer demand verified consuming gear {} via Cord {} producer {} cumulative absolute limit {} independently certified error {} cumulative work {} certificate backing {} bytes physical placement {}",evidence.consumer.as_str(),evidence.connection_id.as_str(),evidence.producer.as_str(),numerical_ratio(evidence.cumulative_error),numerical_ratio(evidence.certified_error),evidence.admitted_work,evidence.admitted_backing,evidence.producer_placement.as_str()).unwrap();
         }
     }
     Ok(report)
@@ -298,7 +298,7 @@ fn render_numerical_demand(
         NumericalDemandPolicy::Inherited => "inherited checked request",
         NumericalDemandPolicy::Explicit(_) => "explicit refinement of checked request",
     };
-    writeln!(report,"numerical demand verified gear {} revision {} origin {origin} selected {:?} recorded host {} offer {} artifact {}",gear.gear_id.as_str(),gear.kind_contract_revision.as_str(),prepared.algorithm(),gear.host_id.as_str(),gear.capability_id.as_str(),gear.artifact_id.as_str()).unwrap();
+    writeln!(report,"numerical demand verified gear {} revision {} origin {origin} selected {:?} recorded host {} offer {} artifact {} physical placement {}",gear.gear_id.as_str(),gear.kind_contract_revision.as_str(),prepared.algorithm(),gear.host_id.as_str(),gear.capability_id.as_str(),gear.artifact_id.as_str(),gear.placement_id.as_str()).unwrap();
     writeln!(
         report,
         "  request absolute limit {} resolved absolute limit {} independently certified error {}",

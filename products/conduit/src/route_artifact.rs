@@ -10,6 +10,7 @@ use conduit_std_host::{RunControl, StdKernelExecutionReport, StdRouteTarget};
 use serde::{Deserialize, Serialize};
 use std::{borrow::Cow, fmt::Write as _, path::Path};
 
+mod numerical_alternatives;
 mod qualified;
 
 pub(crate) const SCHEMA: &str = "conduit.routed-values/installed-std@1";
@@ -294,7 +295,11 @@ fn inspect_inventory(bytes: &[u8], replay: bool) -> Result<String, String> {
         .unwrap();
     }
     if replay {
-        qualified::render(&inv, fragment, &mut text)?;
+        // Both independent replay classes consume one actual checked Source
+        // expansion; no extra compiler/declaration replay for the second class.
+        let authoring = crate::plot_source::parse(&inv.source)?.expand_entry_for_authoring()?;
+        qualified::render(&inv, fragment, &authoring, &mut text)?;
+        numerical_alternatives::render(&inv, fragment, &authoring, &mut text)?;
     }
     Ok(text)
 }

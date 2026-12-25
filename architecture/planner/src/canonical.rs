@@ -230,7 +230,10 @@ pub fn plan_expanded_canonical_with_connection_limits(
     )
 }
 
-fn attach_source_spans(plot: &ExpandedCanonicalPlot, plan: &mut Plan) -> Result<(), PlannerError> {
+pub(crate) fn attach_source_spans(
+    plot: &ExpandedCanonicalPlot,
+    plan: &mut Plan,
+) -> Result<(), PlannerError> {
     for placement in plan
         .fragments
         .iter_mut()

@@ -184,7 +184,23 @@ impl ProductExecutionContext {
         let placements = load_placements(placements_path).map_err(|error| error.to_string())?;
         let placements = match placements {
             Some(placements) => placements,
-            None => self.default_placements(plot)?,
+            None => match self.default_placements(plot) {
+                Ok(placements) => placements,
+                Err(shared_refusal) => {
+                    if self.advertisements.len() == 1 && self.line_offers.is_empty() {
+                        if let Some(plan) = conduit_planner::plan_closed_numerical_alternatives(
+                            plot,
+                            &self.advertisements,
+                            &self.connection_bases,
+                        )
+                        .map_err(|e| e.to_string())?
+                        {
+                            return Ok(plan);
+                        }
+                    }
+                    return Err(shared_refusal);
+                }
+            },
         };
         self.plan_with_placements(plot, &placements)
     }
