@@ -248,20 +248,18 @@ fn render_numerical_demand(
         } else {
             let mut bytes = [0; EXACT_RATIONAL_MAX_ENCODED_BYTES];
             let n = value.encode(&mut bytes).expect("bounded exact rational");
-            format!(
-                "canonical-rational:{}",
-                bytes[..n]
-                    .iter()
-                    .map(|b| format!("{b:02x}"))
-                    .collect::<String>()
-            )
+            let mut rendered = "canonical-rational:".to_string();
+            for byte in &bytes[..n] {
+                write!(rendered, "{byte:02x}").unwrap();
+            }
+            rendered
         }
     };
     let origin = match &demand {
         NumericalDemandPolicy::Inherited => "inherited checked request",
         NumericalDemandPolicy::Explicit(_) => "explicit refinement of checked request",
     };
-    writeln!(report,"numerical demand verified gear {} revision {} origin {origin} selected {:?} recorded host {} offer {} artifact {}",gear.gear_id,gear.kind_contract_revision,prepared.algorithm(),gear.host_id,gear.capability_id,gear.artifact_id).unwrap();
+    writeln!(report,"numerical demand verified gear {} revision {} origin {origin} selected {:?} recorded host {} offer {} artifact {}",gear.gear_id.as_str(),gear.kind_contract_revision.as_str(),prepared.algorithm(),gear.host_id.as_str(),gear.capability_id.as_str(),gear.artifact_id.as_str()).unwrap();
     writeln!(
         report,
         "  request absolute limit {} resolved absolute limit {} independently certified error {}",
