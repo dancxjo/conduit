@@ -6,6 +6,8 @@
 #![no_std]
 
 extern crate alloc;
+#[cfg(feature = "hosted-numerical-catalog-cache")]
+extern crate std;
 mod ambient_display;
 mod ambient_home_observation;
 pub use ambient_display::*;

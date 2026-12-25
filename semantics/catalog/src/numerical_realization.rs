@@ -152,17 +152,55 @@ pub fn numerical_realize_legacy_semantic_contract() -> Kind {
         },
     }
 }
-pub fn numerical_demand_type() -> StructuredInfoType {
+fn check_numerical_demand_types() -> Result<conduit_plot::CheckedSyntaxDocument, String> {
     conduit_plot::check_syntax_document(
         &conduit_plot::parse_syntax_document(NUMERICAL_DEMAND_TYPES_SOURCE),
         &StartupCatalog::new(),
     )
-    .expect("reviewed finite numerical demand Types")
-    .native_types
-    .into_iter()
-    .find(|ty| ty.name == "NumericalDemand")
-    .expect("reviewed numerical demand Type name")
-    .value_type
+    .map_err(|why| format!("numeric demand Types: {why:?}"))
+}
+#[cfg(feature = "hosted-numerical-catalog-cache")]
+fn hosted_numerical_demand_types() -> Result<&'static conduit_plot::CheckedSyntaxDocument, String> {
+    // Only compiler-checked immutable built-in Source, never a user document,
+    // offer, Source expansion, policy result, Host authority or live state.
+    static CHECKED: std::sync::OnceLock<Result<conduit_plot::CheckedSyntaxDocument, String>> =
+        std::sync::OnceLock::new();
+    CHECKED
+        .get_or_init(check_numerical_demand_types)
+        .as_ref()
+        .map_err(Clone::clone)
+}
+pub fn numerical_demand_type() -> StructuredInfoType {
+    #[cfg(feature = "hosted-numerical-catalog-cache")]
+    let document = hosted_numerical_demand_types().expect("reviewed finite numerical demand Types");
+    #[cfg(not(feature = "hosted-numerical-catalog-cache"))]
+    let document = check_numerical_demand_types().expect("reviewed finite numerical demand Types");
+    document
+        .native_types
+        .iter()
+        .find(|ty| ty.name == "NumericalDemand")
+        .expect("reviewed numerical demand Type name")
+        .value_type
+        .clone()
+}
+#[cfg(all(test, feature = "hosted-numerical-catalog-cache"))]
+mod hosted_numerical_demand_tests {
+    use super::*;
+    #[test]
+    fn immutable_checked_demand_cache_preserves_direct_source_and_type_laws() {
+        let direct = check_numerical_demand_types().unwrap();
+        let cached = hosted_numerical_demand_types().unwrap();
+        assert_eq!(cached, &direct);
+        let ty = direct
+            .native_types
+            .iter()
+            .find(|ty| ty.name == "NumericalDemand")
+            .unwrap();
+        assert_eq!(numerical_demand_type(), ty.value_type);
+        let mut detached = cached.clone();
+        detached.native_types.clear();
+        assert_eq!(hosted_numerical_demand_types().unwrap(), &direct);
+    }
 }
 pub fn numerical_realize_semantic_contract() -> Kind {
     let mut kind = numerical_realize_legacy_semantic_contract();
@@ -285,12 +323,13 @@ pub fn install_numerical_catalogs(
         &StartupCatalog::new(),
     )
     .map_err(|why| format!("numeric Types: {why:?}"))?;
-    let demand_document = conduit_plot::check_syntax_document(
-        &conduit_plot::parse_syntax_document(NUMERICAL_DEMAND_TYPES_SOURCE),
-        &StartupCatalog::new(),
-    )
-    .map_err(|why| format!("numeric demand Types: {why:?}"))?;
-    for checked in [&document, &demand_document] {
+    #[cfg(feature = "hosted-numerical-catalog-cache")]
+    let demand_document = hosted_numerical_demand_types()?;
+    #[cfg(not(feature = "hosted-numerical-catalog-cache"))]
+    let owned_demand_document = check_numerical_demand_types()?;
+    #[cfg(not(feature = "hosted-numerical-catalog-cache"))]
+    let demand_document = &owned_demand_document;
+    for checked in [&document, demand_document] {
         for ty in &checked.native_types {
             if let Some(witness) = checked.native_law_witness(&ty.name) {
                 startup.insert_native_law_witness(&ty.name, witness)?;
