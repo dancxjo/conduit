@@ -1,8 +1,7 @@
 //! The selected numeric certificate is rechecked and its result frozen before Play.
 use alloc::{format, string::String, vec::Vec};
 use conduit_core::{
-    ConfigurationValue, ExactNumericWork, NumericalAlgorithm, NumericalRealizationRequest,
-    PlannedGear, PreparedNumericalRealization,
+    ExactNumericWork, NumericalAlgorithm, PlannedGear, PreparedNumericalRealization,
 };
 use conduit_kernel::{
     scheduler::{SchedulerError, StepBack, StepInputBytes, StepIo, StepOutcome},
@@ -15,9 +14,14 @@ pub struct NumericalRealizationBack {
 }
 impl NumericalRealizationBack {
     pub fn prepare(gear: &PlannedGear, algorithm: NumericalAlgorithm) -> Result<Self, String> {
-        let kind = super::numerical_realize_semantic_contract();
+        let kind = match gear.kind_contract_revision.as_str() {
+            super::NUMERICAL_REALIZE_LEGACY_REVISION => {
+                super::numerical_realize_legacy_semantic_contract()
+            }
+            _ => super::numerical_realize_semantic_contract(),
+        };
         if gear.kind_id.as_str() != super::NUMERICAL_REALIZE_KIND
-            || gear.kind_contract_revision.as_str() != super::NUMERICAL_REALIZE_REVISION
+            || gear.kind_contract_revision != kind.kind_contract_revision
             || gear.inputs != kind.inputs
             || gear.outputs != kind.outputs
             || gear.semantic_contract != kind.semantic_contract()
@@ -27,35 +31,15 @@ impl NumericalRealizationBack {
         {
             return Err("numeric Back requires its exact Kind".into());
         }
-        if gear.configuration.len() != 1 {
-            return Err("numeric Back requires one exact request".into());
-        }
         let mut work = ExactNumericWork::new(100_000_000);
-        let request = gear
-            .configuration
-            .iter()
-            .find(|entry| entry.key == "request")
-            .and_then(|entry| match &entry.value {
-                ConfigurationValue::Structured(v) => Some(v),
-                _ => None,
-            })
-            .ok_or("numeric request missing")?;
-        if request.profile()
-            != super::numerical_request_type()
-                .profile()
-                .unwrap()
-                .value_kind()
-        {
-            return Err("numeric request Type differs from the Kind Fore".into());
-        }
-        if request.canonical_value().len() > super::NUMERICAL_REQUEST_MAX_BYTES as usize {
-            return Err("numeric request extent".into());
-        }
+        let (request, demand) = super::numerical_realize_configuration(
+            gear.kind_contract_revision.as_str(),
+            &gear.configuration,
+            &mut work,
+        )?;
         if !conduit_core::valid_realization_properties(&gear.realization_properties) {
             return Err("invalid numeric realization properties".into());
         }
-        let request = NumericalRealizationRequest::from_configuration(request, &mut work)
-            .map_err(|why| format!("numeric request: {why:?}"))?;
         let property = gear
             .realization_properties
             .iter()
@@ -66,8 +50,8 @@ impl NumericalRealizationBack {
         if prepared.algorithm() != algorithm {
             return Err("selected numeric algorithm differs from initialized Back".into());
         }
-        prepared
-            .admits(&request, &mut work)
+        demand
+            .admits(&request, &prepared, &mut work)
             .map_err(|why| format!("numeric requirements: {why:?}"))?;
         let output = super::numerical_result_value(&prepared)?
             .canonical_bytes()

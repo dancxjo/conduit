@@ -64,6 +64,10 @@ fn offer(prepared: &PreparedNumericalRealization) -> Result<CapabilityOffer, Str
             include_str!("../../../../semantics/catalog/src/numerical_realization_back.rs"),
             include_str!("../../../../semantics/catalog/numerical/types.conduit"),
             include_str!("../../../../architecture/core/src/exact_numeric/realization.rs"),
+            include_str!("../../../../architecture/core/src/exact_numeric/realization/demand.rs"),
+            include_str!(
+                "../../../../architecture/core/src/exact_numeric/realization/demand/codec.rs"
+            ),
             include_str!("../../../../architecture/core/src/exact_numeric/enclosed_binary64.rs"),
             include_str!("../../../../architecture/core/src/exact_numeric/realization/enclosed.rs"),
             include_str!(
@@ -119,46 +123,66 @@ pub(crate) fn owns_offer(offer: &CapabilityOffer) -> bool {
 /// of the consumer's tolerance. The ordinary planner applies that tolerance.
 pub(crate) fn offers(
     request: &NumericalRealizationRequest,
+    demand: &NumericalDemandPolicy,
 ) -> Result<Vec<CapabilityOffer>, String> {
-    if request.source().as_rational().is_none() {
-        let prepared = PreparedNumericalRealization::prepare(
-            request.source(),
-            NumericalAlgorithm::EnclosedBinary64 {
-                rounding: Binary64Rounding::NearestTiesEven,
-            },
-            request.maximum_error(),
-            &mut ExactNumericWork::new(WORK),
-        )
-        .map_err(|why| format!("std symbolic numerical realization refused: {why:?}"))?;
-        return Ok(vec![offer(&prepared)?]);
-    }
-    let mut result = vec![];
-    for algorithm in [
+    let maximum = demand
+        .maximum_error(request, &mut ExactNumericWork::new(WORK))
+        .map_err(|why| format!("numeric demand: {why:?}"))?;
+    let symbolic = [NumericalAlgorithm::EnclosedBinary64 {
+        rounding: Binary64Rounding::NearestTiesEven,
+    }];
+    let rational = [
         NumericalAlgorithm::ExactRational,
         NumericalAlgorithm::OutwardI64,
         NumericalAlgorithm::Binary64 {
             rounding: Binary64Rounding::NearestTiesEven,
         },
-    ] {
+    ];
+    let algorithms = if request.source().as_rational().is_none() {
+        symbolic.as_slice()
+    } else {
+        rational.as_slice()
+    };
+    let mut result = vec![];
+    let mut refusals = vec![];
+    for &algorithm in algorithms {
+        if let Err(why) = demand.allows_algorithm(algorithm) {
+            refusals.push(format!("{algorithm:?}: {why:?}"));
+            continue;
+        }
+        if PreparedNumericalRealization::closed_retained_payload_bound(request.source(), algorithm)
+            > demand.admitted_backing()
+        {
+            refusals.push(format!("{algorithm:?}: Backing"));
+            continue;
+        }
+        let limit = if matches!(
+            algorithm,
+            NumericalAlgorithm::ExactRational | NumericalAlgorithm::OutwardI64
+        ) {
+            ExactRational::ONE
+        } else {
+            maximum
+        };
         match PreparedNumericalRealization::prepare(
             request.source(),
             algorithm,
-            if matches!(algorithm, NumericalAlgorithm::Binary64 { .. }) {
-                request.maximum_error()
-            } else {
-                ExactRational::ONE
-            },
-            &mut ExactNumericWork::new(WORK),
+            limit,
+            &mut ExactNumericWork::new(demand.admitted_work().min(WORK)),
         ) {
-            Ok(prepared) => result.push(offer(&prepared)?),
-            Err(NumericalRealizationRefusal::Integer(_))
-                if algorithm == NumericalAlgorithm::OutwardI64 => {}
-            Err(NumericalRealizationRefusal::Binary64(Binary64AlgorithmRefusal::Projection(
-                Binary64Refusal::ToleranceExceeded
-                | Binary64Refusal::Numeric(ExactNumericRefusal::OutOfRange),
-            ))) if matches!(algorithm, NumericalAlgorithm::Binary64 { .. }) => {}
-            Err(why) => return Err(format!("std numerical source realization refused: {why:?}")),
+            Ok(prepared) => {
+                match demand.admits(request, &prepared, &mut ExactNumericWork::new(WORK)) {
+                    Ok(()) => result.push(offer(&prepared)?),
+                    Err(why) => refusals.push(format!("{algorithm:?}: {why:?}")),
+                }
+            }
+            Err(why) => refusals.push(format!("{algorithm:?}: {why:?}")),
         }
+    }
+    if result.is_empty() {
+        return Err(format!(
+            "std numerical demand has no eligible realization: {refusals:?}"
+        ));
     }
     Ok(result)
 }
@@ -174,11 +198,29 @@ fn admitted(gear: &PlannedGear) -> Result<NumericalRealizationBack, String> {
     let selected =
         PreparedNumericalRealization::from_property(property, &mut ExactNumericWork::new(WORK))
             .map_err(|why| format!("numeric certificate: {why:?}"))?;
+    if selected.admitted_limb_work() > WORK {
+        return Err("numeric selected admitted work exceeds host cap".into());
+    }
+    let (request, demand) = conduit_semantic_catalog::numerical_realize_configuration(
+        gear.kind_contract_revision.as_str(),
+        &gear.configuration,
+        &mut ExactNumericWork::new(WORK),
+    )?;
+    demand
+        .admits(&request, &selected, &mut ExactNumericWork::new(WORK))
+        .map_err(|why| format!("numeric selected demand: {why:?}"))?;
+    if PreparedNumericalRealization::closed_retained_payload_bound(
+        selected.source(),
+        selected.algorithm(),
+    ) > demand.admitted_backing()
+    {
+        return Err("numeric selected certificate backing exceeds demand".into());
+    }
     let expected = PreparedNumericalRealization::prepare(
         selected.source(),
         selected.algorithm(),
         selected.prepared_error_limit(),
-        &mut ExactNumericWork::new(WORK),
+        &mut ExactNumericWork::new(selected.admitted_limb_work()),
     )
     .map_err(|why| format!("numeric installed strategy: {why:?}"))?;
     let offer = offer(&expected)?;

@@ -1,8 +1,6 @@
 //! Transactional source-specific offer preparation before the ordinary planner.
 use crate::{installed_std, normalize_capability_offers, StdHost};
-use conduit_core::{
-    ConfigurationValue, ExactNumericWork, NumericalRealizationRequest, OfferGeneration,
-};
+use conduit_core::{ExactNumericWork, OfferGeneration};
 use conduit_plot::ExpandedCanonicalPlot;
 pub(crate) mod coordinate_encoding;
 pub(crate) mod coordinate_step;
@@ -141,22 +139,14 @@ impl StdHost {
             .capabilities
             .push(conduit_std_offers::numerical_face_std_offer());
         for gear in gears {
-            let [entry] = gear.configuration.as_slice() else {
-                return Err("numeric source requires one exact request".into());
-            };
-            let ("request", ConfigurationValue::Structured(value)) =
-                (entry.key.as_str(), &entry.value)
-            else {
-                return Err("numeric source requires its typed request".into());
-            };
-            let request = NumericalRealizationRequest::from_configuration(
-                value,
+            let (request, demand) = conduit_semantic_catalog::numerical_realize_configuration(
+                gear.kind_contract_revision.as_str(),
+                &gear.configuration,
                 &mut ExactNumericWork::new(100_000_000),
-            )
-            .map_err(|why| format!("numeric source request: {why:?}"))?;
+            )?;
             advertisement
                 .capabilities
-                .extend(installed_std::numerical_offers(&request)?);
+                .extend(installed_std::numerical_offers(&request, &demand)?);
         }
         for gear in ieee_gears {
             conduit_semantic_catalog::ieee_binary64_configuration(

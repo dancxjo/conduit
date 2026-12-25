@@ -116,7 +116,8 @@ fn typed_demand_replays_a_closed_certificate_and_checks_its_actual_claims() {
     let property = prepared.property().unwrap();
     let mut demand = NumericalConsumerDemand {
         precision: NumericalPrecisionDemand::Absolute(Q::ONE),
-        algorithm: Algorithm::OutwardI64,
+        representation: NumericalRepresentationDemand::OutwardI64,
+        rounding: None,
         range: NumericalRangeDemand::Represented {
             lower: Q::ZERO,
             upper: Q::ONE,
@@ -175,9 +176,9 @@ fn typed_demand_replays_a_closed_certificate_and_checks_its_actual_claims() {
     demand.reproducibility = NumericalReproducibilityDemand::CrossHostExecution;
     assert_eq!(check(&demand), D::UnsupportedReproducibility);
     demand.reproducibility = NumericalReproducibilityDemand::CanonicalCertificateReplay;
-    demand.algorithm = Algorithm::ExactRational;
+    demand.representation = NumericalRepresentationDemand::ExactRational;
     assert_eq!(check(&demand), D::Algorithm);
-    demand.algorithm = Algorithm::OutwardI64;
+    demand.representation = NumericalRepresentationDemand::OutwardI64;
     let unrelated = Request::new(value("0.4"), Q::ONE).unwrap();
     assert_eq!(
         demand

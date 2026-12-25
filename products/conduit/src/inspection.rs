@@ -173,7 +173,114 @@ fn inspect_plan(bytes: &[u8]) -> Result<String, String> {
         )
         .expect("writing to String");
     }
+    for gear in artifact
+        .plan
+        .fragments
+        .iter()
+        .flat_map(|fragment| &fragment.placements)
+    {
+        if gear.kind_id.as_str() == conduit_semantic_catalog::NUMERICAL_REALIZE_KIND {
+            render_numerical_demand(gear, &mut report)?;
+        }
+    }
     Ok(report)
+}
+
+#[inline(never)]
+fn render_numerical_demand(
+    gear: &conduit_core::PlannedGear,
+    report: &mut String,
+) -> Result<(), String> {
+    use conduit_core::*;
+    let required_kind = match gear.kind_contract_revision.as_str() {
+        conduit_semantic_catalog::NUMERICAL_REALIZE_LEGACY_REVISION => {
+            conduit_semantic_catalog::numerical_realize_legacy_semantic_contract()
+        }
+        conduit_semantic_catalog::NUMERICAL_REALIZE_REVISION => {
+            conduit_semantic_catalog::numerical_realize_semantic_contract()
+        }
+        _ => return Err("unrecognized numerical realization revision".into()),
+    };
+    if gear.semantic_contract != required_kind.semantic_contract()
+        || gear.inputs != required_kind.inputs
+        || gear.outputs != required_kind.outputs
+    {
+        return Err("numeric Plan Fore differs from reviewed numerical contract".into());
+    }
+    let mut work = ExactNumericWork::new(NUMERICAL_DEMAND_MAX_WORK);
+    let (request, demand) = conduit_semantic_catalog::numerical_realize_configuration(
+        gear.kind_contract_revision.as_str(),
+        &gear.configuration,
+        &mut work,
+    )?;
+    if !valid_realization_properties(&gear.realization_properties) {
+        return Err("invalid numerical Plan properties".into());
+    }
+    let property = gear
+        .realization_properties
+        .iter()
+        .find(|p| *p.profile() == numerical_realization_profile())
+        .ok_or("numeric Plan certificate missing")?;
+    let prepared = PreparedNumericalRealization::from_property(property, &mut work)
+        .map_err(|why| format!("numeric Plan certificate: {why:?}"))?;
+    demand
+        .admits(&request, &prepared, &mut work)
+        .map_err(|why| format!("numeric Plan demand: {why:?}"))?;
+    let maximum = demand
+        .maximum_error(&request, &mut work)
+        .map_err(|why| format!("numeric Plan demand: {why:?}"))?;
+    let ratio = |value: ExactRational| {
+        let (sign, magnitude) = if value.is_negative() {
+            ("-", value.negated())
+        } else {
+            ("", value)
+        };
+        if let Ok((n, d)) = magnitude.checked_unsigned_ratio() {
+            format!("{sign}{n}/{d}")
+        } else {
+            let mut bytes = [0; EXACT_RATIONAL_MAX_ENCODED_BYTES];
+            let n = value.encode(&mut bytes).expect("bounded exact rational");
+            format!(
+                "canonical-rational:{}",
+                bytes[..n]
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>()
+            )
+        }
+    };
+    let origin = match &demand {
+        NumericalDemandPolicy::Inherited => "inherited checked request",
+        NumericalDemandPolicy::Explicit(_) => "explicit refinement of checked request",
+    };
+    writeln!(report,"numerical demand verified gear {} revision {} origin {origin} selected {:?} host {} offer {} artifact {}",gear.gear_id,gear.kind_contract_revision,prepared.algorithm(),gear.host_id,gear.capability_id,gear.artifact_id).unwrap();
+    writeln!(
+        report,
+        "  request absolute limit {} resolved absolute limit {} independently certified error {}",
+        ratio(request.maximum_error()),
+        ratio(maximum),
+        ratio(prepared.maximum_error())
+    )
+    .unwrap();
+    writeln!(report,"  admitted work {} / {} (spent {}) certificate payload {} / {} bytes; overflow refuse; reproducibility canonical-certificate-replay (not cross-host execution)",prepared.admitted_limb_work(),demand.admitted_work(),prepared.spent_limb_work(),prepared.retained_payload_bytes(),demand.admitted_backing()).unwrap();
+    if let NumericalDemandPolicy::Explicit(explicit) = &demand {
+        let range = match explicit.range {
+            NumericalRangeDemand::Unrestricted => "unrestricted".to_string(),
+            NumericalRangeDemand::Represented { lower, upper } => {
+                format!("represented [{}..{}]", ratio(lower), ratio(upper))
+            }
+            NumericalRangeDemand::DynamicInputDomain { .. } => {
+                return Err("unverified dynamic domain".into())
+            }
+        };
+        writeln!(
+            report,
+            "  explicit representation {:?}, rounding {:?}, range {range}",
+            explicit.representation, explicit.rounding
+        )
+        .unwrap();
+    }
+    Ok(())
 }
 
 fn inspect_play(bytes: &[u8]) -> Result<String, String> {

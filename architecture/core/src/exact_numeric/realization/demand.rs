@@ -1,7 +1,31 @@
 //! Consumer admission for independently replayed closed-source certificates.
 use super::*;
+mod codec;
 
+pub const NUMERICAL_DEMAND_KEY: &str = "numerical-demand";
+pub const NUMERICAL_DEMAND_MAX_WORK: u64 = 100_000_000;
+pub const NUMERICAL_DEMAND_MAX_BACKING: usize = 2_000_000;
+pub const NUMERICAL_DEMAND_MAX_BYTES: u32 = 8192;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NumericalRepresentationDemand {
+    Any,
+    ExactRational,
+    OutwardI64,
+    Binary64,
+    EnclosedBinary64,
+    FixedPoint,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NumericalDemandPolicy {
+    Inherited,
+    Explicit(Box<NumericalConsumerDemand>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NumericalPrecisionDemand {
+    Inherited,
     Exact,
     Absolute(ExactRational),
     Relative(ExactRational),
@@ -11,12 +35,15 @@ pub enum NumericalPrecisionDemand {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NumericalUlpReference {
     Binary32,
     Binary64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NumericalRangeDemand {
+    Unrestricted,
     Represented {
         lower: ExactRational,
         upper: ExactRational,
@@ -27,23 +54,25 @@ pub enum NumericalRangeDemand {
     },
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NumericalOverflowDemand {
     Refuse,
     Wrap,
     Saturate,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NumericalReproducibilityDemand {
     CanonicalCertificateReplay,
     CrossHostExecution,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NumericalConsumerDemand {
     pub precision: NumericalPrecisionDemand,
-    /// Exact algorithm identity includes its rounding law where applicable.
-    pub algorithm: NumericalAlgorithm,
+    /// An eligible representation family is a constraint, never a selected Back.
+    pub representation: NumericalRepresentationDemand,
+    pub rounding: Option<Binary64Rounding>,
     pub range: NumericalRangeDemand,
     pub overflow: NumericalOverflowDemand,
     pub reproducibility: NumericalReproducibilityDemand,
@@ -53,7 +82,7 @@ pub struct NumericalConsumerDemand {
     pub maximum_retained_payload_bytes: usize,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NumericalDemandRefusal {
     UnsupportedPrecision,
     UnsupportedDomain,
@@ -62,6 +91,9 @@ pub enum NumericalDemandRefusal {
     InvalidRange,
     Range,
     Algorithm,
+    Rounding,
+    InvalidPolicy,
+    ConflictingPrecision,
     Work,
     Backing,
     Certificate(NumericalRealizationRefusal),
@@ -73,18 +105,71 @@ impl From<ExactNumericRefusal> for NumericalDemandRefusal {
     }
 }
 
-impl NumericalConsumerDemand {
-    /// Replays the supplied property under the caller's independent verification
-    /// budget. The demand's work ceiling applies to the selected certificate's
-    /// admitted work, not to this verification call.
-    pub fn verify(
+impl NumericalDemandPolicy {
+    pub fn admitted_work(&self) -> u64 {
+        match self {
+            Self::Inherited => NUMERICAL_DEMAND_MAX_WORK,
+            Self::Explicit(d) => d.maximum_admitted_limb_work.min(NUMERICAL_DEMAND_MAX_WORK),
+        }
+    }
+    pub fn admitted_backing(&self) -> usize {
+        match self {
+            Self::Inherited => NUMERICAL_DEMAND_MAX_BACKING,
+            Self::Explicit(d) => d
+                .maximum_retained_payload_bytes
+                .min(NUMERICAL_DEMAND_MAX_BACKING),
+        }
+    }
+    pub fn maximum_error(
         &self,
         requested: &NumericalRealizationRequest,
-        property: &StructuredConfigurationValue,
         work: &mut ExactNumericWork,
-    ) -> Result<PreparedNumericalRealization, NumericalDemandRefusal> {
+    ) -> Result<ExactRational, NumericalDemandRefusal> {
+        match self {
+            Self::Inherited => Ok(requested.maximum_error()),
+            Self::Explicit(d) => d.maximum_error(requested, work),
+        }
+    }
+    pub fn allows_algorithm(
+        &self,
+        algorithm: NumericalAlgorithm,
+    ) -> Result<(), NumericalDemandRefusal> {
+        match self {
+            Self::Inherited => Ok(()),
+            Self::Explicit(d) => d.allows_algorithm(algorithm),
+        }
+    }
+    /// Check the independent certificate rather than the requested tolerance.
+    pub fn admits(
+        &self,
+        requested: &NumericalRealizationRequest,
+        prepared: &PreparedNumericalRealization,
+        work: &mut ExactNumericWork,
+    ) -> Result<(), NumericalDemandRefusal> {
+        use NumericalDemandRefusal as R;
+        prepared.admits(requested, work).map_err(R::Certificate)?;
+        if prepared.admitted_limb_work() > self.admitted_work() {
+            return Err(R::Work);
+        }
+        if prepared.retained_payload_bytes() > self.admitted_backing() {
+            return Err(R::Backing);
+        }
+        match self {
+            Self::Inherited => Ok(()),
+            Self::Explicit(d) => d.admits(requested, prepared, work),
+        }
+    }
+}
+
+impl NumericalConsumerDemand {
+    pub fn maximum_error(
+        &self,
+        requested: &NumericalRealizationRequest,
+        work: &mut ExactNumericWork,
+    ) -> Result<ExactRational, NumericalDemandRefusal> {
         use NumericalDemandRefusal as R;
         let maximum = match self.precision {
+            NumericalPrecisionDemand::Inherited => requested.maximum_error(),
             NumericalPrecisionDemand::Exact => ExactRational::ZERO,
             NumericalPrecisionDemand::Absolute(limit) => limit,
             _ => return Err(R::UnsupportedPrecision),
@@ -94,11 +179,20 @@ impl NumericalConsumerDemand {
                 NumericalRealizationRefusal::NegativeTolerance,
             ));
         }
-        let NumericalRangeDemand::Represented { lower, upper } = self.range else {
-            return Err(R::UnsupportedDomain);
-        };
-        if lower.checked_compare(upper, work)?.is_gt() {
-            return Err(R::InvalidRange);
+        if maximum
+            .checked_compare(requested.maximum_error(), work)?
+            .is_gt()
+        {
+            return Err(R::ConflictingPrecision);
+        }
+        match self.range {
+            NumericalRangeDemand::Unrestricted => {}
+            NumericalRangeDemand::Represented { lower, upper } => {
+                if lower.checked_compare(upper, work)?.is_gt() {
+                    return Err(R::InvalidRange);
+                }
+            }
+            NumericalRangeDemand::DynamicInputDomain { .. } => return Err(R::UnsupportedDomain),
         }
         if self.overflow != NumericalOverflowDemand::Refuse {
             return Err(R::UnsupportedOverflow);
@@ -106,12 +200,53 @@ impl NumericalConsumerDemand {
         if self.reproducibility != NumericalReproducibilityDemand::CanonicalCertificateReplay {
             return Err(R::UnsupportedReproducibility);
         }
-        let prepared =
-            PreparedNumericalRealization::from_property(property, work).map_err(R::Certificate)?;
-        prepared.admits(requested, work).map_err(R::Certificate)?;
-        if prepared.algorithm() != self.algorithm {
+        Ok(maximum)
+    }
+    pub fn allows_algorithm(
+        &self,
+        algorithm: NumericalAlgorithm,
+    ) -> Result<(), NumericalDemandRefusal> {
+        use NumericalDemandRefusal as R;
+        use NumericalRepresentationDemand as F;
+        let (family, rounding) = match algorithm {
+            NumericalAlgorithm::ExactRational => (F::ExactRational, None),
+            NumericalAlgorithm::OutwardI64 => (F::OutwardI64, None),
+            NumericalAlgorithm::Binary64 { rounding } => (F::Binary64, Some(rounding)),
+            NumericalAlgorithm::EnclosedBinary64 { rounding } => {
+                (F::EnclosedBinary64, Some(rounding))
+            }
+        };
+        if self.representation != F::Any && self.representation != family {
             return Err(R::Algorithm);
         }
+        if self.rounding.is_some() && self.rounding != rounding {
+            return Err(R::Rounding);
+        }
+        Ok(())
+    }
+    /// Replay in a caller-owned verification budget. No selected offer can
+    /// increase the independent ceiling; retained certificate payload is not Host memory.
+    pub fn verify(
+        &self,
+        requested: &NumericalRealizationRequest,
+        property: &StructuredConfigurationValue,
+        work: &mut ExactNumericWork,
+    ) -> Result<PreparedNumericalRealization, NumericalDemandRefusal> {
+        let prepared = PreparedNumericalRealization::from_property(property, work)
+            .map_err(NumericalDemandRefusal::Certificate)?;
+        self.admits(requested, &prepared, work)?;
+        Ok(prepared)
+    }
+    pub fn admits(
+        &self,
+        requested: &NumericalRealizationRequest,
+        prepared: &PreparedNumericalRealization,
+        work: &mut ExactNumericWork,
+    ) -> Result<(), NumericalDemandRefusal> {
+        use NumericalDemandRefusal as R;
+        let maximum = self.maximum_error(requested, work)?;
+        prepared.admits(requested, work).map_err(R::Certificate)?;
+        self.allows_algorithm(prepared.algorithm())?;
         if prepared
             .maximum_error()
             .checked_compare(maximum, work)?
@@ -127,6 +262,9 @@ impl NumericalConsumerDemand {
         if prepared.retained_payload_bytes() > self.maximum_retained_payload_bytes {
             return Err(R::Backing);
         }
+        let NumericalRangeDemand::Represented { lower, upper } = self.range else {
+            return Ok(());
+        };
         let check = |q: ExactRational, work: &mut ExactNumericWork| {
             if q.checked_compare(lower, work)?.is_lt() || q.checked_compare(upper, work)?.is_gt() {
                 return Err(R::Range);
@@ -144,7 +282,7 @@ impl NumericalConsumerDemand {
                 }
             }
             NumericalTarget::Binary64(value) => {
-                check(ExactRational::from_binary64(value.target(), work)?, work)?;
+                check(ExactRational::from_binary64(value.target(), work)?, work)?
             }
             NumericalTarget::EnclosedBinary64(value) => {
                 let interval = value.enclosure().target();
@@ -156,6 +294,27 @@ impl NumericalConsumerDemand {
                 )?;
             }
         }
-        Ok(prepared)
+        Ok(())
+    }
+}
+
+impl From<NumericalDemandRefusal> for NumericalRealizationRefusal {
+    fn from(value: NumericalDemandRefusal) -> Self {
+        use NumericalDemandRefusal as D;
+        match value {
+            D::Certificate(error) => error,
+            D::UnsupportedPrecision => Self::DemandPrecisionUnavailable,
+            D::UnsupportedDomain => Self::DemandDomainUnavailable,
+            D::UnsupportedOverflow => Self::DemandOverflowUnavailable,
+            D::UnsupportedReproducibility => Self::DemandReproducibilityUnavailable,
+            D::InvalidRange => Self::DemandInvalidRange,
+            D::Range => Self::DemandRange,
+            D::Algorithm => Self::DemandAlgorithm,
+            D::Rounding => Self::DemandRounding,
+            D::Work => Self::DemandWork,
+            D::Backing => Self::DemandBacking,
+            D::InvalidPolicy => Self::DemandInvalidPolicy,
+            D::ConflictingPrecision => Self::DemandConflictingPrecision,
+        }
     }
 }

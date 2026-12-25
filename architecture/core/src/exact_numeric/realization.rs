@@ -45,6 +45,18 @@ pub enum NumericalRealizationRefusal {
     SourceMismatch,
     ToleranceExceeded,
     InvalidCertificate,
+    DemandPrecisionUnavailable,
+    DemandDomainUnavailable,
+    DemandOverflowUnavailable,
+    DemandReproducibilityUnavailable,
+    DemandInvalidRange,
+    DemandRange,
+    DemandAlgorithm,
+    DemandRounding,
+    DemandWork,
+    DemandBacking,
+    DemandInvalidPolicy,
+    DemandConflictingPrecision,
 }
 impl From<Binary64AlgorithmRefusal> for NumericalRealizationRefusal {
     fn from(value: Binary64AlgorithmRefusal) -> Self {
@@ -278,6 +290,29 @@ impl PreparedNumericalRealization {
     }
     pub const fn spent_limb_work(&self) -> u64 {
         self.spent_limb_work
+    }
+    /// Preflight the retained certificate backing of the installed closed-source
+    /// algorithms before allocating their cloned source, one constant step or enclosure.
+    /// This is a bounded resident payload, not scratch/stack or total Host storage.
+    pub fn closed_retained_payload_bound(
+        source: &MathematicalValue,
+        algorithm: NumericalAlgorithm,
+    ) -> usize {
+        use core::mem::size_of;
+        let source_heap = source.retained_heap_bytes();
+        let one_step = size_of::<PreparedBinary64Algorithm>()
+            + size_of::<super::Binary64Step>()
+            + size_of::<ExactRational>();
+        let target = match algorithm {
+            NumericalAlgorithm::ExactRational => size_of::<ExactRational>(),
+            NumericalAlgorithm::OutwardI64 => 0,
+            NumericalAlgorithm::Binary64 { .. } => one_step,
+            NumericalAlgorithm::EnclosedBinary64 { .. } => {
+                size_of::<PreparedEnclosedBinary64>() + source_heap + one_step
+                    - size_of::<PreparedBinary64Algorithm>()
+            }
+        };
+        size_of::<Self>() + source_heap + target
     }
     /// Resident payload excludes allocator overhead; Host admission owns it.
     pub fn retained_payload_bytes(&self) -> usize {
