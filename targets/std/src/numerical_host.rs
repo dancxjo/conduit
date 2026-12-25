@@ -1,8 +1,6 @@
 //! Transactional source-specific offer preparation before the ordinary planner.
 use crate::{installed_std, normalize_capability_offers, StdHost};
-use conduit_core::{
-    ConfigurationValue, ExactNumericWork, NumericalRealizationRequest, OfferGeneration,
-};
+use conduit_core::{ExactNumericWork, OfferGeneration};
 use conduit_plot::ExpandedCanonicalPlot;
 pub(crate) mod coordinate_encoding;
 pub(crate) mod coordinate_step;
@@ -32,6 +30,16 @@ impl StdHost {
         plot: &ExpandedCanonicalPlot,
         each: Option<conduit_core::CapabilityOffer>,
     ) -> Result<(), String> {
+        let routed_marker = conduit_core::numerical_consumer_demand_profile();
+        let has_consumer=plot.gears.iter().any(|gear|gear.semantic_contract.laws.iter().any(|law|matches!(law,conduit_core::KindSemanticLaw::RealizationRequirement{property_profile,..} if *property_profile==routed_marker)));
+        let routed = if has_consumer {
+            plot.validate_expansion()
+                .map_err(|why| format!("numeric consumer Source identity: {why}"))?;
+            conduit_planner::resolve_numerical_consumers(&plot.gears, &plot.connections)
+                .map_err(|why| why.to_string())?
+        } else {
+            std::collections::BTreeMap::new()
+        };
         let gears = plot
             .gears
             .iter()
@@ -121,8 +129,10 @@ impl StdHost {
         {
             return Err("std numerical source preparation exceeds 32 instances".into());
         }
-        plot.validate_expansion()
-            .map_err(|why| format!("numeric source identity: {why}"))?;
+        if !has_consumer {
+            plot.validate_expansion()
+                .map_err(|why| format!("numeric source identity: {why}"))?;
+        }
         self.kernel_resources.require_reference_reconfiguration()?;
         if !self.kernel_resources.is_idle() {
             return Err("numeric offers cannot change active reservations".into());
@@ -141,22 +151,18 @@ impl StdHost {
             .capabilities
             .push(conduit_std_offers::numerical_face_std_offer());
         for gear in gears {
-            let [entry] = gear.configuration.as_slice() else {
-                return Err("numeric source requires one exact request".into());
-            };
-            let ("request", ConfigurationValue::Structured(value)) =
-                (entry.key.as_str(), &entry.value)
-            else {
-                return Err("numeric source requires its typed request".into());
-            };
-            let request = NumericalRealizationRequest::from_configuration(
-                value,
+            let (request, demand) = conduit_semantic_catalog::numerical_realize_configuration(
+                gear.kind_contract_revision.as_str(),
+                &gear.configuration,
                 &mut ExactNumericWork::new(100_000_000),
-            )
-            .map_err(|why| format!("numeric source request: {why:?}"))?;
+            )?;
+            let cumulative = routed
+                .get(&gear.gear_id)
+                .map(|r| r.policy())
+                .unwrap_or(&demand);
             advertisement
                 .capabilities
-                .extend(installed_std::numerical_offers(&request)?);
+                .extend(installed_std::numerical_offers(&request, cumulative)?);
         }
         for gear in ieee_gears {
             conduit_semantic_catalog::ieee_binary64_configuration(
@@ -219,6 +225,7 @@ impl StdHost {
         let resources = self.kernel_resources.replacement_for(&advertisement)?;
         self.advertisement = advertisement;
         self.kernel_resources = resources;
+        self.numerical_preparation.clear_closed();
         Ok(())
     }
 }

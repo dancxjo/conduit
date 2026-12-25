@@ -14,10 +14,13 @@ pub use ieee::*;
 pub use near::*;
 pub const NUMERICAL_FACE_KIND: &str = "face/numerical-result";
 pub const NUMERICAL_REALIZE_KIND: &str = "math/realize";
-pub const NUMERICAL_REALIZE_REVISION: &str = "conduit.numeric/realize@1";
+pub const NUMERICAL_REALIZE_LEGACY_REVISION: &str = "conduit.numeric/realize@1";
+pub const NUMERICAL_REALIZE_REVISION: &str = "conduit.numeric/realize@2";
+
 pub const NUMERICAL_REQUEST_MAX_BYTES: u32 = 8192;
 pub const NUMERICAL_RESULT_MAX_BYTES: u32 = 8192;
 pub const NUMERICAL_TYPES_SOURCE: &str = include_str!("../numerical/types.conduit");
+pub const NUMERICAL_DEMAND_TYPES_SOURCE: &str = include_str!("../numerical/demand-types.conduit");
 fn types() -> Vec<conduit_plot::CheckedNativeType> {
     conduit_plot::check_syntax_document(
         &conduit_plot::parse_syntax_document(NUMERICAL_TYPES_SOURCE),
@@ -69,7 +72,7 @@ pub fn numerical_request_value(
     ];
     StructuredInfoValue::record(ty, values).map_err(|why| format!("numeric request: {why:?}"))
 }
-pub fn numerical_realize_semantic_contract() -> Kind {
+pub fn numerical_realize_legacy_semantic_contract() -> Kind {
     let request = numerical_request_type();
     let request_profile = request.profile().unwrap().value_kind().clone();
     let default = numerical_request_value(
@@ -85,7 +88,7 @@ pub fn numerical_realize_semantic_contract() -> Kind {
         }],
         shorthand: None,
         kind_id: kind_id(NUMERICAL_REALIZE_KIND),
-        kind_contract_revision: NUMERICAL_REALIZE_REVISION.into(),
+        kind_contract_revision: NUMERICAL_REALIZE_LEGACY_REVISION.into(),
         inputs: vec![],
         outputs: vec![PortDescriptor {
             port_id: port_id("result"),
@@ -149,12 +152,199 @@ pub fn numerical_realize_semantic_contract() -> Kind {
         },
     }
 }
+fn check_numerical_demand_types() -> Result<conduit_plot::CheckedSyntaxDocument, String> {
+    conduit_plot::check_syntax_document(
+        &conduit_plot::parse_syntax_document(NUMERICAL_DEMAND_TYPES_SOURCE),
+        &StartupCatalog::new(),
+    )
+    .map_err(|why| format!("numeric demand Types: {why:?}"))
+}
+#[cfg(feature = "hosted-numerical-catalog-cache")]
+fn hosted_numerical_demand_types() -> Result<&'static conduit_plot::CheckedSyntaxDocument, String> {
+    // Only compiler-checked immutable built-in Source, never a user document,
+    // offer, Source expansion, policy result, Host authority or live state.
+    static CHECKED: std::sync::OnceLock<Result<conduit_plot::CheckedSyntaxDocument, String>> =
+        std::sync::OnceLock::new();
+    CHECKED
+        .get_or_init(check_numerical_demand_types)
+        .as_ref()
+        .map_err(Clone::clone)
+}
+pub fn numerical_demand_type() -> StructuredInfoType {
+    #[cfg(feature = "hosted-numerical-catalog-cache")]
+    let document = hosted_numerical_demand_types().expect("reviewed finite numerical demand Types");
+    #[cfg(not(feature = "hosted-numerical-catalog-cache"))]
+    let document = check_numerical_demand_types().expect("reviewed finite numerical demand Types");
+    document
+        .native_types
+        .iter()
+        .find(|ty| ty.name == "NumericalDemand")
+        .expect("reviewed numerical demand Type name")
+        .value_type
+        .clone()
+}
+#[cfg(all(test, feature = "hosted-numerical-catalog-cache"))]
+mod hosted_numerical_demand_tests {
+    use super::*;
+    #[test]
+    fn immutable_checked_demand_cache_preserves_direct_source_and_type_laws() {
+        let direct = check_numerical_demand_types().unwrap();
+        let cached = hosted_numerical_demand_types().unwrap();
+        assert_eq!(cached, &direct);
+        let ty = direct
+            .native_types
+            .iter()
+            .find(|ty| ty.name == "NumericalDemand")
+            .unwrap();
+        assert_eq!(numerical_demand_type(), ty.value_type);
+        let mut detached = cached.clone();
+        detached.native_types.clear();
+        assert_eq!(hosted_numerical_demand_types().unwrap(), &direct);
+    }
+}
+pub fn numerical_realize_semantic_contract() -> Kind {
+    let mut kind = numerical_realize_legacy_semantic_contract();
+    kind.kind_contract_revision = NUMERICAL_REALIZE_REVISION.into();
+    add_numerical_demand(&mut kind, numerical_realization_profile());
+    kind
+}
+fn demand_startup_signature() -> conduit_plot::StartupParameterSignature {
+    conduit_plot::StartupParameterSignature {
+        name: NUMERICAL_DEMAND_KEY.into(),
+        value_type: "NumericalDemand".into(),
+        default: Some("inherited(empty)".into()),
+    }
+}
+fn add_numerical_demand(kind: &mut Kind, requirement_profile: KindId) {
+    let ty = numerical_demand_type();
+    let profile = ty.profile().unwrap().value_kind().clone();
+    let empty = StructuredInfoValue::leaf(
+        StructuredInfoType::leaf(kind_id(EMPTY_INFO_ID)).unwrap(),
+        vec![],
+    )
+    .unwrap();
+    let value = StructuredInfoValue::variant(ty, "inherited", empty).unwrap();
+    kind.startup_parameters.push(FrontStartupParameter {
+        name: NUMERICAL_DEMAND_KEY.into(),
+        value_type: profile.clone(),
+        has_default: true,
+    });
+    kind.configuration.push(KindConfigurationField {
+        key: NUMERICAL_DEMAND_KEY.into(),
+        default_value: ConfigurationValue::Structured(
+            StructuredConfigurationValue::new(profile.clone(), value.canonical_bytes().unwrap())
+                .unwrap(),
+        ),
+        rule: KindConfigurationRule::Structured {
+            profile: profile.clone(),
+        },
+    });
+    kind.semantic_laws
+        .push(KindSemanticLaw::RealizationRequirement {
+            property_profile: requirement_profile,
+            configuration_key: NUMERICAL_DEMAND_KEY.into(),
+        });
+    let contract = FrontValueContract {
+        location: FrontValueLocation::Startup(NUMERICAL_DEMAND_KEY.into()),
+        contract: CheckedValueContract::new(profile, NUMERICAL_DEMAND_MAX_BYTES, vec![]).unwrap(),
+    };
+    if let Some(values) = kind.semantic_laws.iter_mut().find_map(|law| match law {
+        KindSemanticLaw::ValueContracts(values) => Some(values),
+        _ => None,
+    }) {
+        values.push(contract);
+    } else {
+        kind.semantic_laws
+            .push(KindSemanticLaw::ValueContracts(vec![contract]));
+    }
+}
+/// Decode exactly the existing request and (on @2) its separately typed refinement.
+/// Historical @1 checked configuration remains a supported decoder path.
+pub fn numerical_realize_configuration(
+    revision: &str,
+    entries: &[ConfigurationEntry],
+    work: &mut ExactNumericWork,
+) -> Result<(NumericalRealizationRequest, NumericalDemandPolicy), String> {
+    let expected = match revision {
+        NUMERICAL_REALIZE_LEGACY_REVISION => 1,
+        NUMERICAL_REALIZE_REVISION => 2,
+        _ => return Err("numeric realization revision".into()),
+    };
+    if entries.len() != expected {
+        return Err("numeric realization configuration count".into());
+    }
+    let field = |name: &str, ty: StructuredInfoType, extent: u32| {
+        let mut matches = entries.iter().filter(|e| e.key == name);
+        let value = matches
+            .next()
+            .and_then(|e| match &e.value {
+                ConfigurationValue::Structured(v) => Some(v),
+                _ => None,
+            })
+            .ok_or("numeric typed configuration missing")?;
+        if matches.next().is_some()
+            || value.profile() != ty.profile().unwrap().value_kind()
+            || value.canonical_value().len() > extent as usize
+        {
+            return Err("numeric typed configuration mismatch");
+        }
+        Ok(value)
+    };
+    let request = NumericalRealizationRequest::from_configuration(
+        field(
+            "request",
+            numerical_request_type(),
+            NUMERICAL_REQUEST_MAX_BYTES,
+        )?,
+        work,
+    )
+    .map_err(|why| format!("numeric request: {why:?}"))?;
+    let demand = if expected == 1 {
+        NumericalDemandPolicy::Inherited
+    } else {
+        NumericalDemandPolicy::from_configuration(
+            field(
+                NUMERICAL_DEMAND_KEY,
+                numerical_demand_type(),
+                NUMERICAL_DEMAND_MAX_BYTES,
+            )?,
+            work,
+        )
+        .map_err(|why| format!("numeric demand: {why:?}"))?
+    };
+    demand
+        .maximum_error(&request, work)
+        .map_err(|why| format!("numeric demand: {why:?}"))?;
+    Ok((request, demand))
+}
 pub fn numerical_face_semantic_contract() -> Kind {
     let mut kind =
         crate::structured_face_semantic_contract("NumericalResult", &numerical_result_type());
     kind.kind_id = kind_id(NUMERICAL_FACE_KIND);
-    kind.kind_contract_revision = "numeric-result/face@1".into();
+    kind.kind_contract_revision = "numeric-result/face@2".into();
+    add_numerical_demand(&mut kind, numerical_consumer_demand_profile());
     kind
+}
+pub fn numerical_face_demand_configuration(
+    entries: &[ConfigurationEntry],
+    work: &mut ExactNumericWork,
+) -> Result<NumericalDemandPolicy, String> {
+    crate::face_data_label(entries)?;
+    if entries.len() != 2 {
+        return Err("numerical consuming Face requires its label and typed demand".into());
+    }
+    let entry = entries
+        .iter()
+        .find(|e| e.key == NUMERICAL_DEMAND_KEY)
+        .ok_or("numerical consuming Face demand missing")?;
+    let ConfigurationValue::Structured(value) = &entry.value else {
+        return Err("numerical consuming Face demand must be typed".into());
+    };
+    if value.profile() != numerical_demand_type().profile().unwrap().value_kind() {
+        return Err("numerical consuming Face demand Type mismatch".into());
+    }
+    NumericalDemandPolicy::from_configuration(value, work)
+        .map_err(|why| format!("numerical Face demand: {why:?}"))
 }
 pub fn install_numerical_catalogs(
     startup: &mut StartupCatalog,
@@ -165,20 +355,30 @@ pub fn install_numerical_catalogs(
         &StartupCatalog::new(),
     )
     .map_err(|why| format!("numeric Types: {why:?}"))?;
-    for ty in &document.native_types {
-        if let Some(witness) = document.native_law_witness(&ty.name) {
-            startup.insert_native_law_witness(&ty.name, witness)?;
-        } else {
-            // A Type without recoverable custody remains a shape, not
-            // authority to select an evaluator requiring its Native laws.
-            startup.insert_structured_type(&ty.name, ty.value_type.clone())?;
+    #[cfg(feature = "hosted-numerical-catalog-cache")]
+    let demand_document = hosted_numerical_demand_types()?;
+    #[cfg(not(feature = "hosted-numerical-catalog-cache"))]
+    let owned_demand_document = check_numerical_demand_types()?;
+    #[cfg(not(feature = "hosted-numerical-catalog-cache"))]
+    let demand_document = &owned_demand_document;
+    for checked in [&document, demand_document] {
+        for ty in &checked.native_types {
+            if let Some(witness) = checked.native_law_witness(&ty.name) {
+                startup.insert_native_law_witness(&ty.name, witness)?;
+            } else {
+                // A Type without recoverable custody remains a shape, not
+                // authority to select an evaluator requiring its Native laws.
+                startup.insert_structured_type(&ty.name, ty.value_type.clone())?;
+            }
         }
     }
     let presenter = numerical_face_semantic_contract();
+    let mut parameters = crate::data_label_startup_signature();
+    parameters.push(demand_startup_signature());
     startup
         .insert(conduit_plot::KindSignature {
             kind: NUMERICAL_FACE_KIND.into(),
-            startup_parameters: crate::data_label_startup_signature(),
+            startup_parameters: parameters,
         })
         .map_err(|why| format!("numeric Face: {why:?}"))?;
     startup
@@ -191,11 +391,14 @@ pub fn install_numerical_catalogs(
     startup
         .insert(conduit_plot::KindSignature {
             kind: NUMERICAL_REALIZE_KIND.into(),
-            startup_parameters: vec![conduit_plot::StartupParameterSignature {
-                name: "request".into(),
-                value_type: "NumericalRequest".into(),
-                default: None,
-            }],
+            startup_parameters: vec![
+                conduit_plot::StartupParameterSignature {
+                    name: "request".into(),
+                    value_type: "NumericalRequest".into(),
+                    default: None,
+                },
+                demand_startup_signature(),
+            ],
         })
         .map_err(|why| format!("numeric signature: {why:?}"))?;
     startup

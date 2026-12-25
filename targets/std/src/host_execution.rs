@@ -345,11 +345,35 @@ impl StdHost {
             );
             installed_std::validate_retained_inputs(&fragment, &lowered, &identity, sources)?;
         }
-        let reservation = self.kernel_resources.prepare_and_reserve_with_continuity(
+        let closed_numerical = self.numerical_preparation.closed(
             &advertisement,
             &fragment,
-            retained.is_some(),
+            installed_standard
+                && self.image_identity.is_none()
+                && retained.is_none()
+                && !attach_live
+                && durable_state.is_none(),
         )?;
+        let reservation = if let Some(scope) = closed_numerical.as_deref() {
+            self.kernel_resources.prepare_and_reserve_closed_numerical(
+                &advertisement,
+                &fragment,
+                scope,
+            )
+        } else {
+            self.kernel_resources.prepare_and_reserve_with_continuity(
+                &advertisement,
+                &fragment,
+                retained.is_some(),
+            )
+        };
+        let reservation = match reservation {
+            Ok(reservation) => reservation,
+            Err(error) => {
+                self.numerical_preparation.clear_closed();
+                return Err(error);
+            }
+        };
         let result = (|| {
             let play = self.issue_kernel_play(&fragment)?;
             let play_sequence = play.identity.play_sequence;
@@ -395,6 +419,7 @@ impl StdHost {
                         direct_spoken_mask,
                         durable_state,
                         hosted_frame: self.hosted_frame.as_ref(),
+                        closed_numerical: closed_numerical.as_deref(),
                     },
                 )
             } else {

@@ -98,7 +98,8 @@ fn incompatible_wire_and_exhausted_search_have_distinct_refusals() {
         select(&gears, &connections, &hosts),
         Err(PlannerError::QuantityWireProfileMismatch(_))
     ));
-    let candidates = rows(&gears, &hosts).unwrap();
+    let demands = crate::resolve_numerical_consumers(&gears, &connections).unwrap();
+    let candidates = rows(&gears, &hosts, &demands).unwrap();
     let edges = edges(&gears, &connections).unwrap();
     let why = search(&gears, &candidates, &edges, 0).unwrap_err();
     assert!(matches!(why, PlannerError::PlannerLimitExceeded(_)));
