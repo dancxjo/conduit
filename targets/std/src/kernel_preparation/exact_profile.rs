@@ -13,7 +13,8 @@ pub(super) fn validate_exact_profile(
     if !fragment.execution_regions.is_empty() {
         return Err("execution regions are not installed in the std runner".into());
     }
-    validate_selected_placements(advertisement, fragment)
+    validate_selected_placements(advertisement, fragment)?;
+    crate::installed_std::validate_enclosure_comparison_fragment(fragment)
 }
 
 /// Shared current-offer checks. Only an initialized worker service may use
