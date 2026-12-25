@@ -501,7 +501,24 @@ fn actual_connected_numerical_face_demand_gates_default_and_forced_placement() {
         "z-exact"
     );
     let bases = [BaseImplementationId::from("conduit.base/local@1")];
-    let plan = conduit_planner::plan(&plot, &hosts, &choice, &bases).unwrap();
+    let build = |choice: &conduit_planner::PlacementChoices| {
+        conduit_planner::plan_with_options(
+            &plot,
+            &hosts,
+            choice,
+            &bases,
+            conduit_planner::PlanningOptions {
+                connection_bases: &std::collections::BTreeMap::new(),
+                line_candidates: &std::collections::BTreeMap::new(),
+                connection_item_capacity: 1,
+                connection_byte_capacity: NUMERICAL_RESULT_MAX_BYTES,
+                authority_grants: &[],
+                protected_resource_grants: &[],
+                line_offers: &[],
+            },
+        )
+    };
+    let plan = build(&choice).unwrap();
     assert!(verify_plan(&plan));
     let verified =
         conduit_planner::validate_numerical_consumer_fragment(&plan.fragments[0]).unwrap();
@@ -514,7 +531,7 @@ fn actual_connected_numerical_face_demand_gates_default_and_forced_placement() {
         .get_mut(&producer.gear_id)
         .unwrap()
         .capability_id = "a-cheap".into();
-    let refusal = conduit_planner::plan(&plot, &hosts, &forced, &bases).unwrap_err();
+    let refusal = build(&forced).unwrap_err();
     assert!(
         format!("{refusal:?}").contains("ToleranceExceeded"),
         "{refusal:?}"
