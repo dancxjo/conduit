@@ -63,6 +63,7 @@ fn offer(prepared: &PreparedNumericalRealization) -> Result<CapabilityOffer, Str
             include_str!("../../../../semantics/catalog/src/numerical_realization.rs"),
             include_str!("../../../../semantics/catalog/src/numerical_realization_back.rs"),
             include_str!("../../../../semantics/catalog/numerical/types.conduit"),
+            include_str!("../../../../semantics/catalog/numerical/demand-types.conduit"),
             include_str!("../../../../architecture/core/src/exact_numeric/realization.rs"),
             include_str!("../../../../architecture/core/src/exact_numeric/realization/demand.rs"),
             include_str!(

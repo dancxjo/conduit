@@ -20,6 +20,7 @@ pub const NUMERICAL_REALIZE_REVISION: &str = "conduit.numeric/realize@2";
 pub const NUMERICAL_REQUEST_MAX_BYTES: u32 = 8192;
 pub const NUMERICAL_RESULT_MAX_BYTES: u32 = 8192;
 pub const NUMERICAL_TYPES_SOURCE: &str = include_str!("../numerical/types.conduit");
+pub const NUMERICAL_DEMAND_TYPES_SOURCE: &str = include_str!("../numerical/demand-types.conduit");
 fn types() -> Vec<conduit_plot::CheckedNativeType> {
     conduit_plot::check_syntax_document(
         &conduit_plot::parse_syntax_document(NUMERICAL_TYPES_SOURCE),
@@ -152,7 +153,16 @@ pub fn numerical_realize_legacy_semantic_contract() -> Kind {
     }
 }
 pub fn numerical_demand_type() -> StructuredInfoType {
-    named("NumericalDemand")
+    conduit_plot::check_syntax_document(
+        &conduit_plot::parse_syntax_document(NUMERICAL_DEMAND_TYPES_SOURCE),
+        &StartupCatalog::new(),
+    )
+    .expect("reviewed finite numerical demand Types")
+    .native_types
+    .into_iter()
+    .find(|ty| ty.name == "NumericalDemand")
+    .expect("reviewed numerical demand Type name")
+    .value_type
 }
 pub fn numerical_realize_semantic_contract() -> Kind {
     let mut kind = numerical_realize_legacy_semantic_contract();
@@ -275,13 +285,20 @@ pub fn install_numerical_catalogs(
         &StartupCatalog::new(),
     )
     .map_err(|why| format!("numeric Types: {why:?}"))?;
-    for ty in &document.native_types {
-        if let Some(witness) = document.native_law_witness(&ty.name) {
-            startup.insert_native_law_witness(&ty.name, witness)?;
-        } else {
-            // A Type without recoverable custody remains a shape, not
-            // authority to select an evaluator requiring its Native laws.
-            startup.insert_structured_type(&ty.name, ty.value_type.clone())?;
+    let demand_document = conduit_plot::check_syntax_document(
+        &conduit_plot::parse_syntax_document(NUMERICAL_DEMAND_TYPES_SOURCE),
+        &StartupCatalog::new(),
+    )
+    .map_err(|why| format!("numeric demand Types: {why:?}"))?;
+    for checked in [&document, &demand_document] {
+        for ty in &checked.native_types {
+            if let Some(witness) = checked.native_law_witness(&ty.name) {
+                startup.insert_native_law_witness(&ty.name, witness)?;
+            } else {
+                // A Type without recoverable custody remains a shape, not
+                // authority to select an evaluator requiring its Native laws.
+                startup.insert_structured_type(&ty.name, ty.value_type.clone())?;
+            }
         }
     }
     let presenter = numerical_face_semantic_contract();
