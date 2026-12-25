@@ -477,33 +477,6 @@ pub(super) fn reviewed_browser_host_with_inventory(
     Ok(host)
 }
 
-#[cfg(test)]
-mod glyph_tests {
-    use super::*;
-    const SOURCE: &str =
-        include_str!("../../../../../proof/browser/fixtures/scoped-pattern-glyph.conduit");
-    #[test]
-    fn resident_inventory_retains_checked_glyph_source_identity() {
-        let checked = check_source(SOURCE).unwrap();
-        let inventory = reviewed_inventory(SOURCE).unwrap();
-        let root = inventory
-            .plots
-            .iter()
-            .find(|plot| plot.name == "scoped-pattern-glyph")
-            .unwrap();
-        let checked_root = checked
-            .plots
-            .iter()
-            .find(|plot| plot.name == root.name)
-            .unwrap();
-        assert_eq!(root.source_document_id, checked.source_document_id.as_str());
-        assert_eq!(root.checked_plot_id, checked_root.checked_plot_id.as_str());
-        assert!(
-            reviewed_inventory(&SOURCE.replace("with text/pattern/notation as r\n", "")).is_err()
-        );
-    }
-}
-
 // Re-check the actual selected Source, not a serialized Plan's claim to a
 // render profile. This is local Start preparation, not membership or authority.
 #[cfg(feature = "plot-runner")]
@@ -573,9 +546,19 @@ pub(crate) fn admit_buffered_render_for_body_start(
         if authored_gears.len() != selected.len() {
             return Err("buffered render selected Source placement count differs".into());
         }
-        for gear in selected {
+        for gear in &selected {
             audio_io::validate_buffered_placement(gear)?;
-            let mut originals = authored_gears.iter().filter(|g| g.gear_id == gear.gear_id);
+        }
+        // Every transitively contributing local producer must retain the
+        // authored configuration and exact incoming Cords, not merely the
+        // final output Gear and identity claimed by the sealed Plan.
+        let mut seen = BTreeSet::new();
+        let mut pending = selected;
+        for gear in &pending {
+            seen.insert(gear.placement_id.clone());
+        }
+        while let Some(gear) = pending.pop() {
+            let mut originals = expanded.gears.iter().filter(|g| g.gear_id == gear.gear_id);
             let original = originals
                 .next()
                 .filter(|_| originals.next().is_none())
@@ -600,6 +583,28 @@ pub(crate) fn admit_buffered_render_for_body_start(
                     )
             {
                 return Err("buffered render planned Gear differs from selected Source".into());
+            }
+            // This first local playback profile has no independently
+            // selected external producer, shared-pool or dynamic activation
+            // authority. Refuse these rather than infer hidden producer links.
+            if !original.pool_references.is_empty()
+                || expanded
+                    .activations
+                    .iter()
+                    .any(|a| a.owner_gear_id == original.gear_id)
+                || authored
+                    .input_bindings
+                    .iter()
+                    .any(|f| f.gear_id == original.gear_id)
+                || fragment.fore_ports.iter().any(|f| {
+                    f.placement_id == gear.placement_id
+                        && f.direction == conduit_core::PortDirection::Input
+                })
+            {
+                return Err(
+                    "buffered render producer requires an independently checked local boundary"
+                        .into(),
+                );
             }
             let original_cords: Vec<_> = expanded
                 .connections
@@ -639,8 +644,49 @@ pub(crate) fn admit_buffered_render_for_body_start(
             {
                 return Err("buffered render input Cord differs from selected Source".into());
             }
+            for cord in planned_cords {
+                let mut producers = fragment
+                    .placements
+                    .iter()
+                    .filter(|p| p.placement_id == cord.source_placement_id);
+                let producer = producers
+                    .next()
+                    .filter(|_| producers.next().is_none())
+                    .ok_or("buffered render input Cord has no unique local producer")?;
+                if seen.insert(producer.placement_id.clone()) {
+                    // Bounded by the already checked fragment placement count.
+                    pending.push(producer);
+                }
+            }
         }
         audio_io::admit_buffered_render_for_expanded(host, expanded)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod glyph_tests {
+    use super::*;
+    const SOURCE: &str =
+        include_str!("../../../../../proof/browser/fixtures/scoped-pattern-glyph.conduit");
+    #[test]
+    fn resident_inventory_retains_checked_glyph_source_identity() {
+        let checked = check_source(SOURCE).unwrap();
+        let inventory = reviewed_inventory(SOURCE).unwrap();
+        let root = inventory
+            .plots
+            .iter()
+            .find(|plot| plot.name == "scoped-pattern-glyph")
+            .unwrap();
+        let checked_root = checked
+            .plots
+            .iter()
+            .find(|plot| plot.name == root.name)
+            .unwrap();
+        assert_eq!(root.source_document_id, checked.source_document_id.as_str());
+        assert_eq!(root.checked_plot_id, checked_root.checked_plot_id.as_str());
+        assert!(
+            reviewed_inventory(&SOURCE.replace("with text/pattern/notation as r\n", "")).is_err()
+        );
+    }
 }

@@ -500,10 +500,19 @@ mod checked_buffered_render {
         } else {
             source.to_owned()
         };
+        selected_request_for(&source, "making", buffered, sequence)
+    }
+    fn selected_request_for(
+        source: &str,
+        entry: &str,
+        buffered: bool,
+        sequence: u64,
+    ) -> BodyStartRequest {
         let bundle = serde_json::json!({
             "schema":"conduit.creche/reviewed-plot-bundle@2",
-            "plots":[{"slug":"filtered-instrument", "entry":"making", "face_profile":1, "source":source}]
-        }).to_string();
+            "plots":[{"slug":entry, "entry":entry, "face_profile":1, "source":source}]
+        })
+        .to_string();
         let reviewed = crate::creche::body_face_inventory(&bundle).unwrap();
         assert_eq!(reviewed.len(), 1);
         let body = conduit_body::Body::born(
@@ -614,8 +623,22 @@ mod checked_buffered_render {
             .find(|r| r.class_id.as_str() == audio_io::BUFFERED_PLAY_RESOURCE)
             .unwrap()
     }
-    fn first_two_pcm(request: BodyStartRequest, buffered: bool) -> conduit_body::BodyPlayIdentity {
+    fn first_two_pcm(
+        request: BodyStartRequest,
+        buffered: bool,
+    ) -> (
+        conduit_body::BodyPlayIdentity,
+        conduit_body::BodyBiographyEvidence,
+    ) {
+        let mut history = request.body_evidence.clone().unwrap();
         let (mut session, started) = prepare(request).unwrap();
+        history
+            .append_wake(
+                history.body.clone(),
+                started.wake_at_start.clone(),
+                history.last_sequence() + 1,
+            )
+            .unwrap();
         let mut progress = started.progress;
         let mut frames = 0;
         for _ in 0..32 {
@@ -656,15 +679,71 @@ mod checked_buffered_render {
             started.play.active_play_id.as_str()
         );
         assert_eq!(terminal.disposition, "cancelled");
-        started.play
+        let wake = started
+            .wake_at_start
+            .lull(format!("sign/buffered-lull/{}", started.play.wake_id.as_str()).into())
+            .unwrap();
+        let body = history
+            .body
+            .retain_after_lull(
+                &wake,
+                format!("sign/buffered-retained/{}", started.play.wake_id.as_str()).into(),
+            )
+            .unwrap();
+        history
+            .append_wake(body, wake, history.last_sequence() + 1)
+            .unwrap();
+        (started.play, history)
     }
     #[test]
     fn actual_workspace_planner_and_body_start_render_selected_profile_then_retire_and_reenter() {
-        let first = first_two_pcm(selected_request(true, 7), true);
-        let successor = first_two_pcm(selected_request(true, 8), true);
+        let (first, retained) = first_two_pcm(selected_request(true, 7), true);
+        // Restored current history, not a new fixture Body: the old proposed
+        // Wake must not start again once the owner retains its Lull.
+        let mut stale = selected_request(true, 7);
+        let restored: conduit_body::BodyBiographyEvidence =
+            serde_json::from_slice(&serde_json::to_vec(&retained).unwrap()).unwrap();
+        assert_eq!(restored.body_id, first.body_id);
+        stale.body_evidence = Some(restored.clone());
+        let error = prepare(stale)
+            .err()
+            .expect("retired current-history Wake refused");
+        assert!(error.contains("startup history"), "{error:?}");
+        let mut new_history = restored;
+        let (body, wake) = new_history
+            .body
+            .wake(2, "sign/buffered-wake-again".into())
+            .unwrap();
+        new_history
+            .append_wake(body, wake.clone(), new_history.last_sequence() + 1)
+            .unwrap();
+        let mut next = selected_request(true, 8);
+        next.plan = conduit_body::BodyPlan::seal(&wake, next.plan.plots).unwrap();
+        next.wake = wake;
+        next.body_evidence = Some(new_history);
+        let (successor, _) = first_two_pcm(next, true);
+        assert_eq!(first.body_id, successor.body_id);
+        assert_ne!(first.wake_id, successor.wake_id);
         assert_ne!(first.active_play_id, successor.active_play_id);
-        let legacy = first_two_pcm(selected_request(false, 9), false);
+        let (legacy, _) = first_two_pcm(selected_request(false, 9), false);
         assert_ne!(successor.active_play_id, legacy.active_play_id);
+    }
+
+    #[test]
+    fn canonical_authored_theremin_admits_actual_checked_local_producer_closure() {
+        let source = include_str!("../../../../../plots/pocket-theremin/main.conduit");
+        let (session, started) = prepare(selected_request_for(
+            source,
+            "phone-two-axis-controller",
+            true,
+            12,
+        ))
+        .unwrap();
+        assert!(matches!(
+            started.progress,
+            TourProgress::Effect(_) | TourProgress::Waiting { .. }
+        ));
+        assert_eq!(session.cancel().unwrap().disposition, "cancelled");
     }
     #[test]
     fn direct_tour_refuses_buffered_profile_but_keeps_existing_tour() {
@@ -683,6 +762,48 @@ mod checked_buffered_render {
         )
         .unwrap();
         assert_eq!(legacy.cancel().unwrap().disposition, "cancelled");
+    }
+
+    #[test]
+    fn independently_resealed_forged_upstream_gain_refuses() {
+        let mut request = selected_request(true, 7);
+        let original = &request.plan.plots[0].plan;
+        let mut fragments = original.fragments.clone();
+        let producer = fragments[0]
+            .placements
+            .iter_mut()
+            .find(|p| p.kind_id.as_str() == "scalar/literal")
+            .unwrap();
+        let value = producer
+            .configuration
+            .iter_mut()
+            .find(|c| c.key == "value")
+            .unwrap();
+        assert_eq!(value.value, conduit_core::ConfigurationValue::I64(500000));
+        value.value = conduit_core::ConfigurationValue::I64(500001);
+        let forged = conduit_core::seal_plan_with_activation_entries(
+            conduit_core::PlotIdentity {
+                source_document_id: original.source_document_id.clone(),
+                checked_plot_id: original.checked_plot_id.clone(),
+                expanded_plot_id: original.expanded_plot_id.clone(),
+            },
+            original.completion_policy,
+            original.realization_backs.clone(),
+            original.activations.clone(),
+            fragments,
+        );
+        assert!(conduit_core::verify_plan(&forged));
+        assert_ne!(forged.plan_id, original.plan_id);
+        let mut plots = request.plan.plots.clone();
+        plots[0].plan = forged;
+        request.plan = conduit_body::BodyPlan::seal(&request.wake, plots).unwrap();
+        let error = prepare(request)
+            .err()
+            .expect("forged producer configuration refused");
+        assert!(
+            error.contains("planned Gear differs from selected Source"),
+            "{error:?}"
+        );
     }
 
     #[test]

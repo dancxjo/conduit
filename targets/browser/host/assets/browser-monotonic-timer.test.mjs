@@ -134,3 +134,34 @@ test("selected periodic timer uses one exact next request and retains phase desp
   controller.abort(); await assert.rejects(fourth, /cancelled/);
   timer.close();
 });
+
+test("ordinary relative wait retains delay from each request even beside selected nonaudio cadence", async () => {
+  const clock = fixture(), controller = new AbortController();
+  const timer = createBrowserMonotonicTimer(clock.window, "host", "boot", [{
+    placement_id: "nonaudio-ticks", kind_id: "time/every", implementation_id: "browser/kernel-time-every@1",
+    capability_id: "browser/kernel-time-every@1", execution_profile_id: "browser/kernel-time-every@1",
+    artifact_id: "conduit-browser-runtime/installed-state-time@1", kind_contract_revision: "conduit.std/time-every@2",
+    host_id: "host", boot_id: "boot",
+    resources: [{ class_id: "conduit.resource/timer-slot@1", pool_id: "browser/timer", units: 1 }],
+  }]);
+  const slot = { pending: null, cancel: null };
+  const periodic = request_sequence => ({ placement_id: "nonaudio-ticks", active_play_id: "play", request_sequence });
+  const relative = request_sequence => ({ placement_id: "ordinary-delay", active_play_id: "play", request_sequence });
+  let tick = timer.wait(40, controller.signal, slot, periodic(0));
+  clock.advance(40); clock.fire(); await tick;
+  clock.advance(3);
+  tick = timer.wait(40, controller.signal, slot, periodic(1));
+  assert.deepEqual(clock.pending(), [37]);
+  clock.advance(197); clock.fire(); await tick;
+  assert.deepEqual(clock.pending(), []);
+  tick = timer.wait(40, controller.signal, slot, periodic(2));
+  assert.deepEqual(clock.pending(), [0]);
+  clock.fire(); await tick;
+  for (let sequence = 0; sequence < 3; sequence++) {
+    clock.advance(3);
+    const delay = timer.wait(40, controller.signal, slot, relative(sequence));
+    assert.deepEqual(clock.pending(), [40]);
+    clock.advance(40); clock.fire(); await delay;
+  }
+  timer.close();
+});
