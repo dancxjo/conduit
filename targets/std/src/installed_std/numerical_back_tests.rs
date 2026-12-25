@@ -305,6 +305,17 @@ fn actual_resealed_consuming_fore_cannot_admit_old_numeric_result() {
     assert!(verify_plan(&plan));
     let mut outputs = Outputs(Vec::new());
     let mut output = Vec::new();
+    // Std writes the operator's proposed Plan report before attempting reservation.
+    // A refusal may produce that report, but never a Play, Sign or Fore payload.
+    let mut expected_report = Vec::new();
+    crate::write_operator_report(
+        &mut expected_report,
+        host.advertisement(),
+        &plan.fragments[0].plan_id,
+        &plan.fragments[0],
+    )
+    .unwrap();
+    let next_play = host.next_kernel_play_sequence;
     let error = host
         .run_external_plot_to(
             plan.fragments[0].clone(),
@@ -315,5 +326,7 @@ fn actual_resealed_consuming_fore_cannot_admit_old_numeric_result() {
         )
         .expect_err("original offer cannot meet the changed consuming Fore");
     assert!(error.contains("ToleranceExceeded"), "{error}");
-    assert!(outputs.0.is_empty() && output.is_empty());
+    assert!(outputs.0.is_empty());
+    assert_eq!(output, expected_report);
+    assert_eq!(host.next_kernel_play_sequence, next_play);
 }
