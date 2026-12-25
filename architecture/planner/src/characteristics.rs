@@ -49,6 +49,26 @@ pub fn select_realization_with_characteristics_account(
     observations: &[ResourceObservation],
     policy: &RealizationPolicy,
 ) -> Result<RealizationSelection, crate::RealizationSelectionRefusal> {
+    select_realization_with_characteristics_routed(
+        gear,
+        hosts,
+        advertisements,
+        requirements,
+        observations,
+        policy,
+        None,
+    )
+}
+
+pub(crate) fn select_realization_with_characteristics_routed(
+    gear: &CheckedGear,
+    hosts: &[HostAdvertisement],
+    advertisements: &[RealizationAdvertisement],
+    requirements: &HardRealizationRequirements,
+    observations: &[ResourceObservation],
+    policy: &RealizationPolicy,
+    routed: Option<&crate::RoutedNumericalDemand>,
+) -> Result<RealizationSelection, crate::RealizationSelectionRefusal> {
     validate_requirement_identities(requirements)?;
     validate_policy(policy)?;
     validate_resource_observations(hosts, observations)?;
@@ -93,8 +113,12 @@ pub fn select_realization_with_characteristics_account(
         let numeric_rejection = crate::numerical_realization::candidate_check(gear, offer)?
             .err()
             .map(|reason| crate::RealizationRejection::Numerical { reason });
+        let routed_rejection = crate::numerical_realization::routed::check_routed(offer, routed)
+            .err()
+            .map(|reason| crate::RealizationRejection::Numerical { reason });
         let rejection = coverage_rejection
             .or(numeric_rejection)
+            .or(routed_rejection)
             .or_else(|| hard_requirement_failure(offer, requirements).map(base_rejection))
             .or_else(|| characteristic_rejection(facts, requirements));
         let rejection = match rejection {
@@ -317,6 +341,7 @@ pub fn plan_selected_realizations_with_characteristics_and_options(
 ) -> Result<Plan, PlannerError> {
     let placements = select_characteristic_placements(
         &plot.gears,
+        &plot.connections,
         hosts,
         requirements,
         advertisements,

@@ -88,6 +88,10 @@ mod generic_selection;
 mod incremental;
 mod locality;
 mod numerical_realization;
+pub use numerical_realization::routed::{
+    resolve_numerical_consumers, validate_numerical_consumer_fragment, RoutedNumericalDemand,
+    RoutedNumericalDemands, VerifiedNumericalConsumer,
+};
 mod observations;
 mod performance_policy;
 mod policy;

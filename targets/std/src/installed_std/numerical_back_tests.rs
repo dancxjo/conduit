@@ -3,12 +3,15 @@ fn placement() -> PlannedGear {
     placement_for("0")
 }
 fn placement_for(error: &str) -> PlannedGear {
+    placement_for_policy(error, "")
+}
+fn placement_for_policy(error: &str, policy: &str) -> PlannedGear {
     let mut startup = conduit_plot::StartupCatalog::new();
     let mut profiles = conduit_plot::ProfileCatalog::new();
     conduit_semantic_catalog::install_numerical_catalogs(&mut startup, &mut profiles).unwrap();
     let document = conduit_plot::check_syntax_document(
         &conduit_plot::parse_syntax_document(&format!(
-            "plot exact {{\n value: math/realize(request={{value:0.3,maximum-error:{error}}})\n}}\n")),
+            "plot exact {{\n value: math/realize(request={{value:0.3,maximum-error:{error}}}{policy})\n}}\n")),
         &startup,
     )
     .unwrap();
@@ -118,4 +121,332 @@ fn point_factory_accepts_its_float_but_rejects_relabelled_arithmetic_order() {
         admitted(&forged).is_err(),
         "a point implementation cannot claim a different valid arithmetic program"
     );
+}
+
+fn demand_for(
+    representation: NumericalRepresentationDemand,
+    work: u64,
+    backing: usize,
+) -> NumericalDemandPolicy {
+    NumericalDemandPolicy::Explicit(Box::new(NumericalConsumerDemand {
+        precision: NumericalPrecisionDemand::Inherited,
+        range: NumericalRangeDemand::Unrestricted,
+        representation,
+        rounding: None,
+        overflow: NumericalOverflowDemand::Refuse,
+        reproducibility: NumericalReproducibilityDemand::CanonicalCertificateReplay,
+        maximum_admitted_limb_work: work,
+        maximum_retained_payload_bytes: backing,
+    }))
+}
+
+#[test]
+fn demand_preflights_real_backing_and_work_without_losing_eligible_alternative() {
+    let source = MathematicalValue::parse_literal("0.3", &mut ExactNumericWork::new(WORK)).unwrap();
+    let request = NumericalRealizationRequest::new(source.clone(), ExactRational::ONE).unwrap();
+    let exact = PreparedNumericalRealization::prepare(
+        &source,
+        NumericalAlgorithm::ExactRational,
+        ExactRational::ONE,
+        &mut ExactNumericWork::new(1),
+    )
+    .unwrap();
+    let exact_bytes = exact.retained_payload_bytes();
+    assert_eq!(
+        PreparedNumericalRealization::closed_retained_payload_bound(
+            &source,
+            NumericalAlgorithm::ExactRational
+        ),
+        exact_bytes
+    );
+    let offered = offers(
+        &request,
+        &demand_for(NumericalRepresentationDemand::Any, 1, exact_bytes),
+    )
+    .unwrap();
+    assert_eq!(offered.len(), 1);
+    assert_eq!(offered[0].implementation.implementation_id.as_str(), EXACT);
+    let exact_only = offers(
+        &request,
+        &demand_for(
+            NumericalRepresentationDemand::ExactRational,
+            1,
+            exact_bytes - 1,
+        ),
+    )
+    .unwrap_err();
+    assert!(exact_only.contains("Backing"), "{exact_only}");
+    let algorithm = NumericalAlgorithm::Binary64 {
+        rounding: Binary64Rounding::NearestTiesEven,
+    };
+    let prepared = PreparedNumericalRealization::prepare(
+        &source,
+        algorithm,
+        ExactRational::ONE,
+        &mut ExactNumericWork::new(WORK),
+    )
+    .unwrap();
+    let bytes = prepared.retained_payload_bytes();
+    let spent = prepared.spent_limb_work();
+    assert!(spent > 0);
+    assert_eq!(
+        PreparedNumericalRealization::closed_retained_payload_bound(&source, algorithm),
+        bytes
+    );
+    let demand = demand_for(NumericalRepresentationDemand::Binary64, spent, bytes);
+    let offered = offers(&request, &demand).unwrap();
+    assert_eq!(offered.len(), 1);
+    let picked = PreparedNumericalRealization::from_property(
+        &offered[0].realization_properties[0],
+        &mut ExactNumericWork::new(WORK),
+    )
+    .unwrap();
+    assert_eq!(picked.admitted_limb_work(), spent);
+    assert_eq!(picked.spent_limb_work(), spent);
+    let error = offers(
+        &request,
+        &demand_for(NumericalRepresentationDemand::Binary64, spent - 1, bytes),
+    )
+    .unwrap_err();
+    assert!(error.contains("WorkLimit"), "{error}");
+    assert!(offers(
+        &request,
+        &demand_for(NumericalRepresentationDemand::Binary64, spent, bytes - 1)
+    )
+    .unwrap_err()
+    .contains("Backing"));
+}
+
+#[test]
+fn changed_canonical_consumer_policy_cannot_reuse_the_prior_selected_receipt() {
+    let tolerance = "0.000000000000001";
+    let ordinary = placement_for(tolerance);
+    assert_eq!(ordinary.implementation_id.as_str(), FLOAT);
+    let exact = placement_for_policy(tolerance, ",numerical-demand=precision-only(exact(empty))");
+    assert_eq!(exact.implementation_id.as_str(), EXACT);
+    let stronger = exact
+        .configuration
+        .iter()
+        .find(|e| e.key == NUMERICAL_DEMAND_KEY)
+        .unwrap()
+        .clone();
+    let mut changed = ordinary;
+    *changed
+        .configuration
+        .iter_mut()
+        .find(|e| e.key == NUMERICAL_DEMAND_KEY)
+        .unwrap() = stronger;
+    let why = admitted(&changed)
+        .map(|_| ())
+        .expect_err("changed explicit policy must refuse its old actual error");
+    assert!(why.contains("ToleranceExceeded"), "{why}");
+    assert!(budget(&changed).is_err());
+}
+
+#[test]
+fn actual_resealed_consuming_fore_cannot_admit_old_numeric_result() {
+    use crate::host_execution::scalar_tape_fixture::{NoTimer, Outputs};
+    let ordinary="plot main {\n value: math/realize(request={value:0.3,maximum-error:0.000000000000001})\n show: face/numerical-result(\"Display\")\n value.result >> show.input\n}.\n";
+    let strict = ordinary.replace(
+        "face/numerical-result(\"Display\")",
+        "face/numerical-result(label=\"Display\",numerical-demand=precision-only(exact(empty)))",
+    );
+    let mut startup = conduit_plot::StartupCatalog::new();
+    let mut profiles = conduit_plot::ProfileCatalog::new();
+    conduit_semantic_catalog::install_numerical_catalogs(&mut startup, &mut profiles).unwrap();
+    let expand = |source: &str| {
+        let document = conduit_plot::check_syntax_document(
+            &conduit_plot::parse_syntax_document(source),
+            &startup,
+        )
+        .unwrap();
+        conduit_plot::expand_canonical_plot(&document, "main", &profiles).unwrap()
+    };
+    let plot = expand(ordinary);
+    let strict = expand(&strict);
+    let mut host = crate::StdHost::new();
+    host.prepare_numerical_realizations(&plot).unwrap();
+    let hosts = [host.advertisement().clone()];
+    let choices = conduit_planner::default_expanded_placements(&plot, &hosts).unwrap();
+    let plan = conduit_planner::plan_expanded_canonical(
+        &plot,
+        &hosts,
+        &choices,
+        &[BaseImplementationId::from("conduit.base/local@1")],
+    )
+    .unwrap();
+    let mut fragment = plan.fragments[0].clone();
+    let producer = fragment
+        .placements
+        .iter()
+        .find(|g| g.kind_id.as_str() == NUMERICAL_REALIZE_KIND)
+        .unwrap();
+    assert_eq!(producer.implementation_id.as_str(), FLOAT);
+    let face = fragment
+        .placements
+        .iter_mut()
+        .find(|g| g.kind_id.as_str() == conduit_semantic_catalog::NUMERICAL_FACE_KIND)
+        .unwrap();
+    let checked = strict
+        .gears
+        .iter()
+        .find(|g| g.kind_id.as_str() == conduit_semantic_catalog::NUMERICAL_FACE_KIND)
+        .unwrap();
+    face.configuration.clone_from(&checked.configuration);
+    let plan = seal_plan_with_completion(
+        PlotIdentity {
+            source_document_id: plan.source_document_id,
+            checked_plot_id: plan.checked_plot_id,
+            expanded_plot_id: plan.expanded_plot_id,
+        },
+        plan.completion_policy,
+        vec![fragment],
+    );
+    assert!(verify_plan(&plan));
+    let mut outputs = Outputs(Vec::new());
+    let mut output = Vec::new();
+    // Std writes the operator's proposed Plan report before attempting reservation.
+    // A refusal may produce that report, but never a Play, Sign or Fore payload.
+    let mut expected_report = Vec::new();
+    crate::write_operator_report(
+        &mut expected_report,
+        host.advertisement(),
+        &plan.fragments[0].plan_id,
+        &plan.fragments[0],
+    )
+    .unwrap();
+    let next_play = host.next_kernel_play_sequence;
+    let error = host
+        .run_external_plot_to(
+            plan.fragments[0].clone(),
+            &[],
+            &mut outputs,
+            &mut output,
+            &mut NoTimer,
+        )
+        .expect_err("original offer cannot meet the changed consuming Fore");
+    assert!(error.contains("ToleranceExceeded"), "{error}");
+    assert!(outputs.0.is_empty());
+    assert_eq!(output, expected_report);
+    assert_eq!(host.next_kernel_play_sequence, next_play);
+}
+
+#[test]
+fn repeated_closed_consumer_demand_reuses_only_immutable_certification_with_fresh_plays() {
+    use crate::host_execution::scalar_tape_fixture::NoTimer;
+    let ordinary="plot main {\n value: math/realize(request={value:0.3,maximum-error:1})\n show: face/numerical-result(label=\"Display\",numerical-demand=precision-only(absolute(0.000000000000001)))\n value.result >> show.input\n}.\n";
+    let mut startup = conduit_plot::StartupCatalog::new();
+    let mut profiles = conduit_plot::ProfileCatalog::new();
+    conduit_semantic_catalog::install_numerical_catalogs(&mut startup, &mut profiles).unwrap();
+    let expand = |source: &str| {
+        let doc = conduit_plot::check_syntax_document(
+            &conduit_plot::parse_syntax_document(source),
+            &startup,
+        )
+        .unwrap();
+        conduit_plot::expand_canonical_plot(&doc, "main", &profiles).unwrap()
+    };
+    let plot = expand(ordinary);
+    let mut host = crate::StdHost::new();
+    host.prepare_numerical_realizations(&plot).unwrap();
+    let hosts = [host.advertisement().clone()];
+    let choices = conduit_planner::default_expanded_placements(&plot, &hosts).unwrap();
+    let plan = conduit_planner::plan_expanded_canonical(
+        &plot,
+        &hosts,
+        &choices,
+        &[BaseImplementationId::from("conduit.base/local@1")],
+    )
+    .unwrap();
+    let part = &plan.fragments[0];
+    assert!(super::super::closed_numerical_scope::ClosedNumericalScope::eligible(part));
+    // Exact process-independent current-thread CPU clock where supported.
+    #[cfg(unix)]
+    fn cpu() -> std::time::Duration {
+        let mut ts = std::mem::MaybeUninit::<libc::timespec>::uninit();
+        // SAFETY: clock_gettime fills the valid aligned timespec on success.
+        assert_eq!(
+            unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, ts.as_mut_ptr()) },
+            0
+        );
+        let ts = unsafe { ts.assume_init() };
+        std::time::Duration::new(ts.tv_sec as u64, ts.tv_nsec as u32)
+    }
+    #[cfg(unix)]
+    let cpu_start = cpu();
+    let before = certification_calls();
+    let start = std::time::Instant::now();
+    let first = host
+        .run_fragment_to(part.clone(), &mut Vec::new(), &mut NoTimer)
+        .unwrap();
+    let cold = start.elapsed();
+    #[cfg(unix)]
+    let cold_cpu = cpu() - cpu_start;
+    let after_cold = certification_calls();
+    #[cfg(unix)]
+    let cpu_start = cpu();
+    let start = std::time::Instant::now();
+    let second = host
+        .run_fragment_to(part.clone(), &mut Vec::new(), &mut NoTimer)
+        .unwrap();
+    let warm = start.elapsed();
+    #[cfg(unix)]
+    let warm_cpu = cpu() - cpu_start;
+    #[cfg(unix)]
+    eprintln!("closed numerical measured thread CPU cold={cold_cpu:?} warm={warm_cpu:?}");
+    let after_warm = certification_calls();
+    assert_eq!(after_cold, std::array::from_fn(|i| before[i] + 1));
+    assert_eq!(after_warm, after_cold);
+    let first_kernel = first.kernel.as_ref().unwrap();
+    let second_kernel = second.kernel.as_ref().unwrap();
+    assert_ne!(first_kernel.active_play_id, second_kernel.active_play_id);
+    assert_eq!(first_kernel.post_play_start_allocations, 0);
+    assert_eq!(second_kernel.post_play_start_allocations, 0);
+    let output = |r: &crate::StdRunReport| {
+        r.observations
+            .iter()
+            .filter_map(|o| match &o.kind {
+                ObservationKind::ValuePresented { value, .. } => Some(value.encoded.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(output(&first).len(), 1);
+    assert_eq!(output(&first), output(&second));
+    eprintln!("closed numerical cold={cold:?} warm={warm:?} actual certificate boundary calls cold={:?} warm={:?}", std::array::from_fn::<_,4,_>(|i|after_cold[i]-before[i]),std::array::from_fn::<_,4,_>(|i|after_warm[i]-after_cold[i]));
+    // A changed but resealed Source/config/witness cannot be served from prior slot.
+    let mut altered = part.clone();
+    let g = altered
+        .placements
+        .iter_mut()
+        .find(|g| g.kind_id.as_str() == NUMERICAL_REALIZE_KIND)
+        .unwrap();
+    g.realization_properties.clear();
+    let altered = seal_plan_with_completion(
+        PlotIdentity {
+            source_document_id: plan.source_document_id.clone(),
+            checked_plot_id: plan.checked_plot_id.clone(),
+            expanded_plot_id: plan.expanded_plot_id.clone(),
+        },
+        plan.completion_policy,
+        vec![altered],
+    );
+    assert!(verify_plan(&altered));
+    let checkpoint = host.next_kernel_play_sequence;
+    assert!(host
+        .run_fragment_to(altered.fragments[0].clone(), &mut Vec::new(), &mut NoTimer)
+        .is_err());
+    assert_eq!(host.next_kernel_play_sequence, checkpoint);
+    let changed = expand(&ordinary.replace("value:0.3", "value:0.4"));
+    host.prepare_numerical_realizations(&changed).unwrap();
+    assert_ne!(host.advertisement().offer_generation, part.offer_generation);
+    assert!(host
+        .run_fragment_to(part.clone(), &mut Vec::new(), &mut NoTimer)
+        .is_err());
+    assert_eq!(host.next_kernel_play_sequence, checkpoint);
+    // Closed declared source cannot claim out-of-range certified represented output.
+    let range="explicit({precision:inherited(empty),range:represented({lower:2,upper:3}),representation:any(empty),rounding:any(empty),overflow:refuse(empty),reproducibility:canonical-certificate-replay(empty),budget:{work:100000000,backing:2000000}})";
+    let outside = expand(&ordinary.replace("precision-only(absolute(0.000000000000001))", range));
+    assert!(host.prepare_numerical_realizations(&outside).is_err());
+    assert_eq!(host.next_kernel_play_sequence, checkpoint);
 }

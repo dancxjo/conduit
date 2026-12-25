@@ -2,19 +2,36 @@
 use crate::prelude::*;
 use crate::{PlannerError, MAXIMUM_REALIZATION_DECISION_RECORDS};
 use conduit_core::{
-    CapabilityOffer, ExactNumericWork, HostAdvertisement, KindSemanticLaw,
+    CapabilityOffer, ExactNumericWork, HostAdvertisement, KindSemanticLaw, NumericalDemandPolicy,
     NumericalRealizationRefusal, NumericalRealizationRequest, PreparedNumericalRealization,
+    NUMERICAL_DEMAND_KEY,
 };
 use conduit_plot::CheckedGear;
+pub(crate) mod routed;
 
 pub(crate) const VERIFICATION_WORK: u64 = 100_000_000;
 pub(crate) fn is_profile(profile: &conduit_core::KindId) -> bool {
     *profile == conduit_core::numerical_realization_profile()
 }
+struct Requests {
+    legacy: Vec<NumericalRealizationRequest>,
+    demand: Option<NumericalDemandPolicy>,
+}
 #[inline(never)]
-fn requests(gear: &CheckedGear) -> Result<Vec<NumericalRealizationRequest>, PlannerError> {
-    let mut result = Vec::new();
-    for law in &gear.semantic_contract.laws {
+fn requests(gear: &CheckedGear) -> Result<Requests, PlannerError> {
+    parse_requests(&gear.gear_id, &gear.semantic_contract, &gear.configuration)
+}
+#[inline(never)]
+fn parse_requests(
+    id: &conduit_core::GearId,
+    contract: &conduit_core::KindSemanticContract,
+    configuration: &[conduit_core::ConfigurationEntry],
+) -> Result<Requests, PlannerError> {
+    let mut result = Requests {
+        legacy: Vec::new(),
+        demand: None,
+    };
+    for law in &contract.laws {
         let KindSemanticLaw::RealizationRequirement {
             property_profile,
             configuration_key,
@@ -25,8 +42,7 @@ fn requests(gear: &CheckedGear) -> Result<Vec<NumericalRealizationRequest>, Plan
         if !is_profile(property_profile) {
             continue;
         }
-        let request = gear
-            .configuration
+        let request = configuration
             .iter()
             .find(|entry| entry.key == *configuration_key)
             .and_then(|entry| match &entry.value {
@@ -36,9 +52,30 @@ fn requests(gear: &CheckedGear) -> Result<Vec<NumericalRealizationRequest>, Plan
             .ok_or_else(|| {
                 PlannerError::InvalidHardRealizationRequirement(format!(
                     "gear '{}' lacks its typed numerical request",
-                    gear.gear_id.as_str()
+                    id.as_str()
                 ))
             })?;
+        if configuration_key == NUMERICAL_DEMAND_KEY {
+            if result.demand.is_some() {
+                return Err(PlannerError::InvalidHardRealizationRequirement(format!(
+                    "gear '{}' has duplicate numerical demand",
+                    id.as_str()
+                )));
+            }
+            result.demand = Some(
+                NumericalDemandPolicy::from_configuration(
+                    request,
+                    &mut ExactNumericWork::new(VERIFICATION_WORK),
+                )
+                .map_err(|why| {
+                    PlannerError::InvalidHardRealizationRequirement(format!(
+                        "gear '{}' has invalid numerical demand: {why:?}",
+                        id.as_str()
+                    ))
+                })?,
+            );
+            continue;
+        }
         let request = NumericalRealizationRequest::from_configuration(
             request,
             &mut ExactNumericWork::new(VERIFICATION_WORK),
@@ -46,10 +83,26 @@ fn requests(gear: &CheckedGear) -> Result<Vec<NumericalRealizationRequest>, Plan
         .map_err(|why| {
             PlannerError::InvalidHardRealizationRequirement(format!(
                 "gear '{}' has invalid numerical requirements: {why:?}",
-                gear.gear_id.as_str()
+                id.as_str()
             ))
         })?;
-        result.push(request);
+        result.legacy.push(request);
+    }
+    if let Some(demand) = &result.demand {
+        let [request] = result.legacy.as_slice() else {
+            return Err(PlannerError::InvalidHardRealizationRequirement(format!(
+                "gear '{}' requires one exact source request for numerical demand",
+                id.as_str()
+            )));
+        };
+        demand
+            .maximum_error(request, &mut ExactNumericWork::new(VERIFICATION_WORK))
+            .map_err(|why| {
+                PlannerError::InvalidHardRealizationRequirement(format!(
+                    "gear '{}' has invalid numerical demand: {why:?}",
+                    id.as_str()
+                ))
+            })?;
     }
     Ok(result)
 }
@@ -87,7 +140,7 @@ fn numerical_candidate_check(
             offer.capability_id.clone(),
         ));
     }
-    if requests.is_empty() {
+    if requests.legacy.is_empty() {
         return Ok(Ok(()));
     }
     let Some(property) = offer
@@ -102,8 +155,15 @@ fn numerical_candidate_check(
         Ok(prepared) => prepared,
         Err(why) => return Ok(Err(why)),
     };
-    for request in &requests {
-        if let Err(why) = prepared.admits(request, &mut work) {
+    for request in &requests.legacy {
+        let admission = if let Some(demand) = &requests.demand {
+            demand
+                .admits(request, &prepared, &mut work)
+                .map_err(NumericalRealizationRefusal::from)
+        } else {
+            prepared.admits(request, &mut work)
+        };
+        if let Err(why) = admission {
             return Ok(Err(why));
         }
     }

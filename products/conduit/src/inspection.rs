@@ -173,7 +173,183 @@ fn inspect_plan(bytes: &[u8]) -> Result<String, String> {
         )
         .expect("writing to String");
     }
+    // Standalone inspection is separately bounded, not a promise that every
+    // hypothetical remote or much larger Plan can be replayed in an inspector.
+    let numerical = || {
+        artifact
+            .plan
+            .fragments
+            .iter()
+            .flat_map(|fragment| &fragment.placements)
+            .filter(|gear| {
+                gear.kind_id.as_str() == conduit_semantic_catalog::NUMERICAL_REALIZE_KIND
+            })
+    };
+    if numerical().take(33).count() > 32 {
+        return Err("numerical Plan inspection exceeds 32 closed-certificate placements".into());
+    }
+    for gear in numerical() {
+        render_numerical_demand(gear, &mut report)?;
+    }
+    let mut count = 0;
+    for fragment in &artifact.plan.fragments {
+        for gear in &fragment.placements {
+            if gear.kind_id.as_str() == conduit_semantic_catalog::NUMERICAL_FACE_KIND {
+                validate_numerical_face(gear)?;
+            }
+        }
+        let verified = conduit_planner::validate_numerical_consumer_fragment(fragment)
+            .map_err(|why| why.to_string())?;
+        count += verified.len();
+        if count > 32 {
+            return Err("numerical consumer inspection exceeds 32 routed demands".into());
+        }
+        for evidence in verified {
+            writeln!(report,"numerical consumer demand verified consuming gear {} via Cord {} producer {} cumulative absolute limit {} independently certified error {} cumulative work {} certificate backing {} bytes",evidence.consumer.as_str(),evidence.connection_id.as_str(),evidence.producer.as_str(),numerical_ratio(evidence.cumulative_error),numerical_ratio(evidence.certified_error),evidence.admitted_work,evidence.admitted_backing).unwrap();
+        }
+    }
     Ok(report)
+}
+
+// A structurally resealed Plan can copy an arbitrary revision/Fore. For this
+// known Kind, appraise against the exact reviewed historic or current contract;
+// this is independent semantic replay, not authentication of Source or Host.
+fn validate_numerical_face(gear: &conduit_core::PlannedGear) -> Result<(), String> {
+    use conduit_core::*;
+    use conduit_semantic_catalog::*;
+    let contract = match gear.kind_contract_revision.as_str() {
+        "numeric-result/face@1" => {
+            // This is precisely the published @1 builder (before the demand
+            // startup field and routing law were introduced).
+            let mut kind =
+                structured_face_semantic_contract("NumericalResult", &numerical_result_type());
+            kind.kind_id = kind_id(NUMERICAL_FACE_KIND);
+            kind.kind_contract_revision = "numeric-result/face@1".into();
+            if gear.configuration.len() != 1 {
+                return Err(
+                    "historic numerical Face must have just its label, without demand".into(),
+                );
+            }
+            face_data_label(&gear.configuration)?;
+            kind
+        }
+        "numeric-result/face@2" => numerical_face_semantic_contract(),
+        _ => return Err("unrecognized numerical consuming Face revision".into()),
+    };
+    if gear.semantic_contract != contract.semantic_contract()
+        || gear.inputs != contract.inputs
+        || gear.outputs != contract.outputs
+    {
+        return Err("numeric consuming Face differs from its checked demand Fore".into());
+    }
+    if gear.kind_contract_revision.as_str() == "numeric-result/face@2" {
+        numerical_face_demand_configuration(
+            &gear.configuration,
+            &mut ExactNumericWork::new(NUMERICAL_DEMAND_MAX_WORK),
+        )?;
+    }
+    Ok(())
+}
+
+#[inline(never)]
+fn render_numerical_demand(
+    gear: &conduit_core::PlannedGear,
+    report: &mut String,
+) -> Result<(), String> {
+    use conduit_core::*;
+    let required_kind = match gear.kind_contract_revision.as_str() {
+        conduit_semantic_catalog::NUMERICAL_REALIZE_LEGACY_REVISION => {
+            conduit_semantic_catalog::numerical_realize_legacy_semantic_contract()
+        }
+        conduit_semantic_catalog::NUMERICAL_REALIZE_REVISION => {
+            conduit_semantic_catalog::numerical_realize_semantic_contract()
+        }
+        _ => return Err("unrecognized numerical realization revision".into()),
+    };
+    if gear.semantic_contract != required_kind.semantic_contract()
+        || gear.inputs != required_kind.inputs
+        || gear.outputs != required_kind.outputs
+    {
+        return Err("numeric Plan Fore differs from reviewed numerical contract".into());
+    }
+    let mut work = ExactNumericWork::new(NUMERICAL_DEMAND_MAX_WORK);
+    let (request, demand) = conduit_semantic_catalog::numerical_realize_configuration(
+        gear.kind_contract_revision.as_str(),
+        &gear.configuration,
+        &mut work,
+    )?;
+    if !valid_realization_properties(&gear.realization_properties) {
+        return Err("invalid numerical Plan properties".into());
+    }
+    let property = gear
+        .realization_properties
+        .iter()
+        .find(|p| *p.profile() == numerical_realization_profile())
+        .ok_or("numeric Plan certificate missing")?;
+    let prepared = PreparedNumericalRealization::from_property(property, &mut work)
+        .map_err(|why| format!("numeric Plan certificate: {why:?}"))?;
+    demand
+        .admits(&request, &prepared, &mut work)
+        .map_err(|why| format!("numeric Plan demand: {why:?}"))?;
+    let maximum = demand
+        .maximum_error(&request, &mut work)
+        .map_err(|why| format!("numeric Plan demand: {why:?}"))?;
+    let origin = match &demand {
+        NumericalDemandPolicy::Inherited => "inherited checked request",
+        NumericalDemandPolicy::Explicit(_) => "explicit refinement of checked request",
+    };
+    writeln!(report,"numerical demand verified gear {} revision {} origin {origin} selected {:?} recorded host {} offer {} artifact {}",gear.gear_id.as_str(),gear.kind_contract_revision.as_str(),prepared.algorithm(),gear.host_id.as_str(),gear.capability_id.as_str(),gear.artifact_id.as_str()).unwrap();
+    writeln!(
+        report,
+        "  request absolute limit {} resolved absolute limit {} independently certified error {}",
+        numerical_ratio(request.maximum_error()),
+        numerical_ratio(maximum),
+        numerical_ratio(prepared.maximum_error())
+    )
+    .unwrap();
+    writeln!(report,"  admitted work {} / {} (spent {}) certificate payload {} / {} bytes; overflow refuse; reproducibility canonical-certificate-replay (not cross-host execution or installed artifact verification)",prepared.admitted_limb_work(),demand.admitted_work(),prepared.spent_limb_work(),prepared.retained_payload_bytes(),demand.admitted_backing()).unwrap();
+    if let NumericalDemandPolicy::Explicit(explicit) = &demand {
+        let range = match explicit.range {
+            NumericalRangeDemand::Unrestricted => "unrestricted".to_string(),
+            NumericalRangeDemand::Represented { lower, upper } => {
+                format!(
+                    "represented [{}..{}]",
+                    numerical_ratio(lower),
+                    numerical_ratio(upper)
+                )
+            }
+            NumericalRangeDemand::DynamicInputDomain { .. } => {
+                return Err("unverified dynamic domain".into())
+            }
+        };
+        writeln!(
+            report,
+            "  explicit representation {:?}, rounding {:?}, range {range}",
+            explicit.representation, explicit.rounding
+        )
+        .unwrap();
+    }
+    Ok(())
+}
+
+fn numerical_ratio(value: conduit_core::ExactRational) -> String {
+    use conduit_core::EXACT_RATIONAL_MAX_ENCODED_BYTES;
+    let (sign, magnitude) = if value.is_negative() {
+        ("-", value.negated())
+    } else {
+        ("", value)
+    };
+    if let Ok((n, d)) = magnitude.checked_unsigned_ratio() {
+        format!("{sign}{n}/{d}")
+    } else {
+        let mut bytes = [0; EXACT_RATIONAL_MAX_ENCODED_BYTES];
+        let n = value.encode(&mut bytes).expect("bounded exact rational");
+        let mut rendered = "canonical-rational:".to_string();
+        for byte in &bytes[..n] {
+            write!(rendered, "{byte:02x}").unwrap();
+        }
+        rendered
+    }
 }
 
 fn inspect_play(bytes: &[u8]) -> Result<String, String> {

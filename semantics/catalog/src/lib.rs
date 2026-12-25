@@ -6,6 +6,8 @@
 #![no_std]
 
 extern crate alloc;
+#[cfg(feature = "hosted-numerical-catalog-cache")]
+extern crate std;
 mod ambient_display;
 mod ambient_home_observation;
 pub use ambient_display::*;
@@ -567,7 +569,7 @@ pub use numerical_realization::*;
 #[cfg(feature = "kernel-step")]
 mod numerical_realization_back;
 #[cfg(feature = "kernel-step")]
-pub use numerical_realization_back::NumericalRealizationBack;
+pub use numerical_realization_back::{FrozenNumericalReceipt, NumericalRealizationBack};
 
 mod data_label;
 pub use data_label::*;

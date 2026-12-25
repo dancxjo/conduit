@@ -9,6 +9,7 @@ use conduit_plan_lowering::lowering::LoweredPlanFragment;
 pub(super) struct NativePreparation<'a> {
     pub native_source: Option<(conduit_kernel::NodeId, u32)>,
     pub hosted_frame: Option<&'a crate::HostedFrameBack>,
+    pub closed_numerical: Option<&'a super::closed_numerical_scope::ClosedNumericalScope>,
 }
 
 pub(super) fn prepare_operations(
@@ -42,6 +43,7 @@ pub(super) fn prepare_operations_with_native(
     let NativePreparation {
         native_source,
         hosted_frame,
+        closed_numerical,
     } = native;
     if lowered.identity.plan_id != fragment.plan_id
         || lowered.identity.fragment_id != fragment.fragment_id
@@ -113,6 +115,10 @@ pub(super) fn prepare_operations_with_native(
                 .any(|gear| gear.placement_id == node.placement_id && frame.matches(gear))
         }) {
             operations[usize::from(node.node.0)] = InstalledBack::HostedFrame(frame.prepare());
+        } else if let Some(scope) =
+            closed_numerical.filter(|scope| scope.placement_id() == &node.placement_id)
+        {
+            operations[usize::from(node.node.0)] = scope.fresh_driver();
         } else {
             operations[usize::from(node.node.0)] =
                 prepare_ordinary_operation(fragment, &node.placement_id, values)?;

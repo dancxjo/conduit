@@ -54,7 +54,11 @@ pub(crate) fn requirements(
         else {
             continue;
         };
-        if crate::numerical_realization::is_profile(property_profile) {
+        if crate::numerical_realization::is_profile(property_profile)
+            || *property_profile == conduit_core::numerical_consumer_demand_profile()
+        {
+            // The checked direct consumer law is resolved against the entire
+            // authored graph by numerical_realization, not a local language offer.
             continue;
         }
         if *property_profile != language_coverage_profile() {

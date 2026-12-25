@@ -41,8 +41,39 @@ struct Fragment {
 #[derive(Default)]
 pub(crate) struct NumericalPreparationCache {
     entries: Vec<Fragment>,
+    closed: Option<Arc<crate::installed_std::closed_numerical_scope::ClosedNumericalScope>>,
 }
 impl NumericalPreparationCache {
+    pub(crate) fn clear_closed(&mut self) {
+        self.closed = None;
+    }
+    pub(crate) fn closed(
+        &mut self,
+        host: &HostAdvertisement,
+        part: &conduit_core::PlanFragment,
+        enabled: bool,
+    ) -> Result<
+        Option<Arc<crate::installed_std::closed_numerical_scope::ClosedNumericalScope>>,
+        String,
+    > {
+        use crate::installed_std::closed_numerical_scope::ClosedNumericalScope;
+        if !enabled || !ClosedNumericalScope::eligible(part) {
+            self.closed = None;
+            return Ok(None);
+        }
+        if self
+            .closed
+            .as_ref()
+            .is_some_and(|scope| scope.validate(host, part).is_ok())
+        {
+            return Ok(self.closed.clone());
+        }
+        // A replaced or stale scope cannot keep even a failed proof alive.
+        self.closed = None;
+        self.closed = Some(Arc::new(ClosedNumericalScope::prepare(host, part)?));
+        Ok(self.closed.clone())
+    }
+
     pub(crate) fn near(
         &mut self,
         plot: &ExpandedCanonicalPlot,

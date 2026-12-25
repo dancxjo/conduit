@@ -41,6 +41,8 @@ fn validate_exact_profile(
     fragment: &PlanFragment,
 ) -> Result<(), String> {
     exact_profile::validate_exact_profile(advertisement, fragment)?;
+    conduit_planner::validate_numerical_consumer_fragment(fragment)
+        .map_err(|why| why.to_string())?;
     crate::installed_std::validate_enclosure_comparison_fragment(fragment)
 }
 
@@ -144,6 +146,31 @@ impl KernelResourceLedger {
         advertisement: &HostAdvertisement,
         partitions: &[(&PlanFragment, bool)],
     ) -> Result<Vec<KernelResourceReservation>, String> {
+        self.prepare_and_reserve_partitions_scoped(advertisement, partitions, None)
+    }
+    pub(super) fn prepare_and_reserve_closed_numerical(
+        &mut self,
+        advertisement: &HostAdvertisement,
+        fragment: &PlanFragment,
+        scope: &crate::installed_std::closed_numerical_scope::ClosedNumericalScope,
+    ) -> Result<KernelResourceReservation, String> {
+        if self.image_bounds.is_some() {
+            return Err("closed numerical receipt has no IMAGE memory profile".into());
+        }
+        self.prepare_and_reserve_partitions_scoped(
+            advertisement,
+            &[(fragment, false)],
+            Some(scope),
+        )?
+        .pop()
+        .ok_or("closed numerical reservation disappeared".into())
+    }
+    fn prepare_and_reserve_partitions_scoped(
+        &mut self,
+        advertisement: &HostAdvertisement,
+        partitions: &[(&PlanFragment, bool)],
+        scope: Option<&crate::installed_std::closed_numerical_scope::ClosedNumericalScope>,
+    ) -> Result<Vec<KernelResourceReservation>, String> {
         self.require_available()?;
         if partitions.is_empty() || partitions.len() > conduit_body::MAX_BODY_PLOTS {
             return Err("local workload partition count exceeds the admitted profile".into());
@@ -163,7 +190,12 @@ impl KernelResourceLedger {
         let mut staged = self.clone();
         let mut reservations = Vec::with_capacity(partitions.len());
         for (fragment, continuity) in partitions {
-            reservations.push(staged.reserve_partition(advertisement, fragment, *continuity)?);
+            reservations.push(staged.reserve_partition(
+                advertisement,
+                fragment,
+                *continuity,
+                scope,
+            )?);
         }
         for (live, admitted) in self.pools.iter_mut().zip(staged.pools) {
             live.copy_usage_from(&admitted);
@@ -226,7 +258,7 @@ impl KernelResourceLedger {
         let lowered =
             lower_plan_fragment_for_profile_from_plan(plan, &fragment.fragment_id, profile)
                 .map_err(|error| format!("kernel preparation lowering: {error:?}"))?;
-        self.reserve_verified_partition_with_lowered(advertisement, fragment, lowered)
+        self.reserve_verified_partition_with_lowered(advertisement, fragment, lowered, None)
     }
 
     fn reserve_partition(
@@ -234,6 +266,7 @@ impl KernelResourceLedger {
         advertisement: &HostAdvertisement,
         fragment: &PlanFragment,
         continuity: bool,
+        scope: Option<&crate::installed_std::closed_numerical_scope::ClosedNumericalScope>,
     ) -> Result<KernelResourceReservation, String> {
         let mut profile = state_storage_profile();
         if continuity {
@@ -241,7 +274,7 @@ impl KernelResourceLedger {
         }
         let lowered = lower_plan_fragment_for_profile(fragment, profile)
             .map_err(|error| format!("kernel preparation lowering: {error:?}"))?;
-        self.reserve_verified_partition_with_lowered(advertisement, fragment, lowered)
+        self.reserve_verified_partition_with_lowered(advertisement, fragment, lowered, scope)
     }
 
     fn reserve_verified_partition_with_lowered(
@@ -249,8 +282,15 @@ impl KernelResourceLedger {
         advertisement: &HostAdvertisement,
         fragment: &PlanFragment,
         lowered: conduit_plan_lowering::lowering::LoweredPlanFragment,
+        scope: Option<&crate::installed_std::closed_numerical_scope::ClosedNumericalScope>,
     ) -> Result<KernelResourceReservation, String> {
-        validate_exact_profile(advertisement, fragment)?;
+        if let Some(scope) = scope {
+            exact_profile::validate_exact_profile(advertisement, fragment)?;
+            scope.validate(advertisement, fragment)?;
+            crate::installed_std::validate_enclosure_comparison_fragment(fragment)?;
+        } else {
+            validate_exact_profile(advertisement, fragment)?;
+        }
 
         self.reserve_verified_placement_resources(advertisement, fragment, &lowered)
     }

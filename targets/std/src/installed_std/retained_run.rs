@@ -30,6 +30,7 @@ pub(crate) struct RunLifecycle<'a, 'indicator, 'external> {
     pub direct_spoken_mask: Option<crate::direct_spoken_mask_runtime::DirectSpokenMaskPreparation>,
     pub durable_state: Option<DurableStateRun<'a>>,
     pub hosted_frame: Option<&'a crate::HostedFrameBack>,
+    pub closed_numerical: Option<&'a super::closed_numerical_scope::ClosedNumericalScope>,
 }
 
 pub(crate) struct InstalledRunHost<'a, 'keyboard, 'model> {
@@ -89,6 +90,7 @@ pub(crate) fn run_fragment<W: Write, T: TimerAdapter>(
             direct_spoken_mask: None,
             durable_state: None,
             hosted_frame: None,
+            closed_numerical: None,
         },
     )
     .map(|run| run.report)

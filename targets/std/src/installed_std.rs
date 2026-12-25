@@ -81,6 +81,7 @@ mod input_semantic_backs;
 mod instrument_map_back;
 mod ipa_constructor_back;
 pub(crate) use coordinate_back::{offer as coordinate_offer, owns_offer as owns_coordinate_offer};
+pub(crate) mod closed_numerical_scope;
 mod near_back;
 mod numerical_back;
 mod patchbay_interaction_factory;
@@ -366,6 +367,7 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
         direct_spoken_mask,
         durable_state,
         hosted_frame,
+        closed_numerical,
     } = lifecycle;
     let current_output_capacity = external_fore
         .as_ref()
@@ -452,6 +454,10 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
             source.budget(fragment, placement)?
         } else if let Some(frame) = hosted_frame.filter(|frame| frame.matches(placement)) {
             frame.budget()
+        } else if let Some(scope) =
+            closed_numerical.filter(|scope| scope.matches_placement(placement))
+        {
+            scope.budget()
         } else {
             preparation::back_budget(placement)?
         };
@@ -530,6 +536,7 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                 .as_ref()
                 .map(|source| (source.node, source.input_bytes())),
             hosted_frame,
+            closed_numerical,
         },
     )?;
     let mut durable_state_hosts = (0..MAX_NODES).map(|_| None).collect::<Vec<_>>();
