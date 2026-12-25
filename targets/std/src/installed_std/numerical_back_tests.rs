@@ -3,12 +3,15 @@ fn placement() -> PlannedGear {
     placement_for("0")
 }
 fn placement_for(error: &str) -> PlannedGear {
+    placement_for_policy(error, "")
+}
+fn placement_for_policy(error: &str, policy: &str) -> PlannedGear {
     let mut startup = conduit_plot::StartupCatalog::new();
     let mut profiles = conduit_plot::ProfileCatalog::new();
     conduit_semantic_catalog::install_numerical_catalogs(&mut startup, &mut profiles).unwrap();
     let document = conduit_plot::check_syntax_document(
         &conduit_plot::parse_syntax_document(&format!(
-            "plot exact {{\n value: math/realize(request={{value:0.3,maximum-error:{error}}})\n}}\n")),
+            "plot exact {{\n value: math/realize(request={{value:0.3,maximum-error:{error}}}{policy})\n}}\n")),
         &startup,
     )
     .unwrap();
@@ -212,4 +215,30 @@ fn demand_preflights_real_backing_and_work_without_losing_eligible_alternative()
     )
     .unwrap_err()
     .contains("Backing"));
+}
+
+#[test]
+fn changed_canonical_consumer_policy_cannot_reuse_the_prior_selected_receipt() {
+    let tolerance = "0.000000000000001";
+    let ordinary = placement_for(tolerance);
+    assert_eq!(ordinary.implementation_id.as_str(), FLOAT);
+    let exact = placement_for_policy(tolerance, ",numerical-demand=precision-only(exact(empty))");
+    assert_eq!(exact.implementation_id.as_str(), EXACT);
+    let stronger = exact
+        .configuration
+        .iter()
+        .find(|e| e.key == NUMERICAL_DEMAND_KEY)
+        .unwrap()
+        .clone();
+    let mut changed = ordinary;
+    *changed
+        .configuration
+        .iter_mut()
+        .find(|e| e.key == NUMERICAL_DEMAND_KEY)
+        .unwrap() = stronger;
+    let why = admitted(&changed)
+        .map(|_| ())
+        .expect_err("changed explicit policy must refuse its old actual error");
+    assert!(why.contains("ToleranceExceeded"), "{why}");
+    assert!(budget(&changed).is_err());
 }
