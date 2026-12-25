@@ -17,6 +17,9 @@ use super::{
     ConduitosArch, ConduitosError,
 };
 
+#[path = "armv6_rpi_firmware_fetch.rs"]
+mod firmware_fetch;
+
 const FIRMWARE_COMMIT: &str = "06df1d1a5cc34cc32a4d748239dc1523711fae8b";
 const IMAGE_BYTES: u64 = 64 * 1024 * 1024;
 const SECTOR_BYTES: u64 = 512;
@@ -302,40 +305,11 @@ fn prepare_firmware(paths: &Paths) -> Result<PathBuf, ConduitosError> {
     fs::create_dir_all(&vendor).map_err(|error| refusal("firmware-cache-unavailable", error))?;
     for asset in ASSETS {
         let path = vendor.join(asset.name);
-        if !path.exists() {
-            let url = format!(
-                "https://raw.githubusercontent.com/raspberrypi/firmware/{FIRMWARE_COMMIT}/boot/{}",
-                asset.name
-            );
-            run(
-                Command::new("curl")
-                    .args([
-                        "--fail",
-                        "--location",
-                        "--silent",
-                        "--show-error",
-                        "--remove-on-error",
-                        "--output",
-                    ])
-                    .arg(&path)
-                    .arg(url),
-                "firmware-fetch-failed",
-            )?;
-        }
-        let metadata = fs::metadata(&path).map_err(|error| refusal("firmware-invalid", error))?;
-        let digest = sha256_file(&path)?;
-        if metadata.len() != asset.bytes || digest != asset.sha256 {
-            return Err(refusal(
-                "firmware-invalid",
-                format!(
-                    "{}: bytes={} sha256={digest}; expected bytes={} sha256={}",
-                    asset.name,
-                    metadata.len(),
-                    asset.bytes,
-                    asset.sha256
-                ),
-            ));
-        }
+        let url = format!(
+            "https://raw.githubusercontent.com/raspberrypi/firmware/{FIRMWARE_COMMIT}/boot/{}",
+            asset.name
+        );
+        firmware_fetch::obtain(&url, &path, asset)?;
     }
     Ok(vendor)
 }
