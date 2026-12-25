@@ -1,3 +1,4 @@
+import './workspace-session-archives.test.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readWorkspaceHandoff } from '../../targets/browser/workspace/workspace-handoff.mjs';
