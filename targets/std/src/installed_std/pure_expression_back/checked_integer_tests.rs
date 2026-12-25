@@ -120,7 +120,7 @@ fn installed_native_profile_rechecks_declarations_and_both_value_boundaries() {
 #[test]
 fn installed_numerical_result_member_must_match_the_planned_program_identity() {
     use conduit_plot::PortableExpressionProjection as Member;
-    let source = format!("{}\nplot endpoint (\n >> value: NumericalResult\n result: MathematicalValue <= 33059B >>\n) = (.lower)\n", conduit_semantic_catalog::NUMERICAL_TYPES_SOURCE);
+    let source = format!("{}\nplot endpoint (\n >> value: NumericalResult\n result: MathematicalValue >>\n) = (.lower)\n", conduit_semantic_catalog::NUMERICAL_TYPES_SOURCE);
     let (_, plan, mut program) = prepare_with_offer(&source, "endpoint", |program, temporal| {
         let baseline = conduit_std_offers::pure_expression_std_offer(program, temporal).unwrap();
         automatic_offer(program, baseline).unwrap()
