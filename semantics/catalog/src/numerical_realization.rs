@@ -4,8 +4,10 @@ use conduit_core::*;
 use conduit_plot::{ProfileCatalog, StartupCatalog};
 mod coordinates;
 mod enclosure;
+mod enclosure_comparison;
 pub use coordinates::*;
 pub use enclosure::*;
+pub use enclosure_comparison::*;
 mod ieee;
 mod near;
 pub use ieee::*;
@@ -204,6 +206,7 @@ pub fn install_numerical_catalogs(
         .map_err(|why| format!("numeric Kind: {why:?}"))?;
     near::install(startup, profile)?;
     enclosure::install(startup, profile)?;
+    enclosure_comparison::install(startup, profile)?;
     coordinates::install(startup, profile)?;
     ieee::install(startup, profile)
 }

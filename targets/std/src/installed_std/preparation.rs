@@ -221,6 +221,14 @@ pub(super) fn prepare_ordinary_operation(
         values.prepare_native_u64();
         return Ok(InstalledBack::NativeU64Expression(back));
     }
+    if placement.implementation_id.as_str() == super::enclosure_comparison_back::IMPLEMENTATION {
+        let back = super::enclosure_comparison_back::prepare(
+            fragment,
+            placement,
+            super::enclosure_back::admitted_requirements,
+        )?;
+        return Ok(InstalledBack::EnclosureComparison(back));
+    }
     let factory = factory(&placement.implementation_id).ok_or_else(|| {
         "planned implementation is not installed or lacks sealed State".to_string()
     })?;

@@ -4,7 +4,6 @@
 //! runtime merely to validate a plan and hold its resource pools.
 
 mod exact_profile;
-use exact_profile::validate_exact_profile;
 
 use crate::installed_std::state_storage_profile;
 use conduit_core::{
@@ -33,6 +32,17 @@ mod ledger;
 pub(crate) use ledger::{KernelResourceLedger, KernelResourceReservation};
 mod placement_resources;
 mod remote_reservation_layout;
+
+/// Installed-only admission extends the common exact-offer validator with
+/// the comparator's local producer custody and retained backing preflight.
+/// The common module is also used by the independent region-service harness.
+fn validate_exact_profile(
+    advertisement: &HostAdvertisement,
+    fragment: &PlanFragment,
+) -> Result<(), String> {
+    exact_profile::validate_exact_profile(advertisement, fragment)?;
+    crate::installed_std::validate_enclosure_comparison_fragment(fragment)
+}
 
 impl KernelResourceLedger {
     pub(super) fn prepare_and_reserve(
@@ -139,6 +149,7 @@ impl KernelResourceLedger {
             return Err("local workload partition count exceeds the admitted profile".into());
         }
         for (index, (fragment, _)) in partitions.iter().enumerate() {
+            crate::installed_std::validate_enclosure_comparison_result_routes(fragment)?;
             if partitions[..index].iter().any(|(prior, _)| {
                 prior.plan_id == fragment.plan_id && prior.fragment_id == fragment.fragment_id
             }) {

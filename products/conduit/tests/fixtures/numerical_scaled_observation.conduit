@@ -1,0 +1,10 @@
+# One caller-supplied declared observation including its clock and lineage.
+# The selected operation checks the source-specific calibration and request.
+plot scaled-observation (
+    >> sample: DeclaredDistance <= 8192B
+    result: ProjectedDistance <= 16384B >>
+) {
+    scale: data/double-declared-distance(half-width=0.05m, limit=0.000001m, reading=0.3m, resolution=0.01m)
+    sample >> scale.sample
+    scale.result >> result
+}.

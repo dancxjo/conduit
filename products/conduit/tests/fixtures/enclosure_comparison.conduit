@@ -1,0 +1,32 @@
+plot original (
+    >> result: NumericalResult
+    source: MathematicalValue <= 33059B >>
+) = (.source)
+
+plot explain (
+    >> result: EnclosureComparisonResult <= 512B
+    text: Text >>
+) = (variant/is(., "proved-different") ? "different" : variant/is(., "proved-equal") ? "equal" : variant/is(., "identical-source-bytes") ? "identical bytes" : variant/is(., "different-source-bytes") ? "different bytes" : variant/is(., "within-tolerance") ? "within" : variant/is(., "outside-tolerance") ? "outside" : "indeterminate")
+
+plot main {
+    pi: math/realize(request={value:pi,maximum-error:0.000000000001})
+    three: math/realize(request={value:3,maximum-error:0})
+    left-source: original
+    right-source: original
+    left: math/enclose(request={maximum-width:0.000001})
+    right: math/enclose(request={maximum-width:0.000001})
+    compare: math/compare-enclosures(request={left-maximum-width:0.000001,right-maximum-width:0.000001,mode:mathematical-equality(false)})
+    presentation: explain
+    show: face/text("Enclosure comparison")
+
+    pi.result >> left-source.result
+    three.result >> right-source.result
+    left-source.source >> left.value
+    right-source.source >> right.value
+    left-source.source >> compare.left-source
+    right-source.source >> compare.right-source
+    left.result >> compare.left
+    right.result >> compare.right
+    compare.result >> presentation.result
+    presentation.text >> show
+}.

@@ -148,13 +148,63 @@ mod tests {
         )
         .unwrap()
     }
+    // The static bootstrap contains explicitly authored Units plus the selected
+    // convenience bindings, not the entire dynamically resolvable prefix closure.
+    // The language compiler independently checks their full meaning in conduit-plot.
+    fn authored_static_symbols(source: &str) -> alloc::collections::BTreeSet<&str> {
+        use alloc::collections::BTreeSet;
+        let mut bindings = BTreeSet::new();
+        let mut symbols = BTreeSet::new();
+        let mut pending = None;
+        for line in source.lines().map(str::trim) {
+            if let Some(binding) = line.strip_prefix("# binding ") {
+                let (name, derived) = match binding.split_once('=') {
+                    Some((name, symbol)) => (name.trim(), Some(symbol.trim())),
+                    None => (binding.trim(), None),
+                };
+                assert!(
+                    !name.is_empty() && bindings.insert(name),
+                    "duplicate or empty binding: {name}"
+                );
+                if let Some(symbol) = derived {
+                    assert!(
+                        !symbol.is_empty() && symbols.insert(symbol),
+                        "duplicate or empty Unit symbol: {symbol}"
+                    );
+                } else {
+                    assert!(
+                        pending.replace(name).is_none(),
+                        "unbound Unit binding before {name}"
+                    );
+                }
+            } else if let Some(declaration) = line.strip_prefix("unit ") {
+                let symbol = declaration
+                    .split_once(':')
+                    .expect("Unit declaration has a Type")
+                    .0
+                    .trim();
+                assert!(
+                    pending.take().is_some(),
+                    "authored Unit {symbol} has no bootstrap binding"
+                );
+                assert!(
+                    !symbol.is_empty() && symbols.insert(symbol),
+                    "duplicate or empty Unit symbol: {symbol}"
+                );
+            }
+        }
+        assert!(pending.is_none(), "unbound Unit binding at end of source");
+        assert!(!symbols.is_empty(), "physical source has no Units");
+        symbols
+    }
     #[test]
     fn all_generated_source_capsules_are_independently_checked() {
-        // The AngularFrequency family adds exactly two authored Units.
-        assert_eq!(BUILTIN_UNIT_DEFINITIONS.len(), 136);
+        let expected = authored_static_symbols(BUILTIN_PHYSICAL_SOURCE);
+        let mut actual = alloc::collections::BTreeSet::new();
         assert!(BUILTIN_UNIT_DEFINITIONS.contains(&("turn/s", BUILTIN_TURN_PER_SECOND)));
         assert!(BUILTIN_UNIT_DEFINITIONS.contains(&("rad/s", BUILTIN_RADIAN_PER_SECOND)));
         for &(symbol, definition) in BUILTIN_UNIT_DEFINITIONS {
+            assert!(actual.insert(symbol), "duplicate generated Unit: {symbol}");
             assert_eq!(definition.symbol(), symbol);
             assert_eq!(
                 UnitDefinition::decode(&definition.encode()),
@@ -162,6 +212,10 @@ mod tests {
                 "{symbol}"
             );
         }
+        assert_eq!(
+            expected, actual,
+            "authored and generated Unit inventories differ"
+        );
         assert_eq!(BUILTIN_NANOVOLT.decimal_exponent(), -9);
         assert_eq!(BUILTIN_NANOAMPERE.decimal_exponent(), -9);
     }

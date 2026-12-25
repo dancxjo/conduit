@@ -66,6 +66,7 @@ mod measurement_wire;
 mod named_tensor;
 mod named_tensor_catalog;
 mod named_tensor_output;
+pub mod observation_uncertainty;
 mod quantity_observation_input;
 mod quantity_observation_snapshot;
 pub use named_tensor_output::*;
