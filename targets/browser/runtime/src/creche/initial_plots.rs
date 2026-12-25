@@ -388,7 +388,13 @@ pub(super) fn reviewed_browser_host_with_inventory(
                     })
                 })
         });
-        if has_dynamic_gears {
+        let has_buffered_render = entry
+            .checked
+            .plots
+            .iter()
+            .flat_map(|plot| &plot.gears)
+            .any(|gear| gear.kind == conduit_semantic_catalog::AUDIO_BUFFERED_CONTINUOUS_PLAY_KIND);
+        if has_dynamic_gears || has_buffered_render {
             let backs = crate::installed_browser::backs(startup, &profile)?;
             for plot in &entry.checked.plots {
                 if entry
@@ -405,6 +411,10 @@ pub(super) fn reviewed_browser_host_with_inventory(
                     &backs,
                 )
                 .map_err(|error| format!("browser expression offer expansion: {error:?}"))?;
+                crate::installed_browser::audio_io::admit_buffered_render_for_expanded(
+                    &mut host,
+                    &authored.expanded,
+                )?;
                 offers.extend(
                     crate::installed_browser::catalogs::offers_for_expanded_pure_expressions(
                         &authored.expanded,

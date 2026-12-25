@@ -105,15 +105,28 @@ mod tests {
     }
 
     #[test]
-    fn membership_preserves_every_installed_offer_within_admission_bounds() {
+    fn membership_preserves_discoverable_offers_and_scoped_local_registry() {
         let host = HostId::from("browser/member".to_owned() + &"x".repeat(96));
         let boot = BootId::from("browser/boot".to_owned() + &"x".repeat(96));
         let advertised = advertisement(host.clone(), boot.clone());
         let local = crate::installed_browser::advertisement(host, boot);
         let execution = crate::installed_browser::execution_capability_ids();
-        assert_eq!(execution.len(), local.capabilities.len());
-        assert_eq!(execution.len(), 130);
-        assert_eq!(advertised.capabilities.len(), 146);
+        let scoped = super::super::audio_io::buffered_playback_offer();
+        let mut expected: Vec<_> = local
+            .capabilities
+            .iter()
+            .map(|offer| offer.capability_id.clone())
+            .collect();
+        expected.push(scoped.capability_id.clone());
+        expected.sort();
+        let mut actual = execution.clone();
+        actual.sort();
+        assert_eq!(actual, expected);
+        assert!(!advertised.capabilities.contains(&scoped));
+        assert!(!advertised
+            .resources
+            .iter()
+            .any(|r| r.class_id.as_str() == super::super::audio_io::BUFFERED_PLAY_RESOURCE));
         assert!(execution.contains(&super::super::audio_filter::IMPLEMENTATION.into()));
         assert!(execution.contains(&"browser/dom-edit-document@1".into()));
         // The separately prepared Full owner Face can join the ordinary profile.

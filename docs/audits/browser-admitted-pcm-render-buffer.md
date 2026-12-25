@@ -38,3 +38,32 @@ adjacency check remains unchanged, with bounded latency assessed against the
 new profile's declared render horizon rather than the historical two-source
 limit. The full installed browser and generated catalog qualification remains
 mandatory. No resource count or package size ceilings changed.
+
+## Scoped membership and periodic cadence correction
+
+Do not add the new buffered realization or reservation to Boot discovery.
+Only a current local installed audio Host's actual checked expanded selected
+workset (or checked local library preview) derives that one offer and resource.
+The ordinary membership, full owner Face, and their candidate byte/count gates
+are unchanged. A fresh unrelated/replaced workset derives no such offer; exact
+duplicate scoped selection is idempotent, conflicting or missing local audio
+truth refuses. The ordinary executable registry identifies the compiled local
+Back, not an unrestricted remote membership offer.
+
+The exact selected existing time/every Back now uses a monotonic phase deadline
+instead of rearming relative to each completed dispatch. A delayed callback
+settles only its actual requested observation. When pressure or delay has
+already passed the next phase deadline, the next independently requested
+observation is due now and reanchors; elapsed wall slots are not synthesized
+as a burst or reported as completed. The Tick sequence still counts actual
+ordinary HostCall completions, not all theoretical wall-clock intervals.
+Other relative timer operations are unchanged.
+
+Actual deterministic Node controls use both real timer and PCM adapter logic:
+1000 successive 2,000-frame blocks, 3 ms of rearm work on every iteration,
+and a 160 ms timer callback stall after the queue is established. The prior
+relative timer is a real underrun control; the selected phase timer preserves
+strict adjacency, bounded horizon and one credit per observation. Independent
+ordinary effect-dispatch tests stop all six buffered sources (five already
+acknowledged), then the two-source legacy replacement; late retired callbacks
+cannot acknowledge into the next Play.

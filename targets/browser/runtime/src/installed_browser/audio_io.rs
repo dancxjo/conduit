@@ -115,6 +115,66 @@ pub(crate) fn buffered_playback_offer() -> CapabilityOffer {
     playback_offer_for(true, true)
 }
 
+/// Local planning may derive this fixed installed realization only from a
+/// checked expanded source that actually uses it and a current audio Host.
+/// Discovery and remote membership continue to advertise only the legacy
+/// capability; the selected Plan still requires a fresh acquired resource.
+pub(crate) fn admit_buffered_render_for_expanded(
+    host: &mut conduit_core::HostAdvertisement,
+    plot: &conduit_plot::ExpandedCanonicalPlot,
+) -> Result<(), String> {
+    if !plot.gears.iter().any(|gear| {
+        gear.kind_id.as_str() == conduit_semantic_catalog::AUDIO_BUFFERED_CONTINUOUS_PLAY_KIND
+    }) {
+        return Ok(());
+    }
+    let ordinary = continuous_playback_offer();
+    if !host.capabilities.contains(&ordinary)
+        || host
+            .resources
+            .iter()
+            .filter(|r| {
+                r.class_id.as_str() == PLAY_RESOURCE
+                    && r.pool_id.as_str() == PLAY_POOL
+                    && r.capacity_units == 1
+                    && r.compute.is_none()
+                    && r.content.is_none()
+            })
+            .count()
+            != 1
+    {
+        return Err("buffered render requires the current local installed audio output".into());
+    }
+    let offer = buffered_playback_offer();
+    let resource = conduit_core::resource_offer(
+        BUFFERED_PLAY_POOL,
+        BUFFERED_PLAY_RESOURCE,
+        BUFFERED_PLAY_BYTES,
+    );
+    let offers: Vec<_> = host
+        .capabilities
+        .iter()
+        .filter(|c| c.capability_id == offer.capability_id)
+        .collect();
+    let resources: Vec<_> = host
+        .resources
+        .iter()
+        .filter(|r| r.pool_id == resource.pool_id || r.class_id == resource.class_id)
+        .collect();
+    match (offers.as_slice(), resources.as_slice()) {
+        ([], []) => {
+            host.capabilities.push(offer);
+            host.resources.push(resource);
+        }
+        ([existing], [reserved]) if **existing == offer && **reserved == resource => {}
+        _ => return Err("inconsistent local buffered render offer".into()),
+    }
+    host.capabilities
+        .sort_by(|a, b| a.capability_id.cmp(&b.capability_id));
+    host.resources.sort_by(|a, b| a.pool_id.cmp(&b.pool_id));
+    Ok(())
+}
+
 fn playback_offer_for(continuous: bool, buffered: bool) -> CapabilityOffer {
     let (contract, revision, implementation, profile, artifact) = if buffered {
         (

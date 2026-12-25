@@ -8,7 +8,7 @@ import { openBrowserSavedChoice } from "./browser-saved-choice.mjs";
 import { BrowserStorageRefusal } from "./browser-application-storage.mjs";
 import { executeResourceStorageEffect, prepareStateScope, prepareStateSlot } from "./browser-resource-storage.mjs";
 import { CIVIL_CLOCK_REPLY_BYTES, prepareBrowserCivilClockReply } from "./browser-civil-clock.mjs";
-import { createBrowserMonotonicTimer } from "./browser-monotonic-timer.mjs";
+import { createBrowserMonotonicTimer as acquireClock } from "./browser-monotonic-timer.mjs";
 import { manifestAmbientHome, manifestWallpaper, prepareBrowserWallpaperDeck, presentHomeShow, selectHomeMaskSlots } from "./browser-wallpaper-deck.mjs";
 import { manifestApplicationView } from "./application-face.mjs";
 import { bindBrowserRuntimeBridge } from "./browser-runtime-bridge.mjs";
@@ -412,7 +412,7 @@ export function acquireBrowserBodyHost({ api, hostId, bootId, proposal: supplied
       routing?.attach(input);
     }
     if (demand.has(TIMER) || demand.has(CLOCK)) {
-      monotonicTimer = createBrowserMonotonicTimer(window, hostId, bootId);
+      monotonicTimer = acquireClock(window, hostId, bootId, placements);
       timerSlots = Array.from({ length: demand.get(TIMER) ?? 0 }, () => ({ pending: null, cancel: null }));
       clock = demand.has(CLOCK);
     }
@@ -509,7 +509,7 @@ export function acquireBrowserBodyHost({ api, hostId, bootId, proposal: supplied
       utilized_units: 0, sign_id: `browser-resource/${bootId}/${window.crypto.randomUUID()}`,
     })));
   };
-  const delay = (duration, signal, timerOwner) => monotonicTimer.wait(duration, signal, timerOwner);
+  const delay = (duration, signal, owner, effect) => monotonicTimer.wait(duration, signal, owner, effect);
   const savedChoices = new Map();
   const perform = async (effect, signal) => {
     assertCurrent();
@@ -560,7 +560,7 @@ export function acquireBrowserBodyHost({ api, hostId, bootId, proposal: supplied
     if (effect.effect_kind === "timer") {
       const availableTimer = timerSlots.find(slot => slot.pending === null);
       if (!availableTimer) throw new Error("browser timer slot was not acquired");
-      return delay(effect.duration_millis, signal, availableTimer);
+      return delay(effect.duration_millis, signal, availableTimer, effect);
     }
     if (effect.effect_kind === "civil-clock-observation") {
       const sample = civilClocks.get(effect.placement_id);

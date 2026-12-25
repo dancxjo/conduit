@@ -102,3 +102,35 @@ test("regression, cancellation, and closed session cannot complete a stale timer
   assert.throws(() => timer.nowMicros(), /monotonic timer unavailable/);
   await assert.rejects(timer.wait(1, new AbortController().signal, slot), /monotonic timer unavailable/);
 });
+
+test("selected periodic timer uses one exact next request and retains phase despite rearm work", async () => {
+  const clock = fixture(), controller = new AbortController();
+  const timer = createBrowserMonotonicTimer(clock.window, "host", "boot", [{
+    placement_id: "tempo", kind_id: "time/every", implementation_id: "browser/kernel-time-every@1",
+    capability_id: "browser/kernel-time-every@1", execution_profile_id: "browser/kernel-time-every@1",
+    artifact_id: "conduit-browser-runtime/installed-state-time@1", kind_contract_revision: "conduit.std/time-every@2",
+    host_id: "host", boot_id: "boot",
+    resources: [{ class_id: "conduit.resource/timer-slot@1", pool_id: "browser/timer", units: 1 }],
+  }]);
+  const slot = { pending: null, cancel: null };
+  const effect = request_sequence => ({ placement_id: "tempo", active_play_id: "play", request_sequence });
+  const first = timer.wait(40, controller.signal, slot, effect(0));
+  clock.advance(40); clock.fire(); await first;
+  clock.advance(3);
+  await assert.rejects(timer.wait(40, controller.signal, slot, effect(0)), /monotonic timer unavailable/);
+  await assert.rejects(timer.wait(41, controller.signal, slot, effect(1)), /monotonic timer unavailable/);
+  await assert.rejects(timer.wait(40, controller.signal, slot, { ...effect(1), active_play_id: "foreign" }), /monotonic timer unavailable/);
+  const next = timer.wait(40, controller.signal, slot, effect(1));
+  assert.deepEqual(clock.pending(), [37]);
+  clock.advance(197); clock.fire(); await next;
+  // A late delivery never publishes a synthetic burst. Only the next
+  // exact requested wait can observe that its deadline is already due.
+  assert.deepEqual(clock.pending(), []);
+  const third = timer.wait(40, controller.signal, slot, effect(2));
+  assert.deepEqual(clock.pending(), [0]);
+  clock.fire(); await third;
+  const fourth = timer.wait(40, controller.signal, slot, effect(3));
+  assert.deepEqual(clock.pending(), [40]);
+  controller.abort(); await assert.rejects(fourth, /cancelled/);
+  timer.close();
+});

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
+import { createBrowserMonotonicTimer } from "./browser-monotonic-timer.mjs";
 import { acquireBrowserPcmAudio, selectedPcmRenderPlacement, PCM_RENDER_BYTES, PCM_RENDER_PROFILE, PCM_RENDER_RESOURCE, PCM_RENDER_POOL, PCM_PLAY_POOL, PCM_PLAY_RESOURCE } from "./browser-pcm-audio.mjs";
 
 class Target extends EventTarget { isConnected = true; }
@@ -250,4 +251,86 @@ test("selected buffered render profile reports an actual underrun and rejects st
   const legacy = playbackFixture();
   await assert.rejects(legacy.audio.perform(bufferedEffect(0), controller.signal), /selected render profile/);
   await legacy.audio.close();
+});
+
+// Real timer and PCM adapter logic, one independently controlled provider
+// clock and runnable callback queue. Simulated kernel/JS work is charged between
+// each actual timer completion and PCM HostCall, not hidden by a fake promise.
+async function pacedBuffer(periodic, inject) {
+  let now = 0, id = 0, index = 0, stalled = false, active = 0, peak = 0;
+  const events = new Map(), schedules = [], ticks = [];
+  const add = (callback, due, kind) => {
+    events.set(++id, { callback, due, kind }); return id;
+  };
+  const window = { crypto: webcrypto, performance: { timeOrigin: 1234, now: () => now },
+    setTimeout: (callback, delay) => add(callback, now + delay, "timer"),
+    clearTimeout: key => events.delete(key), navigator: {} };
+  class Context {
+    state = "running"; destination = {};
+    get currentTime() { return now / 1000; }
+    createBuffer(_channels, frames, rate) { return { duration: frames / rate, getChannelData: () => new Float32Array(frames) }; }
+    createGain() { return { gain: {}, connect() {}, disconnect() {} }; }
+    createBufferSource() {
+      const source = new EventTarget();
+      return Object.assign(source, {
+        connect() {}, disconnect() {},
+        start(when) {
+          schedules.push({ when, scheduledAt: now / 1000, duration: source.buffer.duration });
+          active++; peak = Math.max(peak, active);
+          source.event = add(() => { active--; source.dispatchEvent(new Event("ended")); },
+            (when + source.buffer.duration) * 1000, "audio");
+        },
+        stop() { if (events.delete(source.event)) active--; },
+      });
+    }
+    async close() {}
+  }
+  const timer = createBrowserMonotonicTimer(window, "host", "boot", periodic ? [{
+    placement_id: "tempo", kind_id: "time/every", implementation_id: "browser/kernel-time-every@1",
+    capability_id: "browser/kernel-time-every@1", execution_profile_id: "browser/kernel-time-every@1",
+    artifact_id: "conduit-browser-runtime/installed-state-time@1", kind_contract_revision: "conduit.std/time-every@2",
+    host_id: "host", boot_id: "boot",
+    resources: [{ class_id: "conduit.resource/timer-slot@1", pool_id: "browser/timer", units: 1 }],
+  }] : []);
+  const audio = acquireBrowserPcmAudio({ window, pushToTalkTarget: new Target(), AudioContext: Context,
+    renderPlacement: selectedPcmRenderPlacement([bufferedPlacement()]) });
+  const controller = new AbortController(), slot = { pending: null, cancel: null };
+  const run = async promise => {
+    let done = false, error;
+    promise.then(() => { done = true; }, e => { done = true; error = e; });
+    while (!done) {
+      for (let m = 0; m < 8; m++) await Promise.resolve();
+      if (done) break;
+      const [key, event] = [...events.entries()].sort((a,b) => a[1].due - b[1].due)[0] ?? [];
+      assert.ok(event, "pending timer or source retirement must own a callback");
+      events.delete(key); now = Math.max(now, event.due);
+      if (inject && index === 600 && event.kind === "timer" && !stalled) { now += 160; stalled = true; }
+      event.callback();
+    }
+    if (error) throw error;
+  };
+  try {
+    for (; index < 1000; index++) {
+      await run(timer.wait(40, controller.signal, slot, { placement_id: "tempo", active_play_id: "body/play", request_sequence: index }));
+      ticks.push(now);
+      now += 3; // sustained work > 41.667ms - 40ms ideal cadence margin
+      await run(audio.perform(bufferedEffect(index), controller.signal));
+    }
+    await run(audio.perform({ effect_kind: "pcm-playback-drain", placement_id: "buffered", render_profile: PCM_RENDER_PROFILE }, controller.signal));
+    return { schedules, ticks, peak, stalled };
+  } finally { controller.abort(); await audio.close(); timer.close(); }
+}
+test("ordinary recurring timer + admitted PCM survives 1000 blocks, sustained work and a finite 160ms late callback", async () => {
+  await assert.rejects(pacedBuffer(false, false), /render-clock underrun/);
+  const actual = await pacedBuffer(true, true);
+  assert.equal(actual.schedules.length, 1000);
+  assert.equal(actual.ticks.length, 1000);
+  assert.equal(actual.stalled, true);
+  assert.ok(actual.peak <= 6);
+  assert.ok(actual.ticks.every((t, i) => i === 0 || t >= actual.ticks[i-1]));
+  for (let i = 1; i < actual.schedules.length; i++) {
+    const prior = actual.schedules[i-1], next = actual.schedules[i];
+    assert.ok(Math.abs(next.when - prior.when - prior.duration) < 1e-8);
+    assert.ok(next.when + next.duration - next.scheduledAt <= 0.465);
+  }
 });
