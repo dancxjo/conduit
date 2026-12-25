@@ -225,6 +225,7 @@ impl StdHost {
         let resources = self.kernel_resources.replacement_for(&advertisement)?;
         self.advertisement = advertisement;
         self.kernel_resources = resources;
+        self.numerical_preparation.clear_closed();
         Ok(())
     }
 }

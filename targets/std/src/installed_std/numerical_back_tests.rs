@@ -360,18 +360,40 @@ fn repeated_closed_consumer_demand_reuses_only_immutable_certification_with_fres
     .unwrap();
     let part = &plan.fragments[0];
     assert!(super::super::closed_numerical_scope::ClosedNumericalScope::eligible(part));
+    // Exact process-independent current-thread CPU clock where supported.
+    #[cfg(unix)]
+    fn cpu() -> std::time::Duration {
+        let mut ts = std::mem::MaybeUninit::<libc::timespec>::uninit();
+        // SAFETY: clock_gettime fills the valid aligned timespec on success.
+        assert_eq!(
+            unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, ts.as_mut_ptr()) },
+            0
+        );
+        let ts = unsafe { ts.assume_init() };
+        std::time::Duration::new(ts.tv_sec as u64, ts.tv_nsec as u32)
+    }
+    #[cfg(unix)]
+    let cpu_start = cpu();
     let before = certification_calls();
     let start = std::time::Instant::now();
     let first = host
         .run_fragment_to(part.clone(), &mut Vec::new(), &mut NoTimer)
         .unwrap();
     let cold = start.elapsed();
+    #[cfg(unix)]
+    let cold_cpu = cpu() - cpu_start;
     let after_cold = certification_calls();
+    #[cfg(unix)]
+    let cpu_start = cpu();
     let start = std::time::Instant::now();
     let second = host
         .run_fragment_to(part.clone(), &mut Vec::new(), &mut NoTimer)
         .unwrap();
     let warm = start.elapsed();
+    #[cfg(unix)]
+    let warm_cpu = cpu() - cpu_start;
+    #[cfg(unix)]
+    eprintln!("closed numerical measured thread CPU cold={cold_cpu:?} warm={warm_cpu:?}");
     let after_warm = certification_calls();
     assert_eq!(after_cold, std::array::from_fn(|i| before[i] + 1));
     assert_eq!(after_warm, after_cold);
@@ -415,7 +437,9 @@ fn repeated_closed_consumer_demand_reuses_only_immutable_certification_with_fres
         .run_fragment_to(altered.fragments[0].clone(), &mut Vec::new(), &mut NoTimer)
         .is_err());
     assert_eq!(host.next_kernel_play_sequence, checkpoint);
-    host.prepare_numerical_realizations(&plot).unwrap();
+    let changed = expand(&ordinary.replace("value:0.3", "value:0.4"));
+    host.prepare_numerical_realizations(&changed).unwrap();
+    assert_ne!(host.advertisement().offer_generation, part.offer_generation);
     assert!(host
         .run_fragment_to(part.clone(), &mut Vec::new(), &mut NoTimer)
         .is_err());
