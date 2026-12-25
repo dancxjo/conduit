@@ -695,6 +695,68 @@ fn fresh_inspector_replays_actual_routed_consumer_and_refuses_resealed_missing_c
     let original: conduit_observatory::PlanArtifact =
         serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     let old = original.plan;
+    // These are genuine canonically resealed structural modifications of the
+    // actual successful artifact. Do not confuse them with a live execution.
+    for (revision, reason) in [
+        (
+            "numeric-result/face@1",
+            "historic numerical Face must have just its label",
+        ),
+        (
+            "numeric-result/face@99",
+            "unrecognized numerical consuming Face revision",
+        ),
+        (
+            "numeric-result/face@2",
+            "numeric consuming Face differs from its checked demand Fore",
+        ),
+    ] {
+        let mut fragments = old.fragments.clone();
+        let face = fragments[0]
+            .placements
+            .iter_mut()
+            .find(|g| g.kind_id.as_str() == conduit_semantic_catalog::NUMERICAL_FACE_KIND)
+            .unwrap();
+        face.kind_contract_revision = revision.into();
+        // Remove only the checked law, leaving actual explicit consumer config.
+        face.semantic_contract.laws.retain(|law| {
+            !matches!(law,
+            KindSemanticLaw::RealizationRequirement { property_profile, .. }
+            if *property_profile == numerical_consumer_demand_profile())
+        });
+        let changed = seal_plan_with_activation_entries(
+            PlotIdentity {
+                source_document_id: old.source_document_id.clone(),
+                checked_plot_id: old.checked_plot_id.clone(),
+                expanded_plot_id: old.expanded_plot_id.clone(),
+            },
+            old.completion_policy.clone(),
+            old.realization_backs.clone(),
+            old.activations.clone(),
+            fragments,
+        );
+        assert!(verify_plan(&changed));
+        let altered = conduit_observatory::PlanArtifact {
+            schema: conduit_observatory::PLAN_ARTIFACT_SCHEMA.into(),
+            plan: changed,
+        };
+        conduit_observatory::validate_plan_artifact(&altered).unwrap();
+        let file = root
+            .0
+            .join(format!("retag-{}.json", revision.replace('/', "-")));
+        fs::write(&file, serde_json::to_vec(&altered).unwrap()).unwrap();
+        let refused = Command::new(binary)
+            .arg("inspect")
+            .arg(file)
+            .output()
+            .unwrap();
+        assert!(!refused.status.success() && refused.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&refused.stderr).contains(reason),
+            "{revision}: {}",
+            String::from_utf8_lossy(&refused.stderr)
+        );
+    }
     let mut fragments = old.fragments.clone();
     let [fragment] = fragments.as_mut_slice() else {
         panic!("one local fragment")

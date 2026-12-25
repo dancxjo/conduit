@@ -194,24 +194,8 @@ fn inspect_plan(bytes: &[u8]) -> Result<String, String> {
     let mut count = 0;
     for fragment in &artifact.plan.fragments {
         for gear in &fragment.placements {
-            if gear.kind_id.as_str() == conduit_semantic_catalog::NUMERICAL_FACE_KIND
-                && gear.kind_contract_revision.as_str() == "numeric-result/face@2"
-            {
-                let contract = conduit_semantic_catalog::numerical_face_semantic_contract();
-                if gear.semantic_contract != contract.semantic_contract()
-                    || gear.inputs != contract.inputs
-                    || gear.outputs != contract.outputs
-                {
-                    return Err(
-                        "numeric consuming Face differs from its checked demand Fore".into(),
-                    );
-                }
-                conduit_semantic_catalog::numerical_face_demand_configuration(
-                    &gear.configuration,
-                    &mut conduit_core::ExactNumericWork::new(
-                        conduit_core::NUMERICAL_DEMAND_MAX_WORK,
-                    ),
-                )?;
+            if gear.kind_id.as_str() == conduit_semantic_catalog::NUMERICAL_FACE_KIND {
+                validate_numerical_face(gear)?;
             }
         }
         let verified = conduit_planner::validate_numerical_consumer_fragment(fragment)
@@ -225,6 +209,46 @@ fn inspect_plan(bytes: &[u8]) -> Result<String, String> {
         }
     }
     Ok(report)
+}
+
+// A structurally resealed Plan can copy an arbitrary revision/Fore. For this
+// known Kind, appraise against the exact reviewed historic or current contract;
+// this is independent semantic replay, not authentication of Source or Host.
+fn validate_numerical_face(gear: &conduit_core::PlannedGear) -> Result<(), String> {
+    use conduit_core::*;
+    use conduit_semantic_catalog::*;
+    let contract = match gear.kind_contract_revision.as_str() {
+        "numeric-result/face@1" => {
+            // This is precisely the published @1 builder (before the demand
+            // startup field and routing law were introduced).
+            let mut kind =
+                structured_face_semantic_contract("NumericalResult", &numerical_result_type());
+            kind.kind_id = kind_id(NUMERICAL_FACE_KIND);
+            kind.kind_contract_revision = "numeric-result/face@1".into();
+            if gear.configuration.len() != 1 {
+                return Err(
+                    "historic numerical Face must have just its label, without demand".into(),
+                );
+            }
+            face_data_label(&gear.configuration)?;
+            kind
+        }
+        "numeric-result/face@2" => numerical_face_semantic_contract(),
+        _ => return Err("unrecognized numerical consuming Face revision".into()),
+    };
+    if gear.semantic_contract != contract.semantic_contract()
+        || gear.inputs != contract.inputs
+        || gear.outputs != contract.outputs
+    {
+        return Err("numeric consuming Face differs from its checked demand Fore".into());
+    }
+    if gear.kind_contract_revision.as_str() == "numeric-result/face@2" {
+        numerical_face_demand_configuration(
+            &gear.configuration,
+            &mut ExactNumericWork::new(NUMERICAL_DEMAND_MAX_WORK),
+        )?;
+    }
+    Ok(())
 }
 
 #[inline(never)]
