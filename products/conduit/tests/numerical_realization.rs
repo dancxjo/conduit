@@ -202,8 +202,7 @@ fn explicit_demand(
     rounding: &str,
     overflow: &str,
     repro: &str,
-    work: u64,
-    backing: u64,
+    (work, backing): (u64, u64),
 ) -> String {
     format!(",numerical-demand=explicit({{precision:{precision},range:{range},representation:{representation},rounding:{rounding},overflow:{overflow},reproducibility:{repro},budget:{{work:{work},backing:{backing}}}}})")
 }
@@ -234,8 +233,7 @@ fn ordinary_checked_demand_selects_and_replays_all_supported_realizations() {
                 "nearest_ties_even(empty)",
                 "refuse(empty)",
                 "canonical-certificate-replay(empty)",
-                100_000_000,
-                2_000_000,
+                (100_000_000, 2_000_000),
             ),
             ieee,
         ),
@@ -249,8 +247,7 @@ fn ordinary_checked_demand_selects_and_replays_all_supported_realizations() {
                 "any(empty)",
                 "refuse(empty)",
                 "canonical-certificate-replay(empty)",
-                100_000_000,
-                2_000_000,
+                (100_000_000, 2_000_000),
             ),
             NumericalAlgorithm::OutwardI64,
         ),
@@ -264,8 +261,7 @@ fn ordinary_checked_demand_selects_and_replays_all_supported_realizations() {
                 "nearest_ties_even(empty)",
                 "refuse(empty)",
                 "canonical-certificate-replay(empty)",
-                100_000_000,
-                2_000_000,
+                (100_000_000, 2_000_000),
             ),
             enclosure,
         ),
@@ -307,8 +303,7 @@ fn unavailable_or_conflicting_policies_refuse_before_play() {
             rounding,
             overflow,
             repro,
-            100_000_000,
-            2_000_000,
+            (100_000_000, 2_000_000),
         )
     };
     let inherit = "inherited(empty)";
@@ -422,8 +417,7 @@ fn fresh_inspector_replays_the_sealed_demand_and_refuses_resealed_false_claim() 
         "nearest_ties_even(empty)",
         "refuse(empty)",
         "canonical-certificate-replay(empty)",
-        100_000_000,
-        2_000_000,
+        (100_000_000, 2_000_000),
     );
     fs::write(&source, demand_source("0.3", "1", &demand)).unwrap();
     let binary = env!("CARGO_BIN_EXE_conduit");
