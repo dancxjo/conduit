@@ -216,7 +216,27 @@ fn ordinary_checked_demand_selects_and_replays_all_supported_realizations() {
     let enclosure = NumericalAlgorithm::EnclosedBinary64 {
         rounding: Binary64Rounding::NearestTiesEven,
     };
+    let point = MathematicalValue::parse_literal(
+        "0.3",
+        &mut ExactNumericWork::new(NUMERICAL_DEMAND_MAX_WORK),
+    )
+    .unwrap();
+    let backing = PreparedNumericalRealization::closed_retained_payload_bound(&point, exact) as u64;
     for (value, legacy, policy, expected) in [
+        (
+            "0.3",
+            "1",
+            explicit_demand(
+                "inherited(empty)",
+                "unrestricted(empty)",
+                "any(empty)",
+                "any(empty)",
+                "refuse(empty)",
+                "canonical-certificate-replay(empty)",
+                (1, backing),
+            ),
+            exact,
+        ),
         (
             "0.3",
             "1",

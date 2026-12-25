@@ -173,15 +173,23 @@ fn inspect_plan(bytes: &[u8]) -> Result<String, String> {
         )
         .expect("writing to String");
     }
-    for gear in artifact
-        .plan
-        .fragments
-        .iter()
-        .flat_map(|fragment| &fragment.placements)
-    {
-        if gear.kind_id.as_str() == conduit_semantic_catalog::NUMERICAL_REALIZE_KIND {
-            render_numerical_demand(gear, &mut report)?;
-        }
+    // Standalone inspection is separately bounded, not a promise that every
+    // hypothetical remote or much larger Plan can be replayed in an inspector.
+    let numerical = || {
+        artifact
+            .plan
+            .fragments
+            .iter()
+            .flat_map(|fragment| &fragment.placements)
+            .filter(|gear| {
+                gear.kind_id.as_str() == conduit_semantic_catalog::NUMERICAL_REALIZE_KIND
+            })
+    };
+    if numerical().take(33).count() > 32 {
+        return Err("numerical Plan inspection exceeds 32 closed-certificate placements".into());
+    }
+    for gear in numerical() {
+        render_numerical_demand(gear, &mut report)?;
     }
     Ok(report)
 }
@@ -253,7 +261,7 @@ fn render_numerical_demand(
         NumericalDemandPolicy::Inherited => "inherited checked request",
         NumericalDemandPolicy::Explicit(_) => "explicit refinement of checked request",
     };
-    writeln!(report,"numerical demand verified gear {} revision {} origin {origin} selected {:?} host {} offer {} artifact {}",gear.gear_id,gear.kind_contract_revision,prepared.algorithm(),gear.host_id,gear.capability_id,gear.artifact_id).unwrap();
+    writeln!(report,"numerical demand verified gear {} revision {} origin {origin} selected {:?} recorded host {} offer {} artifact {}",gear.gear_id,gear.kind_contract_revision,prepared.algorithm(),gear.host_id,gear.capability_id,gear.artifact_id).unwrap();
     writeln!(
         report,
         "  request absolute limit {} resolved absolute limit {} independently certified error {}",
@@ -262,7 +270,7 @@ fn render_numerical_demand(
         ratio(prepared.maximum_error())
     )
     .unwrap();
-    writeln!(report,"  admitted work {} / {} (spent {}) certificate payload {} / {} bytes; overflow refuse; reproducibility canonical-certificate-replay (not cross-host execution)",prepared.admitted_limb_work(),demand.admitted_work(),prepared.spent_limb_work(),prepared.retained_payload_bytes(),demand.admitted_backing()).unwrap();
+    writeln!(report,"  admitted work {} / {} (spent {}) certificate payload {} / {} bytes; overflow refuse; reproducibility canonical-certificate-replay (not cross-host execution or installed artifact verification)",prepared.admitted_limb_work(),demand.admitted_work(),prepared.spent_limb_work(),prepared.retained_payload_bytes(),demand.admitted_backing()).unwrap();
     if let NumericalDemandPolicy::Explicit(explicit) = &demand {
         let range = match explicit.range {
             NumericalRangeDemand::Unrestricted => "unrestricted".to_string(),
