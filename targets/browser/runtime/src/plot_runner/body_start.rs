@@ -202,6 +202,28 @@ pub(super) fn prepare(
         )?;
         #[cfg(not(feature = "creche-surface"))]
         return Err("buffered render requires the checked local Crèche Body profile".into());
+        #[cfg(feature = "creche-surface")]
+        {
+            let mut render = request.observations.iter().filter(|r| {
+                r.class_id.as_str() == audio_io::BUFFERED_PLAY_RESOURCE
+                    || r.pool_id.as_str() == audio_io::BUFFERED_PLAY_POOL
+            });
+            if let Some(observation) = render.next() {
+                if render.next().is_some()
+                    || observation.class_id.as_str() != audio_io::BUFFERED_PLAY_RESOURCE
+                    || observation.pool_id.as_str() != audio_io::BUFFERED_PLAY_POOL
+                    || observation
+                        .unreserved_units
+                        .checked_add(observation.utilized_units)
+                        .is_none_or(|units| units > audio_io::BUFFERED_PLAY_BYTES)
+                {
+                    return Err(
+                        "buffered render observation is ambiguous or exceeds admitted capacity"
+                            .into(),
+                    );
+                }
+            }
+        }
     } else if request.observations.iter().any(|r| {
         r.class_id.as_str() == crate::installed_browser::audio_io::BUFFERED_PLAY_RESOURCE
             || r.pool_id.as_str() == crate::installed_browser::audio_io::BUFFERED_PLAY_POOL

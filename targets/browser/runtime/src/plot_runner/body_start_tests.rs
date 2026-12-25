@@ -667,6 +667,86 @@ mod checked_buffered_render {
         assert_ne!(successor.active_play_id, legacy.active_play_id);
     }
     #[test]
+    fn direct_tour_refuses_buffered_profile_but_keeps_existing_tour() {
+        let source =
+            include_str!("../../../../../proof/browser/fixtures/filtered-instrument.conduit");
+        let buffered = source.replace("audio/continuous-play", "audio/buffered-continuous-play");
+        let error = TourSession::prepare("browser/audio-owner", "boot/audio-owner", &buffered, 7)
+            .err()
+            .expect("no direct Tour buffered authority");
+        assert!(error.contains("not direct Tour"), "{error}");
+        let (legacy, _) = TourSession::prepare(
+            "browser/audio-owner",
+            "boot/audio-owner",
+            include_str!("../../../../../plots/clock/main.conduit"),
+            8,
+        )
+        .unwrap();
+        assert_eq!(legacy.cancel().unwrap().disposition, "cancelled");
+    }
+
+    #[test]
+    fn independently_resealed_forged_buffered_input_cord_refuses() {
+        let mut request = selected_request(true, 7);
+        let original = &request.plan.plots[0].plan;
+        let mut fragments = original.fragments.clone();
+        let fragment = &mut fragments[0];
+        let sink = fragment
+            .placements
+            .iter()
+            .find(|p| audio_io::is_buffered_placement(p))
+            .unwrap()
+            .placement_id
+            .clone();
+        let cord = fragment
+            .connections
+            .iter_mut()
+            .find(|c| c.sink_placement_id == sink)
+            .unwrap();
+        let old_id = cord.connection_id.clone();
+        let mut forged_id = old_id.as_str().to_owned();
+        let last = forged_id.pop().unwrap();
+        forged_id.push(if last == 'a' { 'b' } else { 'a' });
+        cord.connection_id = forged_id.into();
+        let new_id = cord.connection_id.clone();
+        for sign in &mut fragment.expected_sign {
+            if let conduit_core::ExpectedSign::ConnectionTerminal(id) = sign {
+                if *id == old_id {
+                    *id = new_id.clone();
+                }
+            }
+        }
+        for terminal in &mut fragment.expected_terminals {
+            if let conduit_core::ExpectedTerminal::ConnectionCompleted(id) = terminal {
+                if *id == old_id {
+                    *id = new_id.clone();
+                }
+            }
+        }
+        let forged = conduit_core::seal_plan_with_activation_entries(
+            conduit_core::PlotIdentity {
+                source_document_id: original.source_document_id.clone(),
+                checked_plot_id: original.checked_plot_id.clone(),
+                expanded_plot_id: original.expanded_plot_id.clone(),
+            },
+            original.completion_policy,
+            original.realization_backs.clone(),
+            original.activations.clone(),
+            fragments,
+        );
+        assert!(conduit_core::verify_plan(&forged));
+        assert_ne!(forged.plan_id, original.plan_id);
+        let mut plots = request.plan.plots.clone();
+        plots[0].plan = forged;
+        request.plan = conduit_body::BodyPlan::seal(&request.wake, plots).unwrap();
+        let error = prepare(request).err().expect("forged input Cord refused");
+        assert!(
+            error.contains("input Cord differs from selected Source"),
+            "{error:?}"
+        );
+    }
+
+    #[test]
     fn checked_body_start_refuses_missing_short_stale_foreign_or_unselected_render_capacity() {
         for case in [
             "missing",
@@ -676,6 +756,11 @@ mod checked_buffered_render {
             "unselected",
             "missing-source",
             "stale-source",
+            "duplicate",
+            "wrong-class",
+            "over-capacity",
+            "utilized",
+            "external",
         ] {
             let mut request = selected_request(case != "unselected", 7);
             match case {
@@ -690,9 +775,34 @@ mod checked_buffered_render {
                     .push(render_observation(&mut selected_request(true, 7)).clone()),
                 "missing-source" => request.source.clear(),
                 "stale-source" => request.source = request.source.replace("500000", "500001"),
+                "duplicate" => {
+                    let mut duplicate = render_observation(&mut request).clone();
+                    duplicate.unreserved_units -= 1;
+                    request.observations.push(duplicate);
+                }
+                "wrong-class" => render_observation(&mut request).class_id = "foreign/class".into(),
+                "over-capacity" => render_observation(&mut request).unreserved_units += 1,
+                "utilized" => render_observation(&mut request).utilized_units = 1,
+                "external" => request
+                    .externally_managed_plan_ids
+                    .push(request.plan.plots[0].plan.plan_id.clone()),
                 _ => unreachable!(),
             }
-            assert!(prepare(request).is_err(), "{case}");
+            let error = prepare(request).err().expect("refused before effects");
+            let expected = match case {
+                "missing" => "MissingObservation",
+                "short" => "Overcommitted",
+                "stale" | "foreign" => "StaleObservation",
+                "unselected" => "observation without selected local demand",
+                "missing-source" => "parse reviewed plot inventory: incomplete plot",
+                "stale-source" => "selected Source is absent or stale",
+                "duplicate" | "wrong-class" | "over-capacity" | "utilized" => {
+                    "observation is ambiguous or exceeds admitted capacity"
+                }
+                "external" => "requires the locally owned checked Body start",
+                _ => unreachable!(),
+            };
+            assert!(error.contains(expected), "{case}: {error:?}");
         }
     }
 }
