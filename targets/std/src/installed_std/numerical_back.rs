@@ -215,6 +215,19 @@ pub(super) fn admitted(gear: &PlannedGear) -> Result<NumericalRealizationBack, S
     let selected =
         PreparedNumericalRealization::from_property(property, &mut ExactNumericWork::new(WORK))
             .map_err(|why| format!("numeric certificate: {why:?}"))?;
+    validate_recorded_closed_numerical_offer(gear, &selected)?;
+    #[cfg(test)]
+    count_certification(2);
+    NumericalRealizationBack::prepare(gear, selected.algorithm())
+}
+/// Independently reconstruct the reviewed installed closed strategy and its
+/// exact recorded offer identity from an already decoded numerical certificate.
+/// This is pure evidence revalidation, not live Host advertisement/admission,
+/// resource possession, or permission to execute an historical artifact.
+pub fn validate_recorded_closed_numerical_offer(
+    gear: &PlannedGear,
+    selected: &PreparedNumericalRealization,
+) -> Result<(), String> {
     if selected.admitted_limb_work() > WORK {
         return Err("numeric selected admitted work exceeds host cap".into());
     }
@@ -224,7 +237,7 @@ pub(super) fn admitted(gear: &PlannedGear) -> Result<NumericalRealizationBack, S
         &mut ExactNumericWork::new(WORK),
     )?;
     demand
-        .admits(&request, &selected, &mut ExactNumericWork::new(WORK))
+        .admits(&request, selected, &mut ExactNumericWork::new(WORK))
         .map_err(|why| format!("numeric selected demand: {why:?}"))?;
     if PreparedNumericalRealization::closed_retained_payload_bound(
         selected.source(),
@@ -243,7 +256,17 @@ pub(super) fn admitted(gear: &PlannedGear) -> Result<NumericalRealizationBack, S
     )
     .map_err(|why| format!("numeric installed strategy: {why:?}"))?;
     let offer = offer(&expected)?;
-    if gear.capability_id != offer.capability_id
+    if gear.kind_id != offer.kind_id
+        || gear.kind_contract_revision != offer.kind_contract_revision
+        || gear.inputs != offer.inputs
+        || gear.outputs != offer.outputs
+        || gear.semantic_contract != offer.semantic_contract
+        || gear.host_calls != offer.host_calls
+        || !gear.resources.is_empty()
+        || !gear.authority.is_empty()
+        || gear.base.is_some()
+        || !gear.terminal_transductions.is_empty()
+        || gear.capability_id != offer.capability_id
         || gear.execution_profile_id != offer.implementation.execution_profile_id
         || gear.implementation_id != offer.implementation.implementation_id
         || gear.artifact_id != offer.implementation.artifact_id
@@ -252,9 +275,7 @@ pub(super) fn admitted(gear: &PlannedGear) -> Result<NumericalRealizationBack, S
     {
         return Err("planned numerical offer differs from initialized std Back".into());
     }
-    #[cfg(test)]
-    count_certification(2);
-    NumericalRealizationBack::prepare(gear, selected.algorithm())
+    Ok(())
 }
 fn budget(gear: &PlannedGear) -> Result<BackBudget, String> {
     let back = admitted(gear)?;

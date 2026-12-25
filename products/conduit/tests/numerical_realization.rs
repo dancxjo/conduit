@@ -872,7 +872,15 @@ fn one_authored_producer_selects_distinct_physical_realizations_for_direct_cords
                     rounding: Binary64Rounding::NearestTiesEven
                 }
             );
-            assert_ne!(cert.maximum_error(), ExactRational::ZERO);
+            // Independent exact arithmetic: 3/10 minus its nearest binary64
+            // denotation is exactly 1/90071992547409920, not the demand bound.
+            let expected = ExactRational::ratio(
+                1,
+                90071992547409920,
+                &mut ExactNumericWork::new(NUMERICAL_DEMAND_MAX_WORK),
+            )
+            .unwrap();
+            assert_eq!(cert.maximum_error(), expected);
             "Second"
         };
         let bytes = conduit_semantic_catalog::numerical_result_value(&cert)
@@ -898,6 +906,35 @@ fn independent_cord_unavailable_tolerance_or_width_refuses_before_play() {
             .expect_err("exact tolerance unavailable in Binary64");
     assert!(error.contains("ToleranceExceeded"), "{error}");
     assert!(output.is_empty());
+    // Use mathematically exact decimal thresholds surrounding the independently
+    // derived error, not a production-generated request or a float comparison.
+    for (literal, numerator, accepted) in [
+        ("0.000000000000000011", 11, false),
+        ("0.000000000000000012", 12, true),
+    ] {
+        let mut work = conduit_core::ExactNumericWork::new(conduit_core::NUMERICAL_DEMAND_MAX_WORK);
+        let expected =
+            conduit_core::ExactRational::ratio(numerator, 1_000_000_000_000_000_000, &mut work)
+                .unwrap();
+        assert_eq!(
+            conduit_core::MathematicalValue::parse_literal(literal, &mut work)
+                .unwrap()
+                .as_rational(),
+            Some(expected)
+        );
+        let source = independent_source().replace("0.000000000000001", literal);
+        let mut threshold_output = Vec::new();
+        let result = conduit::execute_hosted_plot(&source, &mut threshold_output);
+        if accepted {
+            assert!(result.is_ok());
+        } else {
+            let why = result
+                .map(|_| ())
+                .expect_err("threshold below exact represented difference");
+            assert!(why.contains("ToleranceExceeded"), "{why}");
+            assert!(threshold_output.is_empty());
+        }
+    }
     let width = independent_policy("inherited(empty)", "outward_i64");
     let source =
         consuming_source(&exact, Some(&width)).replace("value:0.3", "value:100000000000000000000");
@@ -1040,4 +1077,157 @@ fn fresh_split_routes_require_each_original_cord_and_its_exact_certified_value()
             String::from_utf8_lossy(&refused.stderr)
         );
     }
+
+    // Start with the actual broad completed Play. These adversarial artifacts
+    // are canonical reseals only, not a claim of their live execution.
+    let original_play: conduit_observatory::PlayArtifact =
+        serde_json::from_value(artifact["inventory"]["play"].clone()).unwrap();
+    let original_play_json = serde_json::to_string(&original_play).unwrap();
+    assert!(payload.starts_with(&format!("{{\"play\":{original_play_json},")));
+    for (name, reason) in [
+        (
+            "duplicate-capability",
+            "duplicate or unsupported physical numerical realization count",
+        ),
+        (
+            "rekeyed-placement",
+            "orphan or noncanonical numerical physical placement",
+        ),
+        (
+            "counterfeit-offer",
+            "planned numerical offer differs from initialized std Back",
+        ),
+        (
+            "false-source-span",
+            "changed authored producer or certificate",
+        ),
+    ] {
+        use conduit_core::*;
+        let mut altered_play = original_play.clone();
+        let mut fragments = original_play.plan.fragments.clone();
+        let indexes = fragments[0]
+            .placements
+            .iter()
+            .enumerate()
+            .filter(|(_, g)| g.kind_id.as_str() == conduit_semantic_catalog::NUMERICAL_REALIZE_KIND)
+            .map(|(i, _)| i)
+            .collect::<Vec<_>>();
+        let [first, second] = indexes.as_slice() else {
+            panic!("actual two physical producers")
+        };
+        let old_id = fragments[0].placements[*second].placement_id.clone();
+        let mut new_id = None;
+        match name {
+            "duplicate-capability" => {
+                fragments[0].placements[*second].capability_id =
+                    fragments[0].placements[*first].capability_id.clone()
+            }
+            "rekeyed-placement" => {
+                new_id = Some(PlacementId::from(
+                    "1111111111111111111111111111111111111111111111111111111111111111",
+                ))
+            }
+            "counterfeit-offer" => {
+                let forged = &mut fragments[0].placements[*second];
+                forged.capability_id = "counterfeit/numerical-offer@1".into();
+                forged.artifact_id = "counterfeit/numerical-artifact@1".into();
+                new_id = Some(conduit_planner::checked_placement_identity(
+                    &original_play.plan.checked_plot_id,
+                    &forged.gear_id,
+                    &forged.host_id,
+                    &forged.capability_id,
+                ));
+            }
+            _ => {
+                fragments[0].placements[*first].source_span = None;
+                fragments[0].placements[*second].source_span = None;
+            }
+        }
+        if let Some(ref new) = new_id {
+            assert_ne!(new, &old_id);
+            // Re-key every linked canonical placement field in the exact
+            // fragment, including startup/expected Sign/terminal references.
+            let encoded = serde_json::to_string(&fragments[0]).unwrap();
+            let changed = encoded.replace(
+                &format!("\"{}\"", old_id.as_str()),
+                &format!("\"{}\"", new.as_str()),
+            );
+            fragments[0] = serde_json::from_str(&changed).unwrap();
+            assert_eq!(fragments[0].placements[*second].placement_id, *new);
+            for report in &mut altered_play.play.placements {
+                if report.placement_id == old_id {
+                    report.placement_id = new.clone();
+                }
+            }
+        }
+        let plan = &original_play.plan;
+        altered_play.plan = seal_plan_with_activation_entries(
+            PlotIdentity {
+                source_document_id: plan.source_document_id.clone(),
+                checked_plot_id: plan.checked_plot_id.clone(),
+                expanded_plot_id: plan.expanded_plot_id.clone(),
+            },
+            plan.completion_policy,
+            plan.realization_backs.clone(),
+            plan.activations.clone(),
+            fragments,
+        );
+        altered_play.identity = bind_active_play(
+            &altered_play.plan.plan_id,
+            &altered_play.identity.host_id,
+            &altered_play.identity.boot_id,
+            altered_play.identity.play_sequence,
+        );
+        altered_play.play.plan_id = altered_play.plan.plan_id.clone();
+        altered_play.play.active_play_id = altered_play.identity.active_play_id.clone();
+        assert_ne!(altered_play.plan.plan_id, original_play.plan.plan_id);
+        assert_eq!(
+            altered_play.plan.source_document_id,
+            original_play.plan.source_document_id
+        );
+        assert_eq!(
+            altered_play.plan.checked_plot_id,
+            original_play.plan.checked_plot_id
+        );
+        assert_eq!(
+            altered_play.plan.expanded_plot_id,
+            original_play.plan.expanded_plot_id
+        );
+        conduit_observatory::validate_play_artifact(&altered_play).unwrap();
+        let mut changed = payload.replacen(
+            &original_play_json,
+            &serde_json::to_string(&altered_play).unwrap(),
+            1,
+        );
+        if let Some(ref new) = new_id {
+            changed = changed.replace(
+                &format!("\"producer\":\"{}\"", old_id.as_str()),
+                &format!("\"producer\":\"{}\"", new.as_str()),
+            );
+            let check: serde_json::Value = serde_json::from_str(&changed).unwrap();
+            assert!(check["routes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["producer"].as_str() == Some(new.as_str())));
+        }
+        let digest = serde_json::to_string(&semantic_digest(schema, changed.as_bytes())).unwrap();
+        let file = root.0.join(format!("{name}.json"));
+        fs::write(
+            &file,
+            format!(r#"{{"schema":"{schema}","inventory":{changed},"digest":{digest}}}"#),
+        )
+        .unwrap();
+        let refused = inspect(&file);
+        assert!(
+            !refused.status.success() && refused.stdout.is_empty(),
+            "{name}"
+        );
+        assert!(
+            String::from_utf8_lossy(&refused.stderr).contains(reason),
+            "{name}: {}",
+            String::from_utf8_lossy(&refused.stderr)
+        );
+    }
+    assert_eq!(fs::read_to_string(packet).unwrap(), original);
 }

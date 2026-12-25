@@ -343,7 +343,7 @@ pub fn plan_closed_numerical_alternatives(
 /// Independent sealed-fragment checks for the only supported duplicate authored
 /// Gear: two pure local physical realizations of the identical closed source.
 /// Full Source-to-Cord coverage is separately checked by the route inspector.
-pub(super) fn validate_split_fragment(fragment: &PlanFragment) -> Result<bool, PlannerError> {
+pub fn validate_split_fragment(fragment: &PlanFragment) -> Result<bool, PlannerError> {
     let numerical = || {
         fragment
             .placements
@@ -400,6 +400,8 @@ pub(super) fn validate_split_fragment(fragment: &PlanFragment) -> Result<bool, P
             || g.semantic_contract != first.semantic_contract
             || g.kind_contract_revision != first.kind_contract_revision
             || g.source_span != first.source_span
+            || g.terminal_transductions != first.terminal_transductions
+            || !g.terminal_transductions.is_empty()
             || g.inputs != first.inputs
             || !g.inputs.is_empty()
             || g.outputs != first.outputs
@@ -418,14 +420,13 @@ pub(super) fn validate_split_fragment(fragment: &PlanFragment) -> Result<bool, P
                 "physical numerical realizations do not preserve one unchanged pure source",
             ));
         }
-        let expected = crate::hash_string(&format!(
-            "placement:{}:{}:{}:{}",
-            fragment.checked_plot_id.as_str(),
-            g.gear_id.as_str(),
-            g.host_id.as_str(),
-            g.capability_id.as_str()
-        ));
-        if g.placement_id.as_str() != expected
+        let expected = crate::checked_placement_identity(
+            &fragment.checked_plot_id,
+            &g.gear_id,
+            &g.host_id,
+            &g.capability_id,
+        );
+        if g.placement_id != expected
             || !fragment
                 .connections
                 .iter()
@@ -454,6 +455,14 @@ pub(super) fn validate_split_fragment(fragment: &PlanFragment) -> Result<bool, P
             || consumer.base.is_some()
             || consumer.host_id != fragment.host_id
             || consumer.boot_id != fragment.boot_id
+            || consumer.offer_generation != fragment.offer_generation
+            || consumer.placement_id
+                != crate::checked_placement_identity(
+                    &fragment.checked_plot_id,
+                    &consumer.gear_id,
+                    &consumer.host_id,
+                    &consumer.capability_id,
+                )
             || fragment
                 .placements
                 .iter()

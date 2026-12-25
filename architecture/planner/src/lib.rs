@@ -89,7 +89,8 @@ mod incremental;
 mod locality;
 mod numerical_realization;
 pub use numerical_realization::routed::alternatives::{
-    closed_numerical_alternatives, plan_closed_numerical_alternatives, ClosedNumericalAlternatives,
+    closed_numerical_alternatives, plan_closed_numerical_alternatives, validate_split_fragment,
+    ClosedNumericalAlternatives,
 };
 pub use numerical_realization::routed::{
     resolve_numerical_consumers, validate_numerical_consumer_fragment, RoutedNumericalDemand,
@@ -615,6 +616,21 @@ fn state_lifetime(duration: &str, gear_id: &GearId) -> Result<StateLifetime, Pla
     }
 }
 
+/// Canonical physical placement identity, distinct from authored Gear identity.
+pub fn checked_placement_identity(
+    checked_plot: &conduit_core::CheckedPlotId,
+    gear: &GearId,
+    host: &HostId,
+    capability: &CapabilityId,
+) -> PlacementId {
+    PlacementId::from(hash_string(&format!(
+        "placement:{}:{}:{}:{}",
+        checked_plot.as_str(),
+        gear.as_str(),
+        host.as_str(),
+        capability.as_str()
+    )))
+}
 /// The canonical authored Cord identity never depends on its physical selected
 /// implementation, placement, Host, or Line. The independent Source replay uses
 /// the same reviewed identity law without manufacturing a new authored Gear.

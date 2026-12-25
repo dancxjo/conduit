@@ -109,6 +109,7 @@ mod native_source_dispatch;
 pub(crate) use native_source_dispatch::supports_with_adapters;
 mod fore_outputs;
 pub use committed_fore::{CommittedForeScope, CommittedForeValue};
+pub use numerical_back::validate_recorded_closed_numerical_offer;
 pub(crate) use numerical_back::{offers as numerical_offers, owns_offer as owns_numerical_offer};
 pub(crate) mod parsec_instruction_source_admission;
 pub(crate) mod parsec_instruction_source_back;

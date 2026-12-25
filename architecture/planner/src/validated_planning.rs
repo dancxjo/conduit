@@ -216,13 +216,12 @@ pub(crate) fn plan_borrowed_plot_with_split_numerical(
             }
             authority_bindings.sort();
 
-            let placement_id = PlacementId::from(hash_string(&format!(
-                "placement:{}:{}:{}:{}",
-                plot.checked_plot_id.as_str(),
-                gear.gear_id.as_str(),
-                host.host_id.as_str(),
-                capability.capability_id.as_str()
-            )));
+            let placement_id = checked_placement_identity(
+                plot.checked_plot_id,
+                &gear.gear_id,
+                &host.host_id,
+                &capability.capability_id,
+            );
             if choice == primary {
                 placement_lookup.insert(gear.gear_id.clone(), placement_id.clone());
             }

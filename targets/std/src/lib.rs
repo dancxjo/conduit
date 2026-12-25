@@ -177,6 +177,7 @@ pub mod hosted_wav_artifact;
 mod image_binding_tests;
 mod installed_std;
 pub use installed_std::hosted_frame_back::HostedFrameBack;
+pub use installed_std::validate_recorded_closed_numerical_offer;
 pub use installed_std::PreparedIndependentRecordingHistoryFace;
 pub mod llm_spoken_mask;
 #[cfg(all(
