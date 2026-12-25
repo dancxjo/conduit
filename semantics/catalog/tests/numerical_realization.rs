@@ -463,3 +463,60 @@ fn explicit_precision_rejects_cheaper_candidate_and_manual_override() {
     .unwrap();
     assert_eq!(legacy_policy, NumericalDemandPolicy::Inherited);
 }
+
+#[test]
+fn actual_connected_numerical_face_demand_gates_default_and_forced_placement() {
+    let mut startup = StartupCatalog::new();
+    let mut profiles = ProfileCatalog::new();
+    install_numerical_catalogs(&mut startup, &mut profiles).unwrap();
+    let source="plot main {\n producer: math/realize(request={value:0.3,maximum-error:1})\n consumer: face/numerical-result(label=\"Exact\",numerical-demand=precision-only(exact(empty)))\n producer.result >> consumer.input\n}\n";
+    let plot = conduit_plot::parse_with_startup(source, &startup, &profiles).unwrap();
+    let other = host(NumericalAlgorithm::ExactRational, "z-exact");
+    let mut host = host(NumericalAlgorithm::OutwardI64, "a-cheap");
+    host.capabilities.push(other.capabilities[0].clone());
+    host.capabilities.push(
+        BackOfferBuilder::new(
+            numerical_face_semantic_contract(),
+            Back {
+                capability_id: "proof/numerical-face".into(),
+                execution_profile_id: "proof/numerical-face".into(),
+                implementation_id: "proof/numerical-face".into(),
+                artifact_id: "proof/numerical-face".into(),
+                host_calls: vec![],
+                resource_requirements: vec![],
+                authority_requirements: vec![],
+            },
+        )
+        .build(),
+    );
+    let hosts = [host];
+    let choice = conduit_planner::default_placements(&plot, &hosts).unwrap();
+    let producer = plot
+        .gears
+        .iter()
+        .find(|g| g.kind_id.as_str() == NUMERICAL_REALIZE_KIND)
+        .unwrap();
+    assert_eq!(
+        choice.by_gear[&producer.gear_id].capability_id.as_str(),
+        "z-exact"
+    );
+    let bases = [BaseImplementationId::from("conduit.base/local@1")];
+    let plan = conduit_planner::plan(&plot, &hosts, &choice, &bases).unwrap();
+    assert!(verify_plan(&plan));
+    let verified =
+        conduit_planner::validate_numerical_consumer_fragment(&plan.fragments[0]).unwrap();
+    assert_eq!(verified.len(), 1);
+    assert_eq!(verified[0].cumulative_error, ExactRational::ZERO);
+    assert_eq!(verified[0].certified_error, ExactRational::ZERO);
+    let mut forced = choice;
+    forced
+        .by_gear
+        .get_mut(&producer.gear_id)
+        .unwrap()
+        .capability_id = "a-cheap".into();
+    let refusal = conduit_planner::plan(&plot, &hosts, &forced, &bases).unwrap_err();
+    assert!(
+        format!("{refusal:?}").contains("ToleranceExceeded"),
+        "{refusal:?}"
+    );
+}

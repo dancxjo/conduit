@@ -191,6 +191,39 @@ fn inspect_plan(bytes: &[u8]) -> Result<String, String> {
     for gear in numerical() {
         render_numerical_demand(gear, &mut report)?;
     }
+    let mut count = 0;
+    for fragment in &artifact.plan.fragments {
+        for gear in &fragment.placements {
+            if gear.kind_id.as_str() == conduit_semantic_catalog::NUMERICAL_FACE_KIND
+                && gear.kind_contract_revision.as_str() == "numeric-result/face@2"
+            {
+                let contract = conduit_semantic_catalog::numerical_face_semantic_contract();
+                if gear.semantic_contract != contract.semantic_contract()
+                    || gear.inputs != contract.inputs
+                    || gear.outputs != contract.outputs
+                {
+                    return Err(
+                        "numeric consuming Face differs from its checked demand Fore".into(),
+                    );
+                }
+                conduit_semantic_catalog::numerical_face_demand_configuration(
+                    &gear.configuration,
+                    &mut conduit_core::ExactNumericWork::new(
+                        conduit_core::NUMERICAL_DEMAND_MAX_WORK,
+                    ),
+                )?;
+            }
+        }
+        let verified = conduit_planner::validate_numerical_consumer_fragment(fragment)
+            .map_err(|why| why.to_string())?;
+        count += verified.len();
+        if count > 32 {
+            return Err("numerical consumer inspection exceeds 32 routed demands".into());
+        }
+        for evidence in verified {
+            writeln!(report,"numerical consumer demand verified consuming gear {} via Cord {} producer {} cumulative absolute limit {} independently certified error {} cumulative work {} certificate backing {} bytes",evidence.consumer.as_str(),evidence.connection_id.as_str(),evidence.producer.as_str(),numerical_ratio(evidence.cumulative_error),numerical_ratio(evidence.certified_error),evidence.admitted_work,evidence.admitted_backing).unwrap();
+        }
+    }
     Ok(report)
 }
 
@@ -237,24 +270,6 @@ fn render_numerical_demand(
     let maximum = demand
         .maximum_error(&request, &mut work)
         .map_err(|why| format!("numeric Plan demand: {why:?}"))?;
-    let ratio = |value: ExactRational| {
-        let (sign, magnitude) = if value.is_negative() {
-            ("-", value.negated())
-        } else {
-            ("", value)
-        };
-        if let Ok((n, d)) = magnitude.checked_unsigned_ratio() {
-            format!("{sign}{n}/{d}")
-        } else {
-            let mut bytes = [0; EXACT_RATIONAL_MAX_ENCODED_BYTES];
-            let n = value.encode(&mut bytes).expect("bounded exact rational");
-            let mut rendered = "canonical-rational:".to_string();
-            for byte in &bytes[..n] {
-                write!(rendered, "{byte:02x}").unwrap();
-            }
-            rendered
-        }
-    };
     let origin = match &demand {
         NumericalDemandPolicy::Inherited => "inherited checked request",
         NumericalDemandPolicy::Explicit(_) => "explicit refinement of checked request",
@@ -263,9 +278,9 @@ fn render_numerical_demand(
     writeln!(
         report,
         "  request absolute limit {} resolved absolute limit {} independently certified error {}",
-        ratio(request.maximum_error()),
-        ratio(maximum),
-        ratio(prepared.maximum_error())
+        numerical_ratio(request.maximum_error()),
+        numerical_ratio(maximum),
+        numerical_ratio(prepared.maximum_error())
     )
     .unwrap();
     writeln!(report,"  admitted work {} / {} (spent {}) certificate payload {} / {} bytes; overflow refuse; reproducibility canonical-certificate-replay (not cross-host execution or installed artifact verification)",prepared.admitted_limb_work(),demand.admitted_work(),prepared.spent_limb_work(),prepared.retained_payload_bytes(),demand.admitted_backing()).unwrap();
@@ -273,7 +288,11 @@ fn render_numerical_demand(
         let range = match explicit.range {
             NumericalRangeDemand::Unrestricted => "unrestricted".to_string(),
             NumericalRangeDemand::Represented { lower, upper } => {
-                format!("represented [{}..{}]", ratio(lower), ratio(upper))
+                format!(
+                    "represented [{}..{}]",
+                    numerical_ratio(lower),
+                    numerical_ratio(upper)
+                )
             }
             NumericalRangeDemand::DynamicInputDomain { .. } => {
                 return Err("unverified dynamic domain".into())
@@ -287,6 +306,26 @@ fn render_numerical_demand(
         .unwrap();
     }
     Ok(())
+}
+
+fn numerical_ratio(value: conduit_core::ExactRational) -> String {
+    use conduit_core::EXACT_RATIONAL_MAX_ENCODED_BYTES;
+    let (sign, magnitude) = if value.is_negative() {
+        ("-", value.negated())
+    } else {
+        ("", value)
+    };
+    if let Ok((n, d)) = magnitude.checked_unsigned_ratio() {
+        format!("{sign}{n}/{d}")
+    } else {
+        let mut bytes = [0; EXACT_RATIONAL_MAX_ENCODED_BYTES];
+        let n = value.encode(&mut bytes).expect("bounded exact rational");
+        let mut rendered = "canonical-rational:".to_string();
+        for byte in &bytes[..n] {
+            write!(rendered, "{byte:02x}").unwrap();
+        }
+        rendered
+    }
 }
 
 fn inspect_play(bytes: &[u8]) -> Result<String, String> {

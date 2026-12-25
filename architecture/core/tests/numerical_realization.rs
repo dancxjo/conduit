@@ -187,3 +187,97 @@ fn typed_demand_replays_a_closed_certificate_and_checks_its_actual_claims() {
         D::Certificate(R::SourceMismatch)
     );
 }
+
+#[test]
+fn cumulative_consumer_contracts_intersect_resources_range_and_representation() {
+    use conduit_core::*;
+    let request = Request::new(value("0.3"), Q::ONE).unwrap();
+    let make = |representation, rounding, range, precision, work, backing| {
+        NumericalDemandPolicy::Explicit(Box::new(NumericalConsumerDemand {
+            representation,
+            rounding,
+            range,
+            precision,
+            overflow: NumericalOverflowDemand::Refuse,
+            reproducibility: NumericalReproducibilityDemand::CanonicalCertificateReplay,
+            maximum_admitted_limb_work: work,
+            maximum_retained_payload_bytes: backing,
+        }))
+    };
+    let a = make(
+        NumericalRepresentationDemand::Any,
+        None,
+        NumericalRangeDemand::Represented {
+            lower: Q::ZERO,
+            upper: Q::ONE,
+        },
+        NumericalPrecisionDemand::Inherited,
+        2000000,
+        100000,
+    );
+    let b = make(
+        NumericalRepresentationDemand::ExactRational,
+        None,
+        NumericalRangeDemand::Represented {
+            lower: value("0.2").as_rational().unwrap(),
+            upper: value("0.4").as_rational().unwrap(),
+        },
+        NumericalPrecisionDemand::Exact,
+        1,
+        5000,
+    );
+    let combined = NumericalDemandPolicy::cumulative(&request, [&a, &b], &mut work()).unwrap();
+    assert_eq!(
+        combined.maximum_error(&request, &mut work()).unwrap(),
+        Q::ZERO
+    );
+    assert_eq!(combined.admitted_work(), 1);
+    assert_eq!(combined.admitted_backing(), 5000);
+    let prepared = Prepared::prepare(
+        request.source(),
+        Algorithm::ExactRational,
+        Q::ONE,
+        &mut ExactNumericWork::new(1),
+    )
+    .unwrap();
+    combined.admits(&request, &prepared, &mut work()).unwrap();
+    let c = make(
+        NumericalRepresentationDemand::Binary64,
+        None,
+        NumericalRangeDemand::Unrestricted,
+        NumericalPrecisionDemand::Inherited,
+        2000000,
+        100000,
+    );
+    assert_eq!(
+        NumericalDemandPolicy::cumulative(&request, [&b, &c], &mut work()).unwrap_err(),
+        NumericalDemandRefusal::IncompatibleRepresentation
+    );
+    let d = make(
+        NumericalRepresentationDemand::Any,
+        None,
+        NumericalRangeDemand::Represented {
+            lower: Q::from_i128(2),
+            upper: Q::from_i128(3),
+        },
+        NumericalPrecisionDemand::Inherited,
+        2000000,
+        100000,
+    );
+    assert_eq!(
+        NumericalDemandPolicy::cumulative(&request, [&a, &d], &mut work()).unwrap_err(),
+        NumericalDemandRefusal::IncompatibleRange
+    );
+    let e = make(
+        NumericalRepresentationDemand::Any,
+        Some(Binary64Rounding::NearestTiesEven),
+        NumericalRangeDemand::Unrestricted,
+        NumericalPrecisionDemand::Inherited,
+        2000000,
+        100000,
+    );
+    assert_eq!(
+        NumericalDemandPolicy::cumulative(&request, [&b, &e], &mut work()).unwrap_err(),
+        NumericalDemandRefusal::IncompatibleRounding
+    );
+}

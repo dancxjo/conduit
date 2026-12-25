@@ -79,7 +79,7 @@ pub fn select_realization_with_costs<'a>(
     inputs: CostSelectionInputs<'a, '_>,
     work: &mut ExactNumericWork,
 ) -> Result<CostRealizationSelection<'a>, CostSelectionError> {
-    select_candidates(demand, inputs, work, None)
+    select_candidates(demand, inputs, work, None, None)
 }
 
 // Only the global search can defer deadline admission until Plan sealing.
@@ -88,6 +88,7 @@ pub(super) fn select_candidates<'a>(
     inputs: CostSelectionInputs<'a, '_>,
     work: &mut ExactNumericWork,
     deadline: Option<&super::global_planning::DeadlineGate>,
+    routed: Option<&crate::RoutedNumericalDemand>,
 ) -> Result<CostRealizationSelection<'a>, CostSelectionError> {
     let initial_work = work.spent();
     let initial_budget = work.remaining();
@@ -184,13 +185,14 @@ pub(super) fn select_candidates<'a>(
         // a payload larger than its queue's entire byte extent.
         requirements.minimum_queue_bytes = requirements.minimum_queue_bytes.max(largest as u32);
     }
-    let mut realization = crate::select_realization_with_characteristics_account(
+    let mut realization = crate::characteristics::select_realization_with_characteristics_routed(
         demand.class().gear(),
         inputs.hosts,
         inputs.advertisements,
         &requirements,
         &observations,
         inputs.tie_policy,
+        routed,
     )
     .map_err(CostSelectionError::HardAdmission)?;
     let admitted = realization

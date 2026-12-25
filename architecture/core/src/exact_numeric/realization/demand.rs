@@ -3,6 +3,11 @@ use super::*;
 mod codec;
 
 pub const NUMERICAL_DEMAND_KEY: &str = "numerical-demand";
+/// Checked law marker: a declared requirement belongs to the producer of this
+/// consuming Gear's sole direct Value input, not to a fabricated local offer.
+pub fn numerical_consumer_demand_profile() -> crate::KindId {
+    crate::kind_id("numeric/consumer-demand@1")
+}
 pub const NUMERICAL_DEMAND_MAX_WORK: u64 = 100_000_000;
 pub const NUMERICAL_DEMAND_MAX_BACKING: usize = 2_000_000;
 pub const NUMERICAL_DEMAND_MAX_BYTES: u32 = 8192;
@@ -94,6 +99,9 @@ pub enum NumericalDemandRefusal {
     Rounding,
     InvalidPolicy,
     ConflictingPrecision,
+    IncompatibleRepresentation,
+    IncompatibleRounding,
+    IncompatibleRange,
     Work,
     Backing,
     Certificate(NumericalRealizationRefusal),
@@ -106,6 +114,93 @@ impl From<ExactNumericRefusal> for NumericalDemandRefusal {
 }
 
 impl NumericalDemandPolicy {
+    /// Cumulative hard constraints on one realized value. This is intersection,
+    /// not negotiation or a per-Cord alternative realization. Original policies
+    /// stay in their checked configurations; this is only the admission view.
+    #[inline(never)]
+    pub fn cumulative<'a>(
+        requested: &NumericalRealizationRequest,
+        policies: impl IntoIterator<Item = &'a Self>,
+        work: &mut ExactNumericWork,
+    ) -> Result<Self, NumericalDemandRefusal> {
+        use NumericalDemandRefusal as R;
+        use NumericalRepresentationDemand as F;
+        let mut explicit = false;
+        let mut maximum = requested.maximum_error();
+        let mut representation = F::Any;
+        let mut rounding = None;
+        let mut range: Option<(ExactRational, ExactRational)> = None;
+        let mut maximum_work = NUMERICAL_DEMAND_MAX_WORK;
+        let mut maximum_backing = NUMERICAL_DEMAND_MAX_BACKING;
+        for policy in policies {
+            let Self::Explicit(demand) = policy else {
+                continue;
+            };
+            explicit = true;
+            let required = demand.maximum_error(requested, work)?;
+            if required.checked_compare(maximum, work)?.is_lt() {
+                maximum = required;
+            }
+            if demand.representation != F::Any {
+                if representation != F::Any && representation != demand.representation {
+                    return Err(R::IncompatibleRepresentation);
+                }
+                representation = demand.representation;
+            }
+            if let Some(required) = demand.rounding {
+                if rounding.is_some_and(|mode| mode != required) {
+                    return Err(R::IncompatibleRounding);
+                }
+                rounding = Some(required);
+            }
+            if let NumericalRangeDemand::Represented { lower, upper } = demand.range {
+                range = Some(match range {
+                    None => (lower, upper),
+                    Some((prior_lower, prior_upper)) => {
+                        let lower = if lower.checked_compare(prior_lower, work)?.is_gt() {
+                            lower
+                        } else {
+                            prior_lower
+                        };
+                        let upper = if upper.checked_compare(prior_upper, work)?.is_lt() {
+                            upper
+                        } else {
+                            prior_upper
+                        };
+                        if lower.checked_compare(upper, work)?.is_gt() {
+                            return Err(R::IncompatibleRange);
+                        }
+                        (lower, upper)
+                    }
+                });
+            }
+            maximum_work = maximum_work.min(policy.admitted_work());
+            maximum_backing = maximum_backing.min(policy.admitted_backing());
+        }
+        if rounding.is_some()
+            && matches!(
+                representation,
+                F::ExactRational | F::OutwardI64 | F::FixedPoint
+            )
+        {
+            return Err(R::IncompatibleRounding);
+        }
+        if !explicit {
+            return Ok(Self::Inherited);
+        }
+        Ok(Self::Explicit(Box::new(NumericalConsumerDemand {
+            precision: NumericalPrecisionDemand::Absolute(maximum),
+            representation,
+            rounding,
+            range: range.map_or(NumericalRangeDemand::Unrestricted, |(lower, upper)| {
+                NumericalRangeDemand::Represented { lower, upper }
+            }),
+            overflow: NumericalOverflowDemand::Refuse,
+            reproducibility: NumericalReproducibilityDemand::CanonicalCertificateReplay,
+            maximum_admitted_limb_work: maximum_work,
+            maximum_retained_payload_bytes: maximum_backing,
+        })))
+    }
     pub fn admitted_work(&self) -> u64 {
         match self {
             Self::Inherited => NUMERICAL_DEMAND_MAX_WORK,
@@ -315,6 +410,9 @@ impl From<NumericalDemandRefusal> for NumericalRealizationRefusal {
             D::Backing => Self::DemandBacking,
             D::InvalidPolicy => Self::DemandInvalidPolicy,
             D::ConflictingPrecision => Self::DemandConflictingPrecision,
+            D::IncompatibleRepresentation => Self::DemandIncompatibleRepresentation,
+            D::IncompatibleRounding => Self::DemandIncompatibleRounding,
+            D::IncompatibleRange => Self::DemandIncompatibleRange,
         }
     }
 }

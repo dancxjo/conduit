@@ -242,3 +242,78 @@ fn changed_canonical_consumer_policy_cannot_reuse_the_prior_selected_receipt() {
     assert!(why.contains("ToleranceExceeded"), "{why}");
     assert!(budget(&changed).is_err());
 }
+
+#[test]
+fn actual_resealed_consuming_fore_cannot_admit_old_numeric_result() {
+    use crate::host_execution::scalar_tape_fixture::{NoTimer, Outputs};
+    let ordinary="plot main {\n value: math/realize(request={value:0.3,maximum-error:0.000000000000001})\n show: face/numerical-result(\"Display\")\n value.result >> show.input\n}.\n";
+    let strict = ordinary.replace(
+        "face/numerical-result(\"Display\")",
+        "face/numerical-result(label=\"Display\",numerical-demand=precision-only(exact(empty)))",
+    );
+    let mut startup = conduit_plot::StartupCatalog::new();
+    let mut profiles = conduit_plot::ProfileCatalog::new();
+    conduit_semantic_catalog::install_numerical_catalogs(&mut startup, &mut profiles).unwrap();
+    let expand = |source: &str| {
+        let document = conduit_plot::check_syntax_document(
+            &conduit_plot::parse_syntax_document(source),
+            &startup,
+        )
+        .unwrap();
+        conduit_plot::expand_canonical_plot(&document, "main", &profiles).unwrap()
+    };
+    let plot = expand(ordinary);
+    let strict = expand(&strict);
+    let mut host = crate::StdHost::new();
+    host.prepare_numerical_realizations(&plot).unwrap();
+    let hosts = [host.advertisement().clone()];
+    let choices = conduit_planner::default_expanded_placements(&plot, &hosts).unwrap();
+    let plan = conduit_planner::plan_expanded_canonical(
+        &plot,
+        &hosts,
+        &choices,
+        &[BaseImplementationId::from("conduit.base/local@1")],
+    )
+    .unwrap();
+    let mut fragment = plan.fragments[0].clone();
+    let producer = fragment
+        .placements
+        .iter()
+        .find(|g| g.kind_id.as_str() == NUMERICAL_REALIZE_KIND)
+        .unwrap();
+    assert_eq!(producer.implementation_id.as_str(), FLOAT);
+    let face = fragment
+        .placements
+        .iter_mut()
+        .find(|g| g.kind_id.as_str() == conduit_semantic_catalog::NUMERICAL_FACE_KIND)
+        .unwrap();
+    let checked = strict
+        .gears
+        .iter()
+        .find(|g| g.kind_id.as_str() == conduit_semantic_catalog::NUMERICAL_FACE_KIND)
+        .unwrap();
+    face.configuration.clone_from(&checked.configuration);
+    let plan = seal_plan_with_completion(
+        PlotIdentity {
+            source_document_id: plan.source_document_id,
+            checked_plot_id: plan.checked_plot_id,
+            expanded_plot_id: plan.expanded_plot_id,
+        },
+        plan.completion_policy,
+        vec![fragment],
+    );
+    assert!(verify_plan(&plan));
+    let mut outputs = Outputs(Vec::new());
+    let mut output = Vec::new();
+    let error = host
+        .run_external_plot_to(
+            plan.fragments[0].clone(),
+            &[],
+            &mut outputs,
+            &mut output,
+            &mut NoTimer,
+        )
+        .expect_err("original offer cannot meet the changed consuming Fore");
+    assert!(error.contains("ToleranceExceeded"), "{error}");
+    assert!(outputs.0.is_empty() && output.is_empty());
+}

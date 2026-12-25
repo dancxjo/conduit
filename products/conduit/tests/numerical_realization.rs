@@ -548,3 +548,196 @@ fn fresh_inspector_replays_the_sealed_demand_and_refuses_resealed_false_claim() 
         String::from_utf8_lossy(&inspected.stderr)
     );
 }
+
+fn consuming_source(first: &str, second: Option<&str>) -> String {
+    let second=second.map_or_else(String::new,|policy|format!(" second: face/numerical-result(label=\"Second\",numerical-demand={policy})\n value.result >> second.input\n"));
+    format!("plot main {{\n value: math/realize(request={{value:0.3,maximum-error:1}})\n first: face/numerical-result(label=\"First\",numerical-demand={first})\n value.result >> first.input\n{second}}}.\n")
+}
+#[test]
+fn ordinary_consuming_fores_select_one_cumulative_realization_without_producer_knobs() {
+    use conduit_core::*;
+    let source = consuming_source(
+        "precision-only(exact(empty))",
+        Some("precision-only(absolute(0.000000000000001))"),
+    );
+    let mut output = vec![];
+    let execution = conduit::execute_hosted_plot(&source, &mut output).unwrap();
+    assert!(verify_plan(&execution.plan));
+    let [fragment] = execution.plan.fragments.as_slice() else {
+        panic!("local actual fragment")
+    };
+    let producers = fragment
+        .placements
+        .iter()
+        .filter(|g| g.kind_id.as_str() == conduit_semantic_catalog::NUMERICAL_REALIZE_KIND)
+        .collect::<Vec<_>>();
+    assert_eq!(producers.len(), 1);
+    let producer = producers[0];
+    let cert = PreparedNumericalRealization::from_property(
+        &producer.realization_properties[0],
+        &mut ExactNumericWork::new(NUMERICAL_DEMAND_MAX_WORK),
+    )
+    .unwrap();
+    assert_eq!(cert.algorithm(), NumericalAlgorithm::ExactRational);
+    let (_, own) = conduit_semantic_catalog::numerical_realize_configuration(
+        producer.kind_contract_revision.as_str(),
+        &producer.configuration,
+        &mut ExactNumericWork::new(NUMERICAL_DEMAND_MAX_WORK),
+    )
+    .unwrap();
+    assert_eq!(own, NumericalDemandPolicy::Inherited);
+    let verified = conduit_planner::validate_numerical_consumer_fragment(fragment).unwrap();
+    assert_eq!(verified.len(), 2);
+    assert!(verified.iter().all(|v| v.producer == producer.gear_id
+        && v.cumulative_error == ExactRational::ZERO
+        && v.certified_error == ExactRational::ZERO));
+    let presented=execution.observations.iter().filter(|o|matches!(&o.kind,ObservationKind::ValuePresented{value,..} if value.encoded==conduit_semantic_catalog::numerical_result_value(&cert).unwrap().canonical_bytes().unwrap())).count();
+    assert_eq!(presented, 2);
+}
+
+#[test]
+fn conflicting_consuming_fores_and_missing_direct_route_refuse_before_play() {
+    let policy = |family: &str, range: &str| {
+        format!("explicit({{precision:inherited(empty),range:{range},representation:{family}(empty),rounding:any(empty),overflow:refuse(empty),reproducibility:canonical-certificate-replay(empty),budget:{{work:100000000,backing:2000000}}}})")
+    };
+    for (first, second, reason) in [
+        (
+            policy("exact_rational", "unrestricted(empty)"),
+            policy("binary64", "unrestricted(empty)"),
+            "IncompatibleRepresentation",
+        ),
+        (
+            policy("any", "represented({lower:0,upper:1})"),
+            policy("any", "represented({lower:2,upper:3})"),
+            "IncompatibleRange",
+        ),
+    ] {
+        let mut output = vec![];
+        let error =
+            conduit::execute_hosted_plot(&consuming_source(&first, Some(&second)), &mut output)
+                .map(|_| ())
+                .expect_err("empty intersection");
+        assert!(error.contains(reason), "{error}");
+        assert!(output.is_empty());
+    }
+    let source="plot main {\n consumer: face/numerical-result(label=\"Exact\",numerical-demand=precision-only(exact(empty)))\n}.\n";
+    let mut output = vec![];
+    let error = conduit::execute_hosted_plot(source, &mut output)
+        .map(|_| ())
+        .expect_err("unbound consuming requirement");
+    assert!(error.contains("unbound explicit consumer input"), "{error}");
+    assert!(output.is_empty());
+}
+
+#[test]
+fn fresh_inspector_replays_actual_routed_consumer_and_refuses_resealed_missing_cord() {
+    use conduit_core::*;
+    use std::{fs, process::Command};
+    let root = std::env::temp_dir().join(format!(
+        "conduit-routed-demand-inspect-{}",
+        std::process::id()
+    ));
+    fs::create_dir(&root).unwrap();
+    struct Scratch(std::path::PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let root = Scratch(root);
+    let source = root.0.join("main.conduit");
+    let artifacts = root.0.join("artifacts");
+    fs::write(
+        &source,
+        consuming_source("precision-only(exact(empty))", None),
+    )
+    .unwrap();
+    let binary = env!("CARGO_BIN_EXE_conduit");
+    let result = Command::new(binary)
+        .arg("run")
+        .arg(&source)
+        .arg("--artifacts")
+        .arg(&artifacts)
+        .args(["--routed-bytes", "67108864"])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let path = fs::read_dir(&artifacts)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| {
+            p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("plan-")
+        })
+        .unwrap();
+    let inspected = Command::new(binary)
+        .arg("inspect")
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(
+        inspected.status.success(),
+        "{}",
+        String::from_utf8_lossy(&inspected.stderr)
+    );
+    let rendered = String::from_utf8(inspected.stdout).unwrap();
+    assert!(
+        rendered.contains("numerical consumer demand verified consuming gear main/first via Cord")
+            && rendered.contains("cumulative absolute limit 0/1 independently certified error 0/1"),
+        "{rendered}"
+    );
+    let original: conduit_observatory::PlanArtifact =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let old = original.plan;
+    let mut fragments = old.fragments.clone();
+    let [fragment] = fragments.as_mut_slice() else {
+        panic!("one local fragment")
+    };
+    let id = fragment
+        .placements
+        .iter()
+        .find(|g| g.kind_id.as_str() == conduit_semantic_catalog::NUMERICAL_FACE_KIND)
+        .unwrap()
+        .placement_id
+        .clone();
+    fragment
+        .connections
+        .retain(|cord| cord.sink_placement_id != id);
+    let changed = seal_plan_with_activation_entries(
+        PlotIdentity {
+            source_document_id: old.source_document_id,
+            checked_plot_id: old.checked_plot_id,
+            expanded_plot_id: old.expanded_plot_id,
+        },
+        old.completion_policy,
+        old.realization_backs,
+        old.activations,
+        fragments,
+    );
+    assert!(verify_plan(&changed));
+    let altered = conduit_observatory::PlanArtifact {
+        schema: conduit_observatory::PLAN_ARTIFACT_SCHEMA.into(),
+        plan: changed,
+    };
+    conduit_observatory::validate_plan_artifact(&altered).unwrap();
+    let file = root.0.join("missing-cord.json");
+    fs::write(&file, serde_json::to_vec(&altered).unwrap()).unwrap();
+    let inspected = Command::new(binary)
+        .arg("inspect")
+        .arg(file)
+        .output()
+        .unwrap();
+    assert!(!inspected.status.success());
+    assert!(inspected.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&inspected.stderr).contains("consumer Cord missing"),
+        "{}",
+        String::from_utf8_lossy(&inspected.stderr)
+    );
+}

@@ -10,6 +10,7 @@ pub(crate) fn default_placements_unvalidated(
     connections: &[CheckedConnection],
     hosts: &[HostAdvertisement],
 ) -> Result<PlacementChoices, PlannerError> {
+    let demands = crate::resolve_numerical_consumers(gears, connections)?;
     if quantity_selection::needed(gears, hosts) {
         return quantity_selection::select(gears, connections, hosts);
     }
@@ -33,6 +34,12 @@ pub(crate) fn default_placements_unvalidated(
             crate::language_coverage::filter_candidates(gear, candidates, |candidate| {
                 (candidate.1, candidate.2)
             })?;
+        candidates = crate::numerical_realization::routed::filter_routed(
+            gear,
+            candidates,
+            |c| (c.1, c.2),
+            &demands,
+        )?;
         candidates.retain(|(_, host, offer)| {
             selected_counts
                 .get(&(host.host_id.clone(), offer.capability_id.clone()))

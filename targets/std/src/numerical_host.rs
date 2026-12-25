@@ -30,6 +30,16 @@ impl StdHost {
         plot: &ExpandedCanonicalPlot,
         each: Option<conduit_core::CapabilityOffer>,
     ) -> Result<(), String> {
+        let routed_marker = conduit_core::numerical_consumer_demand_profile();
+        let has_consumer=plot.gears.iter().any(|gear|gear.semantic_contract.laws.iter().any(|law|matches!(law,conduit_core::KindSemanticLaw::RealizationRequirement{property_profile,..} if *property_profile==routed_marker)));
+        let routed = if has_consumer {
+            plot.validate_expansion()
+                .map_err(|why| format!("numeric consumer Source identity: {why}"))?;
+            conduit_planner::resolve_numerical_consumers(&plot.gears, &plot.connections)
+                .map_err(|why| why.to_string())?
+        } else {
+            std::collections::BTreeMap::new()
+        };
         let gears = plot
             .gears
             .iter()
@@ -119,8 +129,10 @@ impl StdHost {
         {
             return Err("std numerical source preparation exceeds 32 instances".into());
         }
-        plot.validate_expansion()
-            .map_err(|why| format!("numeric source identity: {why}"))?;
+        if !has_consumer {
+            plot.validate_expansion()
+                .map_err(|why| format!("numeric source identity: {why}"))?;
+        }
         self.kernel_resources.require_reference_reconfiguration()?;
         if !self.kernel_resources.is_idle() {
             return Err("numeric offers cannot change active reservations".into());
@@ -144,9 +156,13 @@ impl StdHost {
                 &gear.configuration,
                 &mut ExactNumericWork::new(100_000_000),
             )?;
+            let cumulative = routed
+                .get(&gear.gear_id)
+                .map(|r| r.policy())
+                .unwrap_or(&demand);
             advertisement
                 .capabilities
-                .extend(installed_std::numerical_offers(&request, &demand)?);
+                .extend(installed_std::numerical_offers(&request, cumulative)?);
         }
         for gear in ieee_gears {
             conduit_semantic_catalog::ieee_binary64_configuration(

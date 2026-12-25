@@ -7,6 +7,7 @@ use conduit_core::{
     NUMERICAL_DEMAND_KEY,
 };
 use conduit_plot::CheckedGear;
+pub(crate) mod routed;
 
 pub(crate) const VERIFICATION_WORK: u64 = 100_000_000;
 pub(crate) fn is_profile(profile: &conduit_core::KindId) -> bool {
@@ -18,11 +19,19 @@ struct Requests {
 }
 #[inline(never)]
 fn requests(gear: &CheckedGear) -> Result<Requests, PlannerError> {
+    parse_requests(&gear.gear_id, &gear.semantic_contract, &gear.configuration)
+}
+#[inline(never)]
+fn parse_requests(
+    id: &conduit_core::GearId,
+    contract: &conduit_core::KindSemanticContract,
+    configuration: &[conduit_core::ConfigurationEntry],
+) -> Result<Requests, PlannerError> {
     let mut result = Requests {
         legacy: Vec::new(),
         demand: None,
     };
-    for law in &gear.semantic_contract.laws {
+    for law in &contract.laws {
         let KindSemanticLaw::RealizationRequirement {
             property_profile,
             configuration_key,
@@ -33,8 +42,7 @@ fn requests(gear: &CheckedGear) -> Result<Requests, PlannerError> {
         if !is_profile(property_profile) {
             continue;
         }
-        let request = gear
-            .configuration
+        let request = configuration
             .iter()
             .find(|entry| entry.key == *configuration_key)
             .and_then(|entry| match &entry.value {
@@ -44,14 +52,14 @@ fn requests(gear: &CheckedGear) -> Result<Requests, PlannerError> {
             .ok_or_else(|| {
                 PlannerError::InvalidHardRealizationRequirement(format!(
                     "gear '{}' lacks its typed numerical request",
-                    gear.gear_id.as_str()
+                    id.as_str()
                 ))
             })?;
         if configuration_key == NUMERICAL_DEMAND_KEY {
             if result.demand.is_some() {
                 return Err(PlannerError::InvalidHardRealizationRequirement(format!(
                     "gear '{}' has duplicate numerical demand",
-                    gear.gear_id.as_str()
+                    id.as_str()
                 )));
             }
             result.demand = Some(
@@ -62,7 +70,7 @@ fn requests(gear: &CheckedGear) -> Result<Requests, PlannerError> {
                 .map_err(|why| {
                     PlannerError::InvalidHardRealizationRequirement(format!(
                         "gear '{}' has invalid numerical demand: {why:?}",
-                        gear.gear_id.as_str()
+                        id.as_str()
                     ))
                 })?,
             );
@@ -75,7 +83,7 @@ fn requests(gear: &CheckedGear) -> Result<Requests, PlannerError> {
         .map_err(|why| {
             PlannerError::InvalidHardRealizationRequirement(format!(
                 "gear '{}' has invalid numerical requirements: {why:?}",
-                gear.gear_id.as_str()
+                id.as_str()
             ))
         })?;
         result.legacy.push(request);
@@ -84,7 +92,7 @@ fn requests(gear: &CheckedGear) -> Result<Requests, PlannerError> {
         let [request] = result.legacy.as_slice() else {
             return Err(PlannerError::InvalidHardRealizationRequirement(format!(
                 "gear '{}' requires one exact source request for numerical demand",
-                gear.gear_id.as_str()
+                id.as_str()
             )));
         };
         demand
@@ -92,7 +100,7 @@ fn requests(gear: &CheckedGear) -> Result<Requests, PlannerError> {
             .map_err(|why| {
                 PlannerError::InvalidHardRealizationRequirement(format!(
                     "gear '{}' has invalid numerical demand: {why:?}",
-                    gear.gear_id.as_str()
+                    id.as_str()
                 ))
             })?;
     }

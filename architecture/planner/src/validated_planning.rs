@@ -82,6 +82,12 @@ pub(crate) fn plan_borrowed_plot_with_connection_limits(
         .map(|host| (host.host_id.clone(), host))
         .collect::<BTreeMap<_, _>>();
 
+    crate::numerical_realization::routed::validate_routed_placements(
+        plot.gears,
+        plot.connections,
+        hosts,
+        placements,
+    )?;
     crate::language_coverage::validate_placements(plot.gears, hosts, placements)?;
     for host in hosts {
         validate_host_resources(host)?;

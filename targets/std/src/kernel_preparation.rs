@@ -41,6 +41,8 @@ fn validate_exact_profile(
     fragment: &PlanFragment,
 ) -> Result<(), String> {
     exact_profile::validate_exact_profile(advertisement, fragment)?;
+    conduit_planner::validate_numerical_consumer_fragment(fragment)
+        .map_err(|why| why.to_string())?;
     crate::installed_std::validate_enclosure_comparison_fragment(fragment)
 }
 

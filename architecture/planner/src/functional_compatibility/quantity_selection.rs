@@ -60,6 +60,7 @@ fn contract(offer: &CapabilityOffer) -> Result<QuantityWireContract, PlannerErro
 fn rows<'a>(
     gears: &[CheckedGear],
     hosts: &'a [HostAdvertisement],
+    demands: &crate::RoutedNumericalDemands,
 ) -> Result<Vec<Vec<Candidate<'a>>>, PlannerError> {
     let mut rows = Vec::with_capacity(gears.len());
     let mut count = 0usize;
@@ -78,6 +79,12 @@ fn rows<'a>(
         }
         let mut candidates =
             crate::language_coverage::filter_candidates(gear, candidates, |c| (c.1, c.2))?;
+        candidates = crate::numerical_realization::routed::filter_routed(
+            gear,
+            candidates,
+            |c| (c.1, c.2),
+            demands,
+        )?;
         candidates.sort_by_key(|(host_index, _, offer)| {
             (
                 crate::functional_compatibility::retention_rank(gear, offer),
@@ -149,7 +156,8 @@ pub(super) fn select(
     if connections.len() > MAXIMUM_CONNECTIONS {
         return Err(limit("connections"));
     }
-    let rows = rows(gears, hosts)?;
+    let demands = crate::resolve_numerical_consumers(gears, connections)?;
+    let rows = rows(gears, hosts, &demands)?;
     let edges = edges(gears, connections)?;
     search(gears, &rows, &edges, MAXIMUM_ATTEMPTS)
 }

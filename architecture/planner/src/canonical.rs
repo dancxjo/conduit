@@ -155,6 +155,7 @@ pub fn plan_expanded_canonical_with_selected_realizations(
         .map_err(|error| PlannerError::InvalidPlotIdentity(error.to_string()))?;
     let placements = crate::characteristics::select_characteristic_placements(
         &plot.gears,
+        &plot.connections,
         selection.hosts,
         selection.requirements,
         selection.advertisements,

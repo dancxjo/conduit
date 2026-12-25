@@ -57,6 +57,9 @@ pub enum NumericalRealizationRefusal {
     DemandBacking,
     DemandInvalidPolicy,
     DemandConflictingPrecision,
+    DemandIncompatibleRepresentation,
+    DemandIncompatibleRounding,
+    DemandIncompatibleRange,
 }
 impl From<Binary64AlgorithmRefusal> for NumericalRealizationRefusal {
     fn from(value: Binary64AlgorithmRefusal) -> Self {

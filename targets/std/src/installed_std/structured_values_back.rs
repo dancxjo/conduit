@@ -178,8 +178,12 @@ fn validate_face(placement: &PlannedGear) -> Result<(), String> {
     let [input] = placement.inputs.as_slice() else {
         return Err("structured face requires one input".into());
     };
-    let exact_front = if placement.kind_id == kind_id(conduit_semantic_catalog::NUMERICAL_FACE_KIND)
-    {
+    let numerical = placement.kind_id == kind_id(conduit_semantic_catalog::NUMERICAL_FACE_KIND);
+    let exact_front = if numerical {
+        conduit_semantic_catalog::numerical_face_demand_configuration(
+            &placement.configuration,
+            &mut conduit_core::ExactNumericWork::new(conduit_core::NUMERICAL_DEMAND_MAX_WORK),
+        )?;
         let contract = conduit_semantic_catalog::numerical_face_semantic_contract();
         placement.kind_contract_revision == contract.kind_contract_revision
             && placement.inputs == contract.inputs
@@ -209,7 +213,7 @@ fn validate_face(placement: &PlannedGear) -> Result<(), String> {
         || placement.host_calls[0].target_kind.as_ref()
             != Some(&kind_id(conduit_semantic_catalog::STRUCTURED_FACE_TARGET))
         || placement.resources.len() != 1
-        || placement.configuration.len() != 1
+        || placement.configuration.len() != if numerical { 2 } else { 1 }
     {
         return Err("planned structured face differs from its installation".into());
     }

@@ -155,6 +155,8 @@ fn plan_global<'a>(
     } else {
         None
     };
+    let demands = crate::resolve_numerical_consumers(&plot.gears, &plot.connections)
+        .map_err(|why| R::Candidate(CostSelectionError::HardAdmission(why.into())))?;
     let mut grids = Vec::with_capacity(plot.gears.len());
     let mut plain_requirements = BTreeMap::new();
     for (gear, operation) in plot.gears.iter().zip(inputs.operations) {
@@ -176,6 +178,7 @@ fn plan_global<'a>(
             },
             work,
             deadline.as_deref(),
+            demands.get(&gear.gear_id),
         )
         .map_err(R::Candidate)?;
         let ignore = operation.unavailable == UnavailableCostPolicy::IgnoreCostsIfIncomplete
