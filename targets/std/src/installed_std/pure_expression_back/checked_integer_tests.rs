@@ -116,3 +116,25 @@ fn installed_native_profile_rechecks_declarations_and_both_value_boundaries() {
     placement.execution_profile_id = CHECKED_PROFILE.into();
     assert!(budget(&placement).is_err());
 }
+
+#[test]
+fn installed_numerical_result_member_must_match_the_planned_program_identity() {
+    use conduit_plot::PortableExpressionProjection as Member;
+    let source = format!("{}\nplot endpoint (\n >> value: NumericalResult\n result: MathematicalValue <= 33059B >>\n) = (.lower)\n", conduit_semantic_catalog::NUMERICAL_TYPES_SOURCE);
+    let (_, plan, mut program) = prepare_with_offer(&source, "endpoint", |program, temporal| {
+        let baseline = conduit_std_offers::pure_expression_std_offer(program, temporal).unwrap();
+        automatic_offer(program, baseline).unwrap()
+    });
+    let mut placement = plan.fragments[0].placements[0].clone();
+    let original = placement.clone();
+    assert!(budget(&original).is_ok());
+    let Op::Projection { member, .. } = &mut program.root.operation else {
+        panic!("projection")
+    };
+    *member = Member::Field("upper".into());
+    placement.configuration[0].value = ConfigurationValue::Text(program.canonical_hex().unwrap());
+    assert!(budget(&placement).is_err());
+    placement = original;
+    placement.realization_properties.clear();
+    assert!(budget(&placement).is_err());
+}

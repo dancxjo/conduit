@@ -54,10 +54,11 @@ fn append(
     Ok(())
 }
 
-/// The numerical catalogue owns this exact checked source projection. Its
-/// input still needs the complete Native guard; its output is the existing
-/// primitive MathematicalValue carrier, checked by the ordinary evaluator.
-pub(super) fn numerical_source_projection(program: &Program) -> bool {
+/// The numerical catalogue owns these exact checked result projections. The
+/// authored source and represented endpoints are different facts. Each input
+/// still needs the complete Native guard; each output is independently checked
+/// as the existing primitive MathematicalValue carrier.
+pub(super) fn numerical_result_projection(program: &Program) -> bool {
     use conduit_plot::{PortableExpressionOperation as Op, PortableExpressionProjection as Member};
     let Op::Projection {
         value,
@@ -66,7 +67,7 @@ pub(super) fn numerical_source_projection(program: &Program) -> bool {
     else {
         return false;
     };
-    if member != "source"
+    if !matches!(member.as_str(), "source" | "lower" | "upper")
         || !matches!(value.operation, Op::Input)
         || value.value_type != program.input_type
         || program.root.value_type != program.output_type
@@ -78,7 +79,7 @@ pub(super) fn numerical_source_projection(program: &Program) -> bool {
     program.input_type == conduit_semantic_catalog::numerical_result_type()
 }
 
-pub(super) fn numerical_source_offer(
+pub(super) fn numerical_result_offer(
     program: &Program,
     baseline: CapabilityOffer,
 ) -> Result<CapabilityOffer, String> {
@@ -95,9 +96,9 @@ pub(super) fn numerical_source_offer(
 
 /// Text explanations use the existing Core UTF-8 codec, not a Native
 /// declaration. Keep the MathematicalValue exemption restricted to the exact
-/// catalogue Source projection; other output families still require a root.
+/// catalogue numerical result projections; other outputs still require a root.
 fn primitive_output(program: &Program) -> Option<&str> {
-    if numerical_source_projection(program) {
+    if numerical_result_projection(program) {
         return Some(conduit_core::MATHEMATICAL_VALUE_ID);
     }
     if program.root.value_type != program.output_type {
@@ -407,7 +408,97 @@ mod numerical_source_tests {
     }
 
     #[test]
-    fn catalogue_projection_replays_witness_and_refuses_missing_or_changed_source() {
+    fn catalogue_endpoints_admit_the_actual_interval_and_reject_foreign_record() {
+        use conduit_core::{
+            ExactNumericWork, ExactRational as Q, MathematicalValue, NumericalAlgorithm,
+            PreparedNumericalRealization,
+        };
+        let input = conduit_semantic_catalog::numerical_result_type();
+        let output = Type::leaf(kind_id(conduit_core::MATHEMATICAL_VALUE_ID)).unwrap();
+        let value =
+            MathematicalValue::parse_literal("0.3", &mut ExactNumericWork::new(100_000_000))
+                .unwrap();
+        let prepared = PreparedNumericalRealization::prepare(
+            &value,
+            NumericalAlgorithm::OutwardI64,
+            Q::ONE,
+            &mut ExactNumericWork::new(100_000_000),
+        )
+        .unwrap();
+        let encoded = conduit_semantic_catalog::numerical_result_value(&prepared)
+            .unwrap()
+            .canonical_bytes()
+            .unwrap();
+        for (name, expected) in [("lower", Q::ZERO), ("upper", Q::ONE)] {
+            let mut program = Program {
+                input_type: input.clone(),
+                input_maximum_bytes: None,
+                output_type: output.clone(),
+                root: Node {
+                    value_type: output.clone(),
+                    operation: Op::Projection {
+                        value: Box::new(Node {
+                            value_type: input.clone(),
+                            operation: Op::Input,
+                        }),
+                        member: Member::Field(name.into()),
+                    },
+                },
+            };
+            let baseline = conduit_std_offers::pure_expression_std_offer(
+                &program,
+                conduit_core::PortTemporal::Value,
+            )
+            .unwrap();
+            let offer = super::super::automatic_offer(&program, baseline.clone()).unwrap();
+            let doc = decode(&program, &offer.realization_properties).unwrap();
+            assert_eq!(selected(&program, baseline, &doc).unwrap(), offer);
+            assert!(decode(&program, &[]).is_err());
+            let mut guards = Guards::new(&doc, &program).unwrap();
+            assert!(guards.output.is_none());
+            assert_eq!(
+                guards.primitive_output.as_ref().unwrap().as_str(),
+                conduit_core::MATHEMATICAL_VALUE_ID
+            );
+            admit(&mut guards.input, &encoded).unwrap();
+            let mut evaluator =
+                conduit_plot::PreparedPortableExpressionEvaluator::new_checked_arithmetic(&program)
+                    .unwrap();
+            let result = evaluator.evaluate(&encoded).unwrap();
+            conduit_core::validate_primitive_info(conduit_core::MATHEMATICAL_VALUE_ID, result)
+                .unwrap();
+            assert_eq!(
+                MathematicalValue::decode(result, &mut ExactNumericWork::new(100_000_000))
+                    .unwrap()
+                    .as_rational(),
+                Some(expected)
+            );
+            assert!(admit(&mut guards.input, &encoded[..encoded.len() - 1]).is_err());
+
+            // Identical fields do not supply the compiler-owned numerical root.
+            let conduit_core::StructuredInfoTypeShape::Record { fields, .. } = input.shape() else {
+                panic!("record")
+            };
+            let foreign =
+                Type::record(kind_id("foreign/numerical-result"), fields.to_vec()).unwrap();
+            program.input_type = foreign.clone();
+            let Op::Projection { value, .. } = &mut program.root.operation else {
+                panic!("projection")
+            };
+            value.value_type = foreign;
+            assert!(!numerical_result_projection(&program));
+            let baseline = conduit_std_offers::pure_expression_std_offer(
+                &program,
+                conduit_core::PortTemporal::Value,
+            )
+            .unwrap();
+            assert!(super::super::automatic_offer(&program, baseline).is_err());
+            assert!(decode(&program, &offer.realization_properties).is_err());
+        }
+    }
+
+    #[test]
+    fn catalogue_projection_replays_witness_and_refuses_missing_or_unsupported_root() {
         let input = conduit_semantic_catalog::numerical_result_type();
         let output = Type::leaf(kind_id(conduit_core::MATHEMATICAL_VALUE_ID)).unwrap();
         let program = Program {
@@ -473,8 +564,8 @@ mod numerical_source_tests {
         let Op::Projection { member, .. } = &mut other.root.operation else {
             panic!("projection")
         };
-        *member = Member::Field("lower".into());
-        assert!(!numerical_source_projection(&other));
+        *member = Member::Field("maximum-error".into());
+        assert!(!numerical_result_projection(&other));
         assert!(decode(&other, &selected.realization_properties).is_err());
         // Even the new Source-aware fallback cannot substitute a foreign
         // document or an empty catalogue for an exact boundary root.
