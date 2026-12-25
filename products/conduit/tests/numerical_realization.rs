@@ -730,7 +730,7 @@ fn fresh_inspector_replays_actual_routed_consumer_and_refuses_resealed_missing_c
                 checked_plot_id: old.checked_plot_id.clone(),
                 expanded_plot_id: old.expanded_plot_id.clone(),
             },
-            old.completion_policy.clone(),
+            old.completion_policy,
             old.realization_backs.clone(),
             old.activations.clone(),
             fragments,
