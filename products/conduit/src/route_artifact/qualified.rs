@@ -16,6 +16,7 @@ use std::fmt::Write;
 pub(super) fn render(
     inventory: &Inventory<'_>,
     fragment: &PlanFragment,
+    authoring: &ExpandedAuthoringPlot,
     text: &mut String,
 ) -> Result<(), String> {
     let schema = conduit_semantic_catalog::qualified_near_quantity_type();
@@ -26,7 +27,6 @@ pub(super) fn render(
     // Re-expand the checked Source independently before inspecting the Plan
     // or deciding there is nothing to replay. A self-consistent resealed Plan
     // can otherwise omit its qualified Cord and retained connection report.
-    let authoring = crate::plot_source::parse(&inventory.source)?.expand_entry_for_authoring()?;
     let source = &authoring.expanded;
     if source.source_document_id != fragment.source_document_id
         || source.checked_plot_id != fragment.checked_plot_id
@@ -34,7 +34,7 @@ pub(super) fn render(
     {
         return Err("qualified replay Source identities differ from the sealed fragment".into());
     }
-    check_source_coverage(inventory, fragment, &authoring, kind.value_kind())?;
+    check_source_coverage(inventory, fragment, authoring, kind.value_kind())?;
     // The independently matched Plan, not the retained inventory, determines
     // which qualified Value boundaries need replay.
     let cords = fragment.connections.iter().filter(|cord| {

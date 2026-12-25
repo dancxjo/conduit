@@ -88,6 +88,9 @@ mod generic_selection;
 mod incremental;
 mod locality;
 mod numerical_realization;
+pub use numerical_realization::routed::alternatives::{
+    closed_numerical_alternatives, plan_closed_numerical_alternatives, ClosedNumericalAlternatives,
+};
 pub use numerical_realization::routed::{
     resolve_numerical_consumers, validate_numerical_consumer_fragment, RoutedNumericalDemand,
     RoutedNumericalDemands, VerifiedNumericalConsumer,
@@ -612,6 +615,25 @@ fn state_lifetime(duration: &str, gear_id: &GearId) -> Result<StateLifetime, Pla
     }
 }
 
+/// The canonical authored Cord identity never depends on its physical selected
+/// implementation, placement, Host, or Line. The independent Source replay uses
+/// the same reviewed identity law without manufacturing a new authored Gear.
+pub fn checked_connection_identity(
+    checked_plot: &conduit_core::CheckedPlotId,
+    connection: &conduit_plot::CheckedConnection,
+) -> ConnectionId {
+    ConnectionId::from(hash_string(&format!(
+        "connection:{}:{}:{}:{}:{}:{}:{}:{}",
+        checked_plot.as_str(),
+        connection.source_gear_id.as_str(),
+        connection.source_port_id.as_str(),
+        connection.sink_gear_id.as_str(),
+        connection.sink_port_id.as_str(),
+        connection.value_kind.as_str(),
+        connection.track.as_str(),
+        connection.temporal.as_str()
+    )))
+}
 fn connection_endpoints(connection: &conduit_plot::CheckedConnection) -> ConnectionEndpoints {
     (
         connection.source_gear_id.clone(),

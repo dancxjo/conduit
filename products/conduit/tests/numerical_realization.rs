@@ -600,26 +600,18 @@ fn conflicting_consuming_fores_and_missing_direct_route_refuse_before_play() {
     let policy = |family: &str, range: &str| {
         format!("explicit({{precision:inherited(empty),range:{range},representation:{family}(empty),rounding:any(empty),overflow:refuse(empty),reproducibility:canonical-certificate-replay(empty),budget:{{work:100000000,backing:2000000}}}})")
     };
-    for (first, second, reason) in [
-        (
-            policy("exact_rational", "unrestricted(empty)"),
-            policy("binary64", "unrestricted(empty)"),
-            "IncompatibleRepresentation",
-        ),
-        (
-            policy("any", "represented({lower:0,upper:1})"),
-            policy("any", "represented({lower:2,upper:3})"),
-            "IncompatibleRange",
-        ),
-    ] {
-        let mut output = vec![];
-        let error =
-            conduit::execute_hosted_plot(&consuming_source(&first, Some(&second)), &mut output)
-                .map(|_| ())
-                .expect_err("empty intersection");
-        assert!(error.contains(reason), "{error}");
-        assert!(output.is_empty());
-    }
+    // Incompatible represented ranges still refuse, since the exact source
+    // cannot yield a certificate in the second range. Different supported
+    // representation families are no longer a shared conflict if independently
+    // selected physical Cords can both be admitted (#6128).
+    let first = policy("any", "represented({lower:0,upper:1})");
+    let second = policy("any", "represented({lower:2,upper:3})");
+    let mut output = vec![];
+    let error = conduit::execute_hosted_plot(&consuming_source(&first, Some(&second)), &mut output)
+        .map(|_| ())
+        .expect_err("out of range");
+    assert!(error.contains("Range"), "{error}");
+    assert!(output.is_empty());
     let source="plot main {\n consumer: face/numerical-result(label=\"Exact\",numerical-demand=precision-only(exact(empty)))\n}.\n";
     let mut output = vec![];
     let error = conduit::execute_hosted_plot(source, &mut output)
@@ -802,4 +794,250 @@ fn fresh_inspector_replays_actual_routed_consumer_and_refuses_resealed_missing_c
         "{}",
         String::from_utf8_lossy(&inspected.stderr)
     );
+}
+
+fn independent_policy(precision: &str, family: &str) -> String {
+    format!("explicit({{precision:{precision},range:unrestricted(empty),representation:{family}(empty),rounding:any(empty),overflow:refuse(empty),reproducibility:canonical-certificate-replay(empty),budget:{{work:100000000,backing:2000000}}}})")
+}
+fn independent_source() -> String {
+    consuming_source(
+        &independent_policy("exact(empty)", "exact_rational"),
+        Some(&independent_policy(
+            "absolute(0.000000000000001)",
+            "binary64",
+        )),
+    )
+}
+#[test]
+fn one_authored_producer_selects_distinct_physical_realizations_for_direct_cords() {
+    use conduit_core::*;
+    let source = independent_source();
+    let mut output = Vec::new();
+    let execution = conduit::execute_hosted_plot(&source, &mut output).unwrap();
+    assert_eq!(execution.authored_source, source);
+    assert!(verify_plan(&execution.plan));
+    let [fragment] = execution.plan.fragments.as_slice() else {
+        panic!("closed local fragment")
+    };
+    let producers = fragment
+        .placements
+        .iter()
+        .filter(|g| g.kind_id.as_str() == conduit_semantic_catalog::NUMERICAL_REALIZE_KIND)
+        .collect::<Vec<_>>();
+    assert_eq!(producers.len(), 2);
+    assert_eq!(producers[0].gear_id, producers[1].gear_id);
+    assert_eq!(producers[0].gear_id.as_str(), "main/value");
+    assert_ne!(producers[0].placement_id, producers[1].placement_id);
+    assert_eq!(producers[0].configuration, producers[1].configuration);
+    assert_eq!(producers[0].source_span, producers[1].source_span);
+    assert_eq!(fragment.connections.len(), 2);
+    let checked = conduit_plot::canonical_source_document_id(&source);
+    assert_eq!(execution.source_document_id, checked);
+    let verified = conduit_planner::validate_numerical_consumer_fragment(fragment).unwrap();
+    assert_eq!(verified.len(), 2);
+    for evidence in verified {
+        let realized = producers
+            .iter()
+            .find(|p| p.placement_id == evidence.producer_placement)
+            .unwrap();
+        let cert = PreparedNumericalRealization::from_property(
+            &realized.realization_properties[0],
+            &mut ExactNumericWork::new(NUMERICAL_DEMAND_MAX_WORK),
+        )
+        .unwrap();
+        let (request, policy) = conduit_semantic_catalog::numerical_realize_configuration(
+            realized.kind_contract_revision.as_str(),
+            &realized.configuration,
+            &mut ExactNumericWork::new(NUMERICAL_DEMAND_MAX_WORK),
+        )
+        .unwrap();
+        assert_eq!(policy, NumericalDemandPolicy::Inherited);
+        assert_eq!(cert.source(), request.source());
+        assert_eq!(
+            cert.source(),
+            &MathematicalValue::parse_literal(
+                "0.3",
+                &mut ExactNumericWork::new(NUMERICAL_DEMAND_MAX_WORK)
+            )
+            .unwrap()
+        );
+        let label = if evidence.consumer.as_str() == "main/first" {
+            assert_eq!(cert.algorithm(), NumericalAlgorithm::ExactRational);
+            assert_eq!(cert.maximum_error(), ExactRational::ZERO);
+            "First"
+        } else {
+            assert_eq!(
+                cert.algorithm(),
+                NumericalAlgorithm::Binary64 {
+                    rounding: Binary64Rounding::NearestTiesEven
+                }
+            );
+            assert_ne!(cert.maximum_error(), ExactRational::ZERO);
+            "Second"
+        };
+        let bytes = conduit_semantic_catalog::numerical_result_value(&cert)
+            .unwrap()
+            .canonical_bytes()
+            .unwrap();
+        assert!(execution.observations.iter().any(|o|matches!(&o.kind,ObservationKind::ValuePresented{label:actual,value} if actual.as_str()==label&&value.encoded==bytes)));
+        assert!(fragment
+            .connections
+            .iter()
+            .any(|c| c.connection_id == evidence.connection_id
+                && c.source_placement_id == realized.placement_id));
+    }
+}
+#[test]
+fn independent_cord_unavailable_tolerance_or_width_refuses_before_play() {
+    let exact = independent_policy("exact(empty)", "exact_rational");
+    let impossible = independent_policy("exact(empty)", "binary64");
+    let mut output = Vec::new();
+    let error =
+        conduit::execute_hosted_plot(&consuming_source(&exact, Some(&impossible)), &mut output)
+            .map(|_| ())
+            .expect_err("exact tolerance unavailable in Binary64");
+    assert!(error.contains("ToleranceExceeded"), "{error}");
+    assert!(output.is_empty());
+    let width = independent_policy("inherited(empty)", "outward_i64");
+    let source =
+        consuming_source(&exact, Some(&width)).replace("value:0.3", "value:100000000000000000000");
+    let error = conduit::execute_hosted_plot(&source, &mut output)
+        .map(|_| ())
+        .expect_err("i64 bounds unavailable");
+    assert!(
+        error.contains("second") && error.contains("no eligible"),
+        "{error}"
+    );
+    assert!(output.is_empty());
+    let fallback = source.replace(&width, "precision-only(absolute(1))");
+    let execution = conduit::execute_hosted_plot(&fallback, &mut output).unwrap();
+    assert_eq!(
+        execution.plan.fragments[0]
+            .placements
+            .iter()
+            .filter(|g| g.kind_id.as_str() == conduit_semantic_catalog::NUMERICAL_REALIZE_KIND)
+            .count(),
+        1
+    );
+    assert!(
+        execution
+            .observations
+            .iter()
+            .filter(|o| matches!(&o.kind, ObservationKind::ValuePresented { .. }))
+            .count()
+            == 2
+    );
+}
+#[test]
+fn fresh_split_routes_require_each_original_cord_and_its_exact_certified_value() {
+    use std::{fs, process::Command};
+    let root = std::env::temp_dir().join(format!(
+        "conduit-split-numerical-routes-{}",
+        std::process::id()
+    ));
+    fs::create_dir(&root).unwrap();
+    struct Scratch(std::path::PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let root = Scratch(root);
+    let source = root.0.join("main.conduit");
+    let artifacts = root.0.join("artifacts");
+    fs::write(&source, independent_source()).unwrap();
+    let binary = env!("CARGO_BIN_EXE_conduit");
+    let run = Command::new(binary)
+        .arg("run")
+        .arg(&source)
+        .arg("--artifacts")
+        .arg(&artifacts)
+        .args(["--routed-bytes", "67108864"])
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let packet = artifacts.join("routes.json");
+    let inspect = |file: &std::path::Path| {
+        Command::new(binary)
+            .arg("inspect")
+            .arg(file)
+            .output()
+            .unwrap()
+    };
+    let fresh = inspect(&packet);
+    assert!(
+        fresh.status.success(),
+        "{}",
+        String::from_utf8_lossy(&fresh.stderr)
+    );
+    let rendered = String::from_utf8(fresh.stdout).unwrap();
+    assert_eq!(
+        rendered
+            .matches("numerical alternative verified original gear main/value physical placement")
+            .count(),
+        2
+    );
+    assert!(rendered.contains("ExactRational") && rendered.contains("Binary64"));
+    // Use actual canonical packet serialization order, preserve all untouched
+    // bytes, and recompute the real digest after omission or changed payload.
+    let original = fs::read_to_string(&packet).unwrap();
+    let artifact: serde_json::Value = serde_json::from_str(&original).unwrap();
+    let schema = artifact["schema"].as_str().unwrap();
+    let (_, tail) = original.split_once("\"inventory\":").unwrap();
+    let (payload, _) = tail.rsplit_once(",\"digest\":").unwrap();
+    assert_eq!(
+        artifact["digest"],
+        serde_json::to_value(conduit_core::semantic_digest(schema, payload.as_bytes())).unwrap()
+    );
+    let (head, records) = payload.rsplit_once("\"routes\":[").unwrap();
+    let records = records.strip_suffix("]}").unwrap();
+    let starts = records
+        .match_indices("{\"kernel_sequence\":")
+        .map(|(i, _)| i)
+        .collect::<Vec<_>>();
+    assert_eq!(starts.len(), 2);
+    let omitted = format!("{head}\"routes\":[{}]}}", &records[starts[1]..]);
+    // Swap actual retained encoded payloads but retain the original physical
+    // producer and Cord identity. Only semantic recomputation can catch that.
+    let split = starts[1] - 1;
+    let first = &records[..split];
+    let second = &records[starts[1]..];
+    fn prefix(record: &str) -> (&str, &str) {
+        record.rsplit_once("\"bytes\":").unwrap()
+    }
+    let (first_head, first_value) = prefix(first);
+    let (second_head, second_value) = prefix(second);
+    let swapped=format!("{head}\"routes\":[{first_head}\"bytes\":{second_value},{second_head}\"bytes\":{first_value}]}}");
+    for (name, changed, reason) in [
+        ("omitted", omitted, "exactly one retained Value"),
+        (
+            "swapped",
+            swapped,
+            "differs from selected certified receipt",
+        ),
+    ] {
+        let digest =
+            serde_json::to_string(&conduit_core::semantic_digest(schema, changed.as_bytes()))
+                .unwrap();
+        let f = root.0.join(format!("{name}.json"));
+        fs::write(
+            &f,
+            format!(r#"{{"schema":"{schema}","inventory":{changed},"digest":{digest}}}"#),
+        )
+        .unwrap();
+        let refused = inspect(&f);
+        assert!(
+            !refused.status.success() && refused.stdout.is_empty(),
+            "{name}"
+        );
+        assert!(
+            String::from_utf8_lossy(&refused.stderr).contains(reason),
+            "{name}: {}",
+            String::from_utf8_lossy(&refused.stderr)
+        );
+    }
 }

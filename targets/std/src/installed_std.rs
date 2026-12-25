@@ -454,10 +454,10 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
             source.budget(fragment, placement)?
         } else if let Some(frame) = hosted_frame.filter(|frame| frame.matches(placement)) {
             frame.budget()
-        } else if let Some(scope) =
-            closed_numerical.filter(|scope| scope.matches_placement(placement))
+        } else if let Some(budget) =
+            closed_numerical.and_then(|scope| scope.budget(&placement.placement_id))
         {
-            scope.budget()
+            budget
         } else {
             preparation::back_budget(placement)?
         };

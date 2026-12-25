@@ -46,6 +46,25 @@ pub(crate) fn plan_borrowed_plot_with_connection_limits(
     options: PlanningOptions<'_>,
     connection_limits: &BTreeMap<ConnectionEndpoints, ConnectionQueueLimits>,
 ) -> Result<Plan, PlannerError> {
+    plan_borrowed_plot_with_split_numerical(
+        plot,
+        hosts,
+        placements,
+        bases,
+        options,
+        connection_limits,
+        None,
+    )
+}
+pub(crate) fn plan_borrowed_plot_with_split_numerical(
+    plot: PlanningInput<'_>,
+    hosts: &[HostAdvertisement],
+    placements: &PlacementChoices,
+    bases: &[BaseImplementationId],
+    options: PlanningOptions<'_>,
+    connection_limits: &BTreeMap<ConnectionEndpoints, ConnectionQueueLimits>,
+    split: Option<&crate::numerical_realization::routed::alternatives::SplitNumericalChoices>,
+) -> Result<Plan, PlannerError> {
     let line_policy = contract::LineMechanismPolicy::new(bases);
     let PlanningOptions {
         connection_bases,
@@ -82,12 +101,15 @@ pub(crate) fn plan_borrowed_plot_with_connection_limits(
         .map(|host| (host.host_id.clone(), host))
         .collect::<BTreeMap<_, _>>();
 
-    crate::numerical_realization::routed::validate_routed_placements(
-        plot.gears,
-        plot.connections,
-        hosts,
-        placements,
-    )?;
+    if split.is_none() {
+        crate::numerical_realization::routed::validate_routed_placements(
+            plot.gears,
+            plot.connections,
+            hosts,
+            placements,
+        )?;
+    }
+
     crate::language_coverage::validate_placements(plot.gears, hosts, placements)?;
     for host in hosts {
         validate_host_resources(host)?;
@@ -106,122 +128,131 @@ pub(crate) fn plan_borrowed_plot_with_connection_limits(
     let mut placement_lookup = BTreeMap::<GearId, PlacementId>::new();
 
     for gear in plot.gears {
-        let choice = placements
+        let primary = placements
             .by_gear
             .get(&gear.gear_id)
             .ok_or_else(|| PlannerError::MissingPlacement(gear.gear_id.as_str().to_string()))?;
-        let host = host_index
-            .get(&choice.host_id)
-            .ok_or_else(|| PlannerError::UnknownHost(choice.host_id.as_str().to_string()))?;
-        let capability = host
-            .capabilities
-            .iter()
-            .find(|offer| offer.capability_id == choice.capability_id)
-            .ok_or_else(|| {
-                PlannerError::UnknownCapability(choice.capability_id.as_str().to_string())
-            })?;
-        validate_operation_capability(gear, capability)?;
-        validate_keep_retention(gear, capability)?;
+        let scope = split.filter(|scope| scope.producer == gear.gear_id);
+        let choices = core::iter::once(primary)
+            .filter(|_| scope.is_none())
+            .chain(scope.into_iter().flat_map(|scope| scope.physical_choices()));
+        for choice in choices {
+            let host = host_index
+                .get(&choice.host_id)
+                .ok_or_else(|| PlannerError::UnknownHost(choice.host_id.as_str().to_string()))?;
+            let capability = host
+                .capabilities
+                .iter()
+                .find(|offer| offer.capability_id == choice.capability_id)
+                .ok_or_else(|| {
+                    PlannerError::UnknownCapability(choice.capability_id.as_str().to_string())
+                })?;
+            validate_operation_capability(gear, capability)?;
+            validate_keep_retention(gear, capability)?;
 
-        let count = placement_count
-            .entry((host.host_id.clone(), capability.capability_id.clone()))
-            .or_insert(0);
-        *count += 1;
-        if *count > capability.limits.max_active_instances {
-            return Err(PlannerError::CapabilityInstanceLimitExceeded(format!(
-                "capability '{}' exceeds max {}",
-                capability.capability_id.as_str(),
-                capability.limits.max_active_instances
-            )));
-        }
-
-        let resource_bindings = resource_binding::bind_resources(
-            host,
-            capability,
-            gear,
-            protected_resource_grants,
-            resource_binding::ResourcePlanningState {
-                writers: &mut resource_writers,
-                usage: &mut resource_usage,
-                compute_minimum: &mut remaining_compute_minimum,
-                protected_handles: &mut consumed_protected_handles,
-            },
-        )?;
-        let base = selected_base_provider(host, capability, &resource_bindings)?;
-
-        let mut authority_bindings = Vec::with_capacity(capability.authority_requirements.len());
-        for requirement in &capability.authority_requirements {
-            let mut matches = authority_grants.iter().filter(|grant| {
-                grant.contract_id == requirement.contract_id
-                    && grant.host_call_contract_id == requirement.host_call_contract_id
-                    && grant.subject_kind == requirement.subject_kind
-                    && grant.host_id == host.host_id
-                    && grant.boot_id == host.boot_id
-                    && grant.capability_id == capability.capability_id
-            });
-            let Some(grant) = matches.next() else {
-                return Err(PlannerError::AuthorityGrantMissing(format!(
-                    "capability '{}' requires '{}' for subject '{}' on host '{}' boot '{}'",
+            let count = placement_count
+                .entry((host.host_id.clone(), capability.capability_id.clone()))
+                .or_insert(0);
+            *count += 1;
+            if *count > capability.limits.max_active_instances {
+                return Err(PlannerError::CapabilityInstanceLimitExceeded(format!(
+                    "capability '{}' exceeds max {}",
                     capability.capability_id.as_str(),
-                    requirement.contract_id.as_str(),
-                    requirement.subject_kind.as_str(),
-                    host.host_id.as_str(),
-                    host.boot_id.as_str()
-                )));
-            };
-            if matches.next().is_some() {
-                return Err(PlannerError::AuthorityGrantAmbiguous(format!(
-                    "multiple grants satisfy capability '{}' requirement '{}'",
-                    capability.capability_id.as_str(),
-                    requirement.contract_id.as_str()
+                    capability.limits.max_active_instances
                 )));
             }
-            authority_bindings.push(AuthorityBinding {
-                grant_id: grant.grant_id.clone(),
-                contract_id: grant.contract_id.clone(),
-                host_call_contract_id: grant.host_call_contract_id.clone(),
-                subject_kind: grant.subject_kind.clone(),
-                host_id: grant.host_id.clone(),
-                boot_id: grant.boot_id.clone(),
-                capability_id: grant.capability_id.clone(),
+
+            let resource_bindings = resource_binding::bind_resources(
+                host,
+                capability,
+                gear,
+                protected_resource_grants,
+                resource_binding::ResourcePlanningState {
+                    writers: &mut resource_writers,
+                    usage: &mut resource_usage,
+                    compute_minimum: &mut remaining_compute_minimum,
+                    protected_handles: &mut consumed_protected_handles,
+                },
+            )?;
+            let base = selected_base_provider(host, capability, &resource_bindings)?;
+
+            let mut authority_bindings =
+                Vec::with_capacity(capability.authority_requirements.len());
+            for requirement in &capability.authority_requirements {
+                let mut matches = authority_grants.iter().filter(|grant| {
+                    grant.contract_id == requirement.contract_id
+                        && grant.host_call_contract_id == requirement.host_call_contract_id
+                        && grant.subject_kind == requirement.subject_kind
+                        && grant.host_id == host.host_id
+                        && grant.boot_id == host.boot_id
+                        && grant.capability_id == capability.capability_id
+                });
+                let Some(grant) = matches.next() else {
+                    return Err(PlannerError::AuthorityGrantMissing(format!(
+                        "capability '{}' requires '{}' for subject '{}' on host '{}' boot '{}'",
+                        capability.capability_id.as_str(),
+                        requirement.contract_id.as_str(),
+                        requirement.subject_kind.as_str(),
+                        host.host_id.as_str(),
+                        host.boot_id.as_str()
+                    )));
+                };
+                if matches.next().is_some() {
+                    return Err(PlannerError::AuthorityGrantAmbiguous(format!(
+                        "multiple grants satisfy capability '{}' requirement '{}'",
+                        capability.capability_id.as_str(),
+                        requirement.contract_id.as_str()
+                    )));
+                }
+                authority_bindings.push(AuthorityBinding {
+                    grant_id: grant.grant_id.clone(),
+                    contract_id: grant.contract_id.clone(),
+                    host_call_contract_id: grant.host_call_contract_id.clone(),
+                    subject_kind: grant.subject_kind.clone(),
+                    host_id: grant.host_id.clone(),
+                    boot_id: grant.boot_id.clone(),
+                    capability_id: grant.capability_id.clone(),
+                });
+            }
+            authority_bindings.sort();
+
+            let placement_id = PlacementId::from(hash_string(&format!(
+                "placement:{}:{}:{}:{}",
+                plot.checked_plot_id.as_str(),
+                gear.gear_id.as_str(),
+                host.host_id.as_str(),
+                capability.capability_id.as_str()
+            )));
+            if choice == primary {
+                placement_lookup.insert(gear.gear_id.clone(), placement_id.clone());
+            }
+            planned_gears.push(conduit_core::planned_gear_from_parts! {
+                realization_properties: capability.realization_properties.clone(),
+                placement_id,
+                gear_id: gear.gear_id.clone(),
+                kind_id: capability.kind_id.clone(),
+                kind_contract_revision: capability.kind_contract_revision.clone(),
+                execution_profile_id: capability.implementation.execution_profile_id.clone(),
+                configuration: gear.configuration.clone(),
+                host_id: host.host_id.clone(),
+                boot_id: host.boot_id.clone(),
+                offer_generation: host.offer_generation,
+                capability_id: capability.capability_id.clone(),
+                implementation_id: capability.implementation.implementation_id.clone(),
+                artifact_id: capability.implementation.artifact_id.clone(),
+                base,
+                realization_characteristics: Vec::new(),
+                limits: capability.limits.clone(),
+                inputs: capability.inputs.clone(),
+                outputs: capability.outputs.clone(),
+                semantic_contract: capability.semantic_contract.clone(),
+                terminal_transductions: gear.terminal_transductions.clone(),
+                host_calls: capability.host_calls.clone(),
+                resources: resource_bindings,
+                authority: authority_bindings,
+                pool_references: gear.pool_references.clone(),
             });
         }
-        authority_bindings.sort();
-
-        let placement_id = PlacementId::from(hash_string(&format!(
-            "placement:{}:{}:{}:{}",
-            plot.checked_plot_id.as_str(),
-            gear.gear_id.as_str(),
-            host.host_id.as_str(),
-            capability.capability_id.as_str()
-        )));
-        placement_lookup.insert(gear.gear_id.clone(), placement_id.clone());
-        planned_gears.push(conduit_core::planned_gear_from_parts! {
-            realization_properties: capability.realization_properties.clone(),
-            placement_id,
-            gear_id: gear.gear_id.clone(),
-            kind_id: capability.kind_id.clone(),
-            kind_contract_revision: capability.kind_contract_revision.clone(),
-            execution_profile_id: capability.implementation.execution_profile_id.clone(),
-            configuration: gear.configuration.clone(),
-            host_id: host.host_id.clone(),
-            boot_id: host.boot_id.clone(),
-            offer_generation: host.offer_generation,
-            capability_id: capability.capability_id.clone(),
-            implementation_id: capability.implementation.implementation_id.clone(),
-            artifact_id: capability.implementation.artifact_id.clone(),
-            base,
-            realization_characteristics: Vec::new(),
-            limits: capability.limits.clone(),
-            inputs: capability.inputs.clone(),
-            outputs: capability.outputs.clone(),
-            semantic_contract: capability.semantic_contract.clone(),
-            terminal_transductions: gear.terminal_transductions.clone(),
-            host_calls: capability.host_calls.clone(),
-            resources: resource_bindings,
-            authority: authority_bindings,
-            pool_references: gear.pool_references.clone(),
-        });
     }
 
     if consumed_protected_handles.len() != protected_resource_grants.len() {
@@ -249,8 +280,25 @@ pub(crate) fn plan_borrowed_plot_with_connection_limits(
                 byte_capacity: connection_byte_capacity,
             });
         quantity_wire::validate_capacity(connection, &quantity_contracts, limits.byte_capacity)?;
-        let source_placement = placement_lookup
-            .get(&connection.source_gear_id)
+        let routed_choice =
+            split.and_then(|scope| scope.by_cord.get(&connection_endpoints(connection)));
+        let routed_placement = routed_choice.and_then(|choice| {
+            planned_gears
+                .iter()
+                .find(|g| {
+                    g.gear_id == connection.source_gear_id
+                        && g.host_id == choice.host_id
+                        && g.capability_id == choice.capability_id
+                })
+                .map(|g| &g.placement_id)
+        });
+        if routed_choice.is_some() && routed_placement.is_none() {
+            return Err(PlannerError::MissingPlacement(
+                connection.source_gear_id.as_str().to_string(),
+            ));
+        }
+        let source_placement = routed_placement
+            .or_else(|| placement_lookup.get(&connection.source_gear_id))
             .ok_or_else(|| {
                 PlannerError::UnknownGear(connection.source_gear_id.as_str().to_string())
             })?;
@@ -332,17 +380,7 @@ pub(crate) fn plan_borrowed_plot_with_connection_limits(
             )));
         }
         planned_connections.push(PlannedConnection {
-            connection_id: ConnectionId::from(hash_string(&format!(
-                "connection:{}:{}:{}:{}:{}:{}:{}:{}",
-                plot.checked_plot_id.as_str(),
-                connection.source_gear_id.as_str(),
-                connection.source_port_id.as_str(),
-                connection.sink_gear_id.as_str(),
-                connection.sink_port_id.as_str(),
-                connection.value_kind.as_str(),
-                connection.track.as_str(),
-                connection.temporal.as_str(),
-            ))),
+            connection_id: checked_connection_identity(plot.checked_plot_id, connection),
             source_placement_id: source_plan.placement_id.clone(),
             source_port_id: connection.source_port_id.clone(),
             sink_placement_id: sink_plan.placement_id.clone(),

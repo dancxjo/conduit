@@ -1763,7 +1763,21 @@ impl StdHost {
         plot: &conduit_plot::ExpandedCanonicalPlot,
     ) -> Result<Plan, Box<dyn std::error::Error>> {
         let hosts = vec![self.advertisement().clone()];
-        let placements = conduit_planner::default_expanded_placements(plot, &hosts)?;
+        let placements = match conduit_planner::default_expanded_placements(plot, &hosts) {
+            Ok(placements) => placements,
+            Err(shared_refusal) => {
+                if self.image_identity.is_none() {
+                    if let Some(plan) = conduit_planner::plan_closed_numerical_alternatives(
+                        plot,
+                        &hosts,
+                        &[BaseImplementationId::from("conduit.base/local@1")],
+                    )? {
+                        return Ok(plan);
+                    }
+                }
+                return Err(shared_refusal.into());
+            }
+        };
         Ok(conduit_planner::plan_expanded_canonical(
             plot,
             &hosts,

@@ -450,3 +450,134 @@ fn repeated_closed_consumer_demand_reuses_only_immutable_certification_with_fres
     assert!(host.prepare_numerical_realizations(&outside).is_err());
     assert_eq!(host.next_kernel_play_sequence, checkpoint);
 }
+
+#[test]
+fn independent_consumer_physical_receipts_reuse_warmly_and_reject_crossed_cords() {
+    use crate::host_execution::scalar_tape_fixture::NoTimer;
+    let policy = |precision: &str, family: &str| {
+        format!("explicit({{precision:{precision},range:unrestricted(empty),representation:{family}(empty),rounding:any(empty),overflow:refuse(empty),reproducibility:canonical-certificate-replay(empty),budget:{{work:100000000,backing:2000000}}}})")
+    };
+    let source=format!("plot main {{\n value: math/realize(request={{value:0.3,maximum-error:1}})\n first: face/numerical-result(label=\"Exact\",numerical-demand={})\n second: face/numerical-result(label=\"IEEE\",numerical-demand={})\n value.result >> first.input\n value.result >> second.input\n}}.\n",policy("exact(empty)","exact_rational"),policy("absolute(0.000000000000001)","binary64"));
+    let mut startup = conduit_plot::StartupCatalog::new();
+    let mut profiles = conduit_plot::ProfileCatalog::new();
+    conduit_semantic_catalog::install_numerical_catalogs(&mut startup, &mut profiles).unwrap();
+    let expand = |source: &str| {
+        let doc = conduit_plot::check_syntax_document(
+            &conduit_plot::parse_syntax_document(source),
+            &startup,
+        )
+        .unwrap();
+        conduit_plot::expand_canonical_plot(&doc, "main", &profiles).unwrap()
+    };
+    let plot = expand(&source);
+    let mut host = crate::StdHost::new();
+    host.prepare_numerical_realizations(&plot).unwrap();
+    // Legacy explicit shared choice remains independently refused; the ordinary
+    // local Plan must use distinct per-Cord realization selection instead.
+    let shared =
+        conduit_planner::default_expanded_placements(&plot, &[host.advertisement().clone()])
+            .unwrap_err();
+    assert!(shared.to_string().contains("IncompatibleRepresentation"));
+    let plan = host.plan_expanded_local(&plot).unwrap();
+    assert!(verify_plan(&plan));
+    let part = &plan.fragments[0];
+    assert_eq!(part.placements.len(), 4);
+    assert!(super::super::closed_numerical_scope::ClosedNumericalScope::eligible(part));
+    let before = certification_calls();
+    let t = std::time::Instant::now();
+    let first = host
+        .run_fragment_to(part.clone(), &mut Vec::new(), &mut NoTimer)
+        .unwrap();
+    let cold = t.elapsed();
+    let after = certification_calls();
+    let t = std::time::Instant::now();
+    let second = host
+        .run_fragment_to(part.clone(), &mut Vec::new(), &mut NoTimer)
+        .unwrap();
+    let warm = t.elapsed();
+    let subsequent = certification_calls();
+    // The first three are actual producer certificate boundaries per physical
+    // placement, the fourth the one joint routed validation call, which has
+    // two independent selected certificate groups. No warm replay.
+    assert_eq!(
+        after,
+        [before[0] + 2, before[1] + 2, before[2] + 2, before[3] + 1]
+    );
+    assert_eq!(subsequent, after);
+    eprintln!("independent physical numerical receipt cold={cold:?} warm={warm:?}, actual producer proof calls 2 each, joint route verifier call 1, warm all zero");
+    let values = |r: &crate::StdRunReport| {
+        let mut values = r
+            .observations
+            .iter()
+            .filter_map(|o| match &o.kind {
+                ObservationKind::ValuePresented { label, value } => {
+                    Some((label.as_str().to_string(), value.encoded.clone()))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        values.sort_by(|a, b| a.0.cmp(&b.0));
+        values
+    };
+    assert_eq!(values(&first).len(), 2);
+    assert_eq!(values(&first), values(&second));
+    assert_ne!(
+        first.kernel.as_ref().unwrap().active_play_id,
+        second.kernel.as_ref().unwrap().active_play_id
+    );
+    assert_eq!(first.kernel.unwrap().post_play_start_allocations, 0);
+    assert_eq!(second.kernel.unwrap().post_play_start_allocations, 0);
+    let mut crossed = part.clone();
+    let original = crossed.connections[0].source_placement_id.clone();
+    crossed.connections[0].source_placement_id = crossed.connections[1].source_placement_id.clone();
+    crossed.connections[1].source_placement_id = original;
+    crossed.startup_dependencies = crossed
+        .connections
+        .iter()
+        .map(|c| StartupDependency {
+            prerequisite_placement_id: c.sink_placement_id.clone(),
+            dependent_placement_id: c.source_placement_id.clone(),
+        })
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let mut sink_order = crossed
+        .connections
+        .iter()
+        .map(|c| c.sink_placement_id.clone())
+        .collect::<Vec<_>>();
+    sink_order.sort();
+    let mut producer_order = crossed
+        .connections
+        .iter()
+        .map(|c| c.source_placement_id.clone())
+        .collect::<Vec<_>>();
+    producer_order.sort();
+    crossed.startup_order = sink_order.into_iter().chain(producer_order).collect();
+    let altered = seal_plan_with_completion(
+        PlotIdentity {
+            source_document_id: plan.source_document_id.clone(),
+            checked_plot_id: plan.checked_plot_id.clone(),
+            expanded_plot_id: plan.expanded_plot_id.clone(),
+        },
+        plan.completion_policy,
+        vec![crossed],
+    );
+    assert!(verify_plan(&altered));
+    let next = host.next_kernel_play_sequence;
+    let error = host
+        .run_fragment_to(altered.fragments[0].clone(), &mut Vec::new(), &mut NoTimer)
+        .unwrap_err();
+    assert!(
+        error.contains("Algorithm") || error.contains("ToleranceExceeded"),
+        "{error}"
+    );
+    assert_eq!(host.next_kernel_play_sequence, next);
+    let changed = expand(&source.replace("value:0.3", "value:0.4"));
+    host.prepare_numerical_realizations(&changed).unwrap();
+    assert_ne!(host.advertisement().offer_generation, part.offer_generation);
+    assert!(host
+        .run_fragment_to(part.clone(), &mut Vec::new(), &mut NoTimer)
+        .is_err());
+    assert_eq!(host.next_kernel_play_sequence, next);
+}
