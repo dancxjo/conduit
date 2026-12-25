@@ -8,6 +8,10 @@ Their source links identify that boundary. A source fragment is labeled as
 such. Checking, expansion and execution prove different things.
 
 For a deeper worked tutorial, start with [[units and quantities|Units-and-quantities]].
+Continue with [[Numerical Conduitese|Numerical-Conduitese]] for exact and
+qualified arithmetic, numerical evidence, and source-matched exercises.
+That chapter has its own dated proof scope, including explicitly identified
+pending numerical candidates.
 The [[feature example index|Conduitese-feature-coverage]] maps the remaining
 language surfaces and separates current source from proposed extensions.
 
