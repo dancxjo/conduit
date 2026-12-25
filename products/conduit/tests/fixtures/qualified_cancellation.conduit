@@ -1,0 +1,28 @@
+plot original (
+    >> trigger: MathematicalValue
+    result: Quantity >>
+) = (0.1Hz)
+
+plot fold (
+    >> value: Frequency near 0.001Hz
+    result: Frequency near 0.2Hz <= 32768B >>
+) = ((. + 10000000000000000Hz) - 10000000000000000Hz)
+
+plot consumer (
+    >> value: Frequency near computed 0.2Hz <= 32768B
+    result: Text >>
+) = (.maximum-error == 0 ? "exact" : "certified")
+
+plot main {
+    seed: math/realize(request={value:0,maximum-error:0})
+    value: original
+    boundary: math/near(limit=0.001Hz)
+    computation: fold
+    check: consumer
+    show: face/text("Qualified cancellation")
+    seed.result >> (.source) >> value.trigger
+    value.result >> boundary.value
+    boundary.result >> computation.value
+    computation.result >> check.value
+    check.result >> show
+}.

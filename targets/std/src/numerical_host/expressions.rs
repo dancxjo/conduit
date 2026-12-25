@@ -95,8 +95,12 @@ impl StdHost {
                     program.root.operation,
                     conduit_plot::PortableExpressionOperation::QualifiedQuantity { .. }
                 );
+            let qualified_consumer =
+                !filter && super::qualified::consumer_contract(&program).is_some();
             let baseline = if qualified {
                 super::qualified::offer(&program, temporal)?
+            } else if qualified_consumer {
+                super::qualified::consumer_offer(&program, temporal)?
             } else {
                 if filter {
                     conduit_std_offers::pure_filter_std_offer(&program, temporal)
@@ -128,7 +132,7 @@ impl StdHost {
             if additional == MAXIMUM_OFFERS {
                 return Err("std expression source preparation exceeds 32 offers".into());
             }
-            let offer = if qualified {
+            let offer = if qualified || qualified_consumer {
                 if witnesses.is_some() {
                     return Err(
                         "qualified expression does not admit Native witness selection".into(),
@@ -194,10 +198,15 @@ fn owns(offer: &CapabilityOffer) -> bool {
     if !offer.capability_id.as_str().starts_with(OWNED) {
         return false;
     }
-    if offer.implementation.execution_profile_id.as_str() == super::qualified::PROFILE {
+    let qualified_artifact = match offer.implementation.execution_profile_id.as_str() {
+        super::qualified::PROFILE => Some(super::qualified::artifact()),
+        super::qualified::CONSUMER_PROFILE => Some(super::qualified::consumer_artifact()),
+        _ => None,
+    };
+    if let Some(artifact) = qualified_artifact {
         return offer.implementation.implementation_id.as_str()
             == PURE_EXPRESSION_STD_IMPLEMENTATION
-            && offer.implementation.artifact_id == super::qualified::artifact();
+            && offer.implementation.artifact_id == artifact;
     }
     matches!(
         (

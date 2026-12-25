@@ -285,3 +285,8 @@ fn direct_evidence_fore_does_not_turn_physical_refusal_into_normal_completion() 
 
 #[path = "coordinate_back_tests/physical.rs"]
 mod physical;
+
+#[path = "coordinate_back_tests/chain.rs"]
+mod chain;
+#[path = "coordinate_back_tests/frequency.rs"]
+mod frequency;

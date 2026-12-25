@@ -49,17 +49,51 @@ pub fn mathematical_coordinates_semantic_contract() -> Kind {
         MATHEMATICAL_QUANTITY_MAX_ENCODED_BYTES as u32,
     )
 }
+/// Consumes the mathematical Quantity wire under an explicit Angle Unit guard.
+/// Evidence describes the canonical turn conversion, never numerical rounding.
+pub const MATHEMATICAL_SINE_KIND: &str = "math/sin-mathematical";
+pub fn mathematical_sine_semantic_contract() -> Kind {
+    coordinate_contract(
+        MATHEMATICAL_SINE_KIND,
+        "physical/angle-sine-mathematical@1",
+        MATHEMATICAL_QUANTITY_MAX_ENCODED_BYTES as u32,
+    )
+}
+pub const CYCLIC_FREQUENCY_KIND: &str = "math/cyclic-to-angular";
+pub fn angular_frequency_evidence_type() -> StructuredInfoType {
+    super::named("AngularFrequencyEvidence")
+}
+pub fn cyclic_frequency_semantic_contract() -> Kind {
+    coordinate_contract(
+        CYCLIC_FREQUENCY_KIND,
+        "physical/cyclic-to-angular@1",
+        MATHEMATICAL_QUANTITY_MAX_ENCODED_BYTES as u32,
+    )
+}
 fn coordinate_contract(name: &str, revision: &str, extent: u32) -> Kind {
+    let (result, result_extent) = if name == MATHEMATICAL_SINE_KIND {
+        (
+            MATHEMATICAL_VALUE_ID,
+            MATHEMATICAL_VALUE_MAX_ENCODED_BYTES as u32,
+        )
+    } else {
+        (QUANTITY_INFO_ID, extent)
+    };
     let request = quantity_coordinate_request_type()
         .profile()
         .unwrap()
         .value_kind()
         .clone();
-    let evidence = quantity_coordinate_evidence_type()
-        .profile()
-        .unwrap()
-        .value_kind()
-        .clone();
+    let cyclic = name == CYCLIC_FREQUENCY_KIND;
+    let evidence = if cyclic {
+        angular_frequency_evidence_type()
+    } else {
+        quantity_coordinate_evidence_type()
+    }
+    .profile()
+    .unwrap()
+    .value_kind()
+    .clone();
     let port = |name: &str, kind: KindId, direction| PortDescriptor {
         port_id: port_id(name),
         value_kind: kind,
@@ -87,7 +121,7 @@ fn coordinate_contract(name: &str, revision: &str, extent: u32) -> Kind {
         )],
         outputs: vec![
             port("evidence", evidence.clone(), PortDirection::Output),
-            port("result", kind_id(QUANTITY_INFO_ID), PortDirection::Output),
+            port("result", kind_id(result), PortDirection::Output),
         ],
         configuration: vec![KindConfigurationField {
             key: "request".into(),
@@ -113,12 +147,16 @@ fn coordinate_contract(name: &str, revision: &str, extent: u32) -> Kind {
                 contract(
                     FrontValueLocation::Input(port_id("value")),
                     kind_id(QUANTITY_INFO_ID),
-                    extent,
+                    if cyclic {
+                        QUANTITY_VALUE_MAX_ENCODED_BYTES as u32
+                    } else {
+                        extent
+                    },
                 ),
                 contract(
                     FrontValueLocation::Output(port_id("result")),
-                    kind_id(QUANTITY_INFO_ID),
-                    extent,
+                    kind_id(result),
+                    result_extent,
                 ),
                 contract(
                     FrontValueLocation::Output(port_id("evidence")),
@@ -177,6 +215,8 @@ pub(super) fn install(
     for kind in [
         quantity_coordinates_semantic_contract(),
         mathematical_coordinates_semantic_contract(),
+        mathematical_sine_semantic_contract(),
+        cyclic_frequency_semantic_contract(),
     ] {
         let name = kind.kind_id.as_str();
         startup

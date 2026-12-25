@@ -22,6 +22,105 @@ pub(crate) struct Prepared {
     record: PreparedQualifiedRecord,
     identity: String,
 }
+/// Independent replay for a selected qualified producer. The caller obtains
+/// the program and input from the checked Source and the producer's incoming
+/// Cord, respectively.
+pub struct PreparedQualifiedReplay(Prepared);
+
+impl PreparedQualifiedReplay {
+    pub fn for_placement(placement: &PlannedGear, program: &Program) -> Result<Self, String> {
+        let [input] = placement.inputs.as_slice() else {
+            return Err("qualified producer must have one input".into());
+        };
+        let expected = offer(program, input.temporal)?;
+        let [configuration] = placement.configuration.as_slice() else {
+            return Err("qualified producer must have one program".into());
+        };
+        let ("program", ConfigurationValue::Text(encoded)) =
+            (configuration.key.as_str(), &configuration.value)
+        else {
+            return Err("qualified producer program is malformed".into());
+        };
+        if Program::from_canonical_hex(encoded).as_ref() != Ok(program)
+            || placement.kind_id != expected.kind_id
+            || placement.kind_contract_revision != expected.kind_contract_revision
+            || placement.capability_id != expected.capability_id
+            || placement.semantic_contract.laws != expected.semantic_contract.laws
+            || placement.execution_profile_id != expected.implementation.execution_profile_id
+            || placement.implementation_id != expected.implementation.implementation_id
+            || placement.artifact_id != expected.implementation.artifact_id
+            || placement.realization_properties != expected.realization_properties
+            || placement.inputs != expected.inputs
+            || placement.outputs != expected.outputs
+            || placement.host_calls != expected.host_calls
+        {
+            return Err("qualified producer differs from checked Source selection".into());
+        }
+        Prepared::new(program).map(Self)
+    }
+
+    pub fn verify(
+        &mut self,
+        output: &[u8],
+        incoming: &[u8],
+        limit: RationalQuantity,
+        work: &mut ExactNumericWork,
+    ) -> Result<conduit_plot::QualifiedQuantityBinary64Target, QualifiedRecordRefusal> {
+        self.0.record.verify_with_incoming(
+            output,
+            incoming,
+            limit,
+            &mut self.0.runner,
+            qualified_basis(&self.0.identity),
+            work,
+        )
+    }
+
+    pub(crate) fn verify_digest(
+        &mut self,
+        output: &[u8],
+        incoming: [u8; 32],
+        limit: RationalQuantity,
+    ) -> Result<(), QualifiedRecordRefusal> {
+        self.0
+            .record
+            .verify_with_incoming_digest(
+                output,
+                incoming,
+                limit,
+                &mut self.0.runner,
+                qualified_basis(&self.0.identity),
+                &mut ExactNumericWork::new(LIMITS.maximum_numerical_work),
+            )
+            .map(|_| ())
+    }
+
+    /// Retained Rust backing, including all nested runner, record and identity
+    /// buffers (not allocator bookkeeping or transient preparation scratch).
+    pub(crate) fn retained_backing_bytes(&self) -> usize {
+        self.0.retained_backing_bytes()
+    }
+
+    /// Fixed conservative envelope for any producer admitted by this profile.
+    /// Record staging owns thirteen composers (each a bounded schema, output
+    /// and at most 64 field spans), plus the schema, evidence and eight tags.
+    /// The runner's independent ceiling already includes its inline backing.
+    pub(crate) const fn maximum_retained_backing_bytes() -> usize {
+        let composer = 2 * MAXIMUM_STRUCTURED_CANONICAL_BYTES
+            + MAXIMUM_STRUCTURED_RECORD_FIELDS * 4 * core::mem::size_of::<u32>();
+        let record = 13 * composer + 10 * MAXIMUM_STRUCTURED_CANONICAL_BYTES;
+        LIMITS.maximum_retained_payload_bytes as usize
+            + record
+            + 64
+            + core::mem::size_of::<Prepared>()
+            - core::mem::size_of::<Runner>()
+    }
+
+    pub const fn work_per_record() -> u64 {
+        LIMITS.maximum_numerical_work
+    }
+}
+
 fn digest(bytes: &[u8]) -> String {
     let mut text = String::with_capacity(64);
     for b in bytes {
@@ -168,17 +267,21 @@ impl Prepared {
             )
             .map(|_| ())
     }
+    pub(crate) fn retained_backing_bytes(&self) -> usize {
+        // Runner's own meter already includes its inline representation.
+        self.runner.retained_payload_bytes() - core::mem::size_of::<Runner>()
+            + self.identity.capacity()
+            + self.record.prepared_heap_bytes()
+            + core::mem::size_of::<Self>()
+    }
+
     fn property(&self) -> Result<StructuredConfigurationValue, StructuredInfoRefusal> {
         let role = match self.runner.coordinate_role() {
             QuantityRole::Linear => 0,
             QuantityRole::Delta => 2,
             QuantityRole::Point => return Err(StructuredInfoRefusal::WrongType),
         };
-        // Runner's own meter already includes its inline representation.
-        let size = self.runner.retained_payload_bytes() - core::mem::size_of::<Runner>()
-            + self.identity.capacity()
-            + self.record.prepared_heap_bytes()
-            + core::mem::size_of::<Self>();
+        let size = self.retained_backing_bytes();
         let fields = [
             ("program", self.runner.program_digest().to_vec()),
             ("unit", self.runner.coordinate_unit().encode().to_vec()),
@@ -264,7 +367,7 @@ pub(crate) fn qualified_basis(identity: &str) -> ProjectionBasis<'_> {
 fn output(e: NearQuantityEvidenceRefusal) -> Failure {
     Failure::OutputValueConstraint(ValueConstraintRefusal::NearQuantity(e))
 }
-fn refusal(e: R) -> Failure {
+pub(crate) fn refusal(e: R) -> Failure {
     use NearQuantityEvidenceRefusal as N;
     match e {
         R::Evidence(why) => {
@@ -287,3 +390,132 @@ fn refusal(e: R) -> Failure {
         _ => Failure::InvalidProgram,
     }
 }
+
+pub(crate) const CONSUMER_PROFILE: &str = "std/source-qualified-binary64-consumer@1";
+
+pub(crate) fn consumer_artifact() -> ArtifactId {
+    let source = concat!(
+        include_str!("qualified.rs"),
+        include_str!("near_encoding/qualified.rs"),
+        include_str!("../installed_std/pure_expression_back.rs"),
+        include_str!("../installed_std/pure_expression_back/qualified_cord.rs"),
+    );
+    format!(
+        "sha256:{}",
+        digest(&semantic_digest(CONSUMER_PROFILE, source.as_bytes()))
+    )
+    .into()
+}
+
+pub(crate) fn consumer_contract(program: &Program) -> Option<&CheckedValueContract> {
+    let Op::ValueContract {
+        input: Some(input), ..
+    } = &program.root.operation
+    else {
+        return None;
+    };
+    let [ValueConstraint::NearQuantity { schema, .. }] = input.constraints.as_slice() else {
+        return None;
+    };
+    let ty = conduit_semantic_catalog::qualified_near_quantity_type();
+    (program.input_type == ty && ty.canonical_bytes().as_ref() == Ok(schema)).then_some(input)
+}
+
+/// The selected consumer's independent replay backing is bounded separately
+/// from its value-store byte budget. The installed fragment checks this exact
+/// property and reserves the actual checked producer's backing against the
+/// owner-defined aggregate profile before allocating any replay.
+pub(crate) fn consumer_replay_memory_property() -> Result<StructuredConfigurationValue, String> {
+    let u64_type = StructuredInfoType::leaf(kind_id("value/u64")).map_err(|e| format!("{e:?}"))?;
+    let name = "maximum-retained-replay-bytes";
+    let field = StructuredFieldType::new(name, u64_type.clone()).map_err(|e| format!("{e:?}"))?;
+    let ty = StructuredInfoType::record(
+        kind_id("std/qualified-consumer-replay-memory@1"),
+        vec![field],
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    let leaf = StructuredInfoValue::leaf(
+        u64_type,
+        (PreparedQualifiedReplay::maximum_retained_backing_bytes() as u64)
+            .to_le_bytes()
+            .to_vec(),
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    let record = StructuredInfoValue::record(
+        ty,
+        vec![StructuredFieldValue::new(name, leaf).map_err(|e| format!("{e:?}"))?],
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    StructuredConfigurationValue::new(
+        record
+            .value_type()
+            .profile()
+            .map_err(|e| format!("{e:?}"))?
+            .value_kind()
+            .clone(),
+        record.canonical_bytes().map_err(|e| format!("{e:?}"))?,
+    )
+    .ok_or_else(|| "qualified consumer replay memory property is invalid".into())
+}
+
+pub(crate) fn consumer_offer(
+    program: &Program,
+    temporal: PortTemporal,
+) -> Result<CapabilityOffer, String> {
+    let input = consumer_contract(program).ok_or("qualified consumer lacks its v5 Fore")?;
+    if temporal != PortTemporal::Value {
+        return Err("qualified consumer requires Value temporal contract".into());
+    }
+    let mut offer = conduit_std_offers::pure_expression_std_offer(program, temporal)
+        .map_err(|error| format!("qualified consumer contract: {error:?}"))?;
+    offer.capability_id = format!("std/source-expression/{}", offer.kind_id.as_str()).into();
+    offer.implementation.execution_profile_id = CONSUMER_PROFILE.into();
+    offer.implementation.artifact_id = consumer_artifact();
+    offer.host_calls[0].maximum_input_bytes = input.maximum_bytes;
+    let work_profile = kind_id("std/qualified-consumer-limb-work@1");
+    let work_type = StructuredInfoType::leaf(kind_id("value/u64")).map_err(|e| format!("{e:?}"))?;
+    let field = StructuredFieldType::new("maximum-replay-work", work_type.clone())
+        .map_err(|e| format!("{e:?}"))?;
+    let ty = StructuredInfoType::record(work_profile, vec![field]).map_err(|e| format!("{e:?}"))?;
+    let leaf = StructuredInfoValue::leaf(
+        work_type,
+        LIMITS.maximum_numerical_work.to_le_bytes().to_vec(),
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    let record = StructuredInfoValue::record(
+        ty,
+        vec![StructuredFieldValue::new("maximum-replay-work", leaf).map_err(|e| format!("{e:?}"))?],
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    let profile_kind = record
+        .value_type()
+        .profile()
+        .map_err(|e| format!("{e:?}"))?
+        .value_kind()
+        .clone();
+    let bytes = record.canonical_bytes().map_err(|e| format!("{e:?}"))?;
+    offer.realization_properties.push(
+        StructuredConfigurationValue::new(profile_kind, bytes)
+            .ok_or("qualified consumer work property is invalid")?,
+    );
+    offer
+        .realization_properties
+        .push(consumer_replay_memory_property()?);
+    offer
+        .realization_properties
+        .sort_by(|a, b| a.profile().cmp(b.profile()));
+    Ok(offer)
+}
+
+pub(crate) fn consumer_body(program: &Program) -> Result<Program, String> {
+    consumer_contract(program).ok_or("qualified consumer lacks its v5 Fore")?;
+    let mut program = program.clone();
+    let Op::ValueContract { input, .. } = &mut program.root.operation else {
+        return Err("qualified consumer has no checked boundary".into());
+    };
+    // Only used after this selected Host Call independently checks exact v5 evidence.
+    *input = None;
+    Ok(program)
+}
+
+pub(crate) use crate::numerical_host::near_encoding::qualified::incoming_digest;
