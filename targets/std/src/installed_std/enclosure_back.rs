@@ -123,7 +123,9 @@ pub(crate) fn owns_offer(offer: &CapabilityOffer) -> bool {
         && offer.implementation.implementation_id.as_str() == IMPLEMENTATION
         && offer.implementation.execution_profile_id.as_str() == PROFILE
 }
-fn admitted(gear: &PlannedGear) -> Result<MathematicalEnclosureBack, String> {
+pub(super) fn admitted_requirements(
+    gear: &PlannedGear,
+) -> Result<MathematicalEnclosureRequirements, String> {
     if gear.kind_id.as_str() != MATHEMATICAL_ENCLOSE_KIND {
         return Err("numeric/enclose-wrong-kind@1".into());
     }
@@ -148,7 +150,10 @@ fn admitted(gear: &PlannedGear) -> Result<MathematicalEnclosureBack, String> {
     {
         return Err("numeric/enclose-planned-realization-differs@1".into());
     }
-    MathematicalEnclosureBack::new(mathematical_enclose_requirements(&gear.configuration)?)
+    mathematical_enclose_requirements(&gear.configuration)
+}
+fn admitted(gear: &PlannedGear) -> Result<MathematicalEnclosureBack, String> {
+    MathematicalEnclosureBack::new(admitted_requirements(gear)?)
 }
 fn budget(gear: &PlannedGear) -> Result<BackBudget, String> {
     let _ = admitted(gear)?;

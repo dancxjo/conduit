@@ -427,6 +427,7 @@ installed_step_dispatch!(
     Numerical,
     QuantityCoordinate,
     MathematicalEnclosure,
+    EnclosureComparison,
     NearQuantity,
     IeeeBinary64,
     StructuredLiteral,

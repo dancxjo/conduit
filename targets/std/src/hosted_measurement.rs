@@ -5,6 +5,8 @@
 //! not inside an allocation-sealed kernel Step. Its existing semantic codecs
 //! allocate bounded intermediates: this module does not claim zero allocation,
 //! actual Root memory custody, history persistence, a Face or physical output.
+pub mod observation;
+
 use conduit_core::{ConfigurationValue, PlannedGear};
 use conduit_data::{MeasurementPlotOverflowPolicy, MeasurementPlotProfile, MeasurementPlotSeries};
 use conduit_kernel::{scheduler::HostCallBack, Failure, FailureCode};
