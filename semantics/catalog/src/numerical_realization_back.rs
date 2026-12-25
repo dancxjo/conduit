@@ -1,5 +1,5 @@
 //! The selected numeric certificate is rechecked and its result frozen before Play.
-use alloc::{format, string::String, vec::Vec};
+use alloc::{boxed::Box, format, string::String, vec::Vec};
 use conduit_core::{
     ExactNumericWork, NumericalAlgorithm, PlannedGear, PreparedNumericalRealization,
 };
@@ -7,6 +7,21 @@ use conduit_kernel::{
     scheduler::{SchedulerError, StepBack, StepInputBytes, StepIo, StepOutcome},
     Failure, FailureCode, PortId,
 };
+/// Immutable output of a previously verified realization. No Play state or
+/// authority travels with this receipt; each admitted Play gets a fresh Back.
+pub struct FrozenNumericalReceipt(Box<[u8]>);
+impl FrozenNumericalReceipt {
+    pub fn result_bytes(&self) -> &[u8] {
+        &self.0
+    }
+    pub fn fresh_back(&self) -> NumericalRealizationBack {
+        NumericalRealizationBack {
+            output: self.0.to_vec(),
+            staged: false,
+            complete: false,
+        }
+    }
+}
 pub struct NumericalRealizationBack {
     output: Vec<u8>,
     staged: bool,
@@ -68,6 +83,9 @@ impl NumericalRealizationBack {
             staged: false,
             complete: false,
         })
+    }
+    pub fn into_frozen_receipt(self) -> FrozenNumericalReceipt {
+        FrozenNumericalReceipt(self.output.into_boxed_slice())
     }
     pub fn retained_capacity_bytes(&self) -> usize {
         self.output.capacity()

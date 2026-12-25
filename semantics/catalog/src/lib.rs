@@ -569,7 +569,7 @@ pub use numerical_realization::*;
 #[cfg(feature = "kernel-step")]
 mod numerical_realization_back;
 #[cfg(feature = "kernel-step")]
-pub use numerical_realization_back::NumericalRealizationBack;
+pub use numerical_realization_back::{FrozenNumericalReceipt, NumericalRealizationBack};
 
 mod data_label;
 pub use data_label::*;

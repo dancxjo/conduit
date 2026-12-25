@@ -187,7 +187,21 @@ pub(crate) fn offers(
     }
     Ok(result)
 }
-fn admitted(gear: &PlannedGear) -> Result<NumericalRealizationBack, String> {
+#[cfg(test)]
+thread_local! { static CERTIFICATION_CALLS: std::cell::Cell<[u64;4]> = const { std::cell::Cell::new([0;4]) }; }
+#[cfg(test)]
+pub(super) fn count_certification(stage: usize) {
+    CERTIFICATION_CALLS.with(|c| {
+        let mut counts = c.get();
+        counts[stage] += 1;
+        c.set(counts);
+    });
+}
+#[cfg(test)]
+fn certification_calls() -> [u64; 4] {
+    CERTIFICATION_CALLS.with(std::cell::Cell::get)
+}
+pub(super) fn admitted(gear: &PlannedGear) -> Result<NumericalRealizationBack, String> {
     if gear.kind_id.as_str() != NUMERICAL_REALIZE_KIND {
         return Err("wrong numerical Kind".into());
     }
@@ -196,6 +210,8 @@ fn admitted(gear: &PlannedGear) -> Result<NumericalRealizationBack, String> {
         .iter()
         .find(|p| *p.profile() == numerical_realization_profile())
         .ok_or("numeric certificate missing")?;
+    #[cfg(test)]
+    count_certification(0);
     let selected =
         PreparedNumericalRealization::from_property(property, &mut ExactNumericWork::new(WORK))
             .map_err(|why| format!("numeric certificate: {why:?}"))?;
@@ -217,6 +233,8 @@ fn admitted(gear: &PlannedGear) -> Result<NumericalRealizationBack, String> {
     {
         return Err("numeric selected certificate backing exceeds demand".into());
     }
+    #[cfg(test)]
+    count_certification(1);
     let expected = PreparedNumericalRealization::prepare(
         selected.source(),
         selected.algorithm(),
@@ -234,18 +252,23 @@ fn admitted(gear: &PlannedGear) -> Result<NumericalRealizationBack, String> {
     {
         return Err("planned numerical offer differs from initialized std Back".into());
     }
+    #[cfg(test)]
+    count_certification(2);
     NumericalRealizationBack::prepare(gear, selected.algorithm())
 }
 fn budget(gear: &PlannedGear) -> Result<BackBudget, String> {
     let back = admitted(gear)?;
-    let bytes = back.result_bytes().len() as u32;
-    Ok(BackBudget {
+    Ok(receipt_budget(back.result_bytes().len()))
+}
+pub(super) fn receipt_budget(bytes: usize) -> BackBudget {
+    let bytes = bytes as u32;
+    BackBudget {
         value_items: 1,
         value_bytes: bytes,
         host_requests: 0,
         sign_items: 8,
         maximum_value_bytes: bytes,
-    })
+    }
 }
 fn prepare(gear: &PlannedGear, _: &mut HostedValueStore) -> Result<InstalledBack, String> {
     Ok(InstalledBack::Numerical(admitted(gear)?))

@@ -90,6 +90,7 @@ pub(crate) fn run_fragment<W: Write, T: TimerAdapter>(
             durable_state: None,
             hosted_frame: None,
         },
+        None,
     )
     .map(|run| run.report)
 }
