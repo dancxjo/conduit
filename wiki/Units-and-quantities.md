@@ -26,6 +26,10 @@ The [quantity conformance sources](https://github.com/dancxjo/conduit/tree/dev/a
 and [product tests](https://github.com/dancxjo/conduit/blob/dev/products/conduit/tests/quantity_conversion.rs)
 exercise the examples and their refusal cases.
 
+For symbolic angles, numerical enclosures, error evidence, and more advanced
+worked examples, continue with [[Numerical Conduitese|Numerical-Conduitese]].
+Its current and pending capabilities are explicitly distinguished.
+
 ## A quantity has a dimension
 
 ```conduit
