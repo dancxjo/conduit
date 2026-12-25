@@ -13,6 +13,8 @@ use crate::{
 use alloc::boxed::Box;
 use core::cmp::Ordering;
 mod codec;
+mod demand;
+pub use demand::*;
 mod enclosed;
 pub use codec::numerical_realization_profile;
 
