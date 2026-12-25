@@ -123,8 +123,36 @@ async function openExternalBody(page, { friendlyName, titles, plots }) {
     await post(page, api("body-membership-evidence"), observed.biography);
     await post(page, api("body-host-offer-evidence"), observed.offer);
     const requirements = await get(page, api("body-planning-requirements"));
-    const executable = await page.evaluate(() => globalThis.__conduitSdkParticipation.executionCapabilities());
-    expect(executable).toHaveLength(130);
+    const { executable, advertisement } = await page.evaluate(() => ({
+      executable: globalThis.__conduitSdkParticipation.executionCapabilities(),
+      advertisement: globalThis.__conduitSdkParticipation.participation.advertisement,
+    }));
+    // Membership includes independently installed webchat, media, Face nucleus
+    // and Mask entrances, which are not ordinary SDK Body workload executors.
+    // Compare the exact identities, not the current number of installations.
+    const otherEntranceArtifacts = new Set([
+      "conduit-browser-runtime/external-websocket-client@1",
+      "conduit-browser-runtime/chat-state@1", "conduit-browser-runtime/chat-submit@1",
+      "conduit-browser-runtime/chat-transport-text-adapter@1",
+      "conduit-browser-runtime/human-media@1", "conduit-browser-runtime/face-nucleus@1",
+    ]);
+    const maskProfiles = new Set(["browser/mask@1", "browser/owner-face-full@1"]);
+    const otherEntrance = offer =>
+      otherEntranceArtifacts.has(offer.artifact_id) ||
+      maskProfiles.has(offer.execution_profile_id);
+    const buffered = "browser/webaudio-buffered-continuous-pcm@1";
+    const ordinary = advertisement.capabilities.filter(offer => !otherEntrance(offer));
+    expect(advertisement.capabilities.map(offer => offer.capability_id))
+      .not.toContain(buffered);
+    expect(advertisement.resources.map(resource => resource.class_id))
+      .not.toContain("conduit.resource/browser-audio-render-buffer@1");
+    expect(new Set(executable).size).toBe(executable.length);
+    expect([...executable].sort()).toEqual([
+      ...ordinary.map(offer => offer.capability_id), buffered,
+    ].sort());
+    for (const offer of advertisement.capabilities.filter(otherEntrance)) {
+      expect(executable).not.toContain(offer.capability_id);
+    }
     expect(executable).toContain("browser/kernel-audio-low-pass-q14@1");
     expect(executable).toContain("browser/dom-edit-document@1");
     expect(executable).toContain("browser/ambient-wallpaper@1");
