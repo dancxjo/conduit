@@ -6,21 +6,62 @@ use conduit_kernel::{Failure, FailureCode};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct PlaybackBudget {
     continuous: bool,
+    buffered: bool,
     remaining_blocks: u32,
     numerator: u128,
     denominator: u128,
 }
 impl PlaybackBudget {
     pub(super) fn from_placement(placement: &PlannedGear) -> Result<Self, String> {
-        if placement.implementation_id.as_str() == super::CONTINUOUS_PLAY_IMPLEMENTATION {
-            let offer = super::continuous_playback_offer();
+        if placement.implementation_id.as_str() == super::CONTINUOUS_PLAY_IMPLEMENTATION
+            || placement.implementation_id.as_str() == super::BUFFERED_PLAY_IMPLEMENTATION
+        {
+            let offer =
+                if placement.implementation_id.as_str() == super::BUFFERED_PLAY_IMPLEMENTATION {
+                    super::buffered_playback_offer()
+                } else {
+                    super::continuous_playback_offer()
+                };
             if !placement.configuration.is_empty()
                 || placement.semantic_contract != offer.semantic_contract
                 || placement.limits != offer.limits
             {
                 return Err("continuous playback contract differs from its exact offer".into());
             }
-            return Ok(Self::continuous());
+            if placement.implementation_id.as_str() == super::BUFFERED_PLAY_IMPLEMENTATION {
+                let required = [
+                    (super::PLAY_RESOURCE, super::PLAY_POOL, 1),
+                    (
+                        super::BUFFERED_PLAY_RESOURCE,
+                        super::BUFFERED_PLAY_POOL,
+                        super::BUFFERED_PLAY_BYTES,
+                    ),
+                ];
+                if placement.capability_id != offer.capability_id
+                    || placement.resources.len() != required.len()
+                    || required.into_iter().any(|(class, pool, units)| {
+                        placement
+                            .resources
+                            .iter()
+                            .filter(|binding| {
+                                binding.class_id.as_str() == class
+                                    && binding.pool_id.as_str() == pool
+                                    && binding.units == units
+                                    && binding.protected.is_none()
+                                    && binding.compute.is_none()
+                                    && binding.content.is_none()
+                            })
+                            .count()
+                            != 1
+                    })
+                {
+                    return Err("buffered playback requires exact selected render resource".into());
+                }
+            }
+            let mut budget = Self::continuous();
+            budget.buffered =
+                placement.implementation_id.as_str() == super::BUFFERED_PLAY_IMPLEMENTATION;
+            return Ok(budget);
         }
         let offer = super::playback_offer();
         if placement.configuration.len() != 2
@@ -56,6 +97,7 @@ impl PlaybackBudget {
         let divisor = gcd(u128::from(millis), 1000);
         Ok(Self {
             continuous: false,
+            buffered: false,
             remaining_blocks: blocks,
             numerator: u128::from(millis) / divisor,
             denominator: 1000 / divisor,
@@ -66,12 +108,23 @@ impl PlaybackBudget {
     pub(super) fn continuous() -> Self {
         Self {
             continuous: true,
+            buffered: false,
             remaining_blocks: 0,
             numerator: 0,
             denominator: 1,
         }
     }
     pub(super) fn charge(&mut self, frame: &PcmFrameHeader) -> Result<(), Failure> {
+        if self.buffered {
+            let duration = u64::from(frame.frame_count) * 1000;
+            let rate = u64::from(frame.sample_rate_hz);
+            if duration < rate * 40 || duration > rate * 42 {
+                return Err(Failure {
+                    code: FailureCode::InvalidInput,
+                    detail: 24,
+                });
+            }
+        }
         if self.continuous {
             return Ok(());
         }
@@ -157,6 +210,54 @@ mod tests {
         };
         assert!(PlaybackBudget::from_placement(&placement).is_ok());
         placement.limits.max_queue_bytes += 1;
+        assert!(PlaybackBudget::from_placement(&placement).is_err());
+    }
+    #[test]
+    fn buffered_preparation_refuses_short_reservation_and_nonselected_profile() {
+        let offer = super::super::buffered_playback_offer();
+        let binding = |class: &str, pool: &str, units| conduit_core::ResourceBinding {
+            class_id: class.into(),
+            pool_id: pool.into(),
+            units,
+            protected: None,
+            compute: None,
+            content: None,
+        };
+        let mut placement = conduit_core::planned_gear_from_parts! {
+            semantic_contract: offer.semantic_contract,
+            placement_id: "buffered-placement".into(),
+            gear_id: "buffered".into(),
+            kind_id: offer.kind_id,
+            kind_contract_revision: offer.kind_contract_revision,
+            execution_profile_id: offer.implementation.execution_profile_id,
+            configuration: Vec::new(),
+            host_id: "budget-host".into(),
+            boot_id: "budget-boot".into(),
+            offer_generation: conduit_core::OfferGeneration(1),
+            capability_id: offer.capability_id,
+            implementation_id: offer.implementation.implementation_id,
+            artifact_id: offer.implementation.artifact_id,
+            base: None,
+            realization_characteristics: Vec::new(),
+            limits: offer.limits,
+            inputs: offer.inputs,
+            outputs: offer.outputs,
+            terminal_transductions: Vec::new(),
+            host_calls: offer.host_calls,
+            resources: vec![
+                binding(super::super::PLAY_RESOURCE, super::super::PLAY_POOL, 1),
+                binding(super::super::BUFFERED_PLAY_RESOURCE, super::super::BUFFERED_PLAY_POOL, super::super::BUFFERED_PLAY_BYTES),
+            ],
+            authority: Vec::new(),
+            pool_references: Vec::new(),
+        };
+        let mut budget = PlaybackBudget::from_placement(&placement).unwrap();
+        assert!(budget.charge(&frame(48000, 2000)).is_ok());
+        assert!(budget.charge(&frame(48000, 1919)).is_err());
+        placement.resources[1].units -= 1;
+        assert!(PlaybackBudget::from_placement(&placement).is_err());
+        placement.resources[1].units += 1;
+        placement.capability_id = "foreign".into();
         assert!(PlaybackBudget::from_placement(&placement).is_err());
     }
     fn frame(rate: u32, count: u16) -> PcmFrameHeader {

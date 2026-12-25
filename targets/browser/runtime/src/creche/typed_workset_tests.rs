@@ -71,7 +71,7 @@ fn phone_theremin_checks_with_exact_two_axis_browser_realizations() {
     let required = &inventory.plots[0].required_kinds;
     for kind in [
         "input/pointer-source",
-        "audio/continuous-play",
+        "audio/buffered-continuous-play",
         "pocket-theremin",
     ] {
         assert!(required.iter().any(|required| required == kind), "{kind}");

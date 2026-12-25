@@ -60,6 +60,7 @@ impl TourSession {
                     ),
                     maximum_gain_millionths: None,
                     frame_hex: None,
+                    render_profile: None,
                     source_interaction: self.source_interaction.clone(),
                 },
             ))),
@@ -86,6 +87,9 @@ impl TourSession {
                         crate::installed_browser::audio_io::MAXIMUM_SAFE_GAIN_MILLIONTHS,
                     ),
                     frame_hex: frame.as_ref().map(|frame| hex_bytes(frame)),
+                    render_profile: (placement.implementation_id.as_str()
+                        == crate::installed_browser::audio_io::BUFFERED_PLAY_IMPLEMENTATION)
+                        .then_some(crate::installed_browser::audio_io::BUFFERED_PLAY_PROFILE),
                     source_interaction: self.source_interaction.clone(),
                 }),
             )),

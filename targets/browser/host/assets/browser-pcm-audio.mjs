@@ -4,6 +4,32 @@ export const PCM_CAPTURE_RESOURCE = "conduit.resource/browser-microphone-turn@1"
 export const PCM_CAPTURE_POOL = "browser/microphone-turn";
 export const PCM_PLAY_RESOURCE = "conduit.resource/browser-audio-output@1";
 export const PCM_PLAY_POOL = "browser/audio-output";
+export const PCM_RENDER_RESOURCE = "conduit.resource/browser-audio-render-buffer@1";
+export const PCM_RENDER_POOL = "browser/audio-render-buffer";
+export const PCM_RENDER_BYTES = 98304;
+export const PCM_RENDER_PROFILE = "browser/pcm-render-buffer-six@1";
+const BUFFERED_SOURCES = 6, STARTUP_SECONDS = 0.210, MAXIMUM_HORIZON = 0.465;
+const bufferedImplementation = "browser/webaudio-buffered-continuous-pcm@1";
+
+export function selectedPcmRenderPlacement(placements) {
+  const candidates = placements.filter(p => p.implementation_id === bufferedImplementation ||
+    p.resources?.some(r => r.class_id === PCM_RENDER_RESOURCE));
+  if (!candidates.length) return null;
+  const [p] = candidates;
+  if (candidates.length !== 1 || p.kind_id !== "audio/buffered-continuous-play" ||
+      p.capability_id !== bufferedImplementation || p.implementation_id !== bufferedImplementation ||
+      p.execution_profile_id !== PCM_RENDER_PROFILE ||
+      p.artifact_id !== "conduit-browser-runtime/pcm-render-buffer-six@1" ||
+      typeof p.placement_id !== "string" || !p.placement_id ||
+      p.resources.filter(r => [PCM_PLAY_RESOURCE, PCM_RENDER_RESOURCE].includes(r.class_id)).length !== 2 ||
+      p.resources.some(r => [PCM_PLAY_RESOURCE, PCM_RENDER_RESOURCE].includes(r.class_id) &&
+        (r.protected != null || r.compute != null || r.content != null)) ||
+      p.resources.filter(r => r.class_id === PCM_PLAY_RESOURCE && r.pool_id === PCM_PLAY_POOL && r.units === 1).length !== 1 ||
+      p.resources.filter(r => r.class_id === PCM_RENDER_RESOURCE && r.pool_id === PCM_RENDER_POOL && r.units === PCM_RENDER_BYTES).length !== 1) {
+    throw new Error("browser render buffer differs from its exact selected resource");
+  }
+  return p.placement_id;
+}
 
 const HEADER_BYTES = 29;
 const MAXIMUM_FRAME_BYTES = 65_536;
@@ -55,12 +81,11 @@ function decodeFrame(encoded) {
       encoded.length !== HEADER_BYTES + payloadBytes || encoded[24] > 1) {
     throw new Error("browser playback received PCM outside the admitted profile");
   }
-  return { representation, sampleRate, channels, frames, payload: encoded.subarray(HEADER_BYTES) };
+  return { representation, sampleRate, channels, frames, clockId: view.getBigUint64(8, true), startFrame: view.getBigUint64(16, true), payload: encoded.subarray(HEADER_BYTES) };
 }
 
-function sample(frame, index) {
+function sample(frame, view, index) {
   const offset = index * [2, 3, 4][frame.representation];
-  const view = new DataView(frame.payload.buffer, frame.payload.byteOffset, frame.payload.byteLength);
   if (frame.representation === 0) return view.getInt16(offset, true) / 32768;
   if (frame.representation === 1) {
     let value = frame.payload[offset] | frame.payload[offset + 1] << 8 | frame.payload[offset + 2] << 16;
@@ -87,12 +112,20 @@ export function acquireBrowserPcmAudio({
   TrackProcessor = window.MediaStreamTrackProcessor,
   AudioContext = window.AudioContext,
   maximumCaptureBlocks = MAXIMUM_CAPTURE_BLOCKS,
+  renderPlacement = null,
 }) {
   if (!window || !pushToTalkTarget?.isConnected) throw new Error("push-to-talk control is unavailable");
   if (!Number.isInteger(maximumCaptureBlocks) || maximumCaptureBlocks < 1 ||
       maximumCaptureBlocks > MAXIMUM_CAPTURE_BLOCKS) throw new Error("capture block bound is invalid");
   let closed = false, pressed = false, waiter = null, capture = null, context = null, playbackTail = 0;
   const playback = [];
+  const buffered = renderPlacement !== null;
+  const maximumSources = buffered ? BUFFERED_SOURCES : 2;
+  let stream = null;
+  const requireProfile = effect => {
+    if (buffered ? effect.render_profile !== PCM_RENDER_PROFILE || effect.placement_id !== renderPlacement
+      : effect.render_profile !== undefined) throw new Error("PCM effect differs from its selected render profile");
+  };
   const setPressed = value => {
     pressed = value;
     if (value && waiter) { const resolve = waiter; waiter = null; resolve(); }
@@ -173,6 +206,7 @@ export function acquireBrowserPcmAudio({
   }
 
   async function play(effect, signal) {
+    requireProfile(effect);
     if (closed || typeof effect.frame_hex !== "string" || effect.frame_hex.length % 2 ||
         effect.frame_hex.length > (HEADER_BYTES + MAXIMUM_FRAME_BYTES) * 2 ||
         !Number.isInteger(effect.maximum_gain_millionths) ||
@@ -186,6 +220,12 @@ export function acquireBrowserPcmAudio({
       encoded[index] = value;
     }
     const frame = decodeFrame(encoded);
+    if (buffered && (frame.frames * 1000 < frame.sampleRate * 40 ||
+      frame.frames * 1000 > frame.sampleRate * 42 || frame.clockId === 0n ||
+      (stream && (stream.clockId !== frame.clockId || stream.rate !== frame.sampleRate ||
+        stream.channels !== frame.channels || stream.next !== frame.startFrame)))) {
+      refuse("failed", 24, "PCM block does not preserve the admitted buffered stream");
+    }
     if (!context) {
       if (typeof AudioContext !== "function") refuse("failed", 20, "Audio output is unavailable");
       try { context = new AudioContext({ sampleRate: frame.sampleRate }); }
@@ -194,26 +234,35 @@ export function acquireBrowserPcmAudio({
     try { if (context.state === "suspended") await context.resume(); }
     catch { refuse("denied", 22, "Audio output was denied"); }
     if (context.state !== "running") refuse("denied", 23, "Audio output is not running");
+    if (playback.length >= maximumSources) throw new Error("browser PCM playback queue is full");
+    const decodedBytes = frame.frames * frame.channels * 4;
+    if (buffered && playback.reduce((total, item) => total + item.bytes, decodedBytes) > PCM_RENDER_BYTES) {
+      refuse("failed", 25, "PCM render buffer reservation exhausted");
+    }
+    const view = new DataView(frame.payload.buffer, frame.payload.byteOffset, frame.payload.byteLength);
     const buffer = context.createBuffer(frame.channels, frame.frames, frame.sampleRate);
     for (let channel = 0; channel < frame.channels; channel += 1) {
       const output = buffer.getChannelData(channel);
       for (let index = 0; index < frame.frames; index += 1) {
-        output[index] = sample(frame, index * frame.channels + channel);
+        output[index] = sample(frame, view, index * frame.channels + channel);
       }
     }
     if (signal.aborted) throw new Error("browser PCM playback cancelled");
-    if (playback.length >= 2) throw new Error("browser PCM playback queue is full");
     const source = context.createBufferSource();
     const gain = context.createGain();
     gain.gain.value = effect.maximum_gain_millionths / 1_000_000;
     source.buffer = buffer;
     source.connect(gain); gain.connect(context.destination);
-    // A fresh stream reserves one block of lookahead so its next cadence tick
-    // can arrive before playback starts consuming the first block.
-    const start = Math.max(context.currentTime + (playback.length === 0 ? buffer.duration : 0), playbackTail);
-    playbackTail = start + buffer.duration;
+
+    const now = context.currentTime;
+    if (buffered && stream && now > playbackTail) { source.disconnect(); gain.disconnect(); refuse("failed", 26, "PCM render-clock underrun"); }
+    const start = buffered ? (stream ? playbackTail : now + STARTUP_SECONDS)
+      : Math.max(now + (playback.length === 0 ? buffer.duration : 0), playbackTail);
+    if (buffered && start + buffer.duration - now > MAXIMUM_HORIZON) {
+      source.disconnect(); gain.disconnect(); refuse("failed", 25, "PCM render horizon exhausted");
+    }
     let complete;
-    const entry = { source, ended: new Promise(resolve => { complete = resolve; }), stop: null };
+    const entry = { source, bytes: decodedBytes, ended: new Promise(resolve => { complete = resolve; }), stop: null };
     let finished = false;
     const finish = () => {
       if (finished) return;
@@ -222,7 +271,7 @@ export function acquireBrowserPcmAudio({
       source.disconnect(); gain.disconnect();
       const index = playback.indexOf(entry);
       if (index >= 0) playback.splice(index, 1);
-      if (playback.length === 0) playbackTail = context.currentTime;
+      if (!buffered && playback.length === 0) playbackTail = context.currentTime;
       complete();
     };
     const abort = () => { try { source.stop(); } finally { finish(); } };
@@ -230,11 +279,14 @@ export function acquireBrowserPcmAudio({
     source.addEventListener("ended", finish, { once: true });
     signal.addEventListener("abort", abort, { once: true });
     playback.push(entry);
+    if (!buffered) playbackTail = start + buffer.duration;
     try { source.start(start); } catch (error) { finish(); throw error; }
-    // One Host call at a time. Return the first credit immediately, then hold
-    // each next credit until the preceding source ends: at most two sources,
-    // and the next block is scheduled before its predecessor has finished.
-    if (playback.length === 2) await Promise.race([playback[0].ended, entry.ended]);
+    if (buffered) playbackTail = start + buffer.duration;
+    if (buffered) stream = { clockId: frame.clockId, rate: frame.sampleRate,
+      channels: frame.channels, next: frame.startFrame + BigInt(frame.frames) };
+    // One serialized HostCall credit acknowledges scheduling, never audible
+    // completion. At capacity it waits for the oldest source to retire.
+    if (playback.length === maximumSources) await Promise.race([playback[0].ended, entry.ended]);
     if (signal.aborted) throw new Error("browser PCM playback cancelled");
   }
 
@@ -251,7 +303,7 @@ export function acquireBrowserPcmAudio({
   async function perform(effect, signal) {
     if (effect.effect_kind === "audio-capture") return captureFrame(signal);
     if (effect.effect_kind === "pcm-playback") return play(effect, signal);
-    if (effect.effect_kind === "pcm-playback-drain") return drainPlayback(signal);
+    if (effect.effect_kind === "pcm-playback-drain") { requireProfile(effect); return drainPlayback(signal); }
     throw new Error("unsupported browser PCM audio effect");
   }
 
@@ -267,8 +319,6 @@ export function acquireBrowserPcmAudio({
     await context?.close();
   }
 
-  // Resource capacity counts one playback installation / serialized Host call.
-  // That installation owns at most two queued or playing PCM sources; this is
-  // lookahead storage, not permission for concurrent playback Host calls.
-  return Object.freeze({ capacity: Object.freeze({ capture: 1, playback: 1 }), perform, close });
+  // One serialized HostCall; opt-in profile reserves extra render storage.
+  return Object.freeze({ capacity: Object.freeze({ capture: 1, playback: 1, ...(buffered ? { renderBytes: PCM_RENDER_BYTES } : {}) }), perform, close });
 }

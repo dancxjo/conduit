@@ -42,7 +42,7 @@ plot phone-two-axis-controller {
     distance: theremin-distance
     cadence: time/every(freq = 40ms)
     instrument: pocket-theremin
-    play: audio/continuous-play
+    play: audio/buffered-continuous-play
 
     controller.pointer >> project(PointerEvent.position) >> project(InputSurfacePoint.x) >> x-normalize.in
     controller.pointer >> project(PointerEvent.position) >> project(InputSurfacePoint.y) >> y-normalize.in

@@ -74,6 +74,11 @@ pub(crate) fn palette_semantics() -> Vec<(StandardKindContract, Kind)> {
             audio_continuous_play_contract().into_semantic_contract(AUDIO_CONTINUOUS_PLAY_REVISION),
         ),
         (
+            audio_buffered_continuous_play_contract(),
+            audio_buffered_continuous_play_contract()
+                .into_semantic_contract(AUDIO_BUFFERED_CONTINUOUS_PLAY_REVISION),
+        ),
+        (
             audio_gain_contract(),
             audio_gain_contract().into_semantic_contract(AUDIO_GAIN_REVISION),
         ),

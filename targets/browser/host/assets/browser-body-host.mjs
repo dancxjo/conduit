@@ -1,6 +1,6 @@
 import { openBrowserTextEditor } from "./browser-text-editor.mjs";
 import { acquireBrowserAudioCue, AUDIO_CUE_RESOURCE, AUDIO_CUE_POOL } from "./browser-audio-cue.mjs";
-import { acquireBrowserPcmAudio, PCM_CAPTURE_RESOURCE, PCM_CAPTURE_POOL, PCM_PLAY_RESOURCE, PCM_PLAY_POOL } from "./browser-pcm-audio.mjs";
+import { acquireBrowserPcmAudio, PCM_CAPTURE_RESOURCE as CAPTURE, PCM_CAPTURE_POOL as CAP_POOL, PCM_PLAY_RESOURCE as PLAY, PCM_PLAY_POOL as PLAY_POOL, PCM_RENDER_RESOURCE as RENDER, PCM_RENDER_POOL as RENDER_POOL, PCM_RENDER_BYTES as RENDER_BYTES, selectedPcmRenderPlacement as selectRender } from "./browser-pcm-audio.mjs";
 import { createBodyInputRouting } from "./browser-body-input.mjs";
 import { openBrowserHumanInput } from "./browser-human-input.mjs";
 import { BrowserHostEffectRefusal, createPitchTonePerformer, drainBrowserEffects } from "./browser-plot-effects.mjs";
@@ -35,7 +35,7 @@ const SNAPSHOT_PUBLISH = "conduit.host/resource-snapshot-publish@1";
 const SNAPSHOT_READ = "conduit.host/resource-snapshot-read@1";
 const pools = new Map([
   [AUDIO_CUE_RESOURCE, AUDIO_CUE_POOL],
-  [PCM_CAPTURE_RESOURCE, PCM_CAPTURE_POOL], [PCM_PLAY_RESOURCE, PCM_PLAY_POOL],
+  [CAPTURE, CAP_POOL], [PLAY, PLAY_POOL], [RENDER, RENDER_POOL],
   [CIVIL_CLOCK, "browser/civil-clock"],
   [WALLPAPER, "browser/wallpaper"],
   [MEMORY, "browser/runtime-memory"],
@@ -190,7 +190,7 @@ export function acquireBrowserBodyHost({ api, hostId, bootId, proposal: supplied
       throw new Error('canonical Patchbay requires a selected browser Face renderer');
     }
     if (!Array.isArray(topology.chains) || topology.chains.length > 8) throw new Error('browser Mask chain bound exceeded');
-    // Only the first route is initially active; standby routes require replacement admission.
+    // Standby routes require replacement admission.
     for (const chain of topology.chains.slice(0, 1)) {
       if (chain.plan?.fragments?.length !== 1) throw new Error('browser Mask requires one exact local fragment');
       const fragment = chain.plan.fragments[0];
@@ -207,6 +207,7 @@ export function acquireBrowserBodyHost({ api, hostId, bootId, proposal: supplied
   }
   if (matchedExternal.size !== external.size) throw new Error("external Body Plot is absent from the proposal");
   if (!placements.length) throw new Error("browser Body requires at least one locally managed Plot");
+  const renderPlacement = selectRender(placements);
   const demand = new Map();
   const stateSlots = new Map();
   const scope = prepareStateScope(api, hostId, bootId, proposal);
@@ -298,7 +299,7 @@ export function acquireBrowserBodyHost({ api, hostId, bootId, proposal: supplied
   }
   for (const [kind, units] of demand) {
     const capacity = [FACE, INPUT, AUDIO_CUE_RESOURCE].includes(kind) ? 16
-      : kind === MEMORY ? MEMORY_CAPACITY : kind === TIMER ? maximumPlacements : kind === SAVED_CHOICE || kind === KEEP_STATE ? 4 : 1;
+      : kind === RENDER ? RENDER_BYTES : kind === MEMORY ? MEMORY_CAPACITY : kind === TIMER ? maximumPlacements : kind === SAVED_CHOICE || kind === KEEP_STATE ? 4 : 1;
     if (units > capacity) throw new Error("browser Body resource demand exceeds local bounds");
   }
   const boot = { host_id: hostId, boot_id: bootId, offer_generation: 1, implementation_registry: machinery.implementations };
@@ -366,8 +367,7 @@ export function acquireBrowserBodyHost({ api, hostId, bootId, proposal: supplied
   };
   let lastPatchbayRequest = null;
 
-  // The single WASM owner leases this local preparation slot. Its bounded
-  // template storage is initialized by ordinary kernel preparation before Play.
+  // WASM owner leases and prepares template storage before Play.
   const templateSlots = new Set();
   const faceTimers = new Map();
   const elements = [];
@@ -377,8 +377,7 @@ export function acquireBrowserBodyHost({ api, hostId, bootId, proposal: supplied
   let closeResult = null;
   let input = null, timerSlots = [], clock = false, monotonicTimer = null, closed = false, started = null, completion = null, startAccepted = false, terminal = null;
   let startOutcome = "not-attempted";
-  // One bounded progress receipt from a synchronously admitted local Fore
-  // action joins this same dispatcher. Rust owns admission and execution.
+  // Rust-owned admitted Fore receipt joins this dispatcher.
   const textEditors = new Map();
   let inputProgress = null, inputWake = null;
   const admittedInput = {
@@ -394,15 +393,15 @@ export function acquireBrowserBodyHost({ api, hostId, bootId, proposal: supplied
       audio = acquireBrowserAudioCue({ api, window, placements: placements.filter(item => item.resources.some(resource => resource.class_id === AUDIO_CUE_RESOURCE)) });
       if (audio.capacity !== demand.get(AUDIO_CUE_RESOURCE)) throw new Error("audio acquisition differs from demand");
     }
-    if (demand.has(PCM_CAPTURE_RESOURCE) || demand.has(PCM_PLAY_RESOURCE)) {
+    if (demand.has(CAPTURE) || demand.has(PLAY)) {
       pushToTalk = outputRoot.ownerDocument.createElement("button");
       pushToTalk.type = "button";
       pushToTalk.textContent = "Hold to talk";
-      pushToTalk.hidden = !demand.has(PCM_CAPTURE_RESOURCE);
+      pushToTalk.hidden = !demand.has(CAPTURE);
       pushToTalk.dataset.conduitPushToTalk = "";
       outputRoot.append(pushToTalk);
       elements.push(pushToTalk);
-      pcmAudio = acquireBrowserPcmAudio({ window, pushToTalkTarget: pushToTalk });
+      pcmAudio = acquireBrowserPcmAudio({ window, pushToTalkTarget: pushToTalk, renderPlacement });
     }
     for (const placement of placements) {
       if (placement.resources.some(resource => resource.class_id === TEMPLATE)) templateSlots.add(placement.placement_id);
@@ -496,7 +495,7 @@ export function acquireBrowserBodyHost({ api, hostId, bootId, proposal: supplied
       pool_id: pools.get(class_id), class_id, health: "Ready",
       // Adapter counts come from acquired state; memory names the finite
       // runtime pool whose exact prepared demand is checked at start.
-      unreserved_units: class_id === CIVIL_CLOCK ? civilClocks.size : class_id === WALLPAPER ? Number(Boolean(wallpaperPlacement)) : class_id === MEMORY ? MEMORY_CAPACITY : class_id === AUDIO_CUE_RESOURCE ? audio.capacity : class_id === PCM_CAPTURE_RESOURCE ? pcmAudio.capacity.capture : class_id === PCM_PLAY_RESOURCE ? pcmAudio.capacity.playback : class_id === FACE ? slots.size : class_id === INPUT ? demand.get(INPUT) : class_id === KEEP_STATE ? stateSlots.size : class_id === SAVED_CHOICE ? demand.get(SAVED_CHOICE) : class_id === TEMPLATE ? templateSlots.size : class_id === TIMER ? timerSlots.length : Number(clock),
+      unreserved_units: class_id === CIVIL_CLOCK ? civilClocks.size : class_id === WALLPAPER ? Number(Boolean(wallpaperPlacement)) : class_id === MEMORY ? MEMORY_CAPACITY : class_id === AUDIO_CUE_RESOURCE ? audio.capacity : class_id === CAPTURE ? pcmAudio.capacity.capture : class_id === PLAY ? pcmAudio.capacity.playback : class_id === RENDER ? pcmAudio.capacity.renderBytes : class_id === FACE ? slots.size : class_id === INPUT ? demand.get(INPUT) : class_id === KEEP_STATE ? stateSlots.size : class_id === SAVED_CHOICE ? demand.get(SAVED_CHOICE) : class_id === TEMPLATE ? templateSlots.size : class_id === TIMER ? timerSlots.length : Number(clock),
       utilized_units: 0, sign_id: `browser-resource/${bootId}/${window.crypto.randomUUID()}`,
     }));
     const snapshotPools = new Map();

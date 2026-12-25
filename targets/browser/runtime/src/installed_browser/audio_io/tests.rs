@@ -211,3 +211,21 @@ fn playback_refuses_excess_work_before_requesting_a_platform_effect() {
     assert!(operation.pending.is_none());
     assert_eq!(operation.next, 0);
 }
+
+#[test]
+fn buffered_offer_retains_separate_exact_render_capacity() {
+    let old = continuous_playback_offer();
+    let buffered = buffered_playback_offer();
+    assert_ne!(old.kind_id, buffered.kind_id);
+    assert_ne!(
+        old.implementation.execution_profile_id,
+        buffered.implementation.execution_profile_id
+    );
+    assert_eq!(old.limits, buffered.limits);
+    assert_eq!(old.resource_requirements.len(), 1);
+    assert_eq!(buffered.resource_requirements.len(), 2);
+    assert!(buffered
+        .resource_requirements
+        .iter()
+        .any(|r| r.class_id.as_str() == BUFFERED_PLAY_RESOURCE && r.units == BUFFERED_PLAY_BYTES));
+}

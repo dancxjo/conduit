@@ -16,6 +16,12 @@ use conduit_kernel::{
 };
 
 pub(crate) const CAPTURE_IMPLEMENTATION: &str = "browser/pcm-push-to-talk@1";
+pub(crate) const BUFFERED_PLAY_IMPLEMENTATION: &str = "browser/webaudio-buffered-continuous-pcm@1";
+pub(crate) const BUFFERED_PLAY_PROFILE: &str = "browser/pcm-render-buffer-six@1";
+pub(crate) const BUFFERED_PLAY_RESOURCE: &str = "conduit.resource/browser-audio-render-buffer@1";
+pub(crate) const BUFFERED_PLAY_POOL: &str = "browser/audio-render-buffer";
+/// Six maximum decoded stereo Float32 PCM blocks, independently of the WASM value queue.
+pub(crate) const BUFFERED_PLAY_BYTES: u32 = 6 * 2048 * 2 * 4;
 pub(crate) const CONTINUOUS_PLAY_IMPLEMENTATION: &str = "browser/webaudio-continuous-pcm@1";
 pub(crate) const PLAY_IMPLEMENTATION: &str = "browser/webaudio-safe-pcm@2";
 const PROFILE: &str = "browser/pcm-human-audio@1";
@@ -60,6 +66,13 @@ pub(crate) static CONTINUOUS_PLAYBACK: BrowserInstallation = BrowserInstallation
     perform: None,
 };
 
+pub(crate) static BUFFERED_PLAYBACK: BrowserInstallation = BrowserInstallation {
+    implementation_id: BUFFERED_PLAY_IMPLEMENTATION,
+    offer: buffered_playback_offer,
+    prepare: prepare_playback,
+    perform: None,
+};
+
 pub(crate) fn capture_offer() -> CapabilityOffer {
     let contract = conduit_semantic_catalog::audio_capture_push_to_talk_contract();
     conduit_semantic_catalog::realization_offer(
@@ -91,15 +104,27 @@ pub(crate) fn capture_offer() -> CapabilityOffer {
 }
 
 pub(crate) fn playback_offer() -> CapabilityOffer {
-    playback_offer_for(false)
+    playback_offer_for(false, false)
 }
 
 pub(crate) fn continuous_playback_offer() -> CapabilityOffer {
-    playback_offer_for(true)
+    playback_offer_for(true, false)
 }
 
-fn playback_offer_for(continuous: bool) -> CapabilityOffer {
-    let (contract, revision, implementation, profile, artifact) = if continuous {
+pub(crate) fn buffered_playback_offer() -> CapabilityOffer {
+    playback_offer_for(true, true)
+}
+
+fn playback_offer_for(continuous: bool, buffered: bool) -> CapabilityOffer {
+    let (contract, revision, implementation, profile, artifact) = if buffered {
+        (
+            conduit_semantic_catalog::audio_buffered_continuous_play_contract(),
+            conduit_semantic_catalog::AUDIO_BUFFERED_CONTINUOUS_PLAY_REVISION,
+            BUFFERED_PLAY_IMPLEMENTATION,
+            BUFFERED_PLAY_PROFILE,
+            "conduit-browser-runtime/pcm-render-buffer-six@1",
+        )
+    } else if continuous {
         (
             conduit_semantic_catalog::audio_continuous_play_contract(),
             conduit_semantic_catalog::AUDIO_CONTINUOUS_PLAY_REVISION,
@@ -144,7 +169,14 @@ fn playback_offer_for(continuous: bool) -> CapabilityOffer {
                 maximum_output_bytes: 0,
             },
         ],
-        vec![resource_requirement(PLAY_RESOURCE, 1)],
+        if buffered {
+            vec![
+                resource_requirement(PLAY_RESOURCE, 1),
+                resource_requirement(BUFFERED_PLAY_RESOURCE, BUFFERED_PLAY_BYTES),
+            ]
+        } else {
+            vec![resource_requirement(PLAY_RESOURCE, 1)]
+        },
         vec![
             AuthorityRequirement {
                 contract_id: AuthorityContractId::from(PLAY_AUTHORITY),
@@ -184,7 +216,9 @@ fn prepare_playback(
     placement: &PlannedGear,
     values: &mut conduit_kernel::HostedValueStore,
 ) -> Result<BrowserBack, String> {
-    let offer = if placement.implementation_id.as_str() == CONTINUOUS_PLAY_IMPLEMENTATION {
+    let offer = if placement.implementation_id.as_str() == BUFFERED_PLAY_IMPLEMENTATION {
+        buffered_playback_offer()
+    } else if placement.implementation_id.as_str() == CONTINUOUS_PLAY_IMPLEMENTATION {
         continuous_playback_offer()
     } else {
         playback_offer()

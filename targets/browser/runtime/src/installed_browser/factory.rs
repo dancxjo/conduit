@@ -111,6 +111,7 @@ impl BrowserMachinery {
         if installation.implementation_id == super::audio_io::CAPTURE_IMPLEMENTATION
             || installation.implementation_id == super::audio_io::PLAY_IMPLEMENTATION
             || installation.implementation_id == super::audio_io::CONTINUOUS_PLAY_IMPLEMENTATION
+            || installation.implementation_id == super::audio_io::BUFFERED_PLAY_IMPLEMENTATION
         {
             return self.audio;
         }
@@ -255,6 +256,11 @@ pub(crate) fn advertisement_for_machinery(
             super::audio_io::CAPTURE_POOL,
             super::audio_io::CAPTURE_RESOURCE,
             1,
+        ));
+        resources.push(resource_offer(
+            super::audio_io::BUFFERED_PLAY_POOL,
+            super::audio_io::BUFFERED_PLAY_RESOURCE,
+            super::audio_io::BUFFERED_PLAY_BYTES,
         ));
         resources.push(resource_offer(
             super::audio_io::PLAY_POOL,

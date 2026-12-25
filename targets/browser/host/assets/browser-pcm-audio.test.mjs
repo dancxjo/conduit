@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
-import { acquireBrowserPcmAudio } from "./browser-pcm-audio.mjs";
+import { acquireBrowserPcmAudio, selectedPcmRenderPlacement, PCM_RENDER_BYTES, PCM_RENDER_PROFILE, PCM_RENDER_RESOURCE, PCM_RENDER_POOL, PCM_PLAY_POOL, PCM_PLAY_RESOURCE } from "./browser-pcm-audio.mjs";
 
 class Target extends EventTarget { isConnected = true; }
 class Track extends EventTarget {
@@ -96,14 +96,14 @@ test("playback applies the fixed safe gain within its admitted envelope", async 
   await audio.close();
 });
 
-function playbackFixture() {
+function playbackFixture(renderPlacement = null) {
   const value = fixture();
   const sources = [];
   let context;
   class Context {
     state = "running"; currentTime = 0; destination = {};
     constructor() { context = this; }
-    createBuffer() { return { duration: 0.04, getChannelData: () => new Float32Array(2) }; }
+    createBuffer(_channels, frames, rate) { return { duration: renderPlacement ? frames / rate : 0.04, getChannelData: () => new Float32Array(frames) }; }
     createGain() { return { gain: {}, connect() {}, disconnect() {} }; }
     createBufferSource() {
       const source = Object.assign(new EventTarget(), {
@@ -116,14 +116,14 @@ function playbackFixture() {
     async close() {}
   }
   const audio = acquireBrowserPcmAudio({ ...value, pushToTalkTarget: value.target,
-    TrackProcessor: value.Processor, AudioContext: Context });
+    TrackProcessor: value.Processor, AudioContext: Context, renderPlacement });
   const frame = new Uint8Array(33), view = new DataView(frame.buffer);
   view.setUint32(1, 16_000, true); view.setUint16(6, 2, true);
   view.setBigUint64(8, 1n, true); view.setUint32(25, 4, true);
   const effect = { effect_kind: "pcm-playback", maximum_gain_millionths: 50_000,
     frame_hex: Buffer.from(frame).toString("hex") };
-  return { audio, sources, effect, context: () => context, end(index) {
-    context.currentTime = sources[index].when + 0.04;
+  return { audio, sources, effect, context: () => context, end(index, when = sources[index].when + (renderPlacement ? 2000 / 48000 : 0.04)) {
+    context.currentTime = when;
     sources[index].dispatchEvent(new Event("ended"));
   } };
 }
@@ -178,4 +178,76 @@ test("PCM drain cancellation stops its whole remaining queue", async () => {
   await assert.rejects(drain, /cancelled/);
   assert.equal(f.sources[0].stopped, true);
   await f.audio.close();
+});
+
+function bufferedPlacement() {
+  return {
+    placement_id: "buffered", kind_id: "audio/buffered-continuous-play",
+    capability_id: "browser/webaudio-buffered-continuous-pcm@1",
+    implementation_id: "browser/webaudio-buffered-continuous-pcm@1",
+    execution_profile_id: PCM_RENDER_PROFILE, artifact_id: "conduit-browser-runtime/pcm-render-buffer-six@1",
+    resources: [{ class_id: PCM_PLAY_RESOURCE, pool_id: PCM_PLAY_POOL, units: 1 },
+      { class_id: PCM_RENDER_RESOURCE, pool_id: PCM_RENDER_POOL, units: PCM_RENDER_BYTES }],
+  };
+}
+function bufferedEffect(index, frames = 2000) {
+  const frame = new Uint8Array(29 + 2 * frames);
+  const view = new DataView(frame.buffer);
+  view.setUint32(1, 48000, true); view.setUint16(6, frames, true);
+  view.setBigUint64(8, 123n, true); view.setBigUint64(16, BigInt(index * 2000), true);
+  view.setUint32(25, 2 * frames, true);
+  return { effect_kind: "pcm-playback", maximum_gain_millionths: 50_000,
+    render_profile: PCM_RENDER_PROFILE, placement_id: "buffered", frame_hex: Buffer.from(frame).toString("hex") };
+}
+test("buffered render admission refuses short, foreign, duplicate and nonselected reservations", () => {
+  const p = bufferedPlacement();
+  assert.equal(selectedPcmRenderPlacement([p]), "buffered");
+  assert.equal(selectedPcmRenderPlacement([]), null);
+  for (const changed of [
+    { ...p, execution_profile_id: "stale" },
+    { ...p, resources: [p.resources[0], { ...p.resources[1], units: PCM_RENDER_BYTES - 1 }] },
+    { ...p, implementation_id: "foreign" },
+    { ...p, resources: [p.resources[0]] },
+    { ...p, resources: [p.resources[0], p.resources[1], p.resources[1]] },
+  ]) assert.throws(() => selectedPcmRenderPlacement([changed]), /render buffer/);
+});
+test("selected six-source render profile absorbs a finite 160ms callback stall without replay or gaps", async () => {
+  const f = playbackFixture(selectedPcmRenderPlacement([bufferedPlacement()]));
+  const controller = new AbortController();
+  for (let index = 0; index < 5; index++) await f.audio.perform(bufferedEffect(index), controller.signal);
+  let sixthDone = false;
+  const sixth = f.audio.perform(bufferedEffect(5), controller.signal).then(() => { sixthDone = true; });
+  await Promise.resolve();
+  assert.equal(sixthDone, false);
+  assert.equal(f.sources.length, 6);
+  assert.equal(f.audio.capacity.renderBytes, PCM_RENDER_BYTES);
+  assert.equal(f.sources[0].when, 0.210);
+  await assert.rejects(f.audio.perform(bufferedEffect(6), controller.signal), /queue is full/);
+  // Oldest source ended in the audio clock, but main JS got its event 160ms later.
+  f.end(0, 0.210 + 2000 / 48000 + 0.160);
+  await sixth;
+  const seventh = f.audio.perform(bufferedEffect(6), controller.signal);
+  assert.equal(f.sources.length, 7);
+  for (let i = 1; i < f.sources.length; i++) {
+    assert.ok(Math.abs(f.sources[i].when - f.sources[i-1].when - 2000 / 48000) < 1e-12);
+  }
+  f.end(1, f.context().currentTime);
+  await seventh;
+  controller.abort();
+  assert.ok(f.sources.slice(2).every(source => source.stopped));
+  await f.audio.close();
+});
+test("selected buffered render profile reports an actual underrun and rejects stale effects", async () => {
+  const f = playbackFixture("buffered"), controller = new AbortController();
+  await assert.rejects(f.audio.perform({ ...bufferedEffect(0), placement_id: "foreign" }, controller.signal), /selected render profile/);
+  await assert.rejects(f.audio.perform(bufferedEffect(0, 1919), controller.signal), /admitted buffered stream/);
+  await f.audio.perform(bufferedEffect(0), controller.signal);
+  await assert.rejects(f.audio.perform(bufferedEffect(0), controller.signal), /admitted buffered stream/);
+  f.end(0, 0.260);
+  await assert.rejects(f.audio.perform(bufferedEffect(1), controller.signal), /render-clock underrun/);
+  assert.equal(f.sources.length, 1); // No replacement silence or repeat.
+  await f.audio.close();
+  const legacy = playbackFixture();
+  await assert.rejects(legacy.audio.perform(bufferedEffect(0), controller.signal), /selected render profile/);
+  await legacy.audio.close();
 });

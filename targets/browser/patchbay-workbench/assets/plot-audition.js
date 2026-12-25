@@ -7,6 +7,7 @@ import { acquireBrowserBodyHost } from "./browser-body-host.mjs";
 const playbackResources = new Set([
   "conduit.resource/runtime-memory@1", "conduit.resource/timer-slot@1",
   "conduit.resource/monotonic-millisecond-timer-slot@1", "conduit.resource/browser-audio-output@1",
+  "conduit.resource/browser-audio-render-buffer@1",
 ]);
 
 function checked(result) {
