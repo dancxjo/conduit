@@ -482,3 +482,217 @@ fn two_play_scoped_frequency_cells_install_in_one_body_and_cancel() {
 
 #[path = "audio_filter_tests.rs"]
 mod audio_filter_tests;
+
+#[cfg(feature = "creche-surface")]
+mod checked_buffered_render {
+    use super::*;
+    use crate::installed_browser::audio_io;
+
+    // Real library-equivalent selected checked Source, ordinary Workspace
+    // planner (including its output-only authority), and actual Body start.
+    // Observations below are deterministic acquired-provider inputs; this is
+    // not a physical browser/device proof.
+    fn selected_request(buffered: bool, sequence: u64) -> BodyStartRequest {
+        let source =
+            include_str!("../../../../../proof/browser/fixtures/filtered-instrument.conduit");
+        let source = if buffered {
+            source.replace("audio/continuous-play", "audio/buffered-continuous-play")
+        } else {
+            source.to_owned()
+        };
+        let bundle = serde_json::json!({
+            "schema":"conduit.creche/reviewed-plot-bundle@2",
+            "plots":[{"slug":"filtered-instrument", "entry":"making", "face_profile":1, "source":source}]
+        }).to_string();
+        let reviewed = crate::creche::body_face_inventory(&bundle).unwrap();
+        assert_eq!(reviewed.len(), 1);
+        let body = conduit_body::Body::born(
+            reviewed[0].source_document_id.as_str().into(),
+            reviewed[0].checked_plot_id.as_str().into(),
+            1,
+            "sign/buffered-born".into(),
+        )
+        .unwrap();
+        let mut history = conduit_body::BodyBiographyEvidence::born(
+            body.clone(),
+            conduit_body::BodyMembership::new(body.body_id.clone()).unwrap(),
+            "Buffered checked Body".into(),
+        )
+        .unwrap();
+        let host = crate::installed_browser::membership_advertisement(
+            "browser/audio-owner".into(),
+            "boot/audio-owner".into(),
+        );
+        assert!(!host
+            .capabilities
+            .contains(&audio_io::buffered_playback_offer()));
+        assert!(!host
+            .resources
+            .iter()
+            .any(|r| r.class_id.as_str() == audio_io::BUFFERED_PLAY_RESOURCE));
+        let plots = crate::creche::plan_workspace_plots(
+            &history,
+            &bundle,
+            std::slice::from_ref(&host),
+            &host.host_id,
+            &host.boot_id,
+            &[],
+            crate::creche::PlanningAuthority {
+                browser_audio: crate::creche::BrowserAudioAuthority::Output,
+            },
+        )
+        .unwrap();
+        let (body, wake) = body.wake(1, "sign/buffered-wake".into()).unwrap();
+        history
+            .append_wake(
+                body,
+                wake.clone(),
+                history.records.last().unwrap().sequence + 1,
+            )
+            .unwrap();
+        let plan = conduit_body::BodyPlan::seal(&wake, plots).unwrap();
+        let mut demands = BTreeMap::new();
+        for binding in plan
+            .plots
+            .iter()
+            .flat_map(|p| &p.plan.fragments)
+            .flat_map(|f| &f.placements)
+            .flat_map(|g| &g.resources)
+        {
+            let units = demands
+                .entry((binding.pool_id.clone(), binding.class_id.clone()))
+                .or_insert(0_u32);
+            *units = units.checked_add(binding.units).unwrap();
+        }
+        let observations = demands
+            .into_iter()
+            .enumerate()
+            .map(|(index, ((pool_id, class_id), units))| {
+                if class_id.as_str() == audio_io::BUFFERED_PLAY_RESOURCE {
+                    assert!(buffered);
+                    assert_eq!(pool_id.as_str(), audio_io::BUFFERED_PLAY_POOL);
+                    assert_eq!(units, audio_io::BUFFERED_PLAY_BYTES);
+                } else {
+                    assert!(host.resources.iter().any(|r| r.pool_id == pool_id
+                        && r.class_id == class_id
+                        && r.capacity_units >= units));
+                }
+                conduit_core::ResourceObservation {
+                    host_id: host.host_id.clone(),
+                    boot_id: host.boot_id.clone(),
+                    offer_generation: host.offer_generation,
+                    pool_id,
+                    class_id,
+                    health: conduit_core::ResourceHealth::Ready,
+                    unreserved_units: units,
+                    utilized_units: 0,
+                    sign_id: format!("sign/actual-provider-{sequence}-{index}").into(),
+                }
+            })
+            .collect();
+        BodyStartRequest {
+            foreground_checked_plot_id: plan.plots[0].plot.checked_plot_id.as_str().into(),
+            source: bundle,
+            wake,
+            plan,
+            play_sequence: sequence,
+            local_host_id: host.host_id,
+            local_boot_id: host.boot_id,
+            externally_managed_plan_ids: Vec::new(),
+            wallpaper: None,
+            observations,
+            body_evidence: Some(history),
+            owner_face_revision: None,
+        }
+    }
+    fn render_observation(
+        request: &mut BodyStartRequest,
+    ) -> &mut conduit_core::ResourceObservation {
+        request
+            .observations
+            .iter_mut()
+            .find(|r| r.class_id.as_str() == audio_io::BUFFERED_PLAY_RESOURCE)
+            .unwrap()
+    }
+    fn first_two_pcm(request: BodyStartRequest, buffered: bool) -> conduit_body::BodyPlayIdentity {
+        let (mut session, started) = prepare(request).unwrap();
+        let mut progress = started.progress;
+        let mut frames = 0;
+        for _ in 0..32 {
+            let TourProgress::Effect(effect) = progress else {
+                panic!("checked audio Body stopped before actual pending effect")
+            };
+            match *effect {
+                TourHostEffect::AudioIo(effect) => {
+                    assert_eq!(effect.effect_kind, "pcm-playback");
+                    assert_eq!(
+                        effect.render_profile,
+                        buffered.then_some(audio_io::BUFFERED_PLAY_PROFILE)
+                    );
+                    assert_eq!(effect.active_play_id, started.play.active_play_id.as_str());
+                    assert_eq!(effect.request_sequence, frames);
+                    let hex = effect.frame_hex.expect("actual PCM frame");
+                    assert_eq!(hex.len(), (29 + 4000) * 2);
+                    let bytes: Vec<u8> = (0..hex.len())
+                        .step_by(2)
+                        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+                        .collect();
+                    let (frame, _) = conduit_audio::PcmFrameHeader::decode_frame(&bytes).unwrap();
+                    assert_eq!(frame.frame_count, 2000);
+                    frames += 1;
+                    if frames == 2 {
+                        break;
+                    }
+                }
+                TourHostEffect::Timer(effect) => assert_eq!(effect.duration_millis, 40),
+                _ => panic!("unexpected checked audio effect"),
+            }
+            progress = session.advance().unwrap();
+        }
+        assert_eq!(frames, 2);
+        let terminal = session.cancel().unwrap();
+        assert_eq!(
+            terminal.active_play_id,
+            started.play.active_play_id.as_str()
+        );
+        assert_eq!(terminal.disposition, "cancelled");
+        started.play
+    }
+    #[test]
+    fn actual_workspace_planner_and_body_start_render_selected_profile_then_retire_and_reenter() {
+        let first = first_two_pcm(selected_request(true, 7), true);
+        let successor = first_two_pcm(selected_request(true, 8), true);
+        assert_ne!(first.active_play_id, successor.active_play_id);
+        let legacy = first_two_pcm(selected_request(false, 9), false);
+        assert_ne!(successor.active_play_id, legacy.active_play_id);
+    }
+    #[test]
+    fn checked_body_start_refuses_missing_short_stale_foreign_or_unselected_render_capacity() {
+        for case in [
+            "missing",
+            "short",
+            "stale",
+            "foreign",
+            "unselected",
+            "missing-source",
+            "stale-source",
+        ] {
+            let mut request = selected_request(case != "unselected", 7);
+            match case {
+                "missing" => request
+                    .observations
+                    .retain(|r| r.class_id.as_str() != audio_io::BUFFERED_PLAY_RESOURCE),
+                "short" => render_observation(&mut request).unreserved_units -= 1,
+                "stale" => render_observation(&mut request).offer_generation.0 += 1,
+                "foreign" => render_observation(&mut request).boot_id = "foreign/old".into(),
+                "unselected" => request
+                    .observations
+                    .push(render_observation(&mut selected_request(true, 7)).clone()),
+                "missing-source" => request.source.clear(),
+                "stale-source" => request.source = request.source.replace("500000", "500001"),
+                _ => unreachable!(),
+            }
+            assert!(prepare(request).is_err(), "{case}");
+        }
+    }
+}

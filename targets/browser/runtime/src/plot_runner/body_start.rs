@@ -92,6 +92,15 @@ pub(super) fn prepare(
     let mut fragments = Vec::with_capacity(request.plan.plots.len());
     for part in &request.plan.plots {
         if external.contains(&part.plan.plan_id) {
+            if part
+                .plan
+                .fragments
+                .iter()
+                .flat_map(|f| &f.placements)
+                .any(crate::installed_browser::audio_io::is_buffered_placement)
+            {
+                return Err("buffered render requires the locally owned checked Body start".into());
+            }
             let local = part
                 .plan
                 .fragments
@@ -127,9 +136,6 @@ pub(super) fn prepare(
         request.local_boot_id.clone(),
     );
     crate::membership_abi::ambient_home::apply_selection(&mut host, true);
-    if request.observations.len() > host.resources.len() {
-        return Err("Body resource observations exceed the installed resource bound".into());
-    }
     let lowered = lower_local_fragment_set_from_plans(
         &request
             .plan
@@ -177,7 +183,35 @@ pub(super) fn prepare(
             rejections,
         }
     })?;
-    // Lowering has already bounded the placements. Dynamic selectors and pure
+    // Lowering has bounded all placements. Re-derive the buffered profile
+    // from checked selected Source, before observation count and normal
+    // capability/authority/resource validation. Never invent a Ready observation.
+    let buffered = fragments
+        .iter()
+        .flat_map(|f| &f.placements)
+        .any(crate::installed_browser::audio_io::is_buffered_placement);
+    if buffered {
+        if request.body_evidence.is_none() {
+            return Err("buffered render requires current retained Body evidence".into());
+        }
+        #[cfg(feature = "creche-surface")]
+        crate::creche::admit_buffered_render_for_body_start(
+            &request.source,
+            &fragments,
+            &mut host,
+        )?;
+        #[cfg(not(feature = "creche-surface"))]
+        return Err("buffered render requires the checked local Crèche Body profile".into());
+    } else if request.observations.iter().any(|r| {
+        r.class_id.as_str() == crate::installed_browser::audio_io::BUFFERED_PLAY_RESOURCE
+            || r.pool_id.as_str() == crate::installed_browser::audio_io::BUFFERED_PLAY_POOL
+    }) {
+        return Err("buffered render observation without selected local demand".into());
+    }
+    if request.observations.len() > host.resources.len() {
+        return Err("Body resource observations exceed the installed resource bound".into());
+    }
+    // Dynamic selectors and pure
     // expressions are installed realizations whose exact contracts are revalidated.
     for gear in fragments.iter().flat_map(|fragment| &fragment.placements) {
         if let Some(offer) =

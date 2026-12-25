@@ -14,6 +14,8 @@ mod session;
 #[cfg(feature = "plot-runner")]
 mod workspace;
 #[cfg(feature = "plot-runner")]
+pub(crate) use initial_plots::admit_buffered_render_for_body_start;
+#[cfg(feature = "plot-runner")]
 pub(crate) use initial_plots::inventory_application_subjects;
 #[cfg(feature = "plot-runner")]
 pub(crate) use workspace::{

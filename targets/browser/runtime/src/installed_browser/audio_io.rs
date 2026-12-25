@@ -175,6 +175,29 @@ pub(crate) fn admit_buffered_render_for_expanded(
     Ok(())
 }
 
+pub(crate) fn is_buffered_placement(gear: &PlannedGear) -> bool {
+    gear.kind_id.as_str() == conduit_semantic_catalog::AUDIO_BUFFERED_CONTINUOUS_PLAY_KIND
+        || gear.capability_id.as_str() == BUFFERED_PLAY_IMPLEMENTATION
+        || gear.implementation_id.as_str() == BUFFERED_PLAY_IMPLEMENTATION
+        || gear.execution_profile_id.as_str() == BUFFERED_PLAY_PROFILE
+        || gear.resources.iter().any(|r| {
+            r.class_id.as_str() == BUFFERED_PLAY_RESOURCE
+                || r.pool_id.as_str() == BUFFERED_PLAY_POOL
+        })
+}
+
+pub(crate) fn validate_buffered_placement(gear: &PlannedGear) -> Result<(), String> {
+    let offer = buffered_playback_offer();
+    if gear.capability_id != offer.capability_id
+        || gear.implementation_id.as_str() != BUFFERED_PLAY_IMPLEMENTATION
+    {
+        return Err("buffered playback differs from its exact installed realization".into());
+    }
+    validate_placement(gear, &offer)?;
+    PlaybackBudget::from_placement(gear)?;
+    Ok(())
+}
+
 fn playback_offer_for(continuous: bool, buffered: bool) -> CapabilityOffer {
     let (contract, revision, implementation, profile, artifact) = if buffered {
         (
