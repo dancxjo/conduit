@@ -19,6 +19,20 @@ const MAXIMUM_ARCHIVE = 512 * 1024 ** 2;
 const MAXIMUM_EXPANSION = 1024 ** 3;
 const PI_TARGETS = ['std/aarch64/raspberry-pi-3-model-b-plus-rev-1.3',
   'std/aarch64/raspberry-pi-5-model-b-rev-1.1-8gb'];
+// The install bundle is deliberately a single reviewed executable and the
+// exact selected board metadata/scripts. A newly shipped binary must get a
+// separate reviewed ABI/startup proof before it can enter this contract.
+const ARM_PACKAGE_COMMON = ['conduit-linux-aarch64', 'linux-aarch64-build.json',
+  'install-linux-aarch64.sh', 'install-linux-aarch64.py', 'install-linux-aarch64.md',
+  ...NOBLE_ARM_SUITES.map(suite => `linux-aarch64-${suite}.InRelease`)];
+const boardPackageNames = target => {
+  const board = target.split('/').at(-1);
+  return { profile: `${board}-aarch64-linux.host.conduit`, image: `${board}-aarch64-linux.image.json`,
+    manifest: `linux-aarch64-${board}.json` };
+};
+const exactNames = (actual, expected) => Array.isArray(actual) &&
+  actual.length === expected.length && new Set(actual).size === actual.length &&
+  expected.every(name => actual.includes(name));
 const fail = why => { throw new Error(`Hosted ARM subproof: ${why}`); };
 const positive = value => Number.isSafeInteger(value) && value > 0;
 const sha = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
@@ -72,13 +86,22 @@ export function validateHostedArmProduct({ producer, abi, receipt, run, source, 
   if (!highest || Number(highest[1]) !== 2 || Number(highest[2]) > 39 ||
       (Number(highest[2]) === 39 && Number(highest[3] ?? 0) !== 0)) fail('ABI exceeds declared common GLIBC floor');
   const files = receipt?.files;
+  const requiredPackage = [...ARM_PACKAGE_COMMON, ...PI_TARGETS.flatMap(target => {
+    const names = boardPackageNames(target); return [names.profile, names.image, names.manifest];
+  })];
+  if (!Array.isArray(files) || !exactNames(files.filter(file => file.path?.startsWith('install-bundle/'))
+      .map(file => file.path.slice('install-bundle/'.length)), requiredPackage)) fail('unexpected or missing ARM installer package file');
   const matchesFile = (name, sha256) => /^[a-zA-Z0-9_.-]+$/.test(name ?? '') && digest(sha256) &&
     files?.filter(file => file.path === `install-bundle/${name}` && `sha256:${file.sha256}` === sha256).length === 1;
   if (!Array.isArray(abi.profiles) || abi.profiles.length !== PI_TARGETS.length ||
       !PI_TARGETS.every(id => abi.profiles.filter(profile => profile.target_id === id).length === 1) ||
-      abi.profiles.some(profile => !matchesFile(profile.profile_artifact, profile.profile_sha256) ||
-        !matchesFile(profile.image_artifact, profile.image_sha256) ||
-        !files?.some(file => file.path === `install-bundle/linux-aarch64-${profile.target_id.split('/').at(-1)}.json`))) {
+      abi.profiles.some(profile => {
+        const names = boardPackageNames(profile.target_id);
+        return profile.profile_artifact !== names.profile || profile.image_artifact !== names.image ||
+          !matchesFile(profile.profile_artifact, profile.profile_sha256) ||
+          !matchesFile(profile.image_artifact, profile.image_sha256) ||
+          !files.some(file => file.path === `install-bundle/${names.manifest}`);
+      })) {
     fail('exact board profile and IMAGE custody differs');
   }
   const binary = files?.filter(file => file.path === 'install-bundle/conduit-linux-aarch64');
@@ -120,16 +143,13 @@ export function validateHostedArmProduct({ producer, abi, receipt, run, source, 
 
 
 export function validateHostedArmBoardManifest({ manifest, profile, receipt, source }) {
-  const required = ['conduit-linux-aarch64', 'linux-aarch64-build.json', 'install-linux-aarch64.sh', 'install-linux-aarch64.py', 'install-linux-aarch64.md',
-    'linux-aarch64-noble.InRelease', 'linux-aarch64-noble-updates.InRelease', 'linux-aarch64-noble-security.InRelease',
-    profile.profile_artifact, profile.image_artifact];
+  const required = [...ARM_PACKAGE_COMMON, profile.profile_artifact, profile.image_artifact];
   if (manifest?.schema !== 'conduit.release/host-bundle@1' || manifest.target_id !== profile.target_id ||
       manifest.source_identity !== source || manifest.make_package_id !== 'conduit-host-raspberry-pi@1' ||
       manifest.output !== 'native-bundle' || manifest.builder_adapter !== 'conduit-host-raspberry-pi/build-raspios-native@1' ||
       manifest.deployment_adapter !== 'conduit-host-raspberry-pi/install-raspios-package@1' ||
-      !Array.isArray(manifest.files) || manifest.files.length > 64 ||
-      new Set(manifest.files.map(file => file?.path)).size !== manifest.files.length ||
-      !required.every(name => manifest.files.some(file => file.path === name))) fail('wrong board manifest or required files');
+      !Array.isArray(manifest.files) ||
+      !exactNames(manifest.files.map(file => file?.path), required)) fail('wrong board manifest or required files');
   // Match the existing Rust host-bundle-content@1 digest in manifest order.
   const hash = createHash('sha256').update('conduit.release/host-bundle-content@1\0');
   for (const file of manifest.files) {

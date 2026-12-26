@@ -47,8 +47,8 @@ function fixture() {
       verified_signed_indices: indexFiles.map(file => ({ artifact: `linux-aarch64-${file.suite}.InRelease`,
         source_filename: file.name, sha256: `sha256:${file.sha256}` })) },
     profiles: ['raspberry-pi-3-model-b-plus-rev-1.3', 'raspberry-pi-5-model-b-rev-1.1-8gb'].map(machine => ({
-      target_id: `std/aarch64/${machine}`, profile_artifact: `${machine}.host.conduit`,
-      profile_sha256: `sha256:${'1'.repeat(64)}`, image_artifact: `${machine}.image.json`,
+      target_id: `std/aarch64/${machine}`, profile_artifact: `${machine}-aarch64-linux.host.conduit`,
+      profile_sha256: `sha256:${'1'.repeat(64)}`, image_artifact: `${machine}-aarch64-linux.image.json`,
       image_sha256: `sha256:${'2'.repeat(64)}`,
     })) };
   const receipt = { files: [{ path: 'install-bundle/conduit-linux-aarch64', size: 50, sha256: 'e'.repeat(64) },
@@ -57,7 +57,8 @@ function fixture() {
       { path: `install-bundle/${profile.profile_artifact}`, sha256: '1'.repeat(64) },
       { path: `install-bundle/${profile.image_artifact}`, sha256: '2'.repeat(64) },
       { path: `install-bundle/linux-aarch64-${profile.target_id.split('/').at(-1)}.json`, sha256: '3'.repeat(64) },
-    ])] };
+    ]), ...['linux-aarch64-build.json', 'install-linux-aarch64.sh', 'install-linux-aarch64.py',
+      'install-linux-aarch64.md'].map(name => ({ path: `install-bundle/${name}`, size: 1, sha256: '4'.repeat(64) }))] };
   return { custody, artifact, run, source, tree, jobs, producer, abi, receipt, manifestDigest };
 }
 test('exact native ARM producer and independently authenticated artifact are admitted', () => {
@@ -88,6 +89,8 @@ for (const [name, mutate] of [
   ['stale ABI Source', f => { f.abi.source_identity = '0'.repeat(40); }],
   ['ABI above common floor', f => { f.abi.abi.highest_imported_glibc = '2.43'; }],
   ['missing Pi5 board evidence', f => { f.abi.profiles.pop(); }],
+  ['extra unqualified executable', f => { f.receipt.files.push({ path: 'install-bundle/unreviewed-tool', size: 1, sha256: '9'.repeat(64) }); }],
+  ['aliased board profile', f => { f.abi.profiles[1].profile_artifact = f.abi.profiles[0].profile_artifact; }],
   ['substituted profile', f => { f.receipt.files[4].sha256 = '0'.repeat(64); }],
   ['substituted signed index', f => { f.receipt.files[1].sha256 = '0'.repeat(64); }],
   ['foreign signed index source', f => { f.abi.toolchain.signed_index_source = 'global apt'; }],
@@ -142,6 +145,7 @@ async function archivedFixture(t, variation) {
       bundle_sha256: `sha256:${bundleHash.digest('hex')}`, files };
     await writeFile(path.join(installer, `linux-aarch64-${profile.target_id.split('/').at(-1)}.json`), JSON.stringify(manifest));
   }
+  if (variation === 'extra-unqualified-tool') await writeFile(path.join(installer, 'unreviewed-tool'), Buffer.from([0x7f, 0x45, 0x4c, 0x46]));
   await writeFile(path.join(product, 'producer.json'), JSON.stringify(f.producer));
   await sealTarget({ directory: product, target: HOSTED_ARM_TARGET, sha: f.source, proofClass: 'executable' });
   const archive = path.join(outer, ARM_ARCHIVE_FILE);
@@ -195,7 +199,7 @@ test('real nested restoration refuses expired artifact after otherwise valid dec
 });
 
 for (const [variation, expected] of [['wrong-board', /wrong board manifest/],
-  ['omitted-installer', /required files/], ['omitted-python-preflight', /required files/], ['omitted-install-doc', /required files/],
+  ['omitted-installer', /required files/], ['omitted-python-preflight', /required files/], ['omitted-install-doc', /required files/], ['extra-unqualified-tool', /unexpected or missing ARM installer package file/],
   ['substituted-image', /differs from sealed product bytes/]]) {
   test(`authentic nested ZIP refuses ${variation} despite valid outer archive digest`, async t => {
     const f = await archivedFixture(t, variation);
