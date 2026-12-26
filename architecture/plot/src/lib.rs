@@ -12,7 +12,7 @@ mod prelude {
 }
 
 use crate::prelude::*;
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::BTreeSet;
 use conduit_core::{
     CapabilityId, CheckedPlotId, ConfigurationEntry, ConfigurationValue, ExpandedPlotId, GearId,
     KindId, KindIdentity, PlotIdentity, PortDescriptor, PortDirection, PortId, SourceDocumentId,
