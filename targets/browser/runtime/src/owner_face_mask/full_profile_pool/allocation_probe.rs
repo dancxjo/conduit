@@ -11,13 +11,20 @@ struct Entry {
     address: usize,
     bytes: usize,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Failure {
+    Full,
+    DuplicateLive,
+    LiveExtentOverflow,
+    AllocationCountOverflow,
+}
 struct Probe {
     active: bool,
     entries: Vec<Entry>,
     live: usize,
     peak: usize,
     allocations: usize,
-    overflow: bool,
+    failure: Option<Failure>,
 }
 impl Probe {
     const fn new() -> Self {
@@ -27,7 +34,7 @@ impl Probe {
             live: 0,
             peak: 0,
             allocations: 0,
-            overflow: false,
+            failure: None,
         }
     }
     // Mix pointer bits before mapping to the fixed power-of-two table.
@@ -43,7 +50,7 @@ impl Probe {
     }
 
     fn insert(&mut self, address: usize, bytes: usize) {
-        if address == 0 || self.overflow {
+        if address == 0 || self.failure.is_some() {
             return;
         }
         let mask = self.entries.len() - 1;
@@ -52,16 +59,16 @@ impl Probe {
             let e = &mut self.entries[(start + offset) & mask];
             if e.address == address {
                 // Duplicate live allocation would invalidate the census.
-                self.overflow = true;
+                self.failure = Some(Failure::DuplicateLive);
                 return;
             }
             if e.address == 0 {
                 let Some(live) = self.live.checked_add(bytes) else {
-                    self.overflow = true;
+                    self.failure = Some(Failure::LiveExtentOverflow);
                     return;
                 };
                 let Some(allocations) = self.allocations.checked_add(1) else {
-                    self.overflow = true;
+                    self.failure = Some(Failure::AllocationCountOverflow);
                     return;
                 };
                 *e = Entry { address, bytes };
@@ -71,11 +78,24 @@ impl Probe {
                 return;
             }
         }
-        self.overflow = true;
+        self.failure = Some(Failure::Full);
+    }
+
+    fn require_valid(&self) {
+        if let Some(failure) = self.failure {
+            // After the first failure the probe freezes its last known
+            // accounting. The occupied count is allocation-free and is
+            // diagnostic only; these bytes are not a valid full-stage peak.
+            let occupied = self.entries.iter().filter(|e| e.address != 0).count();
+            panic!(
+                "allocation census invalid: {failure:?}; table slots={} occupied={occupied}; last valid live={} peak={} calls={}",
+                self.entries.len(), self.live, self.peak, self.allocations
+            );
+        }
     }
 
     fn remove(&mut self, address: usize) {
-        if address == 0 || self.overflow {
+        if address == 0 || self.failure.is_some() {
             return;
         }
         let mask = self.entries.len() - 1;
@@ -185,14 +205,14 @@ pub(crate) fn measure<T>(f: impl FnOnce() -> T) -> (T, usize, usize) {
         p.live = 0;
         p.peak = 0;
         p.allocations = 0;
-        p.overflow = false;
+        p.failure = None;
         p.active = true;
     });
     let result = f();
     PROBE.with(|p| {
         let mut p = p.borrow_mut();
         p.active = false;
-        assert!(!p.overflow, "allocation census table exhausted");
+        p.require_valid();
         (result, p.peak, p.allocations)
     })
 }
@@ -204,7 +224,7 @@ pub(crate) fn live_requested_bytes() -> usize {
     PROBE.with(|p| {
         let p = p.borrow();
         assert!(p.active);
-        assert!(!p.overflow, "allocation census table exhausted");
+        p.require_valid();
         p.live
     })
 }
@@ -275,7 +295,7 @@ mod tests {
             let live = expected.values().sum();
             peak = peak.max(live);
             assert_eq!((p.live, p.peak, p.allocations), (live, peak, calls));
-            assert!(!p.overflow);
+            assert_eq!(p.failure, None);
         }
         // Occupancy limit is still the original fixed table, no silent loss.
         let mut p = small_probe();
@@ -287,7 +307,44 @@ mod tests {
         p.insert(colliders[8], 2);
         assert_eq!(p.live, 9);
         p.insert(colliders[2], 3);
-        assert!(p.overflow);
+        assert_eq!(p.failure, Some(Failure::Full));
+    }
+
+    #[test]
+    fn requested_census_diagnostic_failure_classes_freeze_first_valid_ledger() {
+        let mut duplicate = small_probe();
+        duplicate.insert(16, 7);
+        duplicate.insert(16, 99);
+        duplicate.remove(16);
+        assert_eq!(duplicate.failure, Some(Failure::DuplicateLive));
+        assert_eq!(
+            (duplicate.live, duplicate.peak, duplicate.allocations),
+            (7, 7, 1)
+        );
+        let mut extent = small_probe();
+        extent.live = usize::MAX;
+        extent.insert(16, 1);
+        assert_eq!(extent.failure, Some(Failure::LiveExtentOverflow));
+        assert_eq!(extent.entries.iter().filter(|e| e.address != 0).count(), 0);
+        let mut count = small_probe();
+        count.allocations = usize::MAX;
+        count.insert(16, 1);
+        assert_eq!(count.failure, Some(Failure::AllocationCountOverflow));
+        assert_eq!((count.live, count.peak), (0, 0));
+        let mut pressure = small_probe();
+        for a in 1..=8 {
+            pressure.insert(a * 16, a);
+        }
+        pressure.insert(9 * 16, 9);
+        assert_eq!(pressure.failure, Some(Failure::Full));
+        assert_eq!(
+            (pressure.live, pressure.peak, pressure.allocations),
+            (36, 36, 8)
+        );
+        assert_eq!(
+            pressure.entries.iter().filter(|e| e.address != 0).count(),
+            8
+        );
     }
 
     #[test]
