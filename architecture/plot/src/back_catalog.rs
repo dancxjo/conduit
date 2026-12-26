@@ -171,6 +171,19 @@ impl CanonicalBackCatalog {
         Ok(())
     }
 
+    /// Verify an installed inventory's exact semantic Kind set without
+    /// allocating or exposing its private Source contexts. The expected set
+    /// must contain each Kind once; a missing, extra or duplicate ID refuses.
+    pub fn has_exact_kinds(&self, expected: &[&str]) -> bool {
+        self.backs.len() == expected.len()
+            && self.contexts.len() == expected.len()
+            && expected.iter().enumerate().all(|(index, kind)| {
+                !expected[..index].contains(kind)
+                    && self.backs.keys().any(|actual| actual.as_str() == *kind)
+                    && self.contexts.keys().any(|actual| actual.as_str() == *kind)
+            })
+    }
+
     /// Borrow the exact checked definition admitted for this Kind. Face
     /// preparation uses this custody record to follow a selected invocation;
     /// it does not replace compiler expansion or planner applicability checks.

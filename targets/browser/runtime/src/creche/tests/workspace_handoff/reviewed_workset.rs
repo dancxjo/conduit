@@ -109,6 +109,20 @@ fn reviewed_revision_seals_complete_private_plan_without_wake_or_adoption() {
     }).join().unwrap();
 }
 
+fn greenhouse_humidity_source(value: u32) -> String {
+    format!(
+        r#"plot greenhouse-humidity {{
+ input: scalar/literal(value = {value})
+ map: math/map-quantity(source-minimum = 0, source-maximum = 1000000, target-minimum = 0, target-maximum = 100, target-granularity = 1, unit = %, range-policy = "clamp", quantization = "nearest")
+ wrap: structured-info/wrap-quantity
+ show: face/quantity("Greenhouse relative humidity setpoint")
+ input.value >> map.in
+ map.out >> wrap.in
+ wrap.out >> show.input
+}}."#
+    )
+}
+
 /// Characterization of the real native Workspace ABI, not a reservation,
 /// WASM allocator high-water, or authority to publish authored Source.
 #[cfg(not(target_arch = "wasm32"))]
@@ -139,15 +153,7 @@ fn actual_greenhouse_reviewed_stage_requested_allocation_census() {
         for value in [500_000, 650_000] {
             // Actual checked greenhouse-shaped quantity readout, not an
             // external sensor/actuator or permission to control equipment.
-            let authored = format!(r#"plot greenhouse-humidity {{
- input: scalar/literal(value = {value})
- map: math/map-quantity(source-minimum = 0, source-maximum = 1000000, target-minimum = 0, target-maximum = 100, target-granularity = 1, unit = %, range-policy = "clamp", quantization = "nearest")
- wrap: structured-info/wrap-quantity
- show: face/quantity("Greenhouse relative humidity setpoint")
- input.value >> map.in
- map.out >> wrap.in
- wrap.out >> show.input
-}}."#);
+            let authored = greenhouse_humidity_source(value);
             let source = serde_json::json!({
                 "schema":"conduit.creche/reviewed-plot-bundle@2",
                 "plots":[{"slug":"hello-across","entry":"hello_across","source":SEED},
@@ -195,5 +201,67 @@ fn actual_greenhouse_reviewed_stage_requested_allocation_census() {
             assert!(crate::plot_runner::workspace::require_empty().is_ok());
             eprintln!("GREENHOUSE_STAGE_REQUESTED_ALLOCATIONS value={value} source_bytes={} input_bytes={input_bytes} peak_bytes={peak} held_bytes={held} after_discard_bytes={after_discard} allocation_calls={allocations} peak_occupied={peak_occupied} current_durable_baseline_peak_bytes={baseline_peak} current_durable_baseline_calls={baseline_allocations}", source.len());
         }
+    }).join().unwrap();
+}
+
+#[test]
+fn exact_checked_primitive_workset_matches_full_back_reference_plan_bytes() {
+    use crate::creche::{
+        catalog_preparation::CatalogPreparation, workspace::plan_workspace_plots_full_reference,
+    };
+    use crate::installed_browser::FaceProfile;
+    std::thread::spawn(|| {
+        session::clear_for_test();
+        let born = birth(851);
+        session::attach_here("browser/creche", "browser-boot/creche", 852).unwrap();
+        let host = crate::installed_browser::advertisement(
+            "browser/creche".into(), "browser-boot/creche".into(),
+        );
+        assert_eq!(workspace(serde_json::json!({"action":"Arrive","advertisement":host})).0,0);
+        let old = workspace(serde_json::json!({"action":"Current"})).1;
+        let mut candidate = conduit_body::BodyLifecycleSession::open(
+            serde_json::from_value(old["evidence"].clone()).unwrap()
+        ).unwrap();
+        let source = serde_json::json!({
+            "schema":"conduit.creche/reviewed-plot-bundle@2",
+            "plots":[{"slug":"hello-across","entry":"hello_across","source":SEED},
+                     {"slug":"greenhouse-humidity","entry":"greenhouse-humidity","face_profile":1,"source":greenhouse_humidity_source(500_000)}]
+        }).to_string();
+        let inventory = crate::creche::initial_plots::reviewed_inventory(&source).unwrap();
+        let entry = inventory.plots.iter().find(|p| p.name == "greenhouse-humidity").unwrap();
+        let plot = conduit_body::ResidentPlot::new(entry.source_document_id.clone().into(), entry.checked_plot_id.clone().into());
+        candidate.admit_plot(born.workload_revision,plot,&host.host_id,&host.boot_id).unwrap();
+
+        // Both documents actually take the negative checked-Back proof; the
+        // same immutable installed profile is borrowed, no selector overlay.
+        for (text,face,name) in [
+            (SEED.to_owned(),FaceProfile::Annotation,"hello_across"),
+            (greenhouse_humidity_source(500_000),FaceProfile::Quantity,"greenhouse-humidity"),
+        ] {
+            let mut catalogs = CatalogPreparation::default();
+            let (startup,profile) = catalogs.get(face).unwrap();
+            let document = crate::creche::initial_plots::check_source_with_catalogs(&text,startup,profile).unwrap();
+            let full = crate::installed_browser::backs(startup,profile).unwrap();
+            let full_expanded = conduit_plot::expand_canonical_plot_with_backs(&document,name,profile,&full).unwrap();
+            drop(full);
+            let selected = catalogs.get_for_document(face,&document).unwrap();
+            assert!(matches!(selected.profile,std::borrow::Cow::Borrowed(_)));
+            assert!(matches!(selected.backs,std::borrow::Cow::Owned(_)));
+            assert!(selected.backs.checked_definition(&conduit_core::kind_id(conduit_text::TEXT_MORSE_KIND)).is_none());
+            let expanded = conduit_plot::expand_canonical_plot_with_backs(&document,name,&selected.profile,&selected.backs).unwrap();
+            assert_eq!(expanded,full_expanded);
+        }
+
+        let actual = crate::creche::plan_workspace_plots(
+            candidate.evidence(),&source,std::slice::from_ref(&host),&host.host_id,&host.boot_id,&[],crate::creche::PlanningAuthority::default()
+        ).unwrap();
+        let reference = plan_workspace_plots_full_reference(
+            candidate.evidence(),&source,std::slice::from_ref(&host),&host.host_id,&host.boot_id,&[],crate::creche::PlanningAuthority::default()
+        ).unwrap();
+        assert_eq!(actual.len(),2);
+        assert_eq!(serde_json::to_vec(&actual).unwrap(),serde_json::to_vec(&reference).unwrap());
+        assert_eq!(actual.iter().map(|part| &part.plan.plan_id).collect::<Vec<_>>(),reference.iter().map(|part| &part.plan.plan_id).collect::<Vec<_>>());
+        assert_eq!(workspace(serde_json::json!({"action":"Current"})).1,old);
+        assert!(crate::plot_runner::workspace::require_empty().is_ok());
     }).join().unwrap();
 }
