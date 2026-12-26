@@ -409,7 +409,7 @@ test('publisher emits the verified ARM subbundle as a separate release download 
   const boardNames = ['raspberry-pi-3-model-b-plus-rev-1.3', 'raspberry-pi-5-model-b-rev-1.1-8gb'];
   const names = ['conduit-linux-aarch64', 'linux-aarch64-build.json', 'install-linux-aarch64.sh', 'install-linux-aarch64.py', 'install-linux-aarch64.md',
     'linux-aarch64-noble.InRelease', 'linux-aarch64-noble-updates.InRelease', 'linux-aarch64-noble-security.InRelease',
-    ...boardNames.flatMap(board => [`linux-aarch64-${board}.json`, `${board}.host.conduit`, `${board}.image.json`])];
+    ...boardNames.flatMap(board => [`linux-aarch64-${board}.json`, `${board}-aarch64-linux.host.conduit`, `${board}-aarch64-linux.image.json`])];
   for (const name of names) await writeFile(path.join(install, name), `retained inert ${name}`);
   await sealTarget({ directory: arm, target: 'hosted-linux-arm64', sha: source, proofClass: 'executable' });
   for (const name of ['hosted-linux-arm64-proof.json', 'hosted-linux-arm64-proof.zip']) await writeFile(path.join(f.product, name), 'retained nested fixture');
