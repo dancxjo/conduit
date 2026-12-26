@@ -216,6 +216,8 @@ fn public_admitted_snapshot_cannot_reserve_issuer_provisioning() {
     }).join().unwrap();
 }
 
+#[path = "workspace_handoff/selected_start.rs"]
+mod selected_start;
 #[path = "workspace_handoff/stem_play.rs"]
 mod stem_play;
 
@@ -262,3 +264,6 @@ fn stem_release_staging_keeps_exact_bytes_private_and_refuses_reordered_chunks()
         assert!(workspace(stage(serde_json::json!({"kind":"Finish"}))).0 < 0);
     }).join().unwrap();
 }
+
+#[path = "workspace_handoff/reviewed_workset.rs"]
+mod reviewed_workset;

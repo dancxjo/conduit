@@ -5,11 +5,25 @@ use std::cell::RefCell;
 // The ordinary catalog planner transiently owns more than 8192 allocations.
 // Allocate this finite table before observation. Keeping its 1MiB inline in
 // native TLS consumes most of an unrelated test thread's normal stack mapping.
-const SLOTS: usize = 65536;
+const SLOTS: usize = 65_536;
+// The actual complete mixed-profile greenhouse stage exhausted all 65,536
+// entries with no duplicate/counter failure. 262,144 is the smallest
+// power of two allowing that demonstrated lower bound (65,537 pointers) at
+// below 50% load. On native64 this is 4MiB diagnostic backing, allocated
+// BEFORE observation; it is not a product allocation, grant or profile.
+// Keep the existing Full Mask default census independently unchanged.
+const REVIEWED_WORKSET_SLOTS: usize = 262_144;
 #[derive(Clone, Copy)]
 struct Entry {
     address: usize,
     bytes: usize,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Failure {
+    Full,
+    DuplicateLive,
+    LiveExtentOverflow,
+    AllocationCountOverflow,
 }
 struct Probe {
     active: bool,
@@ -17,7 +31,9 @@ struct Probe {
     live: usize,
     peak: usize,
     allocations: usize,
-    overflow: bool,
+    occupied: usize,
+    peak_occupied: usize,
+    failure: Option<Failure>,
 }
 impl Probe {
     const fn new() -> Self {
@@ -27,41 +43,116 @@ impl Probe {
             live: 0,
             peak: 0,
             allocations: 0,
-            overflow: false,
+            occupied: 0,
+            peak_occupied: 0,
+            failure: None,
         }
     }
+    // Mix pointer bits before mapping to the fixed power-of-two table.
+    // A linear allocator's aligned addresses otherwise form long clusters.
+    fn bucket(&self, address: usize) -> usize {
+        let mut x = address as u64;
+        x ^= x >> 30;
+        x = x.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        x ^= x >> 27;
+        x = x.wrapping_mul(0x94d0_49bb_1331_11eb);
+        x ^= x >> 31;
+        x as usize & (self.entries.len() - 1)
+    }
+
     fn insert(&mut self, address: usize, bytes: usize) {
-        if address == 0 {
+        if address == 0 || self.failure.is_some() {
             return;
         }
-        let start = (address >> 4) % SLOTS;
-        for offset in 0..SLOTS {
-            let e = &mut self.entries[(start + offset) % SLOTS];
-            if e.address <= 1 {
+        let mask = self.entries.len() - 1;
+        let start = self.bucket(address);
+        for offset in 0..self.entries.len() {
+            let e = &mut self.entries[(start + offset) & mask];
+            if e.address == address {
+                // Duplicate live allocation would invalidate the census.
+                self.failure = Some(Failure::DuplicateLive);
+                return;
+            }
+            if e.address == 0 {
+                let Some(live) = self.live.checked_add(bytes) else {
+                    self.failure = Some(Failure::LiveExtentOverflow);
+                    return;
+                };
+                let Some(allocations) = self.allocations.checked_add(1) else {
+                    self.failure = Some(Failure::AllocationCountOverflow);
+                    return;
+                };
                 *e = Entry { address, bytes };
-                self.live += bytes;
+                self.live = live;
                 self.peak = self.peak.max(self.live);
-                self.allocations += 1;
+                self.allocations = allocations;
+                self.occupied += 1;
+                self.peak_occupied = self.peak_occupied.max(self.occupied);
                 return;
             }
         }
-        self.overflow = true;
+        self.failure = Some(Failure::Full);
     }
+
+    fn require_valid(&self) {
+        if let Some(failure) = self.failure {
+            // After the first failure the probe freezes its last known
+            // accounting. The occupied count is allocation-free and is
+            // diagnostic only; these bytes are not a valid full-stage peak.
+            let occupied = self.entries.iter().filter(|e| e.address != 0).count();
+            panic!(
+                "allocation census invalid: {failure:?}; table slots={} occupied={occupied}; last valid live={} peak={} calls={}",
+                self.entries.len(), self.live, self.peak, self.allocations
+            );
+        }
+    }
+
     fn remove(&mut self, address: usize) {
-        let start = (address >> 4) % SLOTS;
-        for offset in 0..SLOTS {
-            let e = &mut self.entries[(start + offset) % SLOTS];
+        if address == 0 || self.failure.is_some() {
+            return;
+        }
+        let mask = self.entries.len() - 1;
+        let start = self.bucket(address);
+        for offset in 0..self.entries.len() {
+            let index = (start + offset) & mask;
+            let e = self.entries[index];
             if e.address == 0 {
-                return;
+                return; // Preexisting/untracked allocation.
             }
             if e.address == address {
                 self.live -= e.bytes;
-                *e = Entry {
-                    address: 1,
-                    bytes: 0,
-                };
+                self.occupied -= 1;
+                self.remove_at(index);
                 return;
             }
+        }
+    }
+
+    /// Backward-shift deletion preserves every surviving probe chain. Unlike
+    /// tombstones, retired addresses can never make every future miss scan the
+    /// full table. No allocation or table growth occurs during observation.
+    fn remove_at(&mut self, mut hole: usize) {
+        let mask = self.entries.len() - 1;
+        let empty = Entry {
+            address: 0,
+            bytes: 0,
+        };
+        self.entries[hole] = empty;
+        let mut scan = (hole + 1) & mask;
+        for _ in 0..self.entries.len() - 1 {
+            let entry = self.entries[scan];
+            if entry.address == 0 {
+                break;
+            }
+            let home = self.bucket(entry.address);
+            // Move only if the hole is earlier in the entry's own circular
+            // probe sequence than its current occupied slot.
+            if (hole.wrapping_sub(home) & mask) < (scan.wrapping_sub(home) & mask) {
+                self.entries[hole] = entry;
+                self.entries[scan] = empty;
+                hole = scan;
+            }
+            scan = (scan + 1) & mask;
         }
     }
 }
@@ -110,12 +201,21 @@ unsafe impl GlobalAlloc for Observed {
         next
     }
 }
-pub(super) fn measure<T>(f: impl FnOnce() -> T) -> (T, usize, usize) {
+pub(crate) fn measure<T>(f: impl FnOnce() -> T) -> (T, usize, usize) {
+    let (result, peak, allocations, _) = measure_bounded(SLOTS, f);
+    (result, peak, allocations)
+}
+
+pub(crate) fn measure_reviewed_workset<T>(f: impl FnOnce() -> T) -> (T, usize, usize, usize) {
+    measure_bounded(REVIEWED_WORKSET_SLOTS, f)
+}
+
+fn measure_bounded<T>(slots: usize, f: impl FnOnce() -> T) -> (T, usize, usize, usize) {
     PROBE.with(|p| {
         let mut p = p.borrow_mut();
         assert!(!p.active);
         p.entries.resize(
-            SLOTS,
+            slots,
             Entry {
                 address: 0,
                 bytes: 0,
@@ -128,14 +228,195 @@ pub(super) fn measure<T>(f: impl FnOnce() -> T) -> (T, usize, usize) {
         p.live = 0;
         p.peak = 0;
         p.allocations = 0;
-        p.overflow = false;
+        p.occupied = 0;
+        p.peak_occupied = 0;
+        p.failure = None;
         p.active = true;
     });
     let result = f();
     PROBE.with(|p| {
         let mut p = p.borrow_mut();
         p.active = false;
-        assert!(!p.overflow, "allocation census table exhausted");
-        (result, p.peak, p.allocations)
+        p.require_valid();
+        let actual = p.entries.iter().filter(|e| e.address != 0).count();
+        assert_eq!(actual, p.occupied);
+        assert!(p.peak_occupied >= actual && p.peak_occupied <= slots);
+        (result, p.peak, p.allocations, p.peak_occupied)
     })
+}
+
+/// Successful requested bytes still live from allocations made inside the
+/// current observation. Preexisting allocations and allocator metadata are
+/// deliberately excluded. No allocation is performed by this checkpoint.
+pub(crate) fn live_requested_bytes() -> usize {
+    PROBE.with(|p| {
+        let p = p.borrow();
+        assert!(p.active);
+        p.require_valid();
+        p.live
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn small_probe() -> Probe {
+        let mut p = Probe::new();
+        p.entries.resize(
+            8,
+            Entry {
+                address: 0,
+                bytes: 0,
+            },
+        );
+        p
+    }
+
+    #[test]
+    fn requested_census_collision_wrap_retirement_reuse_and_pressure() {
+        let mut p = small_probe();
+        // Independent expected ledger. Force a chain across the last/first
+        // bucket, then delete its middle and first elements.
+        let colliders: Vec<_> = (1..1000)
+            .map(|x| x * 16)
+            .filter(|a| p.bucket(*a) == 7)
+            .take(9)
+            .collect();
+        assert_eq!(colliders.len(), 9);
+        let [a, b, c, d, ..] = colliders.as_slice() else {
+            unreachable!()
+        };
+        p.insert(*a, 11);
+        p.insert(*b, 23);
+        p.insert(*c, 37);
+        assert_eq!((p.live, p.peak, p.allocations), (71, 71, 3));
+        p.remove(*b);
+        p.remove(*d); // untracked collision cannot remove another pointer
+        assert_eq!(p.live, 48);
+        p.remove(*a);
+        assert_eq!(p.live, 37);
+        p.insert(*b, 41); // reused pointer after retirement
+        p.remove(*c); // still becomes findable across shifted wraparound
+        p.remove(*b);
+        assert_eq!((p.live, p.peak, p.allocations), (0, 78, 4));
+        assert!(p.entries.iter().all(|e| e.address == 0));
+
+        // A long deterministic mixed insertion/removal schedule checks each
+        // observed live extent against an independently maintained ledger.
+        let mut p = small_probe();
+        let mut expected = std::collections::BTreeMap::new();
+        let mut peak = 0;
+        let mut calls = 0;
+        for i in 0..1000 {
+            let a = colliders[(i * 5 + 3) % colliders.len()];
+            if let Some(_bytes) = expected.remove(&a) {
+                p.remove(a);
+            } else if expected.len() < 8 && i % 3 != 0 {
+                let bytes = i + 1;
+                expected.insert(a, bytes);
+                p.insert(a, bytes);
+                calls += 1;
+            } else {
+                p.remove(a);
+            }
+            let live = expected.values().sum();
+            peak = peak.max(live);
+            assert_eq!((p.live, p.peak, p.allocations), (live, peak, calls));
+            assert_eq!(p.failure, None);
+            assert_eq!(p.occupied, expected.len());
+        }
+        // Occupancy limit is still the original fixed table, no silent loss.
+        let mut p = small_probe();
+        for a in &colliders[..8] {
+            p.insert(*a, 1);
+        }
+        p.remove(colliders[2]);
+        assert_eq!(p.live, 7);
+        p.insert(colliders[8], 2);
+        assert_eq!(p.live, 9);
+        p.insert(colliders[2], 3);
+        assert_eq!(p.failure, Some(Failure::Full));
+        assert_eq!((p.occupied, p.peak_occupied), (8, 8));
+    }
+
+    #[test]
+    fn requested_census_diagnostic_failure_classes_freeze_first_valid_ledger() {
+        let mut duplicate = small_probe();
+        duplicate.insert(16, 7);
+        duplicate.insert(16, 99);
+        duplicate.remove(16);
+        assert_eq!(duplicate.failure, Some(Failure::DuplicateLive));
+        assert_eq!(
+            (duplicate.live, duplicate.peak, duplicate.allocations),
+            (7, 7, 1)
+        );
+        let mut extent = small_probe();
+        extent.live = usize::MAX;
+        extent.insert(16, 1);
+        assert_eq!(extent.failure, Some(Failure::LiveExtentOverflow));
+        assert_eq!(extent.entries.iter().filter(|e| e.address != 0).count(), 0);
+        let mut count = small_probe();
+        count.allocations = usize::MAX;
+        count.insert(16, 1);
+        assert_eq!(count.failure, Some(Failure::AllocationCountOverflow));
+        assert_eq!((count.live, count.peak), (0, 0));
+        let mut pressure = small_probe();
+        for a in 1..=8 {
+            pressure.insert(a * 16, a);
+        }
+        pressure.insert(9 * 16, 9);
+        assert_eq!(pressure.failure, Some(Failure::Full));
+        assert_eq!(
+            (pressure.live, pressure.peak, pressure.allocations),
+            (36, 36, 8)
+        );
+        assert_eq!(
+            pressure.entries.iter().filter(|e| e.address != 0).count(),
+            8
+        );
+    }
+
+    #[test]
+    fn requested_census_actual_allocator_realloc_and_preexisting_control() {
+        use std::hint::black_box;
+        let small = Layout::from_size_align(32, 8).unwrap();
+        let big = Layout::from_size_align(96, 8).unwrap();
+        // An unused allocation can lawfully disappear in an optimized build.
+        // Pass actual pointers through an opaque boundary and access distinct
+        // volatile sentinel bytes, including surviving bytes after realloc
+        // and one byte in the newly allocated extent. This observes actual
+        // global allocator calls rather than demanding that dead allocations
+        // count as if the optimizer had emitted them.
+        // SAFETY: every pointer is obtained from the global allocator, accessed
+        // only in its original/current layout, and freed exactly once. The
+        // sentinel reads are initialized and realloc preserves the old extent.
+        unsafe {
+            let prior = black_box(std::alloc::alloc(small));
+            assert!(!prior.is_null());
+            prior.write_volatile(0x7b);
+            let ((first, resized, final_live), peak, calls) = measure(|| {
+                let pointer = black_box(std::alloc::alloc(small));
+                assert!(!pointer.is_null());
+                pointer.write_volatile(0x2a);
+                pointer.add(small.size() - 1).write_volatile(0x63);
+                let first = live_requested_bytes();
+                assert_eq!(prior.read_volatile(), 0x7b);
+                std::alloc::dealloc(prior, small);
+                let pointer = black_box(std::alloc::realloc(pointer, small, big.size()));
+                assert!(!pointer.is_null());
+                assert_eq!(pointer.read_volatile(), 0x2a);
+                assert_eq!(pointer.add(small.size() - 1).read_volatile(), 0x63);
+                pointer.add(big.size() - 1).write_volatile(0xd5);
+                assert_eq!(pointer.add(big.size() - 1).read_volatile(), 0xd5);
+                let resized = live_requested_bytes();
+                std::alloc::dealloc(pointer, big);
+                (first, resized, live_requested_bytes())
+            });
+            assert_eq!(
+                (first, resized, final_live, peak, calls),
+                (32, 96, 0, 96, 2)
+            );
+        }
+    }
 }

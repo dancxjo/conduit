@@ -100,6 +100,82 @@ test("selected durable storage reopens one maximum bounded binary value exactly"
   });
 });
 
+test("exact JSON generation CAS commits source, biography and archives together", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { openBrowserApplicationStorage } = await import('/targets/browser/host/assets/browser-application-storage.mjs');
+    const selected = { implementationRegistry: ['browser/indexeddb@1'] };
+    const open = (version = 1) => openBrowserApplicationStorage('proof/workset-generation-cas', version, "sha256:" + "a".repeat(64), selected);
+    const a = await open(), b = await open();
+    const key = 'body-continuity';
+    const initial = { source: 'plot A {}', durable: { body: 'same', revision: 1 } };
+    const entry = value => ({ key, value });
+    const archive = (name, value) => ({ key: 'body-history/' + name, value, immutable: true });
+    const attempt = async fn => { try { await fn(); return 'committed'; } catch (error) { return error.code; } };
+    const before = await a.readJsonGeneration(key);
+    await a.compareExchangeJsonBatch(key, null, [entry(initial)]);
+    const expected = await a.readJsonGeneration(key);
+    const left = { source: 'plot A {}\nplot B {}', durable: { body: 'same', revision: 2 } };
+    const right = { source: 'plot A {}\nplot C {}', durable: { body: 'same', revision: 2 } };
+    // Two genuine connections, serialized by the IndexedDB write transaction.
+    const race = await Promise.all([
+      attempt(() => a.compareExchangeJsonBatch(key, expected, [archive('left', { ordinal: 1, digest: 'left' }), entry(left)])),
+      attempt(() => b.compareExchangeJsonBatch(key, expected, [archive('right', { ordinal: 1, digest: 'right' }), entry(right)])),
+    ]);
+    const winner = race[0] === 'committed' ? 'left' : 'right';
+    const loser = winner === 'left' ? 'right' : 'left';
+    const winningValue = winner === 'left' ? left : right;
+    const actual = await a.readJsonGeneration(key);
+    const failures = [];
+    failures.push(await attempt(() => b.compareExchangeJsonBatch(key, expected, [archive('stale', {}), entry(initial)])));
+    // Same semantic JSON, deliberately different retained representation.
+    failures.push(await attempt(() => b.compareExchangeJsonBatch(key, ' ' + actual, [archive('reformatted', {}), entry(initial)])));
+    failures.push(await attempt(() => b.compareExchangeJsonBatch(key, actual, [archive(winner, { ordinal: 9 }), entry(initial)])));
+    failures.push(await attempt(() => b.compareExchangeJsonBatch(key, actual, [archive('omission', {})])));
+    failures.push(await attempt(() => b.compareExchangeJsonBatch(key, actual, [entry(initial), entry(left)])));
+    failures.push(await attempt(() => b.compareExchangeJsonBatch(key, actual, [entry('x'.repeat(a.bounds.maximumValueBytes + 1))])));
+    const incompatible = await open(2);
+    failures.push(await attempt(() => incompatible.compareExchangeJsonBatch(key, null, [entry(initial)])));
+    incompatible.close();
+    await a.writeBytes('byte-generation', new Uint8Array([1]));
+    failures.push(await attempt(() => a.compareExchangeJsonBatch('byte-generation', null, [{ key: 'byte-generation', value: {} }])));
+    await a.writeJson('json-null', null);
+    const nullGeneration = await a.readJsonGeneration('json-null');
+    failures.push(await attempt(() => a.compareExchangeJsonBatch('json-null', null, [{ key: 'json-null', value: {} }])));
+    // Abort the actual transaction on its last native put success, before commit.
+    const originalPut = IDBObjectStore.prototype.put;
+    let aborted = false;
+    IDBObjectStore.prototype.put = function(value, ...args) {
+      const request = originalPut.call(this, value, ...args);
+      if (value?.key === key) request.addEventListener('success', () => {
+        aborted = true; this.transaction.abort();
+      }, { once: true });
+      return request;
+    };
+    let fault;
+    try { fault = await attempt(() => a.compareExchangeJsonBatch(key, actual, [archive('aborted', {}), entry(initial)])); }
+    finally { IDBObjectStore.prototype.put = originalPut; }
+    a.close(); b.close();
+    const reopened = await open();
+    const retained = await reopened.readJsonGeneration(key);
+    const winnerArchive = await reopened.readJson('body-history/' + winner);
+    const noPartial = await Promise.all([loser, 'stale', 'reformatted', 'omission', 'aborted'].map(name => reopened.readJson('body-history/' + name)));
+    // Exact immutable replay may be part of a newly authorized transition.
+    const next = { source: 'plot A {}', durable: { body: 'same', revision: 3 } };
+    await reopened.compareExchangeJsonBatch(key, retained, [archive(winner, winnerArchive), entry(next)]);
+    const final = await reopened.readJson(key);
+    const initialExact = expected === JSON.stringify(initial);
+    const winningExact = retained === JSON.stringify(winningValue);
+    await reopened.clearApplication(); reopened.close();
+    return { before, initialExact, race: race.sort(), winningExact, winnerArchive: winnerArchive.digest === winner, failures, nullGeneration, aborted, fault, noPartial, final };
+  });
+  expect(result).toEqual({
+    before: null, initialExact: true, race: ['StaleGeneration', 'committed'], winningExact: true, winnerArchive: true,
+    failures: ['StaleGeneration', 'StaleGeneration', 'PublishedImmutable', 'AdmissionBound', 'DuplicateKey', 'ValueBound', 'VersionMismatch', 'ValueKindMismatch', 'StaleGeneration'],
+    nullGeneration: 'null', aborted: true, fault: 'StorageUnavailable', noPartial: [null, null, null, null, null],
+    final: { source: 'plot A {}', durable: { body: 'same', revision: 3 } },
+  });
+});
+
 test("Body history and its newer active snapshot commit atomically", async ({ page }) => {
   const result = await page.evaluate(async () => {
     const module = await import(new URL("../../targets/browser/host/assets/browser-application-storage.mjs", location.href).href);
@@ -515,6 +591,7 @@ test("corrupt host byte accounting refuses every publication without changing re
     const operations = [
       () => target.writeJson('single', { next: true }),
       () => target.writeJsonBatch([{ key: 'batch', value: { next: true } }]),
+      () => target.compareExchangeJsonBatch('cas', null, [{ key: 'cas', value: { next: true } }]),
       () => target.writeBytes('bytes', new Uint8Array([1])),
       () => target.publishBytes('published', new Uint8Array([2])),
       () => source.writeJson('replacement', { next: true }),
@@ -529,7 +606,7 @@ test("corrupt host byte accounting refuses every publication without changing re
     await source.clearApplication(); await target.clearApplication(); source.close(); target.close(); database.close();
     return { codes, unchanged };
   });
-  expect(result).toEqual({ codes: Array(5).fill('CorruptRecord'), unchanged: true });
+  expect(result).toEqual({ codes: Array(6).fill('CorruptRecord'), unchanged: true });
 });
 
 test("application namespace separators cannot alias and delete another application's record", async ({ page }) => {
@@ -583,7 +660,8 @@ test("corrupt record ownership cannot bypass immutable publication", async ({ pa
       await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onabort = () => reject(tx.error); });
       const codes = [];
       for (const write of [() => storage.writeJson('original', { evidence: 'replacement' }),
-        () => storage.writeJsonBatch([{ key: 'original', value: { evidence: 'replacement' } }])]) {
+        () => storage.writeJsonBatch([{ key: 'original', value: { evidence: 'replacement' } }]),
+        () => storage.compareExchangeJsonBatch('original', original.value, [{ key: 'original', value: { evidence: 'replacement' } }])]) {
         try { await write(); codes.push('accepted'); } catch (error) { codes.push(error.code); }
       }
       results.push({ codes, unchanged: JSON.stringify(await readRaw()) === JSON.stringify(record) });
@@ -594,7 +672,7 @@ test("corrupt record ownership cannot bypass immutable publication", async ({ pa
     await new Promise((resolve, reject) => { cleanup.oncomplete = resolve; cleanup.onabort = () => reject(cleanup.error); });
     database.close(); storage.close(); return results;
   });
-  expect(result).toEqual(Array(8).fill({ codes: ['CorruptRecord', 'CorruptRecord'], unchanged: true }));
+  expect(result).toEqual(Array(8).fill({ codes: ['CorruptRecord', 'CorruptRecord', 'CorruptRecord'], unchanged: true }));
 });
 
 test("storage version changes release the connection and fence the old handle", async ({ page }) => {
