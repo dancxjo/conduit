@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fixture } from './train-fixture.mjs';
+import { legacyArmContractMetadata } from './legacy-arm-contract-fixture.mjs';
 import { createTrainCommands } from '../../../tools/ci/pipeline/train-command.mjs';
 
 export async function commands(t) {
@@ -16,7 +17,8 @@ export async function commands(t) {
     if (program === 'git') return spawnSync(program, args, options);
     assert.equal(program, 'gh'); assert.equal(args[0], 'api'); assert.equal(args.length, 2);
     calls.push(args[1]);
-    let value;
+    let value = legacyArmContractMetadata(args[1], f);
+    if (value) return { status: 0, stdout: JSON.stringify(value) };
     if (args[1].endsWith('/git/ref/heads/dev')) value = { object: { sha: f.base } };
     else if (args[1].endsWith('/actions/runs/123')) value = f.observation.run;
     else if (args[1].includes('/pulls/')) value = f.selections.find(s => args[1].endsWith(`/pulls/${s.pr.number}`))?.pr;

@@ -5,6 +5,7 @@ import { mkdir, readFile, writeFile, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { commands } from './helpers/train-command-fixture.mjs';
+import { legacyArmContractMetadata } from './helpers/legacy-arm-contract-fixture.mjs';
 import { createTrainCommands } from '../../tools/ci/pipeline/train-command.mjs';
 import { sealTarget } from '../../tools/ci/pipeline/receipts.mjs';
 import { TARGETS } from '../../tools/ci/pipeline/targets.mjs';
@@ -205,7 +206,8 @@ test('oversized complete admission receipts refuse before any assembly Git mutat
   let gitCalls = 0;
   const api = createTrainCommands({ directory: f.directory, command(program, args) {
     if (program === 'git') { gitCalls++; throw new Error('Assembly must not reach Git'); }
-    const endpoint = args[1]; let body;
+    const endpoint = args[1]; let body = legacyArmContractMetadata(endpoint, f);
+    if (body) return { status: 0, stdout: JSON.stringify(body) };
     if (endpoint.endsWith('/git/ref/heads/dev')) body = { object: { sha: f.base } };
     else if (/\/pulls\/\d+$/.test(endpoint)) body = selections.find(s => endpoint.endsWith(`/pulls/${s.pr.number}`)).pr;
     else if (endpoint.includes('/workflows/candidate.yml/runs?')) body = { total_count: 1,

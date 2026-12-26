@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture } from './helpers/train-fixture.mjs';
+import { legacyArmContractMetadata } from './helpers/legacy-arm-contract-fixture.mjs';
 import { selectTrainInputs } from '../../tools/ci/pipeline/train.mjs';
 import { candidateAdmission, CandidateNotReadyError } from '../../tools/ci/pipeline/train-input-admission.mjs';
 import { TARGETS } from '../../tools/ci/pipeline/targets.mjs';
@@ -26,6 +27,7 @@ async function setup(t) {
     missingCandidate: false, movedDev: false, changedAttempt: false, changedHead: false };
   const api = endpoint => {
     state.reads.set(endpoint, (state.reads.get(endpoint) ?? 0) + 1);
+    const contract = legacyArmContractMetadata(endpoint, f); if (contract) return contract;
     if (endpoint.endsWith('/git/ref/heads/dev')) return { object: { sha: state.movedDev && state.reads.get(endpoint) > 1 ? '0'.repeat(40) : state.dev } };
     if (endpoint.includes('/workflows/integration.yml/runs?')) {
       const runs = [integration];
