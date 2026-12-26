@@ -293,6 +293,10 @@ pub(crate) fn offers_for_expanded_time_samples(
 mod back_selection;
 pub(crate) use back_selection::{backs, checked_requires_full_backs};
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "catalogs/allocation_tests.rs"]
+mod allocation_tests;
+
 #[cfg(test)]
 mod conversation_tests {
     use super::*;
