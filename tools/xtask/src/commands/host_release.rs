@@ -59,6 +59,8 @@ pub(crate) struct ReleaseOptions {
     pub(crate) json: bool,
     pub(crate) quiet: bool,
     pub(crate) native_display: bool,
+    pub(crate) aarch64_sdk: Option<PathBuf>,
+    pub(crate) aarch64_sdk_sha256: Option<String>,
     pub(crate) retained_linux_executable: Option<PathBuf>,
 }
 
@@ -92,6 +94,11 @@ pub(crate) fn run(
     opts: &ReleaseOptions,
 ) -> Result<(), Box<dyn std::error::Error>> {
     validate_options(platform, opts.native_display)?;
+    if platform != ReleasePlatform::LinuxAarch64
+        && (opts.aarch64_sdk.is_some() || opts.aarch64_sdk_sha256.is_some())
+    {
+        return Err("AArch64 SDK selection requires --platform linux-aarch64".into());
+    }
     if opts.retained_linux_executable.is_some() && platform != ReleasePlatform::LinuxX86_64 {
         return Err("retained installer executable requires linux-x86-64".into());
     }
@@ -102,9 +109,13 @@ pub(crate) fn run(
             Some(executable) => linux::seal_linux_installer(executable, output, source_identity)?,
             None => linux::build_x86_64(output, source_identity, opts.native_display)?,
         },
-        ReleasePlatform::LinuxAarch64 => {
-            linux::build_aarch64(output, source_identity, opts.native_display)?
-        }
+        ReleasePlatform::LinuxAarch64 => linux::build_aarch64(
+            output,
+            source_identity,
+            opts.native_display,
+            opts.aarch64_sdk.as_deref(),
+            opts.aarch64_sdk_sha256.as_deref(),
+        )?,
         ReleasePlatform::LinuxArmv6 => armv6::build(output, source_identity)?,
         ReleasePlatform::Windows => build_windows(output, source_identity)?,
         ReleasePlatform::Macos => build_macos(output, source_identity)?,
@@ -482,6 +493,8 @@ fn unsupported_native_release_refuses_before_output_or_external_commands() {
                 json: false,
                 quiet: true,
                 native_display: true,
+                aarch64_sdk: None,
+                aarch64_sdk_sha256: None,
                 retained_linux_executable: None,
             },
         )

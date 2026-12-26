@@ -1,8 +1,25 @@
 //! Existing x86_64 and AArch64 Linux release set.
 use super::*;
 use std::io::Read;
+#[path = "host_release_linux_aarch64.rs"]
+mod aarch64;
+#[path = "host_release_linux_abi.rs"]
+mod abi;
 #[path = "host_release_linux_native.rs"]
 mod native;
+#[path = "host_release_linux_noble.rs"]
+mod noble;
+#[path = "host_release_linux_sdk.rs"]
+mod sdk;
+pub(super) fn build_aarch64(
+    output: &Path,
+    source_identity: &str,
+    native_display: bool,
+    sdk_root: Option<&Path>,
+    sdk_pin: Option<&str>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    aarch64::build_aarch64(output, source_identity, native_display, sdk_root, sdk_pin)
+}
 
 pub(super) fn build_linux_set(
     output: &Path,
@@ -83,47 +100,6 @@ pub(super) fn build_linux_set(
         )?;
     }
 
-    Ok(())
-}
-
-/// Exact 64-bit Linux Pi deliveries, built off-device without an x86 build.
-pub(super) fn build_aarch64(
-    output: &Path,
-    source_identity: &str,
-    native_display: bool,
-) -> Result<(), Box<dyn std::error::Error>> {
-    require_success(
-        Command::new("aarch64-linux-gnu-gcc").arg("--version"),
-        "AArch64 C cross compiler",
-    )?;
-    require_success(
-        &mut release_command(Some("aarch64-unknown-linux-gnu"), native_display)?,
-        "compile AArch64 Linux Host",
-    )?;
-    fs::create_dir_all(output)?;
-    copy(
-        cargo_release_artifact(Some("aarch64-unknown-linux-gnu"), "conduit"),
-        &output.join("conduit-linux-aarch64"),
-    )?;
-    for machine in [
-        "raspberry-pi-3-model-b-plus-rev-1.3",
-        "raspberry-pi-5-model-b-rev-1.1-8gb",
-    ] {
-        seal(
-            output,
-            &format!("linux-aarch64-{machine}.json"),
-            &format!("std/aarch64/{machine}"),
-            "conduit-host-raspberry-pi@1",
-            "native-bundle",
-            "conduit-host-raspberry-pi/build-raspios-native@1",
-            "conduit-host-raspberry-pi/install-raspios-package@1",
-            source_identity,
-            &[(
-                "conduit-linux-aarch64",
-                "application/vnd.conduit.host+executable",
-            )],
-        )?;
-    }
     Ok(())
 }
 

@@ -66,6 +66,13 @@ pub(super) enum HostCommand {
         /// The selected target's SDL runtime SDK must already be available.
         #[arg(long)]
         native_display: bool,
+        /// Optional contained off-device SDK for linux-aarch64. Without it,
+        /// the release requires a real reviewed native Ubuntu Noble ARM64 Host.
+        #[arg(long)]
+        aarch64_sdk: Option<PathBuf>,
+        /// Independently reviewed SHA256 identity of the complete staged SDK.
+        #[arg(long)]
+        aarch64_sdk_sha256: Option<String>,
         /// Exact source identity; defaults to the current Git commit.
         #[arg(long)]
         source_identity: Option<String>,

@@ -242,6 +242,8 @@ pub fn run(args: HostArgs, opts: &GlobalOpts) -> Result<(), Box<dyn std::error::
             output,
             platform,
             native_display,
+            aarch64_sdk,
+            aarch64_sdk_sha256,
             source_identity,
         } => {
             host_release::validate_options(platform, native_display)?;
@@ -256,6 +258,8 @@ pub fn run(args: HostArgs, opts: &GlobalOpts) -> Result<(), Box<dyn std::error::
                     json: opts.json,
                     quiet: opts.quiet,
                     native_display,
+                    aarch64_sdk,
+                    aarch64_sdk_sha256,
                     retained_linux_executable: None,
                 },
             )
@@ -272,6 +276,8 @@ pub fn run(args: HostArgs, opts: &GlobalOpts) -> Result<(), Box<dyn std::error::
                 json: opts.json,
                 quiet: opts.quiet,
                 native_display: false,
+                aarch64_sdk: None,
+                aarch64_sdk_sha256: None,
                 retained_linux_executable: Some(executable),
             },
         ),
