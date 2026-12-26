@@ -1,4 +1,4 @@
-//! Value-semantic immutable profile catalogue backing.
+//! Value-semantic immutable installed Kind and Type catalogue backing.
 //!
 //! Preparation clones the same checked Kind profiles for face/document
 //! extensions and canonical expansion. Share immutable map/entry storage
@@ -11,9 +11,10 @@
 use alloc::collections::BTreeMap;
 #[cfg(target_has_atomic = "ptr")]
 use alloc::sync::Arc;
+use core::borrow::Borrow;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ProfileSnapshotMap<K: Ord, V> {
+pub(crate) struct CatalogSnapshotMap<K: Ord, V> {
     #[cfg(target_has_atomic = "ptr")]
     entries: Arc<BTreeMap<K, Arc<V>>>,
     // The unchanged inline representation for targets without pointer
@@ -22,7 +23,7 @@ pub(crate) struct ProfileSnapshotMap<K: Ord, V> {
     entries: BTreeMap<K, V>,
 }
 
-impl<K: Ord, V> Default for ProfileSnapshotMap<K, V> {
+impl<K: Ord, V> Default for CatalogSnapshotMap<K, V> {
     fn default() -> Self {
         Self {
             #[cfg(target_has_atomic = "ptr")]
@@ -33,12 +34,18 @@ impl<K: Ord, V> Default for ProfileSnapshotMap<K, V> {
     }
 }
 
-impl<K: Ord, V> ProfileSnapshotMap<K, V> {
-    pub(super) fn contains_key(&self, key: &K) -> bool {
+impl<K: Ord, V> CatalogSnapshotMap<K, V> {
+    pub(crate) fn contains_key<Q: Ord + ?Sized>(&self, key: &Q) -> bool
+    where
+        K: Borrow<Q>,
+    {
         self.entries.contains_key(key)
     }
 
-    pub(super) fn get(&self, key: &K) -> Option<&V> {
+    pub(crate) fn get<Q: Ord + ?Sized>(&self, key: &Q) -> Option<&V>
+    where
+        K: Borrow<Q>,
+    {
         #[cfg(target_has_atomic = "ptr")]
         {
             self.entries.get(key).map(|value| value.as_ref())
@@ -49,7 +56,7 @@ impl<K: Ord, V> ProfileSnapshotMap<K, V> {
         }
     }
 
-    pub(super) fn values(&self) -> impl Iterator<Item = &V> {
+    pub(crate) fn values(&self) -> impl Iterator<Item = &V> {
         #[cfg(target_has_atomic = "ptr")]
         {
             self.entries.values().map(|value| value.as_ref())
@@ -60,7 +67,20 @@ impl<K: Ord, V> ProfileSnapshotMap<K, V> {
         }
     }
 
-    pub(super) fn insert(&mut self, key: K, value: V)
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
+        #[cfg(target_has_atomic = "ptr")]
+        {
+            self.entries
+                .iter()
+                .map(|(key, value)| (key, value.as_ref()))
+        }
+        #[cfg(not(target_has_atomic = "ptr"))]
+        {
+            self.entries.iter()
+        }
+    }
+
+    pub(crate) fn insert(&mut self, key: K, value: V)
     where
         K: Clone,
     {
@@ -89,10 +109,10 @@ mod tests {
     #[test]
     fn immutable_snapshots_match_independent_ordered_maps_and_isolate_changes() {
         fn require_send_sync<T: Send + Sync>() {}
-        require_send_sync::<ProfileSnapshotMap<u32, String>>();
+        require_send_sync::<CatalogSnapshotMap<u32, String>>();
         require_send_sync::<ProfileCatalog>();
 
-        let mut original = ProfileSnapshotMap::default();
+        let mut original = CatalogSnapshotMap::default();
         original.insert(3, "old three".to_string());
         original.insert(1, "first".to_string());
         let mut changed = original.clone();
@@ -128,7 +148,7 @@ mod tests {
             changed.values().collect::<Vec<_>>(),
             independent.values().collect::<Vec<_>>()
         );
-        let mut separately_built = ProfileSnapshotMap::default();
+        let mut separately_built = CatalogSnapshotMap::default();
         for (key, value) in independent {
             separately_built.insert(key, value);
         }
@@ -243,3 +263,7 @@ mod tests {
         assert!(trace.reads().is_none());
     }
 }
+
+#[cfg(test)]
+#[path = "catalog_snapshot_storage/startup_tests.rs"]
+mod startup_catalog_tests;
