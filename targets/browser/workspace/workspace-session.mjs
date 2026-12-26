@@ -1,5 +1,6 @@
 import { prepareWorkspaceStemProvider } from "./workspace-host-configuration.mjs";
 import { bindBrowserRuntimeBridge } from "../../../targets/browser/host/assets/browser-runtime-bridge.mjs";
+import { openBrowserBodyGeneration, requireCommittedBodyArchives } from "../../../targets/browser/host/assets/browser-body-continuity.mjs";
 
 const encoder = new TextEncoder();
 
@@ -10,7 +11,8 @@ export function openWorkspaceSession({ host, storage }) {
   let sequence = 0;
   let write = Promise.resolve();
   let persistenceFailure = null;
-  let workspace = null, generation = null, observed = false;
+  let workspace = null;
+  const continuity = openBrowserBodyGeneration(storage, 'body-session');
   const request = (action, fields = {}, binary = false) => {
     const { status, outputBytes: output, outputJson: result } = bridge.workspaceRequest({ action, ...fields }, { binary });
     if (!output) throw new Error(status < 0 ? `Workspace refused (${status})` : "Workspace output is unavailable");
@@ -34,7 +36,6 @@ export function openWorkspaceSession({ host, storage }) {
     const at = nextSequence(); nextSequence();
     return call(bridge.crecheAttachHere(parts[0], parts[1], BigInt(at)));
   };
-  const archiveKey = ({ ordinal, digest }) => `body-history/${ordinal}-${digest.map(b => b.toString(16).padStart(2, '0')).join('')}`;
   // Serialize mutation, CAS and archive ACK.
   const enqueue = operation => {
     const result = write.then(() => {
@@ -57,12 +58,7 @@ export function openWorkspaceSession({ host, storage }) {
         if (archives.length) throw new Error('Ephemeral Host has no durable archive backing');
         return;
       }
-      observed = true;
-      await storage.compareExchangeJsonBatch('body-session', generation, [
-        ...archives.map(segment => ({ key: archiveKey(segment), value: segment, immutable: true })),
-        { key: 'body-session', value: snapshot },
-      ]);
-      generation = JSON.stringify(snapshot);
+      await continuity.publish(snapshot, archives);
       if (archives.length) request('AcknowledgeArchives', { head_digest: archives.at(-1).digest });
     } catch (error) {
       persistenceFailure ??= error;
@@ -181,27 +177,11 @@ export function openWorkspaceSession({ host, storage }) {
     },
     restore() { return enqueue(async () => { try {
       if (profile === 'ephemeral') return null;
-      if (observed) throw new Error('Retained generation already read');
-      observed = true;
-      generation = await storage.readJsonGeneration('body-session');
+      const generation = await continuity.read();
       if (generation === null) return null;
       const snapshot = JSON.parse(generation);
       if (snapshot.schema === 'conduit.workspace/body@1') {
-        const missing = () => new Error('Retained archive is not durably committed');
-        const archives = snapshot.pending_archives ?? [], head = snapshot.evidence.compaction;
-        if (!Array.isArray(archives) || archives.length > 8) throw new Error('Retained archive list is invalid');
-        const tail = archives.at(-1);
-        if (tail && (tail.ordinal !== head?.sealed_segments ||
-          JSON.stringify(tail.digest) !== JSON.stringify(head.archive_head_digest))) throw missing();
-        for (const segment of archives) {
-          if (segment?.body_id !== snapshot.evidence.body_id ||
-            !Number.isSafeInteger(segment.ordinal) || segment.ordinal < 1 ||
-            !Array.isArray(segment.digest) || segment.digest.length !== 32 ||
-            segment.digest.some(b => !Number.isInteger(b) || b < 0 || b > 255) ||
-            JSON.stringify(await storage.readJson(archiveKey(segment))) !== JSON.stringify(segment)) {
-            throw missing();
-          }
-        }
+        await requireCommittedBodyArchives(storage, snapshot);
         const resumeWake = snapshot.evidence?.body?.state !== 'Lulled'
           && !snapshot.evidence?.body?.state?.Fulfilled;
         request('Restore', { evidence: snapshot.evidence, admission: snapshot.admission ?? null, advertisement, ...here });

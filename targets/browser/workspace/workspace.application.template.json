@@ -166,6 +166,7 @@
       "maximum_bytes": 12288,
       "dependencies": [
         { "role": "workspace-host-configuration", "specifier": "./workspace-host-configuration.mjs" },
+        { "role": "browser-body-continuity", "specifier": "../../../targets/browser/host/assets/browser-body-continuity.mjs" },
         {
           "role": "browser-runtime-bridge",
           "specifier": "../../../targets/browser/host/assets/browser-runtime-bridge.mjs"
