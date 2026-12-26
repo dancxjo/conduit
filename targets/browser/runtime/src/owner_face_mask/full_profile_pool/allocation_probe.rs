@@ -30,38 +30,95 @@ impl Probe {
             overflow: false,
         }
     }
+    // Mix pointer bits before mapping to the fixed power-of-two table.
+    // A linear allocator's aligned addresses otherwise form long clusters.
+    fn bucket(&self, address: usize) -> usize {
+        let mut x = address as u64;
+        x ^= x >> 30;
+        x = x.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        x ^= x >> 27;
+        x = x.wrapping_mul(0x94d0_49bb_1331_11eb);
+        x ^= x >> 31;
+        x as usize & (self.entries.len() - 1)
+    }
+
     fn insert(&mut self, address: usize, bytes: usize) {
-        if address == 0 {
+        if address == 0 || self.overflow {
             return;
         }
-        let start = (address >> 4) % SLOTS;
-        for offset in 0..SLOTS {
-            let e = &mut self.entries[(start + offset) % SLOTS];
-            if e.address <= 1 {
+        let mask = self.entries.len() - 1;
+        let start = self.bucket(address);
+        for offset in 0..self.entries.len() {
+            let e = &mut self.entries[(start + offset) & mask];
+            if e.address == address {
+                // Duplicate live allocation would invalidate the census.
+                self.overflow = true;
+                return;
+            }
+            if e.address == 0 {
+                let Some(live) = self.live.checked_add(bytes) else {
+                    self.overflow = true;
+                    return;
+                };
+                let Some(allocations) = self.allocations.checked_add(1) else {
+                    self.overflow = true;
+                    return;
+                };
                 *e = Entry { address, bytes };
-                self.live += bytes;
+                self.live = live;
                 self.peak = self.peak.max(self.live);
-                self.allocations += 1;
+                self.allocations = allocations;
                 return;
             }
         }
         self.overflow = true;
     }
+
     fn remove(&mut self, address: usize) {
-        let start = (address >> 4) % SLOTS;
-        for offset in 0..SLOTS {
-            let e = &mut self.entries[(start + offset) % SLOTS];
+        if address == 0 || self.overflow {
+            return;
+        }
+        let mask = self.entries.len() - 1;
+        let start = self.bucket(address);
+        for offset in 0..self.entries.len() {
+            let index = (start + offset) & mask;
+            let e = self.entries[index];
             if e.address == 0 {
-                return;
+                return; // Preexisting/untracked allocation.
             }
             if e.address == address {
                 self.live -= e.bytes;
-                *e = Entry {
-                    address: 1,
-                    bytes: 0,
-                };
+                self.remove_at(index);
                 return;
             }
+        }
+    }
+
+    /// Backward-shift deletion preserves every surviving probe chain. Unlike
+    /// tombstones, retired addresses can never make every future miss scan the
+    /// full table. No allocation or table growth occurs during observation.
+    fn remove_at(&mut self, mut hole: usize) {
+        let mask = self.entries.len() - 1;
+        let empty = Entry {
+            address: 0,
+            bytes: 0,
+        };
+        self.entries[hole] = empty;
+        let mut scan = (hole + 1) & mask;
+        for _ in 0..self.entries.len() - 1 {
+            let entry = self.entries[scan];
+            if entry.address == 0 {
+                break;
+            }
+            let home = self.bucket(entry.address);
+            // Move only if the hole is earlier in the entry's own circular
+            // probe sequence than its current occupied slot.
+            if (hole.wrapping_sub(home) & mask) < (scan.wrapping_sub(home) & mask) {
+                self.entries[hole] = entry;
+                self.entries[scan] = empty;
+                hole = scan;
+            }
+            scan = (scan + 1) & mask;
         }
     }
 }
@@ -150,4 +207,113 @@ pub(crate) fn live_requested_bytes() -> usize {
         assert!(!p.overflow, "allocation census table exhausted");
         p.live
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn small_probe() -> Probe {
+        let mut p = Probe::new();
+        p.entries.resize(
+            8,
+            Entry {
+                address: 0,
+                bytes: 0,
+            },
+        );
+        p
+    }
+
+    #[test]
+    fn requested_census_collision_wrap_retirement_reuse_and_pressure() {
+        let mut p = small_probe();
+        // Independent expected ledger. Force a chain across the last/first
+        // bucket, then delete its middle and first elements.
+        let colliders: Vec<_> = (1..1000)
+            .map(|x| x * 16)
+            .filter(|a| p.bucket(*a) == 7)
+            .take(9)
+            .collect();
+        assert_eq!(colliders.len(), 9);
+        let [a, b, c, d, ..] = colliders.as_slice() else {
+            unreachable!()
+        };
+        p.insert(*a, 11);
+        p.insert(*b, 23);
+        p.insert(*c, 37);
+        assert_eq!((p.live, p.peak, p.allocations), (71, 71, 3));
+        p.remove(*b);
+        p.remove(*d); // untracked collision cannot remove another pointer
+        assert_eq!(p.live, 48);
+        p.remove(*a);
+        assert_eq!(p.live, 37);
+        p.insert(*b, 41); // reused pointer after retirement
+        p.remove(*c); // still becomes findable across shifted wraparound
+        p.remove(*b);
+        assert_eq!((p.live, p.peak, p.allocations), (0, 78, 4));
+        assert!(p.entries.iter().all(|e| e.address == 0));
+
+        // A long deterministic mixed insertion/removal schedule checks each
+        // observed live extent against an independently maintained ledger.
+        let mut p = small_probe();
+        let mut expected = std::collections::BTreeMap::new();
+        let mut peak = 0;
+        let mut calls = 0;
+        for i in 0..1000 {
+            let a = colliders[(i * 5 + 3) % colliders.len()];
+            if let Some(_bytes) = expected.remove(&a) {
+                p.remove(a);
+            } else if expected.len() < 8 && i % 3 != 0 {
+                let bytes = i + 1;
+                expected.insert(a, bytes);
+                p.insert(a, bytes);
+                calls += 1;
+            } else {
+                p.remove(a);
+            }
+            let live = expected.values().sum();
+            peak = peak.max(live);
+            assert_eq!((p.live, p.peak, p.allocations), (live, peak, calls));
+            assert!(!p.overflow);
+        }
+        // Occupancy limit is still the original fixed table, no silent loss.
+        let mut p = small_probe();
+        for a in &colliders[..8] {
+            p.insert(*a, 1);
+        }
+        p.remove(colliders[2]);
+        assert_eq!(p.live, 7);
+        p.insert(colliders[8], 2);
+        assert_eq!(p.live, 9);
+        p.insert(colliders[2], 3);
+        assert!(p.overflow);
+    }
+
+    #[test]
+    fn requested_census_actual_allocator_realloc_and_preexisting_control() {
+        let small = Layout::from_size_align(32, 8).unwrap();
+        let big = Layout::from_size_align(96, 8).unwrap();
+        // SAFETY: every pointer is obtained from the global allocator, used
+        // with its original/current layout and freed exactly once.
+        unsafe {
+            let prior = std::alloc::alloc(small);
+            assert!(!prior.is_null());
+            let ((first, resized, final_live), peak, calls) = measure(|| {
+                let pointer = std::alloc::alloc(small);
+                assert!(!pointer.is_null());
+                let first = live_requested_bytes();
+                std::alloc::dealloc(prior, small);
+                let pointer = std::alloc::realloc(pointer, small, big.size());
+                assert!(!pointer.is_null());
+                let resized = live_requested_bytes();
+                std::alloc::dealloc(pointer, big);
+                (first, resized, live_requested_bytes())
+            });
+            assert_eq!(
+                (first, resized, final_live, peak, calls),
+                (32, 96, 0, 96, 2)
+            );
+        }
+    }
 }
