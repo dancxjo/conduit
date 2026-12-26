@@ -26,6 +26,11 @@ function classify(jobs, conclusion, armRequired = false) {
     ids.add(job.id); names.set(job.name, job.conclusion);
     if (job.name === CHEAP_INPUT_JOB && job.conclusion === 'skipped') continue;
     if (armRequired && job.name === HOSTED_ARM_JOB) continue;
+    // The dedicated x86 consumer is a separate workflow job from the remaining
+    // matrix after activation. Its explicit skip does not select the hosted
+    // family, but if any hosted sibling is selected the ordinary family
+    // completeness check below still requires an actual successful x86 job.
+    if (armRequired && job.name === 'proof / target / hosted-linux' && job.conclusion === 'skipped') continue;
     if (['proof / candidate/quick', 'proof / admission', 'proof / complete', 'candidate', 'proof / unit', 'proof / target', 'proof / target / ${{ matrix.id }}'].includes(job.name)) continue;
     const unit = /^proof \/ unit \(([^)]+)\)$/.exec(job.name);
     if (unit && UNIT_SHARDS.includes(unit[1])) { units.add(unit[1]); continue; }

@@ -128,3 +128,24 @@ test('active cheap tier binds Source policy but still requires its exact three-j
   value.inventory.total_count++;
   assert.throws(() => candidateAdmission(value.run, value.inventory, sourceContract), /cheap input requires/);
 });
+
+test('activated dedicated x86 skipped placeholder is admitted only for unselected hosted family', () => {
+  const { run, inventory } = candidate({ hosted: false, arm: 'skipped' });
+  const template = inventory.jobs[0];
+  inventory.jobs.push({ ...template, id: 99, name: 'proof / target / hosted-linux', conclusion: 'skipped' });
+  inventory.total_count++;
+  assert.equal(candidateAdmission(run, inventory, sourceContract).tier, 'complete-candidate');
+  // Other selected families can proceed concurrently while both hosted jobs are skipped.
+  const placeholder = inventory.jobs.find(job => job.name === 'proof / target');
+  placeholder.name = 'proof / target / browser'; placeholder.conclusion = 'success';
+  assert.equal(candidateAdmission(run, inventory, sourceContract).tier, 'complete-candidate');
+  inventory.jobs.push({ ...template, id: 100, name: 'proof / target / hosted-windows', conclusion: 'success' });
+  inventory.total_count++;
+  assert.throws(() => candidateAdmission(run, inventory, sourceContract), /incomplete selected product family/);
+  // Activation only: legacy exact classifier is not broadened.
+  const legacy = candidate({ hosted: false, arm: null });
+  legacy.inventory.jobs.push({ ...legacy.inventory.jobs[0], id: 99,
+    name: 'proof / target / hosted-linux', conclusion: 'skipped' });
+  legacy.inventory.total_count++;
+  assert.throws(() => candidateAdmission(legacy.run, legacy.inventory), /ambiguous target selection/);
+});
