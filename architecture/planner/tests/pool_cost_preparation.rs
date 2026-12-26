@@ -4,6 +4,8 @@ mod common;
 #[allow(dead_code)] // The existing pool suite also uses the session-plan helpers.
 #[path = "common/local_model_pool.rs"]
 mod pool_fixture;
+#[path = "pool_cost_preparation/prepared_dispatch.rs"]
+mod prepared_dispatch;
 use conduit_core::*;
 use conduit_kernel::{shared_pool::MemberKey, NodeId};
 use conduit_plan_lowering::shared_pool_runtime::*;
@@ -73,15 +75,24 @@ fn bind_sources<'a>(
 
 #[test]
 fn workload_forecast_and_independent_current_state_reach_atomic_pool_selection() {
-    exercise_demand(1, 0);
+    exercise_demand(1, 0, 0);
 }
 
 #[test]
 fn larger_batch_demand_selects_the_other_worker_in_the_same_plan_envelope() {
-    exercise_demand(20, 1);
+    exercise_demand(20, 0, 1);
 }
 
-fn exercise_demand(demand_bytes: usize, expected_provider: usize) {
+#[test]
+fn queue_alone_crosses_the_completion_boundary_only_with_fresh_execution_evidence() {
+    // Compact service takes 1/3 s. Wide takes 1 s setup + 1/10 s service.
+    // Straddle the 23/30 s queue crossover outside the 1 ns projection tolerance.
+    let below = exercise_demand(1, 766_666_665, 0);
+    let above = exercise_demand(1, 766_666_668, 1);
+    assert_eq!(below, above);
+}
+
+fn exercise_demand(demand_bytes: usize, queue_ns: u64, expected_provider: usize) -> PlanId {
     let providers = common::local_model::dual_local_model_providers();
     let expanded = pool_fixture::expanded();
     let hosts = vec![
@@ -157,7 +168,7 @@ fn exercise_demand(demand_bytes: usize, expected_provider: usize) {
             point(1, 3),
             CostNonServiceStages {
                 setup: Some(point(0, 1)),
-                queue: Some(point(0, 1)),
+                queue: Some(point(i128::from(queue_ns), 1_000_000_000)),
                 transfer: Some(point(0, 1)),
             },
         )
@@ -189,29 +200,35 @@ fn exercise_demand(demand_bytes: usize, expected_provider: usize) {
         .map(|h| MonotonicInstant::new(15, window(h, 10, 30).observed().clock().clone()).unwrap())
         .collect::<Vec<_>>();
     let operation = PoolOperationId::from("operation/exact-work");
-    let prepare = |index: usize, request, budget: &mut ExactNumericWork| {
-        prepare_pool_cost_forecast(
-            PoolForecastPreparation {
-                plan: &plan,
-                fragment_index: 0,
-                pool: &pool_id,
-                operation: &operation,
-                demand_identity: [9; 32],
-                realization: members
-                    .iter()
-                    .position(|r| r.host_id == hosts[index + 1].host_id)
-                    .unwrap() as u16,
-                request,
-                forecast: &forecasts[index],
-                current_host: &hosts[index + 1],
-                current_calibration: revision,
-                now: &now[index],
-                current_execution: Some(&current[index]),
-                tolerance: time(1, 1_000_000_000),
-            },
-            budget,
-        )
+    let prepare = |index: usize,
+                   request,
+                   budget: &mut ExactNumericWork,
+                   head: Option<&WaitingForecastHead>| {
+        let input = PoolForecastPreparation {
+            plan: head.map_or(&plan, |h| h.plan),
+            fragment_index: 0,
+            pool: &pool_id,
+            operation: head.map_or(&operation, |h| &h.operation.operation),
+            demand_identity: [9; 32],
+            realization: members
+                .iter()
+                .position(|r| r.host_id == hosts[index + 1].host_id)
+                .unwrap() as u16,
+            request,
+            forecast: &forecasts[index],
+            current_host: &hosts[index + 1],
+            current_calibration: revision,
+            now: &now[index],
+            current_execution: Some(&current[index]),
+            tolerance: time(1, 1_000_000_000),
+        };
+        match head {
+            Some(h) => prepare_admitted_pool_cost_forecast(input, budget, h.owner),
+            None => prepare_pool_cost_forecast(input, budget),
+        }
     };
+    let prepare_reference =
+        |i, request, budget: &mut ExactNumericWork| prepare(i, request, budget, None);
     // An unconditional forecast must not attribute an unused execution sample.
     let unconditional = predicted[0].bind().unwrap();
     let independent = prepare_pool_cost_forecast(
@@ -238,11 +255,11 @@ fn exercise_demand(demand_bytes: usize, expected_provider: usize) {
     .unwrap();
     assert!(independent.account.current_execution.is_none());
     let prepared = (0..2)
-        .map(|i| prepare(i, request, &mut work()).ok().unwrap())
+        .map(|i| prepare_reference(i, request, &mut work()).ok().unwrap())
         .collect::<Vec<_>>();
     assert_eq!(
         prepared[0].cost.duration().upper_nanoseconds(),
-        (demand_bytes as u64 * 1_000_000_000).div_ceil(3)
+        queue_ns + (demand_bytes as u64 * 1_000_000_000).div_ceil(3)
     );
     assert_eq!(
         prepared[0].account.work.as_ref().unwrap().3,
@@ -321,14 +338,14 @@ fn exercise_demand(demand_bytes: usize, expected_provider: usize) {
         .unwrap();
     let mut budget = work();
     assert!(matches!(
-        prepare(0, changed_request, &mut budget),
+        prepare_reference(0, changed_request, &mut budget),
         Err(PoolForecastPreparationRefusal::Forecast(
             CostEvidenceRefusal::WorkExtentChanged
         ))
     ));
     assert_eq!(budget.spent(), 0);
     assert!(matches!(
-        prepare(0, request, &mut ExactNumericWork::new(0)),
+        prepare_reference(0, request, &mut ExactNumericWork::new(0)),
         Err(PoolForecastPreparationRefusal::Preparation(
             PoolCostPreparationRefusal::Duration(_)
         ))
@@ -373,10 +390,11 @@ fn exercise_demand(demand_bytes: usize, expected_provider: usize) {
             }
         })
         .collect::<Vec<_>>();
-    let mut pool = HostedSharedPool::<2, 256, 32>::new(&plan, 0, pool_id, NodeId(10), 1).unwrap();
+    let mut pool =
+        HostedSharedPool::<2, 256, 32>::new(&plan, 0, pool_id.clone(), NodeId(10), 1).unwrap();
     let selected = pool
         .admit_new_operation_with_costs(
-            operation,
+            operation.clone(),
             MemberKey([1; 32]),
             &observations,
             "selection/exact-work".into(),
@@ -385,6 +403,45 @@ fn exercise_demand(demand_bytes: usize, expected_provider: usize) {
             &evaluations,
         )
         .unwrap();
+    selected.account.validate(&plan).unwrap();
+    let dispatch = prepared_dispatch::Dispatch {
+        plan: &plan,
+        queued: QueuedPoolOperation {
+            plan: plan.plan_id.clone(),
+            pool: plan.fragments[0].shared_pools[0].pool_id.clone(),
+            operation: operation.clone(),
+            requester: "requester/checked".into(),
+            class: PoolWaitingClass::Batch,
+            key: MemberKey([1; 32]),
+            demand: [9; 32],
+            admitted_bytes: demand_bytes.try_into().unwrap(),
+            waiting_expires: MonotonicInstant::new(25, now[0].clock().clone()).unwrap(),
+        },
+        now: &now[0],
+        observations: &observations,
+        evaluations: &evaluations,
+        baseline: &selected.account,
+    };
+    if queue_ns > 0 && expected_provider == 1 {
+        dispatch.check_expiry(&costs, &hosts);
+    }
+    dispatch.exercise(|head, i| {
+        prepare(i, request, &mut work(), Some(head))
+            .ok()
+            .unwrap()
+            .cost
+    });
+    assert_eq!(
+        selected.account.choice,
+        Some(PoolCostChoiceBasis::MinimumPredictedCompletion)
+    );
+    assert_eq!(selected.account.candidates.len(), 2);
+    assert!(selected
+        .account
+        .candidates
+        .iter()
+        .all(|c| c.admission == PoolCostHardDisposition::Eligible
+            && matches!(c.cost, PoolCostDisposition::Known { .. })));
     for forecast in forecasts {
         let receipt = selected
             .account
@@ -407,11 +464,21 @@ fn exercise_demand(demand_bytes: usize, expected_provider: usize) {
         .iter()
         .position(|r| r.host_id == hosts[expected_provider + 1].host_id)
         .unwrap() as u16;
-    assert!(
-        matches!(selected.admission, SharedPoolAdmissionOutcome::Selected { member, evidence }
-        if member.placement.realization == selected_index && evidence.observation_sign_ids.contains(&historical_signs[expected_provider]) && evidence.observation_sign_ids.contains(&current_signs[expected_provider]))
-    );
+    let SharedPoolAdmissionOutcome::Selected { member, evidence } = selected.admission else {
+        panic!("expected an admitted worker")
+    };
+    assert_eq!(member.placement.realization, selected_index);
+    assert!(evidence
+        .observation_sign_ids
+        .contains(&historical_signs[expected_provider]));
+    assert!(evidence
+        .observation_sign_ids
+        .contains(&current_signs[expected_provider]));
     assert_eq!(pool.population(), 1);
+    pool.trigger(member).unwrap();
+    pool.release(member).unwrap();
+    assert_eq!(pool.population(), 0);
     assert_eq!(plan.plan_id, original_plan_id);
     assert!(verify_plan(&plan));
+    original_plan_id
 }
