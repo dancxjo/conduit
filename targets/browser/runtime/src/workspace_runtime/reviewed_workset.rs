@@ -3,6 +3,8 @@
 //! funded compiler workspace, scheduler reservation, or persistence receipt.
 //! There is deliberately no public commit entrance in this checkpoint.
 use super::{encode, home_planning, selected_start::fingerprint, workset, Refusal};
+#[cfg(all(test, not(target_arch = "wasm32")))]
+use crate::owner_face_mask::full_profile_pool::allocation_probe::{workset_phase, WorksetPhase};
 use conduit_body::{
     AdmissionManager, BodyLifecycleSession, BodyPlan, BodyState, ResidentPlot, Wake,
 };
@@ -110,6 +112,8 @@ pub(super) fn prepare(
             "reviewed revision Source extent exceeds the existing inventory ceiling".into(),
         );
     }
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    let basis_phase = workset_phase(WorksetPhase::BasisEdit);
     let original_basis = basis(current, admissions, offers)?;
     let selected_host = offers
         .iter()
@@ -128,6 +132,8 @@ pub(super) fn prepare(
     // Independently check old/candidate selected inventories using one
     // preparation-local catalog owner, then ordinary candidate planning.
     // Neither supplied old bytes nor this record confers adoption authority.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    drop(basis_phase);
     let plots = source.plan(
         candidate.evidence(),
         Some((current.evidence(), &proposal.current_source)),
@@ -139,6 +145,8 @@ pub(super) fn prepare(
     let prospective = if plots.is_empty() {
         None // Empty retained Body has no prospective Wake or Plan to start.
     } else {
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        let mask_phase = workset_phase(WorksetPhase::MaskPlanning);
         let masks = home_planning::masks_for_wake(
             &plots,
             offers,
@@ -171,6 +179,10 @@ pub(super) fn prepare(
         }
         // Seal the same ordinary Body-wide plan on a disposable clone. The
         // retained candidate itself stays Lulled and has no proposed Wake.
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        drop(mask_phase);
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        let _phase = workset_phase(WorksetPhase::BodySeal);
         let mut preview = candidate.clone();
         let realization = preview
             .propose_with_masks(plots, masks, &proposal.host_id, &proposal.boot_id)
@@ -200,6 +212,8 @@ pub(super) fn prepare(
             Ok(())
         }
     }
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    let extent_phase = workset_phase(WorksetPhase::RetainedExtent);
     serde_json::to_writer(
         Extent(0),
         &(
@@ -209,6 +223,10 @@ pub(super) fn prepare(
         ),
     )
     .map_err(|why| format!("conditional reviewed revision extent: {why}"))?;
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    drop(extent_phase);
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    let _phase = workset_phase(WorksetPhase::Summary);
     let next = SEQUENCE.with(|sequence| {
         let next = sequence
             .get()
