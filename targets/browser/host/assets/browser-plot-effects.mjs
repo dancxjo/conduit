@@ -125,7 +125,8 @@ export async function drainBrowserEffects({ api, initialProgress, readOutput, pe
         if (effect.effect_kind === "pcm-playback") {
           const controllers = playbackControllers.get(effect.placement_id) ?? [];
           controllers.push(pending.controller);
-          if (controllers.length > 2) controllers.shift();
+          const limit = effect.render_profile === "browser/pcm-render-buffer-six@1" ? 6 : 2;
+          if (controllers.length > limit) controllers.shift();
           playbackControllers.set(effect.placement_id, controllers);
         }
         const settle = (result) => {

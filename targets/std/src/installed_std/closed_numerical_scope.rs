@@ -1,8 +1,8 @@
 //! One independently verified immutable receipt for a closed ordinary numeric
 //! Plan. No reservations, effects or live Back state can survive a Play here.
 //! Separate Host-owned retained preparation backing (not a Play reservation):
-//! one exact-sized immutable receipt of at most NUMERICAL_RESULT_MAX_BYTES (8192),
-//! six independently bounded identity strings (128 bytes each), fixed scope and
+//! at most two exact-sized immutable receipts of at most NUMERICAL_RESULT_MAX_BYTES (8192) each,
+//! five shared and two placement identity strings (128 bytes each), bounded vector/scope and
 //! Arc metadata. No certificate scratch, Plan clone, or resource grant is held.
 //! Each fresh Back's own output storage remains covered by its ordinary budget.
 use super::{back::InstalledBack, factory::BackBudget, numerical_back};
@@ -19,22 +19,25 @@ pub(crate) struct ClosedNumericalScope {
     generation: OfferGeneration,
     protocol: u16,
     profile: HostProfileId,
-    placement: PlacementId,
-    receipt: FrozenNumericalReceipt,
+    receipts: Vec<(PlacementId, FrozenNumericalReceipt)>,
 }
 impl ClosedNumericalScope {
-    /// Only one producer and direct numerical-result Faces, no input, remote,
+    /// One authored producer (at most two distinct physical realizations) and direct numerical-result Faces, no input, remote,
     /// fused/dynamic machinery, or unsupported other local kinds. Other paths
     /// retain existing independent numerical validation and preparation.
     pub(crate) fn eligible(fragment: &PlanFragment) -> bool {
+        let mut numerical = fragment
+            .placements
+            .iter()
+            .filter(|g| g.kind_id.as_str() == NUMERICAL_REALIZE_KIND);
+        let Some(first) = numerical.next() else {
+            return false;
+        };
+        let second = numerical.next();
         fragment.placements.len() >= 2
-            && fragment.placements.len() <= 33
-            && fragment
-                .placements
-                .iter()
-                .filter(|g| g.kind_id.as_str() == NUMERICAL_REALIZE_KIND)
-                .count()
-                == 1
+            && fragment.placements.len() <= 32
+            && second.is_none_or(|g| g.gear_id == first.gear_id)
+            && numerical.next().is_none()
             && fragment.placements.iter().all(|g| {
                 matches!(
                     g.kind_id.as_str(),
@@ -93,18 +96,34 @@ impl ClosedNumericalScope {
         if evidence.is_empty() {
             return Err("closed numerical receipt has no checked consuming demand".into());
         }
-        let producer = part
+        let producers = part
             .placements
             .iter()
-            .find(|g| g.kind_id.as_str() == NUMERICAL_REALIZE_KIND)
-            .ok_or("numerical receipt producer missing")?;
-        if producer.placement_id.as_str().len() > 128 {
-            return Err("closed numerical placement identity extent".into());
-        }
-        let back = numerical_back::admitted(producer)?;
-        if back.result_bytes().len() > conduit_semantic_catalog::NUMERICAL_RESULT_MAX_BYTES as usize
-        {
-            return Err("closed numerical receipt backing extent".into());
+            .filter(|g| g.kind_id.as_str() == NUMERICAL_REALIZE_KIND);
+        let mut receipts = Vec::with_capacity(producers.clone().count());
+        let mut total = 0usize;
+        for producer in producers {
+            if producer.placement_id.as_str().len() > 128
+                || receipts.iter().any(|(id, _)| id == &producer.placement_id)
+            {
+                return Err("closed numerical placement identity extent or duplicate".into());
+            }
+            // Exactly two reviewed physical slots; one existing slot remains
+            // byte-for-byte ordinary. Fresh Back storage is budgeted separately.
+            if receipts.len() >= 2 {
+                return Err("closed numerical immutable receipt count".into());
+            }
+            let back = numerical_back::admitted(producer)?;
+            let bytes = back.result_bytes().len();
+            total = total
+                .checked_add(bytes)
+                .ok_or("closed numerical retained receipt backing overflow")?;
+            if bytes > conduit_semantic_catalog::NUMERICAL_RESULT_MAX_BYTES as usize
+                || total > 2 * conduit_semantic_catalog::NUMERICAL_RESULT_MAX_BYTES as usize
+            {
+                return Err("closed numerical aggregate receipt backing extent".into());
+            }
+            receipts.push((producer.placement_id.clone(), back.into_frozen_receipt()));
         }
         Ok(Self {
             plan: part.plan_id.clone(),
@@ -114,8 +133,7 @@ impl ClosedNumericalScope {
             generation: host.offer_generation,
             protocol: host.protocol_version,
             profile: host.profile.clone(),
-            placement: producer.placement_id.clone(),
-            receipt: back.into_frozen_receipt(),
+            receipts,
         })
     }
     pub(crate) fn validate(
@@ -137,16 +155,18 @@ impl ClosedNumericalScope {
         }
         Ok(())
     }
-    pub(crate) fn placement_id(&self) -> &PlacementId {
-        &self.placement
+    fn receipt(&self, id: &PlacementId) -> Option<&FrozenNumericalReceipt> {
+        self.receipts
+            .iter()
+            .find(|(placement, _)| placement == id)
+            .map(|(_, receipt)| receipt)
     }
-    pub(super) fn matches_placement(&self, placement: &PlannedGear) -> bool {
-        self.placement == placement.placement_id
+    pub(super) fn budget(&self, id: &PlacementId) -> Option<BackBudget> {
+        self.receipt(id)
+            .map(|receipt| numerical_back::receipt_budget(receipt.result_bytes().len()))
     }
-    pub(super) fn budget(&self) -> BackBudget {
-        numerical_back::receipt_budget(self.receipt.result_bytes().len())
-    }
-    pub(super) fn fresh_driver(&self) -> InstalledBack {
-        InstalledBack::Numerical(self.receipt.fresh_back())
+    pub(super) fn fresh_driver(&self, id: &PlacementId) -> Option<InstalledBack> {
+        self.receipt(id)
+            .map(|receipt| InstalledBack::Numerical(receipt.fresh_back()))
     }
 }

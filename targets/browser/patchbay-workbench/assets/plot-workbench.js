@@ -192,7 +192,7 @@ export function installPlotWorkbench({ open, invoke, navigate, inspect, bytes, s
       if (preview?.session) {
         add("stop-preview", "Stop audio", stopPreview);
       } else if (bytes?.length > 8 && snapshot.face.properties.some(item =>
-        item.name === "kind-id" && ["audio/continuous-play", "audio/play"].includes(item.value.Identity ?? item.value.Text))) {
+        item.name === "kind-id" && ["audio/continuous-play", "audio/buffered-continuous-play", "audio/play"].includes(item.value.Identity ?? item.value.Text))) {
         const basis = snapshot.authoring;
         add("preview", "Play saved audio", () => startPreview(basis),
           basis.saved_revision === basis.source_revision ? null : "Save the Plot before playback");

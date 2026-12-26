@@ -111,6 +111,7 @@ impl BrowserMachinery {
         if installation.implementation_id == super::audio_io::CAPTURE_IMPLEMENTATION
             || installation.implementation_id == super::audio_io::PLAY_IMPLEMENTATION
             || installation.implementation_id == super::audio_io::CONTINUOUS_PLAY_IMPLEMENTATION
+            || installation.implementation_id == super::audio_io::BUFFERED_PLAY_IMPLEMENTATION
         {
             return self.audio;
         }
@@ -332,9 +333,14 @@ pub(crate) fn advertisement_for_machinery(
                 maximum_line_offers: 0,
             },
         }],
+        // The larger render queue is an exact local checked-workset offer,
+        // not part of the Boot discovery inventory.
         capabilities: INSTALLATIONS
             .iter()
-            .filter(|entry| machinery.admits(entry))
+            .filter(|entry| {
+                machinery.admits(entry)
+                    && entry.implementation_id != super::audio_io::BUFFERED_PLAY_IMPLEMENTATION
+            })
             .map(|entry| {
                 let mut offer = (entry.offer)();
                 queue_limits::apply(&mut offer, entry.implementation_id);

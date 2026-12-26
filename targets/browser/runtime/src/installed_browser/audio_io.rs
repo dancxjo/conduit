@@ -16,6 +16,12 @@ use conduit_kernel::{
 };
 
 pub(crate) const CAPTURE_IMPLEMENTATION: &str = "browser/pcm-push-to-talk@1";
+pub(crate) const BUFFERED_PLAY_IMPLEMENTATION: &str = "browser/webaudio-buffered-continuous-pcm@1";
+pub(crate) const BUFFERED_PLAY_PROFILE: &str = "browser/pcm-render-buffer-six@1";
+pub(crate) const BUFFERED_PLAY_RESOURCE: &str = "conduit.resource/browser-audio-render-buffer@1";
+pub(crate) const BUFFERED_PLAY_POOL: &str = "browser/audio-render-buffer";
+/// Six maximum decoded stereo Float32 PCM blocks, independently of the WASM value queue.
+pub(crate) const BUFFERED_PLAY_BYTES: u32 = 6 * 2048 * 2 * 4;
 pub(crate) const CONTINUOUS_PLAY_IMPLEMENTATION: &str = "browser/webaudio-continuous-pcm@1";
 pub(crate) const PLAY_IMPLEMENTATION: &str = "browser/webaudio-safe-pcm@2";
 const PROFILE: &str = "browser/pcm-human-audio@1";
@@ -60,6 +66,13 @@ pub(crate) static CONTINUOUS_PLAYBACK: BrowserInstallation = BrowserInstallation
     perform: None,
 };
 
+pub(crate) static BUFFERED_PLAYBACK: BrowserInstallation = BrowserInstallation {
+    implementation_id: BUFFERED_PLAY_IMPLEMENTATION,
+    offer: buffered_playback_offer,
+    prepare: prepare_playback,
+    perform: None,
+};
+
 pub(crate) fn capture_offer() -> CapabilityOffer {
     let contract = conduit_semantic_catalog::audio_capture_push_to_talk_contract();
     conduit_semantic_catalog::realization_offer(
@@ -91,15 +104,110 @@ pub(crate) fn capture_offer() -> CapabilityOffer {
 }
 
 pub(crate) fn playback_offer() -> CapabilityOffer {
-    playback_offer_for(false)
+    playback_offer_for(false, false)
 }
 
 pub(crate) fn continuous_playback_offer() -> CapabilityOffer {
-    playback_offer_for(true)
+    playback_offer_for(true, false)
 }
 
-fn playback_offer_for(continuous: bool) -> CapabilityOffer {
-    let (contract, revision, implementation, profile, artifact) = if continuous {
+pub(crate) fn buffered_playback_offer() -> CapabilityOffer {
+    playback_offer_for(true, true)
+}
+
+/// Local planning may derive this fixed installed realization only from a
+/// checked expanded source that actually uses it and a current audio Host.
+/// Discovery and remote membership continue to advertise only the legacy
+/// capability; the selected Plan still requires a fresh acquired resource.
+pub(crate) fn admit_buffered_render_for_expanded(
+    host: &mut conduit_core::HostAdvertisement,
+    plot: &conduit_plot::ExpandedCanonicalPlot,
+) -> Result<(), String> {
+    if !plot.gears.iter().any(|gear| {
+        gear.kind_id.as_str() == conduit_semantic_catalog::AUDIO_BUFFERED_CONTINUOUS_PLAY_KIND
+    }) {
+        return Ok(());
+    }
+    let ordinary = continuous_playback_offer();
+    if !host.capabilities.contains(&ordinary)
+        || host
+            .resources
+            .iter()
+            .filter(|r| {
+                r.class_id.as_str() == PLAY_RESOURCE
+                    && r.pool_id.as_str() == PLAY_POOL
+                    && r.capacity_units == 1
+                    && r.compute.is_none()
+                    && r.content.is_none()
+            })
+            .count()
+            != 1
+    {
+        return Err("buffered render requires the current local installed audio output".into());
+    }
+    let offer = buffered_playback_offer();
+    let resource = conduit_core::resource_offer(
+        BUFFERED_PLAY_POOL,
+        BUFFERED_PLAY_RESOURCE,
+        BUFFERED_PLAY_BYTES,
+    );
+    let offers: Vec<_> = host
+        .capabilities
+        .iter()
+        .filter(|c| c.capability_id == offer.capability_id)
+        .collect();
+    let resources: Vec<_> = host
+        .resources
+        .iter()
+        .filter(|r| r.pool_id == resource.pool_id || r.class_id == resource.class_id)
+        .collect();
+    match (offers.as_slice(), resources.as_slice()) {
+        ([], []) => {
+            host.capabilities.push(offer);
+            host.resources.push(resource);
+        }
+        ([existing], [reserved]) if **existing == offer && **reserved == resource => {}
+        _ => return Err("inconsistent local buffered render offer".into()),
+    }
+    host.capabilities
+        .sort_by(|a, b| a.capability_id.cmp(&b.capability_id));
+    host.resources.sort_by(|a, b| a.pool_id.cmp(&b.pool_id));
+    Ok(())
+}
+
+pub(crate) fn is_buffered_placement(gear: &PlannedGear) -> bool {
+    gear.kind_id.as_str() == conduit_semantic_catalog::AUDIO_BUFFERED_CONTINUOUS_PLAY_KIND
+        || gear.capability_id.as_str() == BUFFERED_PLAY_IMPLEMENTATION
+        || gear.implementation_id.as_str() == BUFFERED_PLAY_IMPLEMENTATION
+        || gear.execution_profile_id.as_str() == BUFFERED_PLAY_PROFILE
+        || gear.resources.iter().any(|r| {
+            r.class_id.as_str() == BUFFERED_PLAY_RESOURCE
+                || r.pool_id.as_str() == BUFFERED_PLAY_POOL
+        })
+}
+
+pub(crate) fn validate_buffered_placement(gear: &PlannedGear) -> Result<(), String> {
+    let offer = buffered_playback_offer();
+    if gear.capability_id != offer.capability_id
+        || gear.implementation_id.as_str() != BUFFERED_PLAY_IMPLEMENTATION
+    {
+        return Err("buffered playback differs from its exact installed realization".into());
+    }
+    validate_placement(gear, &offer)?;
+    PlaybackBudget::from_placement(gear)?;
+    Ok(())
+}
+
+fn playback_offer_for(continuous: bool, buffered: bool) -> CapabilityOffer {
+    let (contract, revision, implementation, profile, artifact) = if buffered {
+        (
+            conduit_semantic_catalog::audio_buffered_continuous_play_contract(),
+            conduit_semantic_catalog::AUDIO_BUFFERED_CONTINUOUS_PLAY_REVISION,
+            BUFFERED_PLAY_IMPLEMENTATION,
+            BUFFERED_PLAY_PROFILE,
+            "conduit-browser-runtime/pcm-render-buffer-six@1",
+        )
+    } else if continuous {
         (
             conduit_semantic_catalog::audio_continuous_play_contract(),
             conduit_semantic_catalog::AUDIO_CONTINUOUS_PLAY_REVISION,
@@ -144,7 +252,14 @@ fn playback_offer_for(continuous: bool) -> CapabilityOffer {
                 maximum_output_bytes: 0,
             },
         ],
-        vec![resource_requirement(PLAY_RESOURCE, 1)],
+        if buffered {
+            vec![
+                resource_requirement(PLAY_RESOURCE, 1),
+                resource_requirement(BUFFERED_PLAY_RESOURCE, BUFFERED_PLAY_BYTES),
+            ]
+        } else {
+            vec![resource_requirement(PLAY_RESOURCE, 1)]
+        },
         vec![
             AuthorityRequirement {
                 contract_id: AuthorityContractId::from(PLAY_AUTHORITY),
@@ -184,7 +299,9 @@ fn prepare_playback(
     placement: &PlannedGear,
     values: &mut conduit_kernel::HostedValueStore,
 ) -> Result<BrowserBack, String> {
-    let offer = if placement.implementation_id.as_str() == CONTINUOUS_PLAY_IMPLEMENTATION {
+    let offer = if placement.implementation_id.as_str() == BUFFERED_PLAY_IMPLEMENTATION {
+        buffered_playback_offer()
+    } else if placement.implementation_id.as_str() == CONTINUOUS_PLAY_IMPLEMENTATION {
         continuous_playback_offer()
     } else {
         playback_offer()

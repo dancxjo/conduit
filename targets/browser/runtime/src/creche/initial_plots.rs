@@ -388,7 +388,13 @@ pub(super) fn reviewed_browser_host_with_inventory(
                     })
                 })
         });
-        if has_dynamic_gears {
+        let has_buffered_render = entry
+            .checked
+            .plots
+            .iter()
+            .flat_map(|plot| &plot.gears)
+            .any(|gear| gear.kind == conduit_semantic_catalog::AUDIO_BUFFERED_CONTINUOUS_PLAY_KIND);
+        if has_dynamic_gears || has_buffered_render {
             let backs = crate::installed_browser::backs(startup, &profile)?;
             for plot in &entry.checked.plots {
                 if entry
@@ -405,6 +411,10 @@ pub(super) fn reviewed_browser_host_with_inventory(
                     &backs,
                 )
                 .map_err(|error| format!("browser expression offer expansion: {error:?}"))?;
+                crate::installed_browser::audio_io::admit_buffered_render_for_expanded(
+                    &mut host,
+                    &authored.expanded,
+                )?;
                 offers.extend(
                     crate::installed_browser::catalogs::offers_for_expanded_pure_expressions(
                         &authored.expanded,
@@ -465,6 +475,193 @@ pub(super) fn reviewed_browser_host_with_inventory(
     host.capabilities
         .sort_by(|a, b| a.capability_id.cmp(&b.capability_id));
     Ok(host)
+}
+
+// Re-check the actual selected Source, not a serialized Plan's claim to a
+// render profile. This is local Start preparation, not membership or authority.
+#[cfg(feature = "plot-runner")]
+pub(crate) fn admit_buffered_render_for_body_start(
+    source: &str,
+    fragments: &[conduit_core::PlanFragment],
+    host: &mut conduit_core::HostAdvertisement,
+) -> Result<(), String> {
+    use crate::installed_browser::audio_io;
+    let mut catalogs = super::catalog_preparation::CatalogPreparation::default();
+    let inventory = check_inventory_with_catalogs(source, &mut catalogs)?;
+    for fragment in fragments {
+        let selected: Vec<_> = fragment
+            .placements
+            .iter()
+            .filter(|p| audio_io::is_buffered_placement(p))
+            .collect();
+        if selected.is_empty() {
+            continue;
+        }
+        if fragment.host_id != host.host_id
+            || fragment.boot_id != host.boot_id
+            || fragment.offer_generation != host.offer_generation
+        {
+            return Err("buffered render fragment differs from current local Host".into());
+        }
+        let mut matches = inventory.iter().flat_map(|entry| {
+            entry.checked.plots.iter().filter_map(move |plot| {
+                (entry.checked.source_document_id == fragment.source_document_id
+                    && plot.checked_plot_id == fragment.checked_plot_id
+                    && entry
+                        .entry_name
+                        .as_ref()
+                        .is_none_or(|name| name == &plot.name))
+                .then_some((entry, plot))
+            })
+        });
+        let (entry, plot) = matches
+            .next()
+            .filter(|_| matches.next().is_none())
+            .ok_or("buffered render selected Source is absent or stale")?;
+        let (startup, base) = catalogs.get(entry.face)?;
+        let mut profile = base.clone();
+        crate::installed_browser::catalogs::install_checked_structured_selectors(
+            &entry.checked,
+            &mut profile,
+        )?;
+        let backs = crate::installed_browser::backs(startup, &profile)?;
+        let authored = conduit_plot::expand_canonical_plot_for_authoring_with_backs(
+            &entry.checked,
+            &plot.name,
+            &profile,
+            &backs,
+        )
+        .map_err(|e| format!("buffered render selected Source expansion refused: {e:?}"))?;
+        let expanded = &authored.expanded;
+        if expanded.expanded_plot_id != fragment.expanded_plot_id {
+            return Err("buffered render selected Source expansion differs".into());
+        }
+        let authored_gears: Vec<_> = expanded
+            .gears
+            .iter()
+            .filter(|g| {
+                g.kind_id.as_str() == conduit_semantic_catalog::AUDIO_BUFFERED_CONTINUOUS_PLAY_KIND
+            })
+            .collect();
+        if authored_gears.len() != selected.len() {
+            return Err("buffered render selected Source placement count differs".into());
+        }
+        for gear in &selected {
+            audio_io::validate_buffered_placement(gear)?;
+        }
+        // Every transitively contributing local producer must retain the
+        // authored configuration and exact incoming Cords, not merely the
+        // final output Gear and identity claimed by the sealed Plan.
+        let mut seen = BTreeSet::new();
+        let mut pending = selected;
+        for gear in &pending {
+            seen.insert(gear.placement_id.clone());
+        }
+        while let Some(gear) = pending.pop() {
+            let mut originals = expanded.gears.iter().filter(|g| g.gear_id == gear.gear_id);
+            let original = originals
+                .next()
+                .filter(|_| originals.next().is_none())
+                .ok_or("buffered render Gear absent from selected Source")?;
+            if gear.kind_id != original.kind_id
+                || gear.kind_contract_revision != original.kind_contract_revision
+                || gear.semantic_contract != original.semantic_contract
+                || gear.configuration != original.configuration
+                || gear.inputs != original.inputs
+                || gear.outputs != original.outputs
+                || gear.terminal_transductions != original.terminal_transductions
+                || gear.pool_references != original.pool_references
+                || gear.host_id != fragment.host_id
+                || gear.boot_id != fragment.boot_id
+                || gear.offer_generation != fragment.offer_generation
+                || gear.placement_id
+                    != conduit_planner::checked_placement_identity(
+                        &fragment.checked_plot_id,
+                        &gear.gear_id,
+                        &gear.host_id,
+                        &gear.capability_id,
+                    )
+            {
+                return Err("buffered render planned Gear differs from selected Source".into());
+            }
+            // This first local playback profile has no independently
+            // selected external producer, shared-pool or dynamic activation
+            // authority. Refuse these rather than infer hidden producer links.
+            if !original.pool_references.is_empty()
+                || expanded
+                    .activations
+                    .iter()
+                    .any(|a| a.owner_gear_id == original.gear_id)
+                || authored
+                    .input_bindings
+                    .iter()
+                    .any(|f| f.gear_id == original.gear_id)
+                || fragment.fore_ports.iter().any(|f| {
+                    f.placement_id == gear.placement_id
+                        && f.direction == conduit_core::PortDirection::Input
+                })
+            {
+                return Err(
+                    "buffered render producer requires an independently checked local boundary"
+                        .into(),
+                );
+            }
+            let original_cords: Vec<_> = expanded
+                .connections
+                .iter()
+                .filter(|c| c.sink_gear_id == original.gear_id)
+                .collect();
+            let planned_cords: Vec<_> = fragment
+                .connections
+                .iter()
+                .filter(|c| c.sink_placement_id == gear.placement_id)
+                .collect();
+            if original_cords.len() != planned_cords.len()
+                || original_cords.iter().any(|original| {
+                    planned_cords
+                        .iter()
+                        .filter(|cord| {
+                            cord.connection_id
+                                == conduit_planner::checked_connection_identity(
+                                    &fragment.checked_plot_id,
+                                    original,
+                                )
+                                && cord.source_port_id == original.source_port_id
+                                && cord.sink_port_id == original.sink_port_id
+                                && cord.value_kind == original.value_kind
+                                && cord.track == original.track
+                                && cord.temporal == original.temporal
+                                && cord.selected_line.is_none()
+                                && cord.admitted_lines.is_empty()
+                                && fragment.placements.iter().any(|from| {
+                                    from.placement_id == cord.source_placement_id
+                                        && from.gear_id == original.source_gear_id
+                                })
+                        })
+                        .count()
+                        != 1
+                })
+            {
+                return Err("buffered render input Cord differs from selected Source".into());
+            }
+            for cord in planned_cords {
+                let mut producers = fragment
+                    .placements
+                    .iter()
+                    .filter(|p| p.placement_id == cord.source_placement_id);
+                let producer = producers
+                    .next()
+                    .filter(|_| producers.next().is_none())
+                    .ok_or("buffered render input Cord has no unique local producer")?;
+                if seen.insert(producer.placement_id.clone()) {
+                    // Bounded by the already checked fragment placement count.
+                    pending.push(producer);
+                }
+            }
+        }
+        audio_io::admit_buffered_render_for_expanded(host, expanded)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

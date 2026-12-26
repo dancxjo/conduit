@@ -173,6 +173,11 @@ impl TourSession {
             )
             .map_err(|error| format!("expand recursive executable-tour Plot: {error:?}"))?,
         };
+        if plot.gears.iter().any(|gear| {
+            gear.kind_id.as_str() == conduit_semantic_catalog::AUDIO_BUFFERED_CONTINUOUS_PLAY_KIND
+        }) {
+            return Err("buffered render requires the checked local Body output authority and resource admission, not direct Tour".into());
+        }
         let expression_offers =
             crate::installed_browser::catalogs::offers_for_expanded_pure_expressions(&plot)?;
         let window_offers =

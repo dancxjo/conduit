@@ -64,6 +64,12 @@ pub fn install_audio_continuous_play_catalog(
         profile,
         super::audio_continuous_play_contract(),
         super::AUDIO_CONTINUOUS_PLAY_REVISION,
+    )?;
+    install_contract(
+        startup,
+        profile,
+        super::audio_buffered_continuous_play_contract(),
+        super::AUDIO_BUFFERED_CONTINUOUS_PLAY_REVISION,
     )
 }
 

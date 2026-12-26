@@ -38,27 +38,34 @@ test("BrowserHost cannot be made outside the admitted Conduit entrance", async (
 
 test("external Body executor accepts semantic editing within its exact finite envelope", async () => {
   const { checkedBrowserExecutionCapabilities } = await import("./browser-sdk.mjs");
-  const installed = Array.from({ length: 118 }, (_, index) => `capability/installed-${index}`);
-  installed.push("browser-thermostat-combine-v1", "browser/thermostat-scan@1",
+  const installed = [
+    "browser-thermostat-combine-v1", "browser/thermostat-scan@1",
     "browser/kernel-saved-choice@1", "browser/webaudio-continuous-pcm@1",
+    "browser/webaudio-buffered-continuous-pcm@1",
     "browser/kernel-text-edit-document@1", "browser/dom-text-editor@1",
     "browser/patchbay-accept-interaction@1", "browser/ambient-wallpaper@1",
     "browser/face-ambient-wallpaper@1", "browser/kernel-audio-apply-gain@1",
-    "browser/kernel-audio-low-pass-q14@1", "browser/dom-edit-document@1");
-  assert.equal(installed.length, 130);
-  const disclosure = { schema: "conduit.browser/body-capabilities@1", capability_ids: installed };
+    "browser/kernel-audio-low-pass-q14@1", "browser/dom-edit-document@1",
+  ];
+  // Fill the actual Candidate envelope, not a census of today's installations.
+  const maximum = 147 + 1;
+  const scope = "browser/stem-prepare@1";
+  const envelope = [...installed, ...Array.from({ length: maximum - installed.length - 1 },
+    (_, index) => `capability/installed-${index}`)];
+  const disclosure = { schema: "conduit.browser/body-capabilities@1", capability_ids: envelope };
   const accepted = checkedBrowserExecutionCapabilities(disclosure);
-  assert.deepEqual(accepted, installed);
+  assert.deepEqual(accepted, envelope);
   assert(Object.isFrozen(accepted));
-  assert.notEqual(accepted, installed);
-  assert.equal(checkedBrowserExecutionCapabilities({ ...disclosure,
-    capability_ids: [...installed, "browser/stem-prepare@1"] }).length, 131);
+  assert.notEqual(accepted, envelope);
+  assert.deepEqual(checkedBrowserExecutionCapabilities({ ...disclosure,
+    capability_ids: [...envelope, scope] }), [...envelope, scope]);
   for (const invalid of [
-    { ...disclosure, capability_ids: [...installed, "browser/stem-prepare@1", "capability/overflow"] },
+    { ...disclosure, capability_ids: [...envelope, scope, "capability/overflow"] },
+    { ...disclosure, capability_ids: [...envelope, envelope[0]] },
     { ...disclosure, schema: "wrong" },
     { ...disclosure, capability_ids: {} },
     ...[null, "", "x".repeat(257)].map(identity => ({ ...disclosure,
-      capability_ids: [...installed.slice(0, -1), identity] })),
+      capability_ids: [...envelope.slice(0, -1), identity] })),
   ]) {
     assert.throws(() => checkedBrowserExecutionCapabilities(invalid),
       /invalid external Body execution capabilities/);

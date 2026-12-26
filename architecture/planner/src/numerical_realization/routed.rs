@@ -1,5 +1,5 @@
 //! Checked direct Value consumer requirements constrain one upstream realization.
-//! Distinct per-Cord realizations are deliberately not selected here.
+//! Bounded separate realizations are handled by the reviewed alternatives module.
 use super::*;
 use alloc::collections::BTreeMap;
 use conduit_core::{
@@ -8,6 +8,7 @@ use conduit_core::{
 };
 use conduit_plot::CheckedConnection;
 const MAXIMUM_CONSUMERS: usize = 32;
+pub(crate) mod alternatives;
 
 pub struct RoutedNumericalDemand {
     request: NumericalRealizationRequest,
@@ -306,6 +307,7 @@ pub(crate) fn validate_routed_placements(
 pub struct VerifiedNumericalConsumer {
     pub consumer: GearId,
     pub producer: GearId,
+    pub producer_placement: conduit_core::PlacementId,
     pub connection_id: conduit_core::ConnectionId,
     pub cumulative_error: conduit_core::ExactRational,
     pub certified_error: conduit_core::ExactRational,
@@ -315,6 +317,7 @@ pub struct VerifiedNumericalConsumer {
 pub fn validate_numerical_consumer_fragment(
     fragment: &PlanFragment,
 ) -> Result<Vec<VerifiedNumericalConsumer>, PlannerError> {
+    let split = alternatives::validate_split_fragment(fragment)?;
     type PlacementId = conduit_core::PlacementId;
     let mut grouped: BTreeMap<
         PlacementId,
@@ -322,13 +325,16 @@ pub fn validate_numerical_consumer_fragment(
     > = BTreeMap::new();
     let mut count = 0;
     for consumer in &fragment.placements {
-        let Some(policy) = declared(
+        let policy = match declared(
             &consumer.gear_id,
             &consumer.semantic_contract,
             &consumer.configuration,
-        )?
-        else {
-            continue;
+        )? {
+            Some(policy) => policy,
+            None if split && consumer.kind_id.as_str() != "math/realize" => {
+                NumericalDemandPolicy::Inherited
+            }
+            None => continue,
         };
         count += 1;
         if count > MAXIMUM_CONSUMERS {
@@ -442,6 +448,7 @@ pub fn validate_numerical_consumer_fragment(
             verified.push(VerifiedNumericalConsumer {
                 consumer,
                 producer: source.gear_id.clone(),
+                producer_placement: source.placement_id.clone(),
                 connection_id,
                 cumulative_error: limit,
                 certified_error: prepared.maximum_error(),
