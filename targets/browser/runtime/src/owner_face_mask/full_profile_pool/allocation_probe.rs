@@ -379,20 +379,36 @@ mod tests {
 
     #[test]
     fn requested_census_actual_allocator_realloc_and_preexisting_control() {
+        use std::hint::black_box;
         let small = Layout::from_size_align(32, 8).unwrap();
         let big = Layout::from_size_align(96, 8).unwrap();
-        // SAFETY: every pointer is obtained from the global allocator, used
-        // with its original/current layout and freed exactly once.
+        // An unused allocation can lawfully disappear in an optimized build.
+        // Pass actual pointers through an opaque boundary and access distinct
+        // volatile sentinel bytes, including surviving bytes after realloc
+        // and one byte in the newly allocated extent. This observes actual
+        // global allocator calls rather than demanding that dead allocations
+        // count as if the optimizer had emitted them.
+        // SAFETY: every pointer is obtained from the global allocator, accessed
+        // only in its original/current layout, and freed exactly once. The
+        // sentinel reads are initialized and realloc preserves the old extent.
         unsafe {
-            let prior = std::alloc::alloc(small);
+            let prior = black_box(std::alloc::alloc(small));
             assert!(!prior.is_null());
+            prior.write_volatile(0x7b);
             let ((first, resized, final_live), peak, calls) = measure(|| {
-                let pointer = std::alloc::alloc(small);
+                let pointer = black_box(std::alloc::alloc(small));
                 assert!(!pointer.is_null());
+                pointer.write_volatile(0x2a);
+                pointer.add(small.size() - 1).write_volatile(0x63);
                 let first = live_requested_bytes();
+                assert_eq!(prior.read_volatile(), 0x7b);
                 std::alloc::dealloc(prior, small);
-                let pointer = std::alloc::realloc(pointer, small, big.size());
+                let pointer = black_box(std::alloc::realloc(pointer, small, big.size()));
                 assert!(!pointer.is_null());
+                assert_eq!(pointer.read_volatile(), 0x2a);
+                assert_eq!(pointer.add(small.size() - 1).read_volatile(), 0x63);
+                pointer.add(big.size() - 1).write_volatile(0xd5);
+                assert_eq!(pointer.add(big.size() - 1).read_volatile(), 0xd5);
                 let resized = live_requested_bytes();
                 std::alloc::dealloc(pointer, big);
                 (first, resized, live_requested_bytes())
