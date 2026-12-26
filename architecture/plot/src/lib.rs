@@ -12,7 +12,7 @@ mod prelude {
 }
 
 use crate::prelude::*;
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::BTreeSet;
 use conduit_core::{
     CapabilityId, CheckedPlotId, ConfigurationEntry, ConfigurationValue, ExpandedPlotId, GearId,
     KindId, KindIdentity, PlotIdentity, PortDescriptor, PortDirection, PortId, SourceDocumentId,
@@ -38,6 +38,7 @@ mod ecmascript_binding;
 pub use mathematical_value::mathematical_arithmetic_failure_detail;
 mod expression_square_root;
 pub use expression_square_root::square_root_failure_detail;
+mod catalog_snapshot_storage;
 mod expression_angle_reference;
 mod expression_check;
 mod expression_definition;
@@ -45,6 +46,7 @@ mod expression_evaluate;
 mod expression_float;
 mod expression_inverse_trigonometry;
 mod profile_read_dependencies;
+use catalog_snapshot_storage::CatalogSnapshotMap;
 pub use expression_inverse_trigonometry::inverse_angle_failure_detail;
 pub use expression_quantity::quantity_arithmetic_failure_detail;
 mod arithmetic_evidence;
@@ -440,11 +442,11 @@ pub struct ProfileCatalog {
     #[cfg(target_has_atomic = "ptr")]
     read_trace: preparation_cache::read_trace::TraceHandle,
     pub(crate) physical: crate::physical_declarations::CheckedPhysicalCatalogue,
-    kinds: BTreeMap<KindId, KindProjection>,
-    canonical_kinds: BTreeMap<KindId, conduit_core::Kind>,
-    variadic_fores: BTreeMap<KindId, HomogeneousVariadicFore>,
-    variadic_kinds: BTreeMap<KindId, conduit_core::Kind>,
-    type_invariants: BTreeMap<KindId, Vec<PortableExpressionProgram>>,
+    kinds: CatalogSnapshotMap<KindId, KindProjection>,
+    canonical_kinds: CatalogSnapshotMap<KindId, conduit_core::Kind>,
+    variadic_fores: CatalogSnapshotMap<KindId, HomogeneousVariadicFore>,
+    variadic_kinds: CatalogSnapshotMap<KindId, conduit_core::Kind>,
+    type_invariants: CatalogSnapshotMap<KindId, Vec<PortableExpressionProgram>>,
 }
 
 impl ProfileCatalog {
@@ -612,9 +614,9 @@ impl ProfileCatalog {
         self.canonical_kinds.get(kind_id)
     }
 
-    pub(crate) fn canonical_kinds(&self) -> &BTreeMap<KindId, conduit_core::Kind> {
+    pub(crate) fn canonical_kinds(&self) -> impl Iterator<Item = &conduit_core::Kind> {
         self.observe_all_kinds();
-        &self.canonical_kinds
+        self.canonical_kinds.values()
     }
 
     /// Derives the startup names and defaults needed to check canonical source.

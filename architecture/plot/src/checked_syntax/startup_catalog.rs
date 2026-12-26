@@ -9,6 +9,7 @@ mod native_closure;
 mod type_catalog;
 mod typed_literal;
 use super::{CheckedNativeType, KindSignature, NativeTypeSourceOrigin, NativeTypeValueContract};
+use crate::catalog_snapshot_storage::CatalogSnapshotMap;
 use crate::prelude::*;
 use alloc::collections::BTreeMap;
 use conduit_core::CheckedFront;
@@ -22,8 +23,8 @@ pub struct StartupCatalog {
     pub(crate) physical_sources: Vec<crate::SyntaxDocument>,
     pub(crate) literal_owners:
         BTreeMap<String, crate::glyph_notation::compiled::InstalledLiteralOwner>,
-    kinds: BTreeMap<String, KindSignature>,
-    pub(crate) structured_defaults: BTreeMap<(String, String), StoredStructuredDefault>,
+    kinds: CatalogSnapshotMap<String, KindSignature>,
+    pub(crate) structured_defaults: CatalogSnapshotMap<(String, String), StoredStructuredDefault>,
     pub(crate) prepared_source_values:
         BTreeMap<(usize, usize), (crate::Expression, crate::CanonicalStructuredStartupValue)>,
     // Populated only by document-scoped receipt admission; never an ambient alias.
@@ -35,14 +36,14 @@ pub struct StartupCatalog {
         ),
     >,
     typed_literal_families: BTreeMap<String, TypedLiteralFamily>,
-    fores: BTreeMap<String, CheckedFront>,
-    variadic_fores: BTreeMap<String, crate::HomogeneousVariadicFore>,
+    fores: CatalogSnapshotMap<String, CheckedFront>,
+    variadic_fores: CatalogSnapshotMap<String, crate::HomogeneousVariadicFore>,
     native_law_custody: BTreeMap<String, crate::NativeLawWitness>,
-    structured_types: BTreeMap<String, conduit_core::StructuredInfoType>,
-    structured_type_contracts: BTreeMap<String, Vec<NativeTypeValueContract>>,
-    structured_type_invariants: BTreeMap<String, Vec<crate::PortableExpressionProgram>>,
-    retained_native_dependencies: BTreeMap<conduit_core::KindId, CheckedNativeType>,
-    value_kind_aliases: BTreeMap<String, conduit_core::KindId>,
+    structured_types: CatalogSnapshotMap<String, conduit_core::StructuredInfoType>,
+    structured_type_contracts: CatalogSnapshotMap<String, Vec<NativeTypeValueContract>>,
+    structured_type_invariants: CatalogSnapshotMap<String, Vec<crate::PortableExpressionProgram>>,
+    retained_native_dependencies: CatalogSnapshotMap<conduit_core::KindId, CheckedNativeType>,
+    value_kind_aliases: CatalogSnapshotMap<String, conduit_core::KindId>,
     pub(crate) native_type_sources: BTreeMap<String, NativeTypeSourceOrigin>,
     pub(crate) native_families: BTreeMap<String, crate::native_type::family::NativeTypeFamily>,
     native_refinement_diagnostics: Vec<NativeRefinementDiagnosticOwner>,

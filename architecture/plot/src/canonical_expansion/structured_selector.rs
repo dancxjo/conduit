@@ -331,7 +331,6 @@ fn expand_expression(
     let numeric_types = BTreeSet::new();
     let semantic_kinds = catalog
         .canonical_kinds()
-        .values()
         .cloned()
         .map(|kind| (kind.kind_id.as_str().to_string(), kind))
         .collect::<BTreeMap<_, _>>();

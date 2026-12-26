@@ -1,5 +1,7 @@
 //! Checked whole-workset planning and preparation-local exact Back selection.
 use super::*;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+use crate::owner_face_mask::full_profile_pool::allocation_probe::{workset_phase, WorksetPhase};
 
 pub(crate) fn plan_workspace_plots(
     evidence: &BodyBiographyEvidence,
@@ -43,6 +45,8 @@ pub(crate) fn plan_reviewed_workspace_revision(
         }
         // Do not retain the old checked AST/registry during candidate
         // preparation. Exact old Source verification is not a grant.
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        let _phase = workset_phase(WorksetPhase::OldInventory);
         drop(exact_inventory(evidence, source, &mut catalogs)?);
     }
     plan_workspace_plots_with_catalogs(
@@ -169,11 +173,17 @@ fn plan_workspace_plots_with_catalogs(
     mut catalogs: super::super::catalog_preparation::CatalogPreparation,
     require_exact: bool,
 ) -> Result<Vec<BodyPlotPlan>, String> {
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    let inventory_phase = workset_phase(WorksetPhase::CandidateInventory);
     let inventory = if require_exact {
         exact_inventory(evidence, source, &mut catalogs)?
     } else {
         super::super::initial_plots::check_inventory_with_catalogs(source, &mut catalogs)?
     };
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    drop(inventory_phase);
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    let offer_phase = workset_phase(WorksetPhase::HostOffers);
     if !observed_hosts
         .iter()
         .any(|observed| &observed.host_id == host && &observed.boot_id == boot)
@@ -195,6 +205,8 @@ fn plan_workspace_plots_with_catalogs(
     );
     hosts.sort_by(|left, right| left.host_id.cmp(&right.host_id));
     let bases = crate::installed_browser::local_bases();
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    drop(offer_phase);
     let mut plans = Vec::with_capacity(evidence.body.workset.len());
     for resident in evidence.body.workset.plots() {
         let (document, plot, face) = inventory
@@ -211,7 +223,13 @@ fn plan_workspace_plots_with_catalogs(
                     .map(|plot| (&entry.checked, plot, entry.face))
             })
             .ok_or("Resident Plot has a stale or missing checked identity")?;
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        let catalog_phase = workset_phase(WorksetPhase::PlotCatalog);
         let prepared = catalogs.get_for_document(face, document)?;
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        drop(catalog_phase);
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        let expansion_phase = workset_phase(WorksetPhase::PlotExpansion);
         let profile = prepared.profile.as_ref();
         let backs = prepared.backs.as_ref();
         if !plot.checked_front().inputs().is_empty() || !plot.checked_front().outputs().is_empty() {
@@ -227,6 +245,10 @@ fn plan_workspace_plots_with_catalogs(
             {
                 super::super::review::resident_fore::require_resident_fore(&authoring)?;
             }
+            #[cfg(all(test, not(target_arch = "wasm32")))]
+            drop(expansion_phase);
+            #[cfg(all(test, not(target_arch = "wasm32")))]
+            let _phase = workset_phase(WorksetPhase::PlotPlanning);
             let placements =
                 conduit_planner::default_expanded_placements(&authoring.expanded, &hosts)
                     .map_err(|error| error.to_string())?;
@@ -259,6 +281,10 @@ fn plan_workspace_plots_with_catalogs(
         let expanded =
             conduit_plot::expand_canonical_plot_with_backs(document, &plot.name, profile, backs)
                 .map_err(|error| format!("Workspace expansion refused: {error:?}"))?;
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        drop(expansion_phase);
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        let _phase = workset_phase(WorksetPhase::PlotPlanning);
         let placements = conduit_planner::default_expanded_placements(&expanded, &hosts)
             .map_err(|error| error.to_string())?;
         let plan = super::super::review::queue_plan::plan(
