@@ -1,11 +1,10 @@
 import { prepareWorkspaceStemProvider } from "./workspace-host-configuration.mjs";
 import { bindBrowserRuntimeBridge } from "../../../targets/browser/host/assets/browser-runtime-bridge.mjs";
 
-// Rust owns Body truth.
 const encoder = new TextEncoder();
 
 export function openWorkspaceSession({ host, storage }) {
-  const { hostId, bootId } = host;
+  const { hostId, bootId, profile } = host;
   const bridge = bindBrowserRuntimeBridge(host.runtime, { context: "workspace session runtime" });
   const advertisement = host.membership.advertisement();
   let sequence = 0;
@@ -54,6 +53,10 @@ export function openWorkspaceSession({ host, storage }) {
       const snapshot = workspace ? request('Durable') : call(bridge.crecheDurableSnapshot());
       if (!snapshot) return;
       const archives = snapshot.pending_archives ?? [];
+      if (profile === 'ephemeral') {
+        if (archives.length) throw new Error('Ephemeral Host has no durable archive backing');
+        return;
+      }
       observed = true;
       await storage.compareExchangeJsonBatch('body-session', generation, [
         ...archives.map(segment => ({ key: archiveKey(segment), value: segment, immutable: true })),
@@ -80,7 +83,7 @@ export function openWorkspaceSession({ host, storage }) {
       if (!workspace) return call(bridge.crecheCurrent());
       const { evidence, realization } = request('Current');
       const part = evidence.membership.parts.find(part => part.current?.host_id === hostId && part.current?.boot_id === bootId);
-      const state = typeof evidence.body.state === 'object' && evidence.body.state?.Fulfilled
+      const state = evidence.body.state?.Fulfilled
         ? 'FULFILLED' : evidence.body.state === 'Lulled' ? 'LULLED' : 'AWAKE';
       return { body_id: evidence.body_id, friendly_name: evidence.friendly_name,
         state,
@@ -166,10 +169,7 @@ export function openWorkspaceSession({ host, storage }) {
       });
     },
     hostLost(hostId, bootId) {
-      return mutate(() => {
-        request('HostLost', { ...here, lost_host_id: hostId, lost_boot_id: bootId });
-        return request('Current');
-      });
+      return retain('HostLost', { ...here, lost_host_id: hostId, lost_boot_id: bootId });
     },
     openAdmitted(durable) {
       return mutate(() => {
@@ -180,6 +180,7 @@ export function openWorkspaceSession({ host, storage }) {
       });
     },
     restore() { return enqueue(async () => { try {
+      if (profile === 'ephemeral') return null;
       if (observed) throw new Error('Retained generation already read');
       observed = true;
       generation = await storage.readJsonGeneration('body-session');
@@ -202,13 +203,13 @@ export function openWorkspaceSession({ host, storage }) {
           }
         }
         const resumeWake = snapshot.evidence?.body?.state !== 'Lulled'
-          && !(typeof snapshot.evidence?.body?.state === 'object' && snapshot.evidence.body.state?.Fulfilled);
+          && !snapshot.evidence?.body?.state?.Fulfilled;
         request('Restore', { evidence: snapshot.evidence, admission: snapshot.admission ?? null, advertisement, ...here });
         if (snapshot.foreground) request('SelectPlot', { plot: snapshot.foreground });
         await persist();
         return { body: workspace, resume_wake: resumeWake };
       }
-      const bytes = encoder.encode(JSON.stringify(snapshot));
+      const bytes = encoder.encode(generation);
       const receipt = call(bridge.crecheRestoreDurable(bytes));
       const sequences = [receipt.birth_sequence, ...(snapshot.biography?.records ?? []).map(record => record.sequence)];
       if (sequences.some(value => !Number.isSafeInteger(value) || value < 0)) throw new Error('Retained body sequence is invalid');

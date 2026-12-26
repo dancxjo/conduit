@@ -148,6 +148,14 @@ async function joinOnce(page, context, body) {
   await expect(page.locator('[data-application-key="invitation-status"]')).toContainText("Single-use Body invitation");
   const link = await page.locator('[data-application-key="invitation-link"]').textContent();
   const joining = await context.newPage();
+  await joining.addInitScript(() => {
+    const put = IDBObjectStore.prototype.put;
+    globalThis.guestContinuityWrites = 0;
+    IDBObjectStore.prototype.put = function(value, ...args) {
+      if (typeof value?.key === "string" && (value.key === "body-session" || value.key.startsWith("body-history/"))) globalThis.guestContinuityWrites++;
+      return put.call(this, value, ...args);
+    };
+  });
   await joining.goto(link);
   await joining.getByRole("button", { name: "Join this body", exact: true }).click();
   await expect(joining.locator(".member-card")).toHaveCount(2);
@@ -155,6 +163,10 @@ async function joinOnce(page, context, body) {
   const guest = await current(joining);
   expect(guest.body_id).toBe(body.body_id);
   expect(guest.host_id).not.toBe(body.host_id);
+  expect(await joining.evaluate(() => ({ profile: globalThis.__conduitWorkspace.host.profile, writes: globalThis.guestContinuityWrites })))
+    .toEqual({ profile: "ephemeral", writes: 0 });
+  const ownerRecord = await retained(page, body.body_id);
+  expect(ownerRecord.hash).toBe((await retained(joining, body.body_id)).hash);
   await joining.close();
   await settled(page);
   return link;
