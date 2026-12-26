@@ -868,6 +868,8 @@ pub fn seal_plan_with_activation_entries(
 }
 
 mod plan_verification;
+#[cfg(all(feature = "plan-verification-probe", target_os = "linux"))]
+pub use plan_verification::plan_verification_count;
 use plan_verification::verify_fore_line_capacity;
 pub(crate) use plan_verification::verify_plan_at_depth;
 pub use plan_verification::{
