@@ -59,7 +59,7 @@ pub(super) fn inspect(bytes: &[u8]) -> Result<ElfAbi, String> {
     let mut loads = Vec::new();
     let mut dynamic = None;
     let mut interpreter = None;
-    for header in headers.chunks_exact(56) {
+    for header in headers.as_chunks::<56>().0 {
         let segment = Segment {
             kind: number(header, 0, 4)? as u32,
             flags: number(header, 4, 4)? as u32,
@@ -270,7 +270,7 @@ impl Dynamic {
             needed: Vec::new(),
             alternate_lookup: false,
         };
-        for entry in bytes.chunks_exact(16) {
+        for entry in bytes.as_chunks::<16>().0 {
             let tag = number(entry, 0, 8)?;
             let value = number(entry, 8, 8)?;
             match tag {
