@@ -11,13 +11,17 @@ function job(source, name) {
 }
 
 test('candidate proof fails fast while exhaustive Integration preserves complete aggregation', () => {
-  for (const name of ['unit', 'target']) {
+  for (const name of ['unit', 'target-other']) {
     assert.match(job(ci, name), /needs: preflight\n/);
 
     assert.match(job(ci, name), /fail-fast: \$\{\{ !inputs\.exhaustive \}\}/);
   }
   assert.match(job(ci, 'unit'), /matrix: \$\{\{ fromJSON\(needs.preflight.outputs.unit-matrix\) \}\}/);
-  assert.match(job(ci, 'complete'), /needs: \[preflight, unit, admission, target\]/);
+  assert.match(job(ci, 'complete'), /needs: \[preflight, unit, admission, target, target-other, hosted-linux-arm64\]/);
+  assert.match(job(ci, 'target'), /needs: \[preflight, hosted-linux-arm64\]/);
+  assert.match(job(ci, 'target-other'), /other-target-matrix/);
+  assert.match(job(ci, 'target'), /name: target \/ hosted-linux/);
+  assert.match(job(ci, 'hosted-linux-arm64'), /runs-on: ubuntu-24.04-arm/);
   assert.match(job(ci, 'complete'), /if: \$\{\{ always\(\) && !cancelled\(\) \}\}/);
 });
 
@@ -39,17 +43,22 @@ test('code-changing PR events run exact proof without restarting on visibility c
 
 test('the actual AND gate rejects every failed, cancelled, or missing selected lane', () => {
   const script = job(ci, 'complete').split('        run: |\n')[1].replace(/^          /gm, '');
-  const base = { PREFLIGHT: 'success', EXHAUSTIVE: 'true', DOCS_ONLY: 'false', UNIT: 'success', TARGET: 'success', ADMISSION: 'success', BROAD_ADMISSION: 'false', HAS_TARGETS: 'true' };
+  const base = { PREFLIGHT: 'success', EXHAUSTIVE: 'true', DOCS_ONLY: 'false', UNIT: 'success', TARGET: 'success', ADMISSION: 'success', BROAD_ADMISSION: 'false', HOSTED_SELECTED: 'true', OTHER_SELECTED: 'true', ARM: 'success', OTHER: 'success' };
   function passes(overrides) {
     return spawnSync('bash', ['-e', '-c', script], { env: { ...process.env, ...base, ...overrides } }).status === 0;
   }
   assert.equal(passes({}), true);
-  for (const lane of ['PREFLIGHT', 'UNIT', 'TARGET']) {
+  for (const lane of ['PREFLIGHT', 'UNIT', 'TARGET', 'ARM', 'OTHER']) {
     for (const result of ['failure', 'cancelled', 'skipped', '']) assert.equal(passes({ [lane]: result }), false, `${lane}=${result}`);
   }
-  assert.equal(passes({ DOCS_ONLY: 'true', UNIT: 'skipped', TARGET: 'skipped', HAS_TARGETS: 'false' }), true);
-  assert.equal(passes({ EXHAUSTIVE: 'false', UNIT: 'skipped', TARGET: 'skipped', HAS_TARGETS: 'false' }), true);
+  assert.equal(passes({ DOCS_ONLY: 'true', UNIT: 'skipped', TARGET: 'skipped', ARM: 'skipped', OTHER: 'skipped', HOSTED_SELECTED: 'false', OTHER_SELECTED: 'false' }), true);
+  assert.equal(passes({ EXHAUSTIVE: 'false', UNIT: 'skipped', TARGET: 'skipped', ARM: 'skipped', OTHER: 'skipped', HOSTED_SELECTED: 'false', OTHER_SELECTED: 'false' }), true);
   assert.equal(passes({ EXHAUSTIVE: 'false', PREFLIGHT: 'failure' }), false);
+  assert.equal(passes({ HOSTED_SELECTED: 'false', TARGET: 'skipped', ARM: 'skipped' }), true);
+  assert.equal(passes({ HOSTED_SELECTED: 'false', TARGET: 'skipped', ARM: 'success' }), false);
+  assert.equal(passes({ OTHER_SELECTED: 'false', OTHER: 'skipped' }), true);
+  assert.equal(passes({ HOSTED_SELECTED: '' }), false);
+  assert.equal(passes({ OTHER_SELECTED: '' }), false);
   assert.equal(passes({ EXHAUSTIVE: 'false', BROAD_ADMISSION: 'true' }), true);
   for (const result of ['failure', 'cancelled', 'skipped', '', 'pending']) {
     assert.equal(passes({ EXHAUSTIVE: 'false', BROAD_ADMISSION: 'true', UNIT: result }), false);

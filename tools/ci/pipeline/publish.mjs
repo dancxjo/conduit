@@ -6,6 +6,8 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { TARGETS } from './targets.mjs';
 import { verifyBundle } from './receipts.mjs';
+import { ARM_CUSTODY_FILE, ARM_ARCHIVE_FILE } from './hosted-arm-subproof.mjs';
+import { HOSTED_ARM_TARGET } from './hosted-arm-proof-contract.mjs';
 import { stageTrainPublication } from './train-publication.mjs';
 import { preparePublicationSite } from './publication-site.mjs';
 import { publicationIdentityFromEnvironment, validatePublicationIdentity, writePublicationReceipt } from './publication-receipt.mjs';
@@ -96,6 +98,13 @@ export function createPublisher({ command = spawnSync, targets = TARGETS, output
     if (!SHA.test(development ?? '')) fail('Invalid development branch identity');
     requireAncestor(api(`${base}/compare/${source}...${development}`), source);
     const receipts = await verifyBundle({ directory, sha: source, targets });
+    const hosted = receipts.find(receipt => receipt.target === 'hosted-linux');
+    const nested = hosted?.files.filter(file => [ARM_CUSTODY_FILE, ARM_ARCHIVE_FILE].includes(file.path)) ?? [];
+    if ((nested.length !== 0 && nested.length !== 2) || Boolean(nested.length) !== Boolean(adopted?.hostedArmBundle)) {
+      fail('Publication must retain the authenticated hosted ARM installer bundle');
+    }
+    const armReceipts = adopted?.hostedArmBundle ? await verifyBundle({ directory: adopted.hostedArmBundle,
+      sha: source, targets: [{ id: HOSTED_ARM_TARGET, proofClass: 'executable' }] }) : null;
     const sourceTree = api(`${base}/git/commits/${source}`).tree?.sha;
     requireTreeIdentity(sourceTree, run('git', ['rev-parse', `${source}^{tree}`]));
     // Composition and link validation must precede every stable mutation.
@@ -180,10 +189,18 @@ export function createPublisher({ command = spawnSync, targets = TARGETS, output
           '-czf', filename, '-C', path.resolve(directory), receipt.target]);
         assets.push({ name, sha256: await digest(filename) });
       }
+      if (armReceipts) {
+        const name = `${HOSTED_ARM_TARGET}.tar.gz`;
+        const filename = path.join(staging, name);
+        run('tar', ['--sort=name', '--mtime=@0', '--owner=0', '--group=0', '--numeric-owner',
+          '-czf', filename, '-C', adopted.hostedArmBundle, HOSTED_ARM_TARGET]);
+        assets.push({ name, sha256: await digest(filename) });
+      }
       const manifest = {
         schema: 'conduit.pipeline-release/v1', repository, integrationRun: String(runId),
         testedSourceSha: source, acceptedMainSha: accepted, treeSha: sourceTree,
         targets: receipts, assets,
+        ...(armReceipts ? { hostedLinuxArmSubproof: armReceipts[0] } : {}),
         ...(adopted?.adopted ? { adoptedProof: {
           runId: adopted.proofRunId, runAttempt: adopted.runAttempt,
           acceptanceRunId: adopted.acceptanceRunId, acceptanceRunAttempt: adopted.acceptanceRunAttempt,

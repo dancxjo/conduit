@@ -38,6 +38,10 @@ jobs:
       conduitos-proof: ${{ steps.scan.outputs.conduitos-proof }}
       docs-only: ${{ steps.scan.outputs.docs-only }}
       has-targets: ${{ steps.scan.outputs.has-targets }}
+      hosted-linux-selected: ${{ steps.scan.outputs.hosted-linux-selected }}
+      has-other-targets: ${{ steps.scan.outputs.has-other-targets }}
+      hosted-linux-matrix: ${{ steps.scan.outputs.hosted-linux-matrix }}
+      other-target-matrix: ${{ steps.scan.outputs.other-target-matrix }}
       broad-admission: ${{ steps.scan.outputs.broad-admission }}
     steps:
       - uses: actions/checkout@v7.0.1
@@ -201,17 +205,58 @@ jobs:
           else
             cargo xtask ci pipeline admission "$BASE"
           fi
+  hosted-linux-arm64:
+    name: hosted-linux-arm64
+    needs: preflight
+    if: needs.preflight.outputs.hosted-linux-selected == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.98.1
+        with:
+          components: rust-src
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: 22
+      - name: Acquire native ARM tools from signed Noble archive
+        run: node tools/ci/pipeline/cli.mjs setup-hosted-arm
+      - name: Build, verify and start exact native ARM product
+        env:
+          SHA: ${{ inputs.sha }}
+        run: node tools/ci/pipeline/cli.mjs hosted-arm-subproof "$SHA"
+      - name: Preserve native executable modes
+        run: tar -cf target/hosted-linux-arm64.tar -C target/pipeline hosted-linux-arm64
+      - name: Retain hosted ARM subproof
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: hosted-linux-arm64-proof-attempt-${{ github.run_attempt }}
+          path: target/hosted-linux-arm64.tar
+          if-no-files-found: error
+          retention-days: 14
+      - name: Retain native acquisition measurements
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: acquisition-hosted-linux-arm64
+          path: target/acquisition/hosted-linux-arm64.json
+          if-no-files-found: ignore
+          retention-days: 14
   target:
     permissions:
       contents: read
       actions: read
-    needs: preflight
-    if: needs.preflight.outputs.has-targets == 'true'
+    needs: [preflight, hosted-linux-arm64]
+    if: ${{ needs.preflight.outputs.hosted-linux-selected == 'true' && needs.hosted-linux-arm64.result == 'success' }}
     strategy:
       # Stop a doomed admission candidate; exhaustive Integration keeps all results.
       fail-fast: ${{ !inputs.exhaustive }}
-      matrix: ${{ fromJSON(needs.preflight.outputs.matrix) }}
-    name: target / ${{ matrix.id }}
+      matrix: ${{ fromJSON(needs.preflight.outputs.hosted-linux-matrix) }}
+    name: target / hosted-linux
     runs-on: ${{ matrix.runner }}
     # Browser proof includes cold host/WASM builds, the serial suite and site QA.
     # The measured cold lane reached 258/260 tests at the former 60-minute bound.
@@ -301,6 +346,7 @@ jobs:
         env:
           TARGET: ${{ matrix.id }}
           SHA: ${{ inputs.sha }}
+          GH_TOKEN: ${{ github.token }}
           CONDUIT_HOSTED_CACHE_CONFIG: ${{ steps.hosted-cache-seed.outputs.hosted-cache-config }}
         run: |
           if test "$TARGET" = browser; then
@@ -358,9 +404,126 @@ jobs:
             ${{ runner.temp }}/conduit-hosted.*/task/resource-usage.txt
           if-no-files-found: ignore
           retention-days: 7
+  target-other:
+    permissions:
+      contents: read
+      actions: read
+    needs: preflight
+    if: needs.preflight.outputs.has-other-targets == 'true'
+    strategy:
+      # Stop a doomed admission candidate; exhaustive Integration keeps all results.
+      fail-fast: ${{ !inputs.exhaustive }}
+      matrix: ${{ fromJSON(needs.preflight.outputs.other-target-matrix) }}
+    name: target / ${{ matrix.id }}
+    runs-on: ${{ matrix.runner }}
+    # Browser proof includes cold host/WASM builds, the serial suite and site QA.
+    # The measured cold lane reached 258/260 tests at the former 60-minute bound.
+    # The native x86_64 image also needs room for a cold build, QEMU proof, and retention.
+    timeout-minutes: ${{ (matrix.id == 'browser' || matrix.id == 'conduitos-x86_64') && 90 || 60 }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          # Site assembly and accepted compiler-seed discovery reconstruct source ancestry.
+          fetch-depth: ${{ (matrix.id == 'browser' || matrix.id == 'hosted-linux') && '0' || '1' }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.98.1
+        with:
+          components: rust-src
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: 22
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: target-${{ matrix.id }}
+          prefix-key: conduit-compiler-v1
+          cache-targets: false
+          cache-directories: |
+            target/debug
+            target/release
+            target/*-unknown-*
+          # Keep compiler work when later execution proof fails; proof outputs
+          # are outside these directories and required checks still run anew.
+          cache-on-failure: true
+      - name: Resolve acquisition cache
+        id: tools
+        env:
+          TARGET: ${{ matrix.id }}
+        # The key hashes tool inputs; do not resolve the Cargo workspace before acquisition.
+        run: node tools/ci/pipeline/cli.mjs acquisition-key "$TARGET"
+      - uses: actions/cache/restore@v6.1.0
+        if: steps.tools.outputs.cacheable == 'true'
+        id: tools-cache
+        with:
+          path: ${{ steps.tools.outputs.paths }}
+          key: ${{ steps.tools.outputs.key }}
+      - name: Acquire target tools
+        env:
+          TARGET: ${{ matrix.id }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: cargo xtask ci pipeline setup "$TARGET"
+      - uses: actions/cache/save@v6.1.0
+        if: steps.tools.outputs.cacheable == 'true' && steps.tools-cache.outputs.cache-hit != 'true'
+        with:
+          path: ${{ steps.tools.outputs.paths }}
+          key: ${{ steps.tools.outputs.key }}
+      - name: Retain acquisition measurements
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: acquisition-${{ matrix.id }}
+          path: target/acquisition/${{ matrix.id }}.json
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Build, prove, and retain the exact product
+        env:
+          TARGET: ${{ matrix.id }}
+          SHA: ${{ inputs.sha }}
+        run: |
+          if test "$TARGET" = browser; then
+            # Leave room within the 90-minute job for failure diagnostics.
+            # A job-level timeout can cancel the runner before upload runs.
+            mkdir -p target/diagnostics
+            set -o pipefail
+            timeout --signal=TERM --kill-after=30s 80m \
+              cargo xtask ci pipeline target "$TARGET" "$SHA" 2>&1 \
+              | tee "target/diagnostics/$TARGET.log"
+          else
+            cargo xtask ci pipeline target "$TARGET" "$SHA"
+          fi
+      - name: Preserve product executable modes
+        env:
+          TARGET: ${{ matrix.id }}
+        run: tar -cf "target/$TARGET.tar" -C target/pipeline "$TARGET"
+      - uses: actions/upload-artifact@v7.0.1
+        with:
+          name: product-${{ matrix.id }}
+          path: target/${{ matrix.id }}.tar
+          if-no-files-found: error
+          retention-days: 14
+      - name: Retain failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: diagnostics-${{ matrix.id }}
+          path: |
+            target/diagnostics/${{ matrix.id }}.log
+            proof/browser/test-results/
+            target/pipeline/${{ matrix.id }}/**/*.json
+            target/conduitos/**/*.log
+            target/conduitos/**/*.json
+            target/conduitos/**/*.png
+            target/conduitos/x86_64/conduitos
+            ${{ runner.temp }}/conduit-hosted.*/task/failure.json
+            ${{ runner.temp }}/conduit-hosted.*/task/resource-usage.txt
+          if-no-files-found: ignore
+          retention-days: 7
   complete:
     if: ${{ always() && !cancelled() }}
-    needs: [preflight, unit, admission, target]
+    needs: [preflight, unit, admission, target, target-other, hosted-linux-arm64]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every selected lane
@@ -370,7 +533,10 @@ jobs:
           DOCS_ONLY: ${{ needs.preflight.outputs.docs-only }}
           BROAD_ADMISSION: ${{ needs.preflight.outputs.broad-admission }}
           ADMISSION: ${{ needs.admission.result }}
-          HAS_TARGETS: ${{ needs.preflight.outputs.has-targets }}
+          HOSTED_SELECTED: ${{ needs.preflight.outputs.hosted-linux-selected }}
+          OTHER_SELECTED: ${{ needs.preflight.outputs.has-other-targets }}
+          ARM: ${{ needs.hosted-linux-arm64.result }}
+          OTHER: ${{ needs.target-other.result }}
           UNIT: ${{ needs.unit.result }}
           TARGET: ${{ needs.target.result }}
         run: |
@@ -385,6 +551,13 @@ jobs:
               *) echo "Missing or invalid admission route" >&2; exit 1 ;;
             esac
           fi
-          if test "$HAS_TARGETS" = true; then
-            test "$TARGET" = success
-          fi
+          case "$HOSTED_SELECTED" in
+            true) test "$TARGET" = success; test "$ARM" = success ;;
+            false) test "$TARGET" = skipped; test "$ARM" = skipped ;;
+            *) exit 1 ;;
+          esac
+          case "$OTHER_SELECTED" in
+            true) test "$OTHER" = success ;;
+            false) test "$OTHER" = skipped ;;
+            *) exit 1 ;;
+          esac

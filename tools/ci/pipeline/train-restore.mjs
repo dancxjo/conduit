@@ -122,12 +122,15 @@ export async function restoreTrainArtifacts({ manifest, observation, acquisition
   }
   const armRequired = await readHostedArmContractAtAsync(verified.repository, verified.source, metadata, verified.tree);
   const hosted = receipts.find(receipt => receipt.target === 'hosted-linux');
+  let hostedArmBundle;
   if (armRequired) {
     if (!hosted || ![ARM_CUSTODY_FILE, ARM_ARCHIVE_FILE].every(name =>
       hosted.files.some(file => file.path === name))) fail('active Source lacks mandatory hosted ARM subproof');
+    const extraction = path.join(directory, 'hosted-linux-arm64-subproof');
     await restoreHostedArmSubproof({ directory: path.join(bundle, 'hosted-linux'),
-      extraction: path.join(directory, 'hosted-linux-arm64-subproof'), source: verified.source,
+      extraction, source: verified.source,
       tree: verified.tree, run: initial, manifestDigest: manifest.digest, metadata, sourceEnvironment });
+    hostedArmBundle = path.join(extraction, 'bundle');
   } else if (hosted?.files.some(file => [ARM_CUSTODY_FILE, ARM_ARCHIVE_FILE].includes(file.path))) {
     fail('legacy Source unexpectedly contains unactivated hosted ARM subproof');
   }
@@ -135,7 +138,7 @@ export async function restoreTrainArtifacts({ manifest, observation, acquisition
   const result = { schema: 'conduit.train-artifact-restoration/v1', source: verified.source,
     tree: verified.tree, manifestDigest: manifest.digest, repository: verified.repository,
     runId: initial.id, runAttempt: initial.run_attempt, artifacts: receipt.artifacts,
-    restoration, receipts, bundle };
+    restoration, receipts, bundle, ...(hostedArmBundle ? { hostedArmBundle } : {}) };
   await writeFile(path.join(directory, 'restoration.json'), `${JSON.stringify(result, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
   return result;
 }

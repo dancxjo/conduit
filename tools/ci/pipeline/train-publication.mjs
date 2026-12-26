@@ -71,7 +71,8 @@ export async function stageTrainPublication({ pushRun, repository, directory,
     proofRunId: proofRun.id, runAttempt: proofRun.run_attempt,
     acceptanceRunId: actualPush.id, acceptanceRunAttempt: actualPush.run_attempt,
     source: actualPush.head_sha, tree, manifestDigest: manifest.digest,
-    manifest, run: proofRun, bundle: restored.bundle };
+    manifest, run: proofRun, bundle: restored.bundle,
+    ...(restored.hostedArmBundle ? { hostedArmBundle: restored.hostedArmBundle } : {}) };
   await writeFile(path.join(directory, 'publication-staging.json'), `${JSON.stringify(result, null, 2)}\n`,
     { flag: 'wx', mode: 0o600 });
   return result;

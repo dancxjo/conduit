@@ -266,6 +266,11 @@ test('selected scope contains only exact Ubuntu suites, components, architecture
   const scope = aptScope(root, 'amd64');
   assert.equal(scope.policy, 'ubuntu-build-prerequisites@1');
   assert.equal(scope.source, `Types: deb\nURIs: https://archive.ubuntu.com/ubuntu\nSuites: noble noble-updates\nComponents: main restricted universe multiverse\nArchitectures: amd64\nSigned-By: ${root}/usr/share/keyrings/ubuntu-archive-keyring.gpg\n\nTypes: deb\nURIs: https://security.ubuntu.com/ubuntu\nSuites: noble-security\nComponents: main restricted universe multiverse\nArchitectures: amd64\nSigned-By: ${root}/usr/share/keyrings/ubuntu-archive-keyring.gpg\n`);
+  const arm = aptScope(root, 'arm64');
+  assert.equal(arm.source, `Types: deb\nURIs: https://ports.ubuntu.com/ubuntu-ports\nSuites: noble noble-updates noble-security\nComponents: main restricted universe multiverse\nArchitectures: arm64\nSigned-By: ${root}/usr/share/keyrings/ubuntu-archive-keyring.gpg\n`);
+  assert.equal(arm.transportFallbackSource, null);
+  assert.throws(() => aptScope(root, 'armhf'), /Unsupported/);
+  writeFileSync(path.join(root, 'etc/os-release'), 'ID=ubuntu\nVERSION_ID=26.04\n');
   assert.throws(() => aptScope(root, 'arm64'), /Unsupported/);
   writeFileSync(path.join(root, 'etc/os-release'), 'ID=ubuntu\nVERSION_ID=24.04\nVERSION_CODENAME=jammy\n');
   assert.throws(() => aptScope(root, 'amd64'), /Unsupported/);

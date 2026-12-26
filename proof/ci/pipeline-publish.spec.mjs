@@ -396,3 +396,46 @@ test('publisher refuses publication run movement before promotion after site pre
   await assert.rejects(f.publish(), /Publication run identity refused/);
   assert.equal(mutations(f.state).length, 0);
 });
+
+test('publisher emits the verified ARM subbundle as a separate release download without extra target', async t => {
+  let staged;
+  const f = await fixture(t, repository, async () => staged);
+  const armBundle = path.join(path.dirname(f.directory), 'validated-arm');
+  const arm = path.join(armBundle, 'hosted-linux-arm64');
+  const install = path.join(arm, 'install-bundle');
+  await mkdir(install, { recursive: true });
+  // Inert fixtures at the already-authenticated staging boundary; nested
+  // source/attempt/ABI and board manifest attacks are tested in subproof tests.
+  const boardNames = ['raspberry-pi-3-model-b-plus-rev-1.3', 'raspberry-pi-5-model-b-rev-1.1-8gb'];
+  const names = ['conduit-linux-aarch64', 'linux-aarch64-build.json', 'install-linux-aarch64.sh', 'install-linux-aarch64.py', 'install-linux-aarch64.md',
+    'linux-aarch64-noble.InRelease', 'linux-aarch64-noble-updates.InRelease', 'linux-aarch64-noble-security.InRelease',
+    ...boardNames.flatMap(board => [`linux-aarch64-${board}.json`, `${board}.host.conduit`, `${board}.image.json`])];
+  for (const name of names) await writeFile(path.join(install, name), `retained inert ${name}`);
+  await sealTarget({ directory: arm, target: 'hosted-linux-arm64', sha: source, proofClass: 'executable' });
+  for (const name of ['hosted-linux-arm64-proof.json', 'hosted-linux-arm64-proof.zip']) await writeFile(path.join(f.product, name), 'retained nested fixture');
+  await sealTarget({ directory: f.product, target: 'hosted-linux', sha: source, proofClass: 'executable' });
+  staged = { adopted: false, bundle: f.directory };
+  await assert.rejects(f.publish(), /must retain the authenticated hosted ARM/);
+  assert.equal(mutations(f.state).length, 0);
+  staged.hostedArmBundle = armBundle;
+  await f.publish();
+  assert.equal(f.state.uploads, 3);
+  const manifest = JSON.parse(await readFile(path.join(f.storage, 'manifest.json'), 'utf8'));
+  assert.deepEqual(manifest.targets.map(target => target.target), ['hosted-linux']);
+  assert.equal(manifest.hostedLinuxArmSubproof.target, 'hosted-linux-arm64');
+  assert.deepEqual(manifest.assets.map(asset => asset.name), ['hosted-linux.tar.gz', 'hosted-linux-arm64.tar.gz']);
+  const archive = path.join(f.storage, 'hosted-linux-arm64.tar.gz');
+  const tar = spawnSync('tar', ['-tzf', archive], { encoding: 'utf8' });
+  assert.equal(tar.status, 0);
+  for (const name of names) {
+    const member = `hosted-linux-arm64/install-bundle/${name}`;
+    assert.ok(tar.stdout.split('\n').includes(member), member);
+    const extracted = spawnSync('tar', ['-xOzf', archive, member], { encoding: 'utf8' });
+    assert.equal(extracted.status, 0);
+    assert.equal(extracted.stdout, `retained inert ${name}`);
+  }
+  // Existing immutable release cannot silently omit the new required asset.
+  f.state.assets = f.state.assets.filter(asset => asset.name !== 'hosted-linux-arm64.tar.gz');
+  await assert.rejects(f.publish(), /Published release is incomplete/);
+  assert.equal(f.state.uploads, 3);
+});
