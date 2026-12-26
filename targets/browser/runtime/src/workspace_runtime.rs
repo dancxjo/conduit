@@ -14,6 +14,7 @@ use refusal::Refusal;
 mod browser_spore;
 mod patchbay_draft;
 mod requests;
+mod reviewed_workset;
 pub(crate) mod selected_start;
 pub(crate) mod stem_provision;
 use requests::Request;
@@ -110,6 +111,16 @@ pub extern "C" fn conduit_workspace_request(length: usize) -> i32 {
 }
 
 fn dispatch(request: Request) -> Result<Vec<u8>, Refusal> {
+    if !matches!(
+        &request,
+        Request::Current
+            | Request::Durable
+            | Request::PrepareReviewedWorkset { .. }
+            | Request::InspectPreparedWorkset { .. }
+            | Request::DiscardPreparedWorkset { .. }
+    ) {
+        reviewed_workset::retire();
+    }
     BODY.with(|slot| {
         let mut slot = slot.borrow_mut();
         match request {
@@ -201,6 +212,24 @@ fn dispatch(request: Request) -> Result<Vec<u8>, Refusal> {
             _ => {}
         }
         let current = slot.as_ref().ok_or("Workspace has no Body")?;
+        let request = match request {
+            Request::PrepareReviewedWorkset { proposal } => return ADMISSIONS.with(|admissions| {
+                let admissions = admissions.borrow();
+                let admissions = admissions.as_ref().ok_or("Workspace admission state is missing")?;
+                HOST_OFFERS.with(|offers| reviewed_workset::prepare(current, admissions, offers.borrow().hosts(), *proposal))
+            }),
+            Request::InspectPreparedWorkset { stage_id } => return ADMISSIONS.with(|admissions| {
+                let admissions = admissions.borrow();
+                let admissions = admissions.as_ref().ok_or("Workspace admission state is missing")?;
+                HOST_OFFERS.with(|offers| reviewed_workset::inspect(current, admissions, offers.borrow().hosts(), stage_id))
+            }),
+            Request::DiscardPreparedWorkset { stage_id } => return ADMISSIONS.with(|admissions| {
+                let admissions = admissions.borrow();
+                let admissions = admissions.as_ref().ok_or("Workspace admission state is missing")?;
+                HOST_OFFERS.with(|offers| reviewed_workset::discard(current, admissions, offers.borrow().hosts(), stage_id))
+            }),
+            other => other,
+        };
         let mut candidate = current.clone();
         match request {
             Request::Current => return snapshot(current),
@@ -614,7 +643,10 @@ fn dispatch(request: Request) -> Result<Vec<u8>, Refusal> {
                     )
                     .map_err(debug)?;
             }
-            Request::Arrive { .. }
+            Request::PrepareReviewedWorkset { .. }
+            | Request::InspectPreparedWorkset { .. }
+            | Request::DiscardPreparedWorkset { .. }
+            | Request::Arrive { .. }
             | Request::Restore { .. }
             | Request::OpenAdmitted { .. }
             | Request::InspectInvitation { .. } => {

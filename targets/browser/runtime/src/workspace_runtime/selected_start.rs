@@ -23,7 +23,7 @@ thread_local! {
 
 /// Stream existing bounded observations/history into a digest. No retained
 /// second copy of the catalog, Source, biography, or complete Plan is made.
-fn fingerprint(value: &impl serde::Serialize) -> Result<[u8; 32], String> {
+pub(super) fn fingerprint(value: &impl serde::Serialize) -> Result<[u8; 32], String> {
     struct HashWriter(Sha256);
     impl Write for HashWriter {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {

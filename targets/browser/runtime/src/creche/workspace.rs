@@ -352,8 +352,77 @@ pub(crate) fn plan_workspace_plots(
     joined_lines: &[JoinedLineObservation],
     authority: PlanningAuthority,
 ) -> Result<Vec<BodyPlotPlan>, String> {
+    plan_workspace_plots_checked(
+        (evidence, None),
+        source,
+        observed_hosts,
+        host,
+        boot,
+        joined_lines,
+        authority,
+    )
+}
+
+/// Conditional revision planning reuses the ordinary catalog and planner once.
+/// Both the exact current and prospective worksets must belong to the reviewed
+/// inventory's selected entries (not a hidden helper Plot in a bundle).
+pub(crate) fn plan_reviewed_workspace_revision(
+    current_and_candidate: (&BodyBiographyEvidence, &BodyBiographyEvidence),
+    source: &str,
+    observed_hosts: &[conduit_core::HostAdvertisement],
+    host: &HostId,
+    boot: &BootId,
+    joined_lines: &[JoinedLineObservation],
+    authority: PlanningAuthority,
+) -> Result<Vec<BodyPlotPlan>, String> {
+    plan_workspace_plots_checked(
+        (current_and_candidate.1, Some(current_and_candidate.0)),
+        source,
+        observed_hosts,
+        host,
+        boot,
+        joined_lines,
+        authority,
+    )
+}
+
+fn plan_workspace_plots_checked(
+    evidence: (&BodyBiographyEvidence, Option<&BodyBiographyEvidence>),
+    source: &str,
+    observed_hosts: &[conduit_core::HostAdvertisement],
+    host: &HostId,
+    boot: &BootId,
+    joined_lines: &[JoinedLineObservation],
+    authority: PlanningAuthority,
+) -> Result<Vec<BodyPlotPlan>, String> {
     let mut catalogs = super::catalog_preparation::CatalogPreparation::default();
     let inventory = super::initial_plots::check_inventory_with_catalogs(source, &mut catalogs)?;
+    let (evidence, original) = evidence;
+    if let Some(original) = original {
+        for resident in original
+            .body
+            .workset
+            .plots()
+            .iter()
+            .chain(evidence.body.workset.plots())
+        {
+            if !inventory.iter().any(|entry| {
+                entry.checked.source_document_id == resident.source_document_id
+                    && entry.checked.plots.iter().any(|plot| {
+                        plot.checked_plot_id == resident.checked_plot_id
+                            && entry
+                                .entry_name
+                                .as_ref()
+                                .is_none_or(|name| name == &plot.name)
+                    })
+            }) {
+                return Err(
+                    "reviewed revision lacks an exact current or prospective selected Source entry"
+                        .into(),
+                );
+            }
+        }
+    }
     if !observed_hosts
         .iter()
         .any(|observed| &observed.host_id == host && &observed.boot_id == boot)

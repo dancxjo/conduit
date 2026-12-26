@@ -3,6 +3,8 @@
 #[path = "abi_body.rs"]
 mod body;
 #[cfg(feature = "creche-surface")]
+pub(crate) use body::conduit_browser_body_input_capacity;
+#[cfg(feature = "creche-surface")]
 #[path = "abi_body_face.rs"]
 mod body_face;
 #[path = "abi_effects.rs"]
