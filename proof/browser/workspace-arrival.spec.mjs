@@ -105,19 +105,47 @@ test("Birth hands off to a Lulled Body; Wake starts listening Plots and reload p
   const identity = () => page.evaluate(() => globalThis.__conduitWorkspace.current());
   const first = await identity();
   await expect(page.getByRole("navigation", { name: "Your plots" }).locator("[data-checked-plot-id]")).toHaveCount(4);
-  await page.getByRole("navigation", { name: "Your plots" }).getByRole("button", { name: "Memory Lantern", exact: true }).click();
+  const plots = page.getByRole("navigation", { name: "Your plots" });
+  const lantern = plots.getByRole("button", { name: "Memory Lantern", exact: true });
+  const telegraph = plots.getByRole("button", { name: "Desk Telegraph", exact: true });
+  await lantern.click();
+  await expect(lantern).toHaveAttribute("aria-pressed", "true");
   const output = page.locator("[data-plot-output] output:visible");
   const editor = memoryEditor(page);
   await enterMemoryText(page, "h");
   await enterMemoryText(page, "hi");
-  await page.getByRole("navigation", { name: "Your plots" }).getByRole("button", { name: "Desk Telegraph", exact: true }).click();
+  await telegraph.click();
+  await expect(telegraph).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#plot-input")).toBeFocused();
   await page.keyboard.press("o");
   await page.keyboard.press("k");
   await page.keyboard.press("Enter");
   await expect(output).toHaveText("Received message: ok");
-  await page.getByRole("navigation", { name: "Your plots" }).getByRole("button", { name: "Memory Lantern", exact: true }).click();
+  await lantern.click();
+  await expect(lantern).toHaveAttribute("aria-pressed", "true");
   await expect(editor).toHaveValue("hi");
-  await expect(page.locator("[data-flow-label]")).toHaveText("2 Gears · 2 Cords");
+  // Read the authoritative selected partition, rather than pinning a topology
+  // census or accepting a footer that still names the previous Plot.
+  const selectionEvidence = await page.evaluate(() => globalThis.__conduitWorkspace.evidence());
+  const lanternId = await lantern.getAttribute("data-checked-plot-id");
+  expect(selectionEvidence.foreground.checked_plot_id).toBe(lanternId);
+  expect(selectionEvidence.realization.plan.plan_id).toBe(first.plan_id);
+  expect(selectionEvidence.realization.play.active_play_id).toBe(first.active_play_id);
+  const partition = selectionEvidence.realization.plan.plots.find(item => item.plot.checked_plot_id === lanternId);
+  expect(partition.plot).toEqual(selectionEvidence.foreground);
+  expect(partition.plan.fragments).toHaveLength(1);
+  const { placements, connections } = partition.plan.fragments[0];
+  const state = placements.find(node => node.kind_id === "state/value");
+  const view = placements.find(node => node.kind_id === "face/edit-document");
+  expect(state).toBeDefined();
+  expect(view).toBeDefined();
+  expect(connections).toEqual(expect.arrayContaining([
+    expect.objectContaining({ source_placement_id: state.placement_id, sink_placement_id: view.placement_id }),
+    expect.objectContaining({ source_placement_id: view.placement_id, sink_placement_id: state.placement_id }),
+  ]));
+  const flow = `${placements.length} Gears · ${connections.length} Cords`;
+  expect(selectionEvidence.foreground_flow).toBe(flow);
+  await expect(page.locator("[data-flow-label]")).toHaveText(flow);
   await editor.focus();
   await expect(editor).toBeFocused();
   await editor.press("Backspace");
@@ -126,7 +154,8 @@ test("Birth hands off to a Lulled Body; Wake starts listening Plots and reload p
   expect((await identity()).plan_id).toBe(first.plan_id);
   await page.screenshot({ path: testInfo.outputPath("workspace-listening.png"), fullPage: true });
 
-  await page.getByRole("navigation", { name: "Your plots" }).getByRole("button", { name: "Desk Telegraph", exact: true }).click();
+  await telegraph.click();
+  await expect(telegraph).toHaveAttribute("aria-pressed", "true");
   await page.evaluate(() => globalThis.__conduitWorkspace.settled());
   await page.reload();
   await waitForWorkspacePreparation(page);

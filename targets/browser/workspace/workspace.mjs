@@ -376,13 +376,18 @@ export async function startApplication(application) {
         }
         button.textContent = catalog.plots.find(item => item.checked_plot_id === plot.checked_plot_id)?.title ?? plot.name;
         button.dataset.checkedPlotId = plot.checked_plot_id;
-        button.addEventListener('click', () => {
+        button.addEventListener('click', async () => {
           if (editing) return;
-          selected = plot.checked_plot_id;
-          session.selectPlot({ source_document_id: plot.source_document_id, checked_plot_id: plot.checked_plot_id }).catch(fail);
-          library?.hide(); inspection.hidden = true; surface.hidden = false;
-          showSelected();
-          focusSurface();
+          try {
+            // Selection now crosses the serialized durable mutation boundary.
+            // Do not show or route input to an optimistic foreground while its
+            // exact runtime evidence still describes the previous Plot.
+            await session.selectPlot({ source_document_id: plot.source_document_id, checked_plot_id: plot.checked_plot_id });
+            selected = session.foreground()?.checked_plot_id;
+            library?.hide(); inspection.hidden = true; surface.hidden = false;
+            showSelected();
+            focusSurface();
+          } catch (error) { fail(error); }
         });
         return button;
       }));
