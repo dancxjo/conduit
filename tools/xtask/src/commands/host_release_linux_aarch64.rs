@@ -147,6 +147,8 @@ pub(super) fn build_aarch64(
         "build",
         "--locked",
         "--release",
+        "--config",
+        "profile.release.lto=\"thin\"",
         "-p",
         "conduit",
         "--target",
@@ -232,6 +234,16 @@ pub(super) fn build_aarch64(
         return Err("AArch64 artifact bytes changed before seal".into());
     }
     fs::write(output.join(RECEIPT), serde_json::to_vec_pretty(&receipt)?)?;
+    for name in [
+        "install-linux-aarch64.sh",
+        "install-linux-aarch64.py",
+        "install-linux-aarch64.md",
+    ] {
+        copy(
+            Path::new("products/conduit/install").join(name),
+            &output.join(name),
+        )?;
+    }
     for index in reviewed.indices() {
         copy(&index.path, &output.join(&index.release_name))?;
         if sha256_file(&output.join(&index.release_name))? != index.sha256 {
@@ -246,6 +258,9 @@ pub(super) fn build_aarch64(
         let mut files = vec![
             (PRODUCT, "application/vnd.conduit.host+executable"),
             (RECEIPT, "application/json"),
+            ("install-linux-aarch64.sh", "application/x-sh"),
+            ("install-linux-aarch64.py", "text/x-python"),
+            ("install-linux-aarch64.md", "text/markdown"),
             (profile.source_name.as_str(), "text/plain"),
             (profile.image_name.as_str(), "application/json"),
         ];

@@ -42,6 +42,8 @@ mod ambient_owner_upgrade;
 pub(crate) mod workset_review;
 
 use installation_read::{read_installation, read_installation_for_equipment_change};
+#[path = "durable_host/arm_release.rs"]
+mod arm_release;
 #[path = "durable_host/installation_configured.rs"]
 mod installation_configured;
 #[cfg(test)]
@@ -81,6 +83,16 @@ pub(crate) use routed_join::{join_body_over_route, serve_body_invitation_route};
 #[derive(Debug, Deserialize)]
 struct ReleaseManifest {
     schema: String,
+    #[serde(default)]
+    target_id: Option<String>,
+    #[serde(default)]
+    make_package_id: Option<String>,
+    #[serde(default)]
+    output: Option<String>,
+    #[serde(default)]
+    builder_adapter: Option<String>,
+    #[serde(default)]
+    deployment_adapter: Option<String>,
     source_identity: String,
     bundle_sha256: String,
     files: Vec<ReleaseFile>,
@@ -167,6 +179,11 @@ pub(crate) fn dispatch(command: HostServiceCommand) -> Result<(), String> {
             model,
             todo_checkpoint,
         } => {
+            if cfg!(all(target_os = "linux", target_arch = "aarch64"))
+                && (display.direct_display_tty.is_some() || !no_start)
+            {
+                return Err("ARM64 install requires --no-start; select display or explicitly activate separately after verified installation".into());
+            }
             let locks = display
                 .direct_display_tty
                 .map(|_| linux_direct_display::lock_for_install(&state_dir))
@@ -395,6 +412,7 @@ fn install_immutable_release(
     bundle_dir: &Path,
     state_dir: &Path,
     manifest: &ReleaseManifest,
+    retained_manifest: Option<(&str, &[u8])>,
 ) -> Result<std::path::PathBuf, String> {
     let releases = state_dir.join("releases");
     fs::create_dir_all(&releases)
@@ -406,6 +424,7 @@ fn install_immutable_release(
     let release_dir = releases.join(identity);
     if release_dir.exists() {
         verify_installed_release(&release_dir, &manifest.files)?;
+        verify_retained_manifest(&release_dir, retained_manifest)?;
         return Ok(release_dir);
     }
 
@@ -422,16 +441,29 @@ fn install_immutable_release(
             .map_err(|error| format!("stage exact release file {}: {error}", file.path))?;
     }
     verify_installed_release(&staging, &manifest.files)?;
+    if let Some((name, bytes)) = retained_manifest {
+        write_bytes_atomic(&staging.join(name), bytes)?;
+    }
     match fs::rename(&staging, &release_dir) {
         Ok(()) => Ok(release_dir),
         Err(_error) if release_dir.exists() => {
             fs::remove_dir_all(&staging)
                 .map_err(|cleanup| format!("retire redundant release staging: {cleanup}"))?;
             verify_installed_release(&release_dir, &manifest.files)?;
+            verify_retained_manifest(&release_dir, retained_manifest)?;
             Ok(release_dir)
         }
         Err(error) => Err(format!("commit immutable release directory: {error}")),
     }
+}
+
+fn verify_retained_manifest(root: &Path, retained: Option<(&str, &[u8])>) -> Result<(), String> {
+    if let Some((name, bytes)) = retained {
+        if bounded_read(&root.join(name), 256 * 1024)? != bytes {
+            return Err("retained ARM64 manifest differs from exact selected release".into());
+        }
+    }
+    Ok(())
 }
 
 fn verify_installed_release(release_dir: &Path, files: &[ReleaseFile]) -> Result<(), String> {
