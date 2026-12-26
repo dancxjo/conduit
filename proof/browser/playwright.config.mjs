@@ -73,6 +73,7 @@ export default defineConfig({
     "workspace-birth-naming.spec.mjs",
     "workspace-mixed-membership.spec.mjs",
     "workspace-membership.spec.mjs",
+    "workspace-archive-custody.spec.mjs",
     "workspace-library.spec.mjs",
     "workspace-wallpaper.spec.mjs",
     "workspace-context.spec.mjs",

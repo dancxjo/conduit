@@ -456,13 +456,14 @@ export function openWorkspaceMembership({ root, session, host, hostCalls, invita
       <dl><dt>Body</dt><dd>${escapeText(artifact.claim.body_id)}</dd><dt>Offered by</dt><dd>${escapeText(artifact.offered_by?.host_id ?? "not disclosed")}</dd><dt>Expires</dt><dd>${new Date(artifact.claim.expires_at_millis).toLocaleString()}</dd></dl>
       <button type="button" data-join-body>Join this body</button><p class="transport-note">The inviting Workspace must remain open in this browser’s same-origin rendezvous.</p>`;
     content.querySelector("[data-join-body]").addEventListener("click", async event => {
-      event.currentTarget.disabled = true;
+      const button = event.currentTarget;
+      button.disabled = true;
       try {
         const durable = await requestJoin(artifact);
         await session.openAdmitted(durable);
         history.replaceState(null, "", `${location.pathname}${location.search}`);
         open = true; onChanged(); render();
-      } catch (error) { event.currentTarget.disabled = false; onFailure(error); }
+      } catch (error) { button.disabled = false; onFailure(error); }
     });
   }
 
