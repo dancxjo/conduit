@@ -102,6 +102,20 @@ impl<'a> PreparedPoolCost<'a> {
         input: PoolCostPreparation<'a, '_>,
         work: &mut ExactNumericWork,
     ) -> Result<Self, PoolCostPreparationRefusal> {
+        Self::prepare_inner(input, work, None)
+    }
+    pub fn prepare_admitted(
+        input: PoolCostPreparation<'a, '_>,
+        work: &mut ExactNumericWork,
+        owner: &super::PreparedPoolEnvelope,
+    ) -> Result<Self, PoolCostPreparationRefusal> {
+        Self::prepare_inner(input, work, Some(owner))
+    }
+    fn prepare_inner(
+        input: PoolCostPreparation<'a, '_>,
+        work: &mut ExactNumericWork,
+        owner: Option<&super::PreparedPoolEnvelope>,
+    ) -> Result<Self, PoolCostPreparationRefusal> {
         use PoolCostPreparationRefusal as R;
         if input.supporting_signs.len() > 4 {
             return Err(R::InputLimit);
@@ -114,7 +128,10 @@ impl<'a> PreparedPoolCost<'a> {
                 return Err(R::InvalidIdentity);
             }
         }
-        if !crate::verify_plan(input.plan) {
+        if !owner.map_or_else(
+            || crate::verify_plan(input.plan),
+            |o| o.matches(input.plan, input.fragment_index, input.pool),
+        ) {
             return Err(R::InvalidPlan);
         }
         if let Some(condition) = input.expected_execution {
@@ -144,19 +161,24 @@ impl<'a> PreparedPoolCost<'a> {
         {
             return Err(R::InputLimit);
         }
-        let fragment = input
-            .plan
-            .fragments
-            .get(input.fragment_index)
-            .ok_or(R::PoolMissing)?;
-        let mut pools = fragment
-            .shared_pools
-            .iter()
-            .filter(|pool| &pool.pool_id == input.pool);
-        let pool = pools.next().ok_or(R::PoolMissing)?;
-        if pools.next().is_some() {
-            return Err(R::PoolMissing);
-        }
+        let pool = if let Some(o) = owner {
+            o.pool()
+        } else {
+            let fragment = input
+                .plan
+                .fragments
+                .get(input.fragment_index)
+                .ok_or(R::PoolMissing)?;
+            let mut pools = fragment
+                .shared_pools
+                .iter()
+                .filter(|pool| &pool.pool_id == input.pool);
+            let pool = pools.next().ok_or(R::PoolMissing)?;
+            if pools.next().is_some() {
+                return Err(R::PoolMissing);
+            }
+            pool
+        };
         if pool.realization_envelope.len() > MAXIMUM_PREPARED_POOL_COSTS {
             return Err(R::InputLimit);
         }
