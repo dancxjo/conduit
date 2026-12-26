@@ -374,3 +374,129 @@ test("actual archive batch abort preserves old generation, refuses effects, then
   }
   expect(aborted).toBe(true);
 });
+
+// The shipping reviewed Clock is genuinely selected and born through the UI.
+// The changed 1s -> 2s authored Source is checked by the packaged WASM, but
+// the private proposal is conditional only: no owner grant, funding, commit,
+// or durable adoption is implied by invoking this diagnostic ABI.
+test("private same-entry reviewed Source preparation never publishes the candidate", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.goto(entrance.url);
+  const birthForm = page.locator(".body-birth-runner");
+  for (const name of ["Memory Lantern", "Startup Chime", "Tutorial"]) {
+    await birthForm.getByRole("checkbox", { name, exact: true }).uncheck();
+  }
+  await birthForm.getByRole("checkbox", { name: "Clock", exact: true }).check();
+  await birthForm.getByLabel("Friendly Body name", { exact: true }).fill("Private Source revision proof");
+  await birthForm.getByRole("button", { name: "Birth Body", exact: true }).click();
+  const body = await arrived(page);
+  await playState(page, "Lulled");
+  expect(body.initial_plots).toHaveLength(1);
+  expect(body.active_play_id).toBeFalsy();
+  const before = await retained(page, body.body_id);
+  expect(before.archives).toEqual([]); // This fresh one-Plot Body has no archived history.
+
+  const proof = await page.evaluate(async body => {
+    const { bindBrowserRuntimeBridge } = await import(new URL("browser-runtime-bridge.mjs", location.href).href);
+    const { readReviewedPlotInventory, selectedReviewedSource } = await import(new URL("reviewed-plot-selection.mjs", location.href).href);
+    const runtime = globalThis.__conduitWorkspace.host.runtime;
+    const bridge = bindBrowserRuntimeBridge(runtime, { context: "private reviewed Source proof" });
+    const response = await fetch(new URL("plots/initial-body.conduit", location.href));
+    if (!response.ok) throw Error("Packaged reviewed inventory unavailable");
+    const inventorySource = await response.text();
+    const selected = readReviewedPlotInventory(runtime, inventorySource).plots.find(plot => plot.name === "clock-demo");
+    if (!selected) throw Error("Packaged reviewed Clock absent");
+    const currentSource = selectedReviewedSource(inventorySource, [selected]);
+    const candidateBundle = JSON.parse(currentSource);
+    const entry = candidateBundle.plots[0];
+    if (candidateBundle.plots.length !== 1 || entry.entry !== selected.name || entry.source !== selected.source
+      || entry.source.split("time/every(1s)").length !== 2) throw Error("Expected exact authored Clock cadence absent");
+    entry.source = entry.source.replace("time/every(1s)", "time/every(2s)");
+    const candidateSource = JSON.stringify(candidateBundle);
+    const checked = readReviewedPlotInventory(runtime, candidateSource).plots.find(plot => plot.name === selected.name);
+    if (!checked) throw Error("Revised checked Clock absent");
+    const identity = ({ source_document_id, checked_plot_id }) => ({ source_document_id, checked_plot_id });
+    const previous = identity(selected), next = identity(checked);
+    const request = message => {
+      const { status, outputJson, outputBytes } = bridge.workspaceRequest(message);
+      return { status, outputJson, bytes: outputBytes ? new TextDecoder().decode(outputBytes) : null };
+    };
+    const read = message => {
+      const result = request(message);
+      if (result.status !== 0) throw Error(JSON.stringify(result.outputJson));
+      return result;
+    };
+    const observed = () => ({
+      current: read({ action: "Current" }).bytes,
+      durable: read({ action: "Durable" }).bytes,
+    });
+    const original = observed(), steps = [];
+    const step = (name, message) => {
+      const result = request(message);
+      const after = observed();
+      if (after.current !== original.current || after.durable !== original.durable) {
+        throw Error(`Private ${name} changed live or durable Body bytes`);
+      }
+      steps.push({ name, status: result.status, result: result.outputJson });
+      return result.outputJson;
+    };
+    const proposal = {
+      host_id: body.host_id, boot_id: body.boot_id, expected_revision: body.workload_revision,
+      plot: next, current_source: currentSource, candidate_source: candidateSource,
+      edit: { Replace: { previous } },
+    };
+    const prepare = changes => ({ action: "PrepareReviewedWorkset", proposal: { ...proposal, ...changes } });
+    step("wrong-old-source", prepare({ current_source: candidateSource }));
+    step("wrong-new-source", prepare({ candidate_source: currentSource }));
+    step("wrong-revision", prepare({ expected_revision: body.workload_revision + 1 }));
+    step("wrong-boot", prepare({ boot_id: "foreign/boot" }));
+    const prepared = step("prepare", prepare({}));
+    if (!prepared?.stage_id) throw Error("Private conditional stage absent");
+    const stage = prepared.stage_id;
+    const wrongStage = stage.map((byte, i) => i === 0 ? byte ^ 1 : byte);
+    step("wrong-stage", { action: "InspectPreparedWorkset", stage_id: wrongStage });
+    step("repeated-prepare", prepare({}));
+    step("naked-commit", { action: "CommitPreparedWorkset", stage_id: stage, persisted: true });
+    step("inspect", { action: "InspectPreparedWorkset", stage_id: stage });
+    step("discard", { action: "DiscardPreparedWorkset", stage_id: stage });
+    step("replay-inspect", { action: "InspectPreparedWorkset", stage_id: stage });
+    step("replay-discard", { action: "DiscardPreparedWorkset", stage_id: stage });
+    const second = step("prepare-again", prepare({}));
+    if (!second?.stage_id) throw Error("Fresh conditional stage absent");
+    step("old-stage-again", { action: "InspectPreparedWorkset", stage_id: stage });
+    step("discard-again", { action: "DiscardPreparedWorkset", stage_id: second.stage_id });
+    const digest = async text => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))));
+    return { previous, next, currentDigest: await digest(currentSource), candidateDigest: await digest(candidateSource), steps };
+  }, body);
+  expect(body.initial_plots).toEqual([proof.previous]);
+  expect(proof.next.source_document_id).not.toBe(proof.previous.source_document_id);
+  expect(proof.next.checked_plot_id).not.toBe(proof.previous.checked_plot_id);
+  const steps = Object.fromEntries(proof.steps.map(step => [step.name, step]));
+  for (const name of ["wrong-old-source", "wrong-new-source", "wrong-revision", "wrong-boot", "wrong-stage",
+    "repeated-prepare", "naked-commit", "replay-inspect", "replay-discard", "old-stage-again"]) {
+    expect(steps[name].status, name).toBe(-2);
+    expect(steps[name].result, name).toMatchObject({ schema: "conduit.workspace/refusal@1", disposition: "refused" });
+  }
+  expect(steps["naked-commit"].result.code).toBe("InvalidRequest");
+  for (const name of ["prepare", "inspect", "discard", "prepare-again", "discard-again"]) {
+    expect(steps[name].status, name).toBe(0);
+  }
+  const prepared = steps.prepare.result;
+  expect(prepared).toMatchObject({
+    schema: "conduit.workspace/prepared-reviewed-workset@1", disposition: "conditional-plan-only",
+    body_id: body.body_id, expected_revision: body.workload_revision, candidate_revision: body.workload_revision + 2,
+    candidate_workset: [proof.next], current_source_digest: proof.currentDigest, source_digest: proof.candidateDigest,
+    funded_preparation: false, published: false,
+  });
+  expect(prepared.stage_id).toHaveLength(32);
+  expect(prepared.prospective_body_plan_id).toBeTruthy();
+  expect(prepared.prospective_wake_id).toBeTruthy();
+  expect(prepared.prospective_plot_plans).toHaveLength(1);
+  expect(steps.inspect.result).toEqual(prepared);
+  expect(steps.discard.result).toMatchObject({ stage_id: prepared.stage_id, published: false });
+  expect(steps["prepare-again"].result.stage_id).not.toEqual(prepared.stage_id);
+  expect(steps["discard-again"].result).toMatchObject({ stage_id: steps["prepare-again"].result.stage_id, published: false });
+  await settled(page);
+  expect(await current(page)).toEqual(body);
+  expect(await retained(page, body.body_id)).toEqual(before);
+});
