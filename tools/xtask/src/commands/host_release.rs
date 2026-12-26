@@ -61,6 +61,7 @@ pub(crate) struct ReleaseOptions {
     pub(crate) native_display: bool,
     pub(crate) aarch64_sdk: Option<PathBuf>,
     pub(crate) aarch64_sdk_sha256: Option<String>,
+    pub(crate) aarch64_native_apt_lists: Option<PathBuf>,
     pub(crate) retained_linux_executable: Option<PathBuf>,
 }
 
@@ -95,9 +96,13 @@ pub(crate) fn run(
 ) -> Result<(), Box<dyn std::error::Error>> {
     validate_options(platform, opts.native_display)?;
     if platform != ReleasePlatform::LinuxAarch64
-        && (opts.aarch64_sdk.is_some() || opts.aarch64_sdk_sha256.is_some())
+        && (opts.aarch64_sdk.is_some()
+            || opts.aarch64_sdk_sha256.is_some()
+            || opts.aarch64_native_apt_lists.is_some())
     {
-        return Err("AArch64 SDK selection requires --platform linux-aarch64".into());
+        return Err(
+            "AArch64 SDK or native apt index selection requires --platform linux-aarch64".into(),
+        );
     }
     if opts.retained_linux_executable.is_some() && platform != ReleasePlatform::LinuxX86_64 {
         return Err("retained installer executable requires linux-x86-64".into());
@@ -115,6 +120,7 @@ pub(crate) fn run(
             opts.native_display,
             opts.aarch64_sdk.as_deref(),
             opts.aarch64_sdk_sha256.as_deref(),
+            opts.aarch64_native_apt_lists.as_deref(),
         )?,
         ReleasePlatform::LinuxArmv6 => armv6::build(output, source_identity)?,
         ReleasePlatform::Windows => build_windows(output, source_identity)?,
@@ -495,6 +501,7 @@ fn unsupported_native_release_refuses_before_output_or_external_commands() {
                 native_display: true,
                 aarch64_sdk: None,
                 aarch64_sdk_sha256: None,
+                aarch64_native_apt_lists: None,
                 retained_linux_executable: None,
             },
         )

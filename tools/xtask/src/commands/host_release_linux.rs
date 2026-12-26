@@ -17,8 +17,16 @@ pub(super) fn build_aarch64(
     native_display: bool,
     sdk_root: Option<&Path>,
     sdk_pin: Option<&str>,
+    native_apt_lists: Option<&Path>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    aarch64::build_aarch64(output, source_identity, native_display, sdk_root, sdk_pin)
+    aarch64::build_aarch64(
+        output,
+        source_identity,
+        native_display,
+        sdk_root,
+        sdk_pin,
+        native_apt_lists,
+    )
 }
 
 pub(super) fn build_linux_set(

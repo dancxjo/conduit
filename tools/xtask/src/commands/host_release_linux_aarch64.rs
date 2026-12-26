@@ -17,11 +17,17 @@ enum Reviewed {
     Cross(sdk::Sdk),
 }
 impl Reviewed {
-    fn select(root: Option<&Path>, pin: Option<&str>) -> Result<Self, Box<dyn std::error::Error>> {
-        match (root, pin) {
-            (Some(root), pin) => Ok(Self::Cross(sdk::Sdk::review(root, pin)?)),
-            (None, Some(_)) => Err("--aarch64-sdk-sha256 requires --aarch64-sdk".into()),
-            (None, None) => Ok(Self::Native(noble::Noble::review()?)),
+    fn select(
+        root: Option<&Path>,
+        pin: Option<&str>,
+        native_apt_lists: Option<&Path>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        match (root, pin, native_apt_lists) {
+            (Some(_), _, Some(_)) => Err("native AArch64 apt metadata cannot be combined with cross SDK selection".into()),
+            (None, Some(_), _) => Err("--aarch64-sdk-sha256 requires --aarch64-sdk".into()),
+            (Some(root), pin, None) => Ok(Self::Cross(sdk::Sdk::review(root, pin)?)),
+            (None, None, Some(indices)) => Ok(Self::Native(noble::Noble::review(indices)?)),
+            (None, None, None) => Err("native AArch64 release requires --aarch64-native-apt-lists with fresh privately acquired signed Ubuntu ports metadata".into()),
         }
     }
     fn cargo(&self) -> &Path {
@@ -133,6 +139,7 @@ pub(super) fn build_aarch64(
     native_display: bool,
     sdk_root: Option<&Path>,
     sdk_pin: Option<&str>,
+    native_apt_lists: Option<&Path>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if output.exists() {
         return Err(
@@ -140,7 +147,7 @@ pub(super) fn build_aarch64(
         );
     }
     let tree = source_tree(source_identity)?;
-    let reviewed = Reviewed::select(sdk_root, sdk_pin)?;
+    let reviewed = Reviewed::select(sdk_root, sdk_pin, native_apt_lists)?;
     let profiles = profiles(source_identity)?;
     let mut command = Command::new(reviewed.cargo());
     command.args([
@@ -290,6 +297,13 @@ mod tests {
     use super::*;
     #[test]
     fn rejects_unselected_sdk_pin_before_build_or_release() {
-        assert!(Reviewed::select(None, Some("sha256:unproved")).is_err());
+        assert!(Reviewed::select(None, Some("sha256:unproved"), None).is_err());
+        assert!(Reviewed::select(None, None, None).is_err());
+        assert!(Reviewed::select(
+            Some(Path::new("/unselected-sdk")),
+            None,
+            Some(Path::new("/unselected-indices"))
+        )
+        .is_err());
     }
 }

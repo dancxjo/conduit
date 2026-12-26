@@ -244,6 +244,7 @@ pub fn run(args: HostArgs, opts: &GlobalOpts) -> Result<(), Box<dyn std::error::
             native_display,
             aarch64_sdk,
             aarch64_sdk_sha256,
+            aarch64_native_apt_lists,
             source_identity,
         } => {
             host_release::validate_options(platform, native_display)?;
@@ -260,6 +261,7 @@ pub fn run(args: HostArgs, opts: &GlobalOpts) -> Result<(), Box<dyn std::error::
                     native_display,
                     aarch64_sdk,
                     aarch64_sdk_sha256,
+                    aarch64_native_apt_lists,
                     retained_linux_executable: None,
                 },
             )
@@ -278,6 +280,7 @@ pub fn run(args: HostArgs, opts: &GlobalOpts) -> Result<(), Box<dyn std::error::
                 native_display: false,
                 aarch64_sdk: None,
                 aarch64_sdk_sha256: None,
+                aarch64_native_apt_lists: None,
                 retained_linux_executable: Some(executable),
             },
         ),
