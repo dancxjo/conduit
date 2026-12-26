@@ -110,7 +110,7 @@ unsafe impl GlobalAlloc for Observed {
         next
     }
 }
-pub(super) fn measure<T>(f: impl FnOnce() -> T) -> (T, usize, usize) {
+pub(crate) fn measure<T>(f: impl FnOnce() -> T) -> (T, usize, usize) {
     PROBE.with(|p| {
         let mut p = p.borrow_mut();
         assert!(!p.active);
@@ -137,5 +137,17 @@ pub(super) fn measure<T>(f: impl FnOnce() -> T) -> (T, usize, usize) {
         p.active = false;
         assert!(!p.overflow, "allocation census table exhausted");
         (result, p.peak, p.allocations)
+    })
+}
+
+/// Successful requested bytes still live from allocations made inside the
+/// current observation. Preexisting allocations and allocator metadata are
+/// deliberately excluded. No allocation is performed by this checkpoint.
+pub(crate) fn live_requested_bytes() -> usize {
+    PROBE.with(|p| {
+        let p = p.borrow();
+        assert!(p.active);
+        assert!(!p.overflow, "allocation census table exhausted");
+        p.live
     })
 }

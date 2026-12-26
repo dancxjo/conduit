@@ -108,3 +108,92 @@ fn reviewed_revision_seals_complete_private_plan_without_wake_or_adoption() {
         assert!(crate::plot_runner::workspace::require_empty().is_ok());
     }).join().unwrap();
 }
+
+/// Characterization of the real native Workspace ABI, not a reservation,
+/// WASM allocator high-water, or authority to publish authored Source.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn actual_greenhouse_reviewed_stage_requested_allocation_census() {
+    use crate::owner_face_mask::full_profile_pool::allocation_probe::{
+        live_requested_bytes, measure,
+    };
+    use sha2::{Digest, Sha256};
+    std::thread::spawn(|| {
+        session::clear_for_test();
+        let born = birth(841);
+        session::attach_here("browser/creche", "browser-boot/creche", 842).unwrap();
+        let host = crate::installed_browser::advertisement(
+            "browser/creche".into(), "browser-boot/creche".into(),
+        );
+        assert_eq!(workspace(serde_json::json!({"action":"Arrive","advertisement":host})).0, 0);
+        let (old, old_durable) = (
+            workspace(serde_json::json!({"action":"Current"})).1,
+            workspace(serde_json::json!({"action":"Durable"})).1,
+        );
+        let ((), baseline_peak, baseline_allocations) = measure(|| {
+            drop(workspace(serde_json::json!({"action":"Current"})));
+            drop(workspace(serde_json::json!({"action":"Durable"})));
+        });
+        let mut prior_plan = None;
+        let mut prior_stage = None;
+        for value in [500_000, 650_000] {
+            // Actual checked greenhouse-shaped quantity readout, not an
+            // external sensor/actuator or permission to control equipment.
+            let authored = format!(r#"plot greenhouse-humidity {{
+ input: scalar/literal(value = {value})
+ map: math/map-quantity(source-minimum = 0, source-maximum = 1000000, target-minimum = 0, target-maximum = 100, target-granularity = 1, unit = %, range-policy = "clamp", quantization = "nearest")
+ wrap: structured-info/wrap-quantity
+ show: face/quantity("Greenhouse relative humidity setpoint")
+ input.value >> map.in
+ map.out >> wrap.in
+ wrap.out >> show.input
+}}."#);
+            let source = serde_json::json!({
+                "schema":"conduit.creche/reviewed-plot-bundle@2",
+                "plots":[{"slug":"hello-across","entry":"hello_across","source":SEED},
+                         {"slug":"greenhouse-humidity","entry":"greenhouse-humidity","face_profile":1,"source":authored}]
+            }).to_string();
+            let inventory = crate::creche::initial_plots::reviewed_inventory(&source).unwrap();
+            let entry = inventory.plots.iter().find(|p| p.name == "greenhouse-humidity").unwrap();
+            let plot = conduit_body::ResidentPlot::new(entry.source_document_id.clone().into(), entry.checked_plot_id.clone().into());
+            let expected_digest: [u8; 32] = Sha256::digest(source.as_bytes()).into();
+            let proposal = serde_json::json!({
+                "action":"PrepareReviewedWorkset","proposal":{
+                    "host_id":host.host_id,"boot_id":host.boot_id,
+                    "expected_revision":born.workload_revision,"plot":plot,
+                    "source":source,"edit":"Install"
+                }
+            });
+            let input_bytes = serde_json::to_vec(&proposal).unwrap().len();
+            let ((stage, plan, held, after_discard), peak, allocations) = measure(|| {
+                // Includes the actual byte ABI serialization/decoding, current
+                // basis, catalog+AST, Plan+Mask, candidate and extent/summary.
+                let (status, prepared) = workspace(proposal);
+                assert_eq!(status, 0, "{prepared}");
+                assert_eq!(prepared["source_digest"], serde_json::json!(expected_digest));
+                assert_eq!(prepared["candidate_workset"].as_array().unwrap().len(), 2);
+                assert_eq!(prepared["prospective_plot_plans"].as_array().unwrap().len(), 2);
+                assert_eq!(prepared["funded_preparation"], false);
+                assert_eq!(prepared["published"], false);
+                let stage: [u8; 32] = serde_json::from_value(prepared["stage_id"].clone()).unwrap();
+                let plan = prepared["prospective_body_plan_id"].as_str().unwrap().to_owned();
+                drop(prepared);
+                let held = live_requested_bytes();
+                let (status, discarded) = workspace(serde_json::json!({"action":"DiscardPreparedWorkset","stage_id":stage}));
+                assert_eq!(status, 0, "{discarded}");
+                drop(discarded);
+                let after_discard = live_requested_bytes();
+                (stage, plan, held, after_discard)
+            });
+            assert!(allocations > 0 && peak >= held && held > after_discard);
+            assert_ne!(prior_stage.as_ref(), Some(&stage));
+            assert_ne!(prior_plan.as_ref(), Some(&plan));
+            prior_stage = Some(stage);
+            prior_plan = Some(plan);
+            assert_eq!(workspace(serde_json::json!({"action":"Current"})).1, old);
+            assert_eq!(workspace(serde_json::json!({"action":"Durable"})).1, old_durable);
+            assert!(crate::plot_runner::workspace::require_empty().is_ok());
+            eprintln!("GREENHOUSE_STAGE_REQUESTED_ALLOCATIONS value={value} source_bytes={} input_bytes={input_bytes} peak_bytes={peak} held_bytes={held} after_discard_bytes={after_discard} allocation_calls={allocations} current_durable_baseline_peak_bytes={baseline_peak} current_durable_baseline_calls={baseline_allocations}", source.len());
+        }
+    }).join().unwrap();
+}
