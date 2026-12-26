@@ -4,6 +4,8 @@
 import { createHash } from 'node:crypto';
 
 export const HOSTED_ARM_TARGET = 'hosted-linux-arm64';
+export const NOBLE_ARM_SUITES = Object.freeze(['noble', 'noble-updates', 'noble-security']);
+export const nobleArmIndexName = suite => `ports.ubuntu.com_ubuntu-ports_dists_${suite}_InRelease`;
 export const HOSTED_ARM_JOB = 'proof / hosted-linux-arm64';
 export const HOSTED_ARM_MARKER_PATH = '.github/conduit-hosted-arm-proof';
 export const HOSTED_ARM_MARKER = 'conduit.pipeline/hosted-linux-arm64-proof@1\n';

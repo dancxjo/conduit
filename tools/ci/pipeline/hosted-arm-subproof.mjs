@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { verifyBundle } from './receipts.mjs';
 import { verifyProductCustody } from './producer-custody.mjs';
-import { HOSTED_ARM_JOB, HOSTED_ARM_TARGET } from './hosted-arm-proof-contract.mjs';
+import { HOSTED_ARM_JOB, HOSTED_ARM_TARGET, NOBLE_ARM_SUITES, nobleArmIndexName } from './hosted-arm-proof-contract.mjs';
 
 const SCHEMA = 'conduit.pipeline/hosted-arm-subproof@1';
 const ABI_SCHEMA = 'conduit.release/hosted-linux-aarch64-abi@1';
@@ -84,6 +84,34 @@ export function validateHostedArmProduct({ producer, abi, receipt, run, source, 
   const binary = files?.filter(file => file.path === 'install-bundle/conduit-linux-aarch64');
   if (binary?.length !== 1 || binary[0].size !== abi.artifact.bytes ||
       `sha256:${binary[0].sha256}` !== abi.artifact.sha256) fail('ABI receipt does not bind the exact executable');
+  // The exact acquired signed ports indices, the actual native command, the
+  // Rust ABI receipt, and every retained release file must agree. Installed
+  // packages alone cannot substitute for current reviewed metadata.
+  const indexRecords = producer.toolchain.acquisition.report.tools?.filter(tool => tool.name === 'native-arm-noble-indices');
+  const acquired = indexRecords?.[0], verified = abi.toolchain?.verified_signed_indices;
+  if (indexRecords?.length !== 1 || acquired.schema !== 'conduit.ci/native-arm-noble-indices@1' ||
+      acquired.source !== 'https://ports.ubuntu.com/ubuntu-ports' || !path.isAbsolute(acquired.directory ?? '') ||
+      path.basename(acquired.directory) !== `conduit-arm-indices-${run.id}-${run.run_attempt}` ||
+      !/^[a-f0-9]{64}$/.test(acquired.keyringSha256 ?? '') ||
+      abi.toolchain?.signed_index_source !== 'ports.ubuntu.com/ubuntu-ports' ||
+      abi.toolchain.signed_index_custody !== 'explicit-private-reviewed-directory' ||
+      abi.toolchain.ubuntu_archive_keyring_sha256 !== `sha256:${acquired.keyringSha256}` ||
+      abi.toolchain.gpgv !== '/usr/bin/gpgv' || !digest(abi.toolchain.gpgv_sha256) || !abi.toolchain.gpgv_package_owner ||
+      !Array.isArray(acquired.files) || acquired.files.length !== 3 || !Array.isArray(verified) || verified.length !== 3) fail('private signed Noble acquisition/ABI custody differs');
+  for (const [index, suite] of NOBLE_ARM_SUITES.entries()) {
+    const file = acquired.files[index], indexReceipt = verified[index];
+    const artifactName = `linux-aarch64-${suite}.InRelease`;
+    if (file?.suite !== suite || file.name !== nobleArmIndexName(suite) || !positive(file.bytes) || file.bytes > 2 * 1024 ** 2 ||
+        !/^[a-f0-9]{64}$/.test(file.sha256 ?? '') || indexReceipt?.source_filename !== file.name || indexReceipt.artifact !== artifactName ||
+        indexReceipt.sha256 !== `sha256:${file.sha256}` ||
+        files?.filter(member => member.path === `install-bundle/${artifactName}` && member.size === file.bytes && member.sha256 === file.sha256).length !== 1) {
+      fail('sealed native signed index bytes differ from acquisition');
+    }
+  }
+  const review = producer.selection.commands.filter(command => path.basename(command.program) === 'cargo' &&
+    command.args.includes('--aarch64-native-apt-lists'));
+  if (review.length !== 1 || review[0].args[review[0].args.indexOf('--aarch64-native-apt-lists') + 1] !== acquired.directory ||
+      review[0].args.filter(arg => arg === '--aarch64-native-apt-lists').length !== 1) fail('native build did not use exact private signed index directory');
   if (!producer.selection.commands.some(command =>
     path.basename(command.program) === 'conduit-linux-aarch64' && command.args.length === 1 &&
     command.args[0] === '--help')) fail('actual native executable startup not observed');

@@ -5,7 +5,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
-import { HOSTED_ARM_JOB, HOSTED_ARM_TARGET } from '../../tools/ci/pipeline/hosted-arm-proof-contract.mjs';
+import { HOSTED_ARM_JOB, HOSTED_ARM_TARGET, NOBLE_ARM_SUITES, nobleArmIndexName } from '../../tools/ci/pipeline/hosted-arm-proof-contract.mjs';
 import { sealTarget } from '../../tools/ci/pipeline/receipts.mjs';
 import { validateHostedArmIdentity, validateHostedArmProduct, restoreHostedArmSubproof,
   ARM_UPLOAD_STEP, ARM_CUSTODY_FILE, ARM_ARCHIVE_FILE } from '../../tools/ci/pipeline/hosted-arm-subproof.mjs';
@@ -26,16 +26,33 @@ function fixture() {
   const producer = producerFixture({ source, tree, target: HOSTED_ARM_TARGET, run, manifestDigest });
   producer.run.job = HOSTED_ARM_TARGET; producer.environment.arch = 'arm64'; producer.toolchain.rustc = 'rustc 1.98.1 fixture';
   producer.selection.commands[0].program = '/fixture/conduit-linux-aarch64'; producer.selection.commands[0].args = ['--help'];
+  const privateDirectory = `/runner/temp/conduit-arm-indices-${run.id}-${run.run_attempt}`;
+  const indexFiles = NOBLE_ARM_SUITES.map(suite => {
+    const bytes = Buffer.from(`inert fixture linux-aarch64-${suite}.InRelease`);
+    return { suite, name: nobleArmIndexName(suite), bytes: bytes.length,
+      sha256: createHash('sha256').update(bytes).digest('hex') };
+  });
+  const acquired = { name: 'native-arm-noble-indices', schema: 'conduit.ci/native-arm-noble-indices@1', directory: privateDirectory,
+    source: 'https://ports.ubuntu.com/ubuntu-ports', keyringSha256: '7'.repeat(64), files: indexFiles };
+  producer.toolchain.acquisition.report.tools.push(acquired);
+  producer.toolchain.acquisition.sha256 = createHash('sha256').update(JSON.stringify(producer.toolchain.acquisition.report, null, 2) + '\n').digest('hex');
+  producer.selection.commands.push({ ...producer.selection.commands[0], program: 'cargo', args: ['xtask', 'make', 'host', 'release', '--aarch64-native-apt-lists', privateDirectory] });
   const abi = { schema: 'conduit.release/hosted-linux-aarch64-abi@1', source_identity: source, source_tree: tree,
     target: 'aarch64-unknown-linux-gnu', native_display: true,
     artifact: { path: 'conduit-linux-aarch64', bytes: 50, sha256: `sha256:${'e'.repeat(64)}` },
     abi: { elf_class: 64, elf_machine: 183, interpreter: '/lib/ld-linux-aarch64.so.1', declared_maximum_imported_glibc: '2.39', highest_imported_glibc: '2.39' },
+    toolchain: { signed_index_source: 'ports.ubuntu.com/ubuntu-ports', signed_index_custody: 'explicit-private-reviewed-directory',
+      ubuntu_archive_keyring_sha256: `sha256:${acquired.keyringSha256}`, gpgv: '/usr/bin/gpgv',
+      gpgv_sha256: `sha256:${'8'.repeat(64)}`, gpgv_package_owner: 'gpgv',
+      verified_signed_indices: indexFiles.map(file => ({ artifact: `linux-aarch64-${file.suite}.InRelease`,
+        source_filename: file.name, sha256: `sha256:${file.sha256}` })) },
     profiles: ['raspberry-pi-3-model-b-plus-rev-1.3', 'raspberry-pi-5-model-b-rev-1.1-8gb'].map(machine => ({
       target_id: `std/aarch64/${machine}`, profile_artifact: `${machine}.host.conduit`,
       profile_sha256: `sha256:${'1'.repeat(64)}`, image_artifact: `${machine}.image.json`,
       image_sha256: `sha256:${'2'.repeat(64)}`,
     })) };
   const receipt = { files: [{ path: 'install-bundle/conduit-linux-aarch64', size: 50, sha256: 'e'.repeat(64) },
+    ...indexFiles.map(file => ({ path: `install-bundle/linux-aarch64-${file.suite}.InRelease`, size: file.bytes, sha256: file.sha256 })),
     ...abi.profiles.flatMap(profile => [
       { path: `install-bundle/${profile.profile_artifact}`, sha256: '1'.repeat(64) },
       { path: `install-bundle/${profile.image_artifact}`, sha256: '2'.repeat(64) },
@@ -71,7 +88,12 @@ for (const [name, mutate] of [
   ['stale ABI Source', f => { f.abi.source_identity = '0'.repeat(40); }],
   ['ABI above common floor', f => { f.abi.abi.highest_imported_glibc = '2.43'; }],
   ['missing Pi5 board evidence', f => { f.abi.profiles.pop(); }],
-  ['substituted profile', f => { f.receipt.files[1].sha256 = '0'.repeat(64); }],
+  ['substituted profile', f => { f.receipt.files[4].sha256 = '0'.repeat(64); }],
+  ['substituted signed index', f => { f.receipt.files[1].sha256 = '0'.repeat(64); }],
+  ['foreign signed index source', f => { f.abi.toolchain.signed_index_source = 'global apt'; }],
+  ['missing signed index', f => { f.abi.toolchain.verified_signed_indices.pop(); }],
+  ['wrong private build index path', f => { f.producer.selection.commands[1].args[5] = '/var/lib/apt/lists'; }],
+  ['wrong ABI keyring hash', f => { f.abi.toolchain.ubuntu_archive_keyring_sha256 = `sha256:${'0'.repeat(64)}`; }],
 ]) test(`subproof refuses ${name}`, () => {
   const f = fixture(); mutate(f); assert.throws(() => validateHostedArmProduct(f));
 });
