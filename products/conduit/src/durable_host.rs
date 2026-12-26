@@ -417,6 +417,15 @@ fn install_immutable_release(
     let releases = state_dir.join("releases");
     fs::create_dir_all(&releases)
         .map_err(|error| format!("create immutable release store: {error}"))?;
+    if retained_manifest.is_some() {
+        if !fs::symlink_metadata(&releases)
+            .map_err(|e| e.to_string())?
+            .is_dir()
+        {
+            return Err("ARM64 release store is not a real directory".into());
+        }
+        arm_release::sync_directory(state_dir)?;
+    }
     let identity = manifest
         .bundle_sha256
         .strip_prefix("sha256:")
@@ -425,6 +434,10 @@ fn install_immutable_release(
     if release_dir.exists() {
         verify_installed_release(&release_dir, &manifest.files)?;
         verify_retained_manifest(&release_dir, retained_manifest)?;
+        if let Some((name, _)) = retained_manifest {
+            arm_release::sync_release(&release_dir, manifest, name)?;
+            arm_release::sync_directory(&releases)?;
+        }
         return Ok(release_dir);
     }
 
@@ -443,14 +456,24 @@ fn install_immutable_release(
     verify_installed_release(&staging, &manifest.files)?;
     if let Some((name, bytes)) = retained_manifest {
         write_bytes_atomic(&staging.join(name), bytes)?;
+        arm_release::sync_release(&staging, manifest, name)?;
     }
     match fs::rename(&staging, &release_dir) {
-        Ok(()) => Ok(release_dir),
+        Ok(()) => {
+            if retained_manifest.is_some() {
+                arm_release::sync_directory(&releases)?;
+            }
+            Ok(release_dir)
+        }
         Err(_error) if release_dir.exists() => {
             fs::remove_dir_all(&staging)
                 .map_err(|cleanup| format!("retire redundant release staging: {cleanup}"))?;
             verify_installed_release(&release_dir, &manifest.files)?;
             verify_retained_manifest(&release_dir, retained_manifest)?;
+            if let Some((name, _)) = retained_manifest {
+                arm_release::sync_release(&release_dir, manifest, name)?;
+                arm_release::sync_directory(&releases)?;
+            }
             Ok(release_dir)
         }
         Err(error) => Err(format!("commit immutable release directory: {error}")),
@@ -510,6 +533,7 @@ fn run(state_dir: &Path) -> Result<(), String> {
     let trace = startup_trace::Trace::from_environment();
     let _ownership = trace.run(Phase::ServiceLock, || owner_lock::acquire(state_dir))?;
     let _body_ownership = trace.run(Phase::BodyLock, || owner_lock::body(state_dir))?;
+    arm_release::require_running_executable(state_dir)?;
     trace.run(Phase::Recovery, || owner::recover_retained_state(state_dir))?;
     let owns_body = trace.run(Phase::OwnershipSelection, || {
         read_installation(&state_dir.join("installation.json"))

@@ -45,24 +45,20 @@ pub(super) fn install_configured_with_todo(
 
     let arm = arm_release::Reviewed::validate(bundle_dir, &manifest)?;
 
+    let arm_state = if arm.is_some() {
+        Some(arm_release::prepare_state_directory(state_dir)?)
+    } else {
+        None
+    };
     #[cfg(windows)]
     let _private_state = windows_state::open_or_create(state_dir)
         .map_err(|error| format!("create or verify Windows durable state: {error}"))?;
     #[cfg(not(windows))]
-    {
+    if arm_state.is_none() {
         fs::create_dir_all(state_dir)
             .map_err(|error| format!("create state directory: {error}"))?;
         restrict_directory(state_dir)?;
     }
-    let arm_state = if arm.is_some() {
-        Some(
-            state_dir
-                .canonicalize()
-                .map_err(|e| format!("resolve ARM64 state directory: {e}"))?,
-        )
-    } else {
-        None
-    };
     let state_dir = arm_state.as_deref().unwrap_or(state_dir);
     let _arm_locks = if let Some(arm) = &arm {
         let locks = (
@@ -110,7 +106,9 @@ pub(super) fn install_configured_with_todo(
             .file_name()
             .ok_or_else(|| "product executable name is invalid".to_string())?,
     );
-    make_executable(&product_executable)?;
+    if arm.is_none() {
+        make_executable(&product_executable)?;
+    }
     let host_id = existing
         .as_ref()
         .map(|value| value.host_id.clone())

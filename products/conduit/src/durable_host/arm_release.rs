@@ -16,15 +16,10 @@ impl Reviewed {
         root: &Path,
         manifest: &ReleaseManifest,
     ) -> Result<Option<Self>, String> {
-        if cfg!(all(target_os = "linux", target_arch = "aarch64"))
-            && manifest.target_id.as_deref() != Some(running_target_id()?)
-        {
-            return Err("release target differs from the actual ARM64 board".into());
-        }
-        if !manifest.files.iter().any(|file| file.path == RECEIPT) {
-            if manifest.files.iter().any(|file| file.path == PRODUCT) {
-                return Err("ARM64 executable requires its reviewed ABI receipt; legacy release remains unchanged".into());
-            }
+        if !requires_reviewed_receipt(
+            cfg!(all(target_os = "linux", target_arch = "aarch64")),
+            manifest,
+        )? {
             return Ok(None);
         }
         let target = running_target_id()?;
@@ -80,6 +75,180 @@ impl Reviewed {
             .ok_or("retained predecessor is not a reviewed ARM64 bundle")?;
         Ok(())
     }
+}
+
+// An actual native ARM64 Host never falls back to the legacy install path,
+// even if an executable is renamed or a purported manifest omits its receipt.
+fn requires_reviewed_receipt(
+    native_arm64: bool,
+    manifest: &ReleaseManifest,
+) -> Result<bool, String> {
+    let has_receipt = manifest.files.iter().any(|file| file.path == RECEIPT);
+    if !has_receipt && (native_arm64 || manifest.files.iter().any(|file| file.path == PRODUCT)) {
+        return Err("ARM64 installation requires its reviewed ABI receipt; legacy release remains unchanged".into());
+    }
+    Ok(has_receipt)
+}
+
+pub(super) fn sync_directory(path: &Path) -> Result<(), String> {
+    let directory = fs::File::open(path)
+        .map_err(|e| format!("open ARM64 durable directory {}: {e}", path.display()))?;
+    if !directory.metadata().map_err(|e| e.to_string())?.is_dir() {
+        return Err("ARM64 durable directory is not a directory".into());
+    }
+    directory
+        .sync_all()
+        .map_err(|e| format!("sync ARM64 durable directory {}: {e}", path.display()))
+}
+
+/// Create each missing state ancestor with its parent durable before proceeding.
+/// Do not select a release under an uncommitted state-directory name.
+pub(super) fn prepare_state_directory(path: &Path) -> Result<std::path::PathBuf, String> {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map_err(|e| e.to_string())?
+            .join(path)
+    };
+    let mut missing = Vec::new();
+    let mut cursor = absolute.as_path();
+    loop {
+        match fs::metadata(cursor) {
+            Ok(metadata) if metadata.is_dir() => break,
+            Ok(_) => return Err("ARM64 state ancestor is not a directory".into()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                missing.push(cursor);
+                cursor = cursor
+                    .parent()
+                    .ok_or("ARM64 state directory has no existing ancestor")?;
+            }
+            Err(e) => return Err(format!("inspect ARM64 state directory: {e}")),
+        }
+    }
+    for directory in missing.iter().rev() {
+        fs::create_dir(directory).map_err(|e| format!("create ARM64 state directory: {e}"))?;
+        sync_directory(directory.parent().ok_or("ARM64 directory has no parent")?)?;
+    }
+    let state = absolute
+        .canonicalize()
+        .map_err(|e| format!("resolve ARM64 state directory: {e}"))?;
+    let parent = state
+        .parent()
+        .ok_or("ARM64 state directory cannot be the filesystem root")?;
+    restrict_directory(&state)?;
+    sync_directory(&state)?;
+    sync_directory(parent)?;
+    Ok(state)
+}
+
+/// The package is checked before this operation; additionally require regular
+/// retained files, apply executable mode before fsync, and persist the full
+/// directory's names before its parent is atomically promoted.
+pub(super) fn sync_release(
+    root: &Path,
+    manifest: &ReleaseManifest,
+    retained_name: &str,
+) -> Result<(), String> {
+    if !fs::symlink_metadata(root)
+        .map_err(|e| e.to_string())?
+        .is_dir()
+    {
+        return Err("ARM64 immutable release is not a real directory".into());
+    }
+    for file in manifest
+        .files
+        .iter()
+        .map(|file| file.path.as_str())
+        .chain(std::iter::once(retained_name))
+    {
+        let path = root.join(file);
+        if !fs::symlink_metadata(&path)
+            .map_err(|e| e.to_string())?
+            .is_file()
+        {
+            return Err(format!(
+                "ARM64 immutable release file is not regular: {file}"
+            ));
+        }
+        if file == PRODUCT {
+            make_executable(&path)?;
+        }
+        fs::File::open(&path)
+            .and_then(|file| file.sync_all())
+            .map_err(|e| format!("sync ARM64 immutable release file {}: {e}", path.display()))?;
+    }
+    sync_directory(root)
+}
+
+/// Stale service-manager ExecStart must not advertise or recover a newly
+/// selected release while an older executable is actually running.
+pub(super) fn require_running_executable(state: &Path) -> Result<(), String> {
+    if !cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+        return Ok(());
+    }
+    let (installation, _) = super::installation_read::read_envelope(&state.join(SELECTOR))?;
+    let current =
+        std::env::current_exe().map_err(|e| format!("observe ARM64 executing product: {e}"))?;
+    compare_executable(&installation, &current)?;
+    let target = running_target_id()?;
+    let machine = target
+        .strip_prefix("std/aarch64/")
+        .ok_or("actual ARM64 board required")?;
+    let identity = installation
+        .release_bundle_sha256
+        .strip_prefix("sha256:")
+        .ok_or("invalid selected ARM64 release digest")?;
+    let root = state.join("releases").join(identity);
+    let expected_path = root
+        .join(PRODUCT)
+        .canonicalize()
+        .map_err(|e| format!("resolve retained ARM64 product: {e}"))?;
+    if current.canonicalize().map_err(|e| e.to_string())? != expected_path {
+        return Err("executing product is outside the selected immutable ARM64 release".into());
+    }
+    let manifest: ReleaseManifest = serde_json::from_slice(&bounded_read(
+        &root.join(format!("linux-aarch64-{machine}.json")),
+        256 * 1024,
+    )?)
+    .map_err(|e| format!("selected ARM64 release manifest: {e}"))?;
+    validate_manifest(&manifest)?;
+    if manifest.bundle_sha256 != installation.release_bundle_sha256
+        || manifest.source_identity != installation.release_source_identity
+        || manifest.target_id.as_deref() != Some(target)
+        || !requires_reviewed_receipt(true, &manifest)?
+    {
+        return Err(
+            "executing product release basis conflicts with the selected ARM64 manifest".into(),
+        );
+    }
+    verify_running_image(&manifest, Path::new("/proc/self/exe"))
+}
+fn compare_executable(installation: &Installation, current: &Path) -> Result<(), String> {
+    let current = current
+        .canonicalize()
+        .map_err(|e| format!("resolve ARM64 executing product: {e}"))?;
+    let selected = Path::new(&installation.product_executable)
+        .canonicalize()
+        .map_err(|e| format!("resolve ARM64 selected product: {e}"))?;
+    if current != selected {
+        return Err("executing ARM64 product differs from exact selected immutable release; keep service stopped and reload its reviewed unit before explicit activation".into());
+    }
+    Ok(())
+}
+
+// /proc/self/exe refers to the executing inode, not a replacement at its name.
+fn verify_running_image(manifest: &ReleaseManifest, running: &Path) -> Result<(), String> {
+    let expected = manifest
+        .files
+        .iter()
+        .find(|file| file.path == PRODUCT)
+        .ok_or("selected ARM64 manifest lacks executable")?;
+    let bytes = bounded_read(running, MAXIMUM_RELEASE_FILE_BYTES)?;
+    if bytes.len() as u64 != expected.bytes || digest(&bytes) != expected.sha256 {
+        return Err("running executable bytes differ from selected immutable ARM64 release".into());
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -245,25 +414,65 @@ fn verify_loader(product: &Path) -> Result<(), String> {
             .env("PATH", "/usr/bin:/bin")
             .env("LC_ALL", "C")
             .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
             .spawn()
             .map_err(|e| format!("ARM64 loader preflight: {e}"))?;
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        loop {
-            match child.try_wait() {
-                Ok(Some(status)) if status.success() => break,
-                Ok(Some(_)) => return Err("installed ARM64 loader/dependency/version preflight refused; review system runtime packages".into()),
-                Ok(None) if std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(25)),
-                _ => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err("installed ARM64 loader preflight could not complete within its bound".into());
-                }
+        let stdout = child.stdout.take().ok_or("missing ARM64 loader stdout")?;
+        let stderr = child.stderr.take().ok_or("missing ARM64 loader stderr")?;
+        std::thread::scope(|scope| -> Result<(), String> {
+            // Drain both pipes concurrently to avoid a blocked child. Stop at
+            // a bounded size, closing the pipe if the loader exceeds it.
+            let stdout = scope.spawn(move || read_loader_diagnostic(stdout));
+            let stderr = scope.spawn(move || read_loader_diagnostic(stderr));
+            let status = wait_for_loader(&mut child);
+            let stdout = stdout
+                .join()
+                .map_err(|_| "ARM64 loader stdout reader failed")??;
+            let stderr = stderr
+                .join()
+                .map_err(|_| "ARM64 loader stderr reader failed")??;
+            if !status? || !loader_diagnostics_clean(&stdout, &stderr) {
+                return Err("installed ARM64 loader/dependency/version preflight refused; review system runtime packages".into());
+            }
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+fn wait_for_loader(child: &mut std::process::Child) -> Result<bool, String> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status.success()),
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(25))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(
+                    "installed ARM64 loader preflight could not complete within its bound".into(),
+                );
             }
         }
     }
-    Ok(())
+}
+const MAX_LOADER_DIAGNOSTIC: u64 = 256 * 1024;
+fn read_loader_diagnostic(reader: impl std::io::Read) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    reader
+        .take(MAX_LOADER_DIAGNOSTIC + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("read ARM64 loader diagnostic: {e}"))?;
+    if bytes.len() as u64 > MAX_LOADER_DIAGNOSTIC {
+        return Err("ARM64 loader output exceeded its finite bound".into());
+    }
+    Ok(bytes)
+}
+fn loader_diagnostics_clean(stdout: &[u8], stderr: &[u8]) -> bool {
+    stderr.is_empty() && !String::from_utf8_lossy(stdout).contains("not found")
 }
 
 /// Every ordinary installation reader refuses an interrupted selector/unit pair.
