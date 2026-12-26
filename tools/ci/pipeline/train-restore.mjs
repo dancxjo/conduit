@@ -10,6 +10,8 @@ import { verifyBundle } from './receipts.mjs';
 import { TARGETS } from './targets.mjs';
 import { verifyProductCustody } from './producer-custody.mjs';
 import { retainedProductRun } from './retained-product-attempt.mjs';
+import { readHostedArmContractAtAsync } from './hosted-arm-proof-contract.mjs';
+import { restoreHostedArmSubproof, ARM_CUSTODY_FILE, ARM_ARCHIVE_FILE } from './hosted-arm-subproof.mjs';
 
 const fail = message => { throw new Error(message); };
 const positive = value => Number.isSafeInteger(value) && value > 0;
@@ -117,6 +119,17 @@ export async function restoreTrainArtifacts({ manifest, observation, acquisition
     } catch (error) {
       throw new Error(`Producer receipt for ${target.id}: ${error.message}`, { cause: error });
     }
+  }
+  const armRequired = await readHostedArmContractAtAsync(verified.repository, verified.source, metadata, verified.tree);
+  const hosted = receipts.find(receipt => receipt.target === 'hosted-linux');
+  if (armRequired) {
+    if (!hosted || ![ARM_CUSTODY_FILE, ARM_ARCHIVE_FILE].every(name =>
+      hosted.files.some(file => file.path === name))) fail('active Source lacks mandatory hosted ARM subproof');
+    await restoreHostedArmSubproof({ directory: path.join(bundle, 'hosted-linux'),
+      extraction: path.join(directory, 'hosted-linux-arm64-subproof'), source: verified.source,
+      tree: verified.tree, run: initial, manifestDigest: manifest.digest, metadata, sourceEnvironment });
+  } else if (hosted?.files.some(file => [ARM_CUSTODY_FILE, ARM_ARCHIVE_FILE].includes(file.path))) {
+    fail('legacy Source unexpectedly contains unactivated hosted ARM subproof');
   }
   await refresh();
   const result = { schema: 'conduit.train-artifact-restoration/v1', source: verified.source,

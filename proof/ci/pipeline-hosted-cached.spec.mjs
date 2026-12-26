@@ -36,6 +36,9 @@ async function fixture(t) {
     build: async ({ taskRoot, observeCommand }) => {
       builds++; await fs.mkdir(path.join(taskRoot, 'target/release'), { recursive: true });
       await fs.writeFile(path.join(taskRoot, 'target/release/conduit'), binary, { mode: 0o755 });
+      // writeFile's mode is masked by the caller's umask; this fixture
+      // explicitly establishes the executable mode the adapter must retain.
+      await fs.chmod(path.join(taskRoot, 'target/release/conduit'), 0o755);
       const receipt = { snapshotSha256: snapshot.sha256, namespace: 'b'.repeat(64),
         outputs: [{ name: 'conduit', sha256: sha(binary) }] };
       await fs.writeFile(path.join(taskRoot, 'cargo-cache-receipt.json'), JSON.stringify(receipt));

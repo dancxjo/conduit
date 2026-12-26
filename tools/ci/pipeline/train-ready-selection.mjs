@@ -113,7 +113,7 @@ export function discoverReadyTrainInputs({ policy, repository, repositoryId, api
       }
       if (!['success', 'failure'].includes(run.conclusion)) fail('Unknown Candidate conclusion');
       let admission;
-      try { admission = candidateAdmission(run, snapshot.candidateJobs); }
+      try { admission = candidateAdmission(run, snapshot.candidateJobs, snapshot.hostedArmProof); }
       catch (error) {
         if (error instanceof CandidateNotReadyError) {
           classification.push({ number: pr.number, state: 'candidate-failed' }); continue;
@@ -130,7 +130,7 @@ export function discoverReadyTrainInputs({ policy, repository, repositoryId, api
       for (const [index, snapshot] of refreshed.entries()) {
         if (prClass(snapshot.pr, selected[index].snapshot.pr.number, repository, repositoryId) !== 'candidate') fail('Ready input changed before selection');
         runIdentity(snapshot.candidateRun, repository, repositoryId, selected[index].snapshot.pr.head.sha, 'candidate', 'pull_request');
-        if (JSON.stringify(candidateAdmission(snapshot.candidateRun, snapshot.candidateJobs)) !== JSON.stringify(selected[index].admission)) fail('Candidate admission changed before selection');
+        if (JSON.stringify(candidateAdmission(snapshot.candidateRun, snapshot.candidateJobs, snapshot.hostedArmProof)) !== JSON.stringify(selected[index].admission)) fail('Candidate admission changed before selection');
       }
       selection = selectTrainInputs({ repository, base: source, selections: refreshed.map(snapshot => ({ ...snapshot,
         cheapPolicy: () => {
