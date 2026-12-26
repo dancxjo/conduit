@@ -7,6 +7,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {runTrainServiceTick} from '../../tools/ci/pipeline/train-service.mjs';
 import {fixture} from './helpers/train-fixture.mjs';
+import { legacyArmContractMetadata } from './helpers/legacy-arm-contract-fixture.mjs';
 import {machinePolicyFixture} from './helpers/train-machine-policy-fixture.mjs';
 import {selectTrainServiceReadyInputs} from '../../tools/ci/pipeline/train-service-session.mjs';
 import {withTrainAppSession,TrainAppSessionError} from '../../tools/ci/pipeline/train-app-session.mjs';
@@ -26,6 +27,7 @@ async function setup(t){
  const state={minted:0,revoked:0,appReads:0,ownerReads:0,machineReads:0,revokeFailure:false,metadataFailure:false};
  const environment={PATH:'/fixture/no-executables',GH_TOKEN:'fixture-human',GITHUB_TOKEN:'fixture-actions',FIXTURE_OWNER:'fixture-owner',GH_HOST:'untrusted.invalid'};
  const metadata=endpoint=>{
+  const contract=legacyArmContractMetadata(endpoint,f);if(contract)return contract;
   if(endpoint==='user')return machine.observerUser;
   if(endpoint==='app')return machine.app;
   if(endpoint==='app/installations/303')return machine.installation;
