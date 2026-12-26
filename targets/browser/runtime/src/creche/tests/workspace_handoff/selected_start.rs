@@ -39,6 +39,7 @@ fn selected_workspace_start_refuses_substituted_or_short_prepare_and_retries_exa
         let plan: conduit_body::BodyPlan = serde_json::from_value(proposal["plan"].clone()).unwrap();
         let wake: conduit_body::Wake = serde_json::from_value(proposal["wake"].clone()).unwrap();
         assert_eq!(plan.plots.len(), 2);
+        assert!(plan.plots.iter().all(|part| part.plan.completion_policy == conduit_core::PlanCompletionPolicy::Live));
         plan.verify_seal().unwrap();
         let mut demand = std::collections::BTreeMap::new();
         for binding in plan.plots.iter().flat_map(|p| &p.plan.fragments)
@@ -129,9 +130,38 @@ fn selected_workspace_start_refuses_substituted_or_short_prepare_and_retries_exa
             "play":started["play"],"wake_at_start":started["wake_at_start"]
         }));
         assert_eq!(status, 0, "{accepted}");
-        use crate::plot_runner::abi::conduit_tour_complete;
-        assert_eq!(conduit_tour_complete(), 0);
-        assert_eq!(conduit_tour_complete(), 0);
+        use crate::plot_runner::abi::{conduit_tour_cancel, conduit_tour_complete};
+        // Both authored plots end with `}`, not `}.`: draining a Live resident
+        // is quiescence, not semantic completion. Observe each of its two
+        // manifestations exactly, then retire this actual resident with the ordinary cancel terminal.
+        let mut progress = started["progress"].clone();
+        let mut texts = std::collections::BTreeSet::new();
+        let mut emitted_plans = std::collections::BTreeSet::new();
+        for _ in 0..plan.plots.len() {
+            assert_eq!(progress["effect_kind"], "manifestation", "{progress}");
+            assert_eq!(progress["active_play_id"], play.active_play_id.as_str());
+            assert_eq!(progress["host_id"], host.host_id.as_str());
+            assert_eq!(progress["boot_id"], host.boot_id.as_str());
+            let matching = plan.plots.iter().find(|part| Some(part.plan.plan_id.as_str()) == progress["plan_id"].as_str()).unwrap();
+            assert_eq!(progress["checked_plot_id"], matching.plot.checked_plot_id.as_str());
+            assert!(matching.plan.fragments.iter().flat_map(|fragment| &fragment.placements).any(|placement| Some(placement.placement_id.as_str()) == progress["placement_id"].as_str() && placement.kind_id.as_str() == "face/text"));
+            assert!(emitted_plans.insert(matching.plan.plan_id.clone()));
+            assert!(texts.insert(progress["text"].as_str().unwrap().to_string()));
+            assert_eq!(conduit_tour_complete(), 0);
+            progress = browser_output();
+        }
+        assert_eq!(texts, std::collections::BTreeSet::from(["another checked value".into(), "hello across one planned Cord".into()]));
+        assert_eq!(progress["disposition"], "quiescent_awaiting_input", "{progress}");
+        assert_eq!(progress["pending_effects"], 0);
+        assert_eq!(progress["active_play_id"], play.active_play_id.as_str());
+        assert_eq!(progress["manifestation_completions"], 2);
+        assert!(crate::plot_runner::workspace::require_empty().is_err());
+        assert_eq!(conduit_tour_cancel(), 0);
+        let terminal = browser_output();
+        assert_eq!(terminal["disposition"], "cancelled", "{terminal}");
+        assert_eq!(terminal["active_play_id"], play.active_play_id.as_str());
+        assert_eq!(terminal["manifestation_completions"], 2);
+        assert!(!terminal["terminal_sign_id"].as_str().unwrap().is_empty());
         assert!(crate::plot_runner::workspace::require_empty().is_ok());
         let (status, lulled) = workspace(serde_json::json!({
             "action":"Lull", "host_id":host.host_id,"boot_id":host.boot_id,"terminated_play":play
