@@ -5,6 +5,7 @@ import { verifyBundle } from './receipts.mjs';
 import { requireCheapTrainPolicy } from './train-cheap-policy.mjs';
 import { TARGETS } from './targets.mjs';
 import { candidateAdmission, canonicalCandidateAdmission } from './train-input-admission.mjs';
+import { hostedArmContractAtGit } from './hosted-arm-proof-contract.mjs';
 
 const SCHEMA = 'conduit.integration-train/v2';
 const sha = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
@@ -22,13 +23,14 @@ function identities(repository, base, inputs) {
     seen.add(input.number);
     const admission = canonicalCandidateAdmission(input.admission);
     require(admission.head === input.head, 'Candidate admission head differs');
+    if (admission.contract) require(admission.contract.baseSource === base, 'Hosted ARM Candidate base differs');
     require(Object.keys(input).sort().join() === ['admission', 'head', 'number'].sort().join(), 'Unknown train input field');
     return { number: input.number, head: input.head, admission };
   }).sort((a, b) => a.number - b.number);
   return { repository, base, inputs: result };
 }
 
-function requireReady(identity, pr, run, jobs, repository) {
+function requireReady(identity, pr, run, jobs, repository, hostedArmProof) {
   require(pr?.number === identity.number && pr.state === 'open' && pr.draft === false && pr.mergeable === true,
     'Train input is not an open, non-draft, mergeable pull request');
   require(pr.head?.sha === identity.head && pr.head?.repo?.full_name === repository &&
@@ -39,14 +41,17 @@ function requireReady(identity, pr, run, jobs, repository) {
     run.head_sha === identity.head && run.status === 'completed' && ['success', 'failure'].includes(run.conclusion) &&
     run.pull_requests?.some(p => p.number === identity.number),
   'Train input lacks completed exact-head Candidate evidence');
-  return candidateAdmission(run, jobs);
+  return candidateAdmission(run, jobs, hostedArmProof);
 }
 
 function selectInputs({ repository, base, selections }, policy) {
   require(Array.isArray(selections), 'Missing train selection snapshots');
   const inputs = selections.map(snapshot => {
     const identity = { number: snapshot.pr?.number, head: snapshot.pr?.head?.sha };
-    const admission = requireReady(identity, snapshot.pr, snapshot.candidateRun, snapshot.candidateJobs, repository);
+    if (snapshot.hostedArmProof) require(snapshot.hostedArmProof.baseSource === base,
+      'Hosted ARM observation differs from exact development base');
+    const admission = requireReady(identity, snapshot.pr, snapshot.candidateRun,
+      snapshot.candidateJobs, repository, snapshot.hostedArmProof);
     if (admission.tier === 'cheap-input-v1' && policy) {
       const grant = typeof snapshot.cheapPolicy === 'function' ? snapshot.cheapPolicy() : snapshot.cheapPolicy;
       requireCheapTrainPolicy(grant, repository);
@@ -103,6 +108,18 @@ function selectedSourceTree({ base, inputs, source, directory, sourceEnvironment
     require(git(['rev-parse', '--verify', `${commit}^{commit}`]) === commit, 'Train requires exact commit objects');
     git(['merge-base', '--is-ancestor', commit, source]);
   }
+  const baseRequired = hostedArmContractAtGit(base, git);
+  let armRequired = baseRequired;
+  for (const input of inputs) {
+    const required = hostedArmContractAtGit(input.head, git);
+    const contract = input.admission.contract;
+    require((!baseRequired || required) && required === Boolean(contract?.required) &&
+      (!contract || contract.baseRequired === baseRequired),
+    'Hosted ARM activation differs from exact input Source');
+    armRequired ||= required;
+  }
+  require(hostedArmContractAtGit(source, git) === armRequired,
+    'Hosted ARM activation differs from reconstructed source');
   // Ancestry alone admits arbitrary additional changes. Reconstruct the selected
   // merge tree with Git's default merge strategy, without changing refs/index or
   // the working tree. Synthetic commits retain ancestry for subsequent merges;
