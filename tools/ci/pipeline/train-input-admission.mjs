@@ -31,6 +31,10 @@ function classify(jobs, conclusion, armRequired = false) {
     // family, but if any hosted sibling is selected the ordinary family
     // completeness check below still requires an actual successful x86 job.
     if (armRequired && job.name === 'proof / target / hosted-linux' && job.conclusion === 'skipped') continue;
+    // GitHub may report the unexpanded, skipped other-target matrix using its
+    // workflow job ID instead of its interpolated display name. This is an
+    // activated-contract-only alternative, never a successful selected job.
+    if (armRequired && job.name === 'proof / target-other' && job.conclusion === 'skipped') continue;
     if (['proof / candidate/quick', 'proof / admission', 'proof / complete', 'candidate', 'proof / unit', 'proof / target', 'proof / target / ${{ matrix.id }}'].includes(job.name)) continue;
     const unit = /^proof \/ unit \(([^)]+)\)$/.exec(job.name);
     if (unit && UNIT_SHARDS.includes(unit[1])) { units.add(unit[1]); continue; }
@@ -47,7 +51,8 @@ function classify(jobs, conclusion, armRequired = false) {
   if (units.size) {
     if (names.has('proof / unit') || units.size !== UNIT_SHARDS.length) fail('selected portable unit matrix must completely pass');
   } else if (names.get('proof / unit') !== 'skipped') fail('missing portable unit selection or skipped placeholder');
-  const placeholders = ['proof / target', 'proof / target / ${{ matrix.id }}'].filter(name => names.has(name));
+  const placeholders = ['proof / target', 'proof / target / ${{ matrix.id }}',
+    ...(armRequired ? ['proof / target-other'] : [])].filter(name => names.has(name));
   if (targets.size) {
     if (placeholders.length) fail('ambiguous target selection');
     const families = new Set([...targets.keys()].map(id => TARGETS.find(item => item.id === id).family));

@@ -149,3 +149,34 @@ test('activated dedicated x86 skipped placeholder is admitted only for unselecte
   legacy.inventory.total_count++;
   assert.throws(() => candidateAdmission(legacy.run, legacy.inventory), /ambiguous target selection/);
 });
+
+
+test('activated unexpanded target-other is one skipped-only matrix alternative', () => {
+  const value = candidate({ hosted: false, arm: 'skipped' });
+  const template = value.inventory.jobs[0];
+  const placeholder = value.inventory.jobs.find(job => job.name === 'proof / target');
+  placeholder.name = 'proof / target-other';
+  value.inventory.jobs.push({ ...template, id: 99, name: 'proof / target / hosted-linux', conclusion: 'skipped' });
+  value.inventory.total_count++;
+  assert.equal(candidateAdmission(value.run, value.inventory, sourceContract).tier, 'complete-candidate');
+  for (const result of ['success', 'failure']) {
+    placeholder.conclusion = result;
+    assert.throws(() => candidateAdmission(value.run, value.inventory, sourceContract), /unknown job/);
+  }
+  placeholder.conclusion = 'skipped';
+  value.inventory.jobs.push({ ...template, id: 100, name: 'proof / target / ${{ matrix.id }}', conclusion: 'skipped' });
+  value.inventory.total_count++;
+  assert.throws(() => candidateAdmission(value.run, value.inventory, sourceContract), /missing target selection/);
+  const duplicate = value.inventory.jobs.pop(); value.inventory.total_count--;
+  value.inventory.jobs.push({ ...duplicate, name: 'proof / target / hosted-windows', conclusion: 'success' });
+  value.inventory.total_count++;
+  assert.throws(() => candidateAdmission(value.run, value.inventory, sourceContract), /ambiguous target selection/);
+  // Even without the skipped placeholder, a selected hosted sibling cannot
+  // mask the absent successful native x86 and other hosted family products.
+  value.inventory.jobs = value.inventory.jobs.filter(job => job !== placeholder);
+  value.inventory.total_count--;
+  assert.throws(() => candidateAdmission(value.run, value.inventory, sourceContract), /incomplete selected product family/);
+  const legacy = candidate({ hosted: false, arm: null });
+  legacy.inventory.jobs.find(job => job.name === 'proof / target').name = 'proof / target-other';
+  assert.throws(() => candidateAdmission(legacy.run, legacy.inventory), /unknown job/);
+});
