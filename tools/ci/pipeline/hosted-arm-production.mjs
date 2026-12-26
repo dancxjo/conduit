@@ -8,7 +8,9 @@ import { tmpdir } from 'node:os';
 import { HOSTED_ARM_TARGET, HOSTED_ARM_JOB, hostedArmContractAtGit } from './hosted-arm-proof-contract.mjs';
 import { ARM_ARCHIVE_FILE, ARM_CUSTODY_FILE, restoreHostedArmSubproof, validateHostedArmIdentity } from './hosted-arm-subproof.mjs';
 import { createBoundedTrainArtifactCommand } from './train-artifacts.mjs';
-import { apt, command } from './targets/common.mjs';
+import { command, digest } from './targets/common.mjs';
+import { acquireApt } from './acquisition/apt.mjs';
+import { verifyNativeArmIndices } from './acquisition/native-arm-indices.mjs';
 import { COMMON_APT } from './acquisition/tools.mjs';
 import { recordTool } from './acquisition/metrics.mjs';
 import { recordProductCommand } from './producer-custody.mjs';
@@ -40,10 +42,22 @@ export function requireResourceReserve(observed, { disk = 4 * GiB, memory = GiB 
       observed.freeBytes < disk || observed.availableMemoryBytes < memory) fail('measured runner reserve unavailable');
   return observed;
 }
+function nativeIndexDirectory(env = process.env) {
+  if (!path.isAbsolute(env.RUNNER_TEMP ?? '') || !/^[1-9][0-9]*$/.test(env.GITHUB_RUN_ID ?? '') || !/^[1-9][0-9]*$/.test(env.GITHUB_RUN_ATTEMPT ?? '')) fail('invalid private native index custody path');
+  return path.join(env.RUNNER_TEMP, `conduit-arm-indices-${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}`);
+}
+function currentNativeIndices(source) {
+  const directory = nativeIndexDirectory();
+  const acquisition = JSON.parse(readFileSync('target/acquisition/hosted-linux-arm64.json', 'utf8'));
+  const records = acquisition.tools?.filter(tool => tool.name === 'native-arm-noble-indices');
+  if (acquisition.target !== HOSTED_ARM_TARGET || acquisition.sourceSha !== source || acquisition.outcome !== 'success' || records?.length !== 1) fail('missing exact native signed index acquisition');
+  const { name, ...expected } = records[0];
+  return verifyNativeArmIndices(directory, expected);
+}
 export function setupNativeArm() {
   requireNativeArmRunner();
   const before = requireResourceReserve(resourceObservation('.'), { disk: 9 * GiB, memory: 8 * GiB });
-  apt(...COMMON_APT, 'libsdl2-dev', 'binutils', 'python3', 'ubuntu-keyring');
+  acquireApt([...COMMON_APT, 'libsdl2-dev', 'binutils', 'python3', 'ubuntu-keyring', 'gpgv'], { nativeArmIndexDestination: nativeIndexDirectory() });
   for (const name of ['gcc', 'g++']) {
     const machine = capture(`/usr/bin/${name}`, ['-dumpmachine']);
     if (machine !== 'aarch64-linux-gnu') fail('native GNU compiler target differs');
@@ -95,13 +109,19 @@ export async function boundedNativeBuild(args, directory, env) {
 export async function runNativeArmProducer({ source, directory }) {
   requireNativeArmRunner();
   if (!sha(source) || source !== process.env.GITHUB_SHA || !hostedArmContractAtGit(source, git)) fail('unactivated or foreign Source');
+  const indices = currentNativeIndices(source);
   const output = path.join(directory, 'install-bundle');
   if (existsSync(output)) fail('stale native release output');
   const task = await mkdtemp(path.join(process.env.RUNNER_TEMP ?? tmpdir(), 'conduit-arm-cargo-'));
   const env = { ...process.env, CARGO_TARGET_DIR: task, CARGO_BUILD_JOBS: '2' };
   const args = ['+1.98.1', 'xtask', 'make', 'host', 'release', '--platform', 'linux-aarch64',
-    '--native-display', '--source-identity', source, '--output', output, '--locked'];
+    '--native-display', '--source-identity', source, '--output', output, '--aarch64-native-apt-lists', indices.directory, '--locked'];
   const measured = await boundedNativeBuild(args, task, env);
+  const after = currentNativeIndices(source);
+  if (JSON.stringify(indices) !== JSON.stringify(after)) fail('native signed index custody changed during build');
+  for (const file of indices.files) {
+    if (digest(path.join(output, `linux-aarch64-${file.suite}.InRelease`)) !== file.sha256) fail('sealed native index differs from reviewed private acquisition');
+  }
   const executable = path.join(output, 'conduit-linux-aarch64');
   const loader = '/lib/ld-linux-aarch64.so.1';
   command(loader, ['--verify', executable]);

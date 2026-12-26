@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { assertAptResolution } from '../../tools/ci/pipeline/acquisition/apt-resolution.mjs';
 import { aptScope } from '../../tools/ci/pipeline/acquisition/apt-scope.mjs';
 import { acquireApt } from '../../tools/ci/pipeline/acquisition/apt.mjs';
+import { NOBLE_ARM_SUITES, nobleArmIndexName, verifyNativeArmIndices } from '../../tools/ci/pipeline/acquisition/native-arm-indices.mjs';
 const bytes = Buffer.from('fixture authenticated deb');
 const sha = createHash('sha256').update(bytes).digest('hex');
 function fixture(t) {
@@ -456,3 +457,60 @@ for (const failure of ['404  Not Found', 'Connection failed [IP: 185.125.190.82 
     assert.ok(simulations.slice(1).every(([, args]) => args.some(arg => arg.endsWith('/retry-lists'))));
   });
 }
+
+
+test('native ARM all-installed packages still require fresh private signed indices and retain exact bytes', t => {
+  const { root, state, options } = fixture(t);
+  state.baseline = 'tool\t1.2\tarm64\tinstalled\n';
+  const run = options.run;
+  const signedFixture = suite => `-----BEGIN PGP SIGNED MESSAGE-----\nHash: SHA512\n\nOrigin: Ubuntu\nSuite: ${suite}\nCodename: noble\nArchitectures: arm64 armhf\n-----BEGIN PGP SIGNATURE-----\ninert signature fixture\n`;
+  options.nativeArmIndexDestination = path.join(root, 'native-retained');
+  const checked = [];
+  options.verifyNativeArmSignature = (filename, keyring) => {
+    assert.ok(filename.startsWith(root)); assert.equal(keyring, path.join(root, 'usr/share/keyrings/ubuntu-archive-keyring.gpg'));
+    checked.push(filename);
+  };
+  options.run = options.privileged = (program, args, config) => {
+    if (program === 'dpkg' && args.includes('--print-architecture')) return 'arm64\n';
+    const result = run(program, args, config);
+    if (program === 'apt-get' && args.includes('update')) {
+      const lists = args.find(arg => arg.startsWith('Dir::State::lists=')).split('=').slice(1).join('=');
+      assert.ok(lists.startsWith(root));
+      assert.ok(args.includes('Acquire::Check-Valid-Until=true'));
+      assert.ok(args.includes('Acquire::Check-Date=true'));
+      for (const suite of NOBLE_ARM_SUITES) writeFileSync(path.join(lists, nobleArmIndexName(suite)), signedFixture(suite));
+    }
+    return result;
+  };
+  const report = acquireApt(['tool'], options);
+  assert.equal(report.cache, 'installed');
+  assert.equal(state.calls.filter(([program, args]) => program === 'apt-get' && args.includes('update')).length, 1);
+  assert.equal(state.calls.filter(([program, args]) => program === 'apt-get' && args.includes('install')).length, 0);
+  assert.equal(checked.length, 6); // private actual-list and retained-byte signature observations
+  const receipt = report.nativeArmIndices;
+  assert.equal(receipt.source, 'https://ports.ubuntu.com/ubuntu-ports');
+  assert.deepEqual(receipt.files.map(file => file.suite), NOBLE_ARM_SUITES);
+  for (const file of receipt.files) {
+    const raw = readFileSync(path.join(receipt.directory, file.name));
+    assert.equal(raw.toString(), signedFixture(file.suite));
+    assert.equal(file.sha256, createHash('sha256').update(raw).digest('hex'));
+  }
+  const verify = { keyring: path.join(root, 'usr/share/keyrings/ubuntu-archive-keyring.gpg'), verify: options.verifyNativeArmSignature };
+  assert.deepEqual(verifyNativeArmIndices(receipt.directory, receipt, verify), receipt);
+  const changed = path.join(receipt.directory, nobleArmIndexName('noble'));
+  chmodSync(changed, 0o600); writeFileSync(changed, signedFixture('noble') + '\nchanged');
+  assert.throws(() => verifyNativeArmIndices(receipt.directory, receipt, verify), /custody changed/);
+  writeFileSync(changed, signedFixture('noble-security'));
+  assert.throws(() => verifyNativeArmIndices(receipt.directory, receipt, verify), /wrong Suite/);
+  writeFileSync(changed, signedFixture('noble').replace('arm64 armhf', 'armhf'));
+  assert.throws(() => verifyNativeArmIndices(receipt.directory, receipt, verify), /does not admit arm64/);
+  writeFileSync(changed, signedFixture('noble'));
+  assert.throws(() => acquireApt(['tool'], options), /EEXIST/);
+});
+
+test('native signed index retention refuses non-ARM scope before APT actions', t => {
+  const { root, state, options } = fixture(t);
+  options.nativeArmIndexDestination = path.join(root, 'invalid');
+  assert.throws(() => acquireApt(['tool'], options), /requires Noble arm64/);
+  assert.equal(state.calls.some(([program]) => program === 'apt-get'), false);
+});
