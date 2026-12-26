@@ -289,17 +289,9 @@ pub(crate) fn offers_for_expanded_time_samples(
         .collect()
 }
 
-pub(crate) fn backs(
-    startup: &conduit_plot::StartupCatalog,
-    profile: &conduit_plot::ProfileCatalog,
-) -> Result<conduit_plot::CanonicalBackCatalog, String> {
-    let mut backs = conduit_plot::CanonicalBackCatalog::new();
-    conduit_text::install_morse_backs(startup, profile, &mut backs)?;
-    conduit_data::install_measurement_plot_source_back(startup, profile, &mut backs)?;
-    conduit_semantic_catalog::install_signal_garden_backs(startup, profile, &mut backs)?;
-    conduit_tongues::install_single_shot_streaming_recognition_back(startup, profile, &mut backs)?;
-    Ok(backs)
-}
+#[path = "catalogs/back_selection.rs"]
+mod back_selection;
+pub(crate) use back_selection::{backs, checked_requires_full_backs};
 
 #[cfg(test)]
 mod conversation_tests {

@@ -148,6 +148,14 @@ async function joinOnce(page, context, body) {
   await expect(page.locator('[data-application-key="invitation-status"]')).toContainText("Single-use Body invitation");
   const link = await page.locator('[data-application-key="invitation-link"]').textContent();
   const joining = await context.newPage();
+  await joining.addInitScript(() => {
+    const put = IDBObjectStore.prototype.put;
+    globalThis.guestContinuityWrites = 0;
+    IDBObjectStore.prototype.put = function(value, ...args) {
+      if (typeof value?.key === "string" && (value.key === "body-session" || value.key.startsWith("body-history/"))) globalThis.guestContinuityWrites++;
+      return put.call(this, value, ...args);
+    };
+  });
   await joining.goto(link);
   await joining.getByRole("button", { name: "Join this body", exact: true }).click();
   await expect(joining.locator(".member-card")).toHaveCount(2);
@@ -155,6 +163,10 @@ async function joinOnce(page, context, body) {
   const guest = await current(joining);
   expect(guest.body_id).toBe(body.body_id);
   expect(guest.host_id).not.toBe(body.host_id);
+  expect(await joining.evaluate(() => ({ profile: globalThis.__conduitWorkspace.host.profile, writes: globalThis.guestContinuityWrites })))
+    .toEqual({ profile: "ephemeral", writes: 0 });
+  const ownerRecord = await retained(page, body.body_id);
+  expect(ownerRecord.hash).toBe((await retained(joining, body.body_id)).hash);
   await joining.close();
   await settled(page);
   return link;
@@ -171,6 +183,47 @@ async function reopen(page, context, original) {
   expect(actual.boot_id).not.toBe(old.boot_id);
   return returned;
 }
+
+test("an ordinary stale Workspace save cannot overwrite a competing durable generation", async ({ page }) => {
+  test.setTimeout(120_000);
+  const first = await birth(page);
+  const before = await retained(page, first.body_id);
+  // Keep the existing one-page Body ownership lock. Inject a competing
+  // storage publication using a genuine newer Rust foreground snapshot and
+  // an independent IndexedDB connection, not a second owning Workspace.
+  await page.evaluate(async () => {
+    const { bindBrowserRuntimeBridge } = await import(new URL("browser-runtime-bridge.mjs", location.href));
+    const { openBrowserApplicationStorage } = await import(new URL("browser-application-storage.mjs", location.href));
+    const bridge = bindBrowserRuntimeBridge(globalThis.__conduitWorkspace.host.runtime, { context: "generation custody proof" });
+    const current = bridge.workspaceRequest({ action: "Current" }).outputJson;
+    const next = current.evidence.body.workset.plots.find(plot => plot.checked_plot_id !== current.foreground.checked_plot_id);
+    if (!next) throw Error("Expected a second installed foreground");
+    const selected = bridge.workspaceRequest({ action: "SelectPlot", plot: next });
+    if (selected.status < 0) throw Error("Existing Rust selection refused");
+    const snapshot = bridge.workspaceRequest({ action: "Durable" }).outputJson;
+    if (snapshot.foreground.checked_plot_id !== next.checked_plot_id) throw Error("Wrong competing foreground");
+    const db = await new Promise((resolve, reject) => {
+      const open = indexedDB.open("conduit-browser-host-applications", 2);
+      open.onsuccess = () => resolve(open.result); open.onerror = () => reject(open.error);
+    });
+    const records = await new Promise((resolve, reject) => {
+      const get = db.transaction("application-state", "readonly").objectStore("application-state").getAll();
+      get.onsuccess = () => resolve(get.result); get.onerror = () => reject(get.error);
+    });
+    db.close();
+    const record = records.find(record => record.key === "body-session" && JSON.parse(record.value).evidence?.body_id === snapshot.evidence.body_id);
+    const competitor = await openBrowserApplicationStorage(record.applicationIdentity, record.applicationVersion, record.packageDigest, { implementationRegistry: ["browser/indexeddb@1"] });
+    try {
+      const expected = await competitor.readJsonGeneration("body-session");
+      await competitor.compareExchangeJsonBatch("body-session", expected, [{ key: "body-session", value: snapshot }]);
+    } finally { competitor.close(); }
+  });
+  const winner = await retained(page, first.body_id);
+  expect(winner.hash).not.toBe(before.hash);
+  await page.locator("button[data-checked-plot-id]").first().click();
+  await expect(settled(page)).rejects.toThrow("retained JSON changed before publication");
+  expect(await retained(page, first.body_id)).toEqual(winner);
+});
 
 test("ordinary overlapping retained Wake and foreground write acknowledge one committed archive and allow invitation", async ({ page, context }) => {
   test.setTimeout(120_000 + 10 * BROWSER_COLD_PREPARATION_MS);
