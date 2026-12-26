@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile, lstat, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import { fixture } from './helpers/train-fixture.mjs';
+import { legacyArmContractMetadata } from './helpers/legacy-arm-contract-fixture.mjs';
 import { restoreTrainArtifacts } from '../../tools/ci/pipeline/train-restore.mjs';
 import { producerFixture } from './helpers/producer-fixture.mjs';
 
@@ -55,6 +56,7 @@ with zipfile.ZipFile(p['archive'],'w',compression=zipfile.ZIP_DEFLATED) as z:
   const save = () => writeFile(path.join(acquisition, 'acquisition.json'), JSON.stringify(receipt)); await save();
   let refreshes = 0; let finalRun = run;
   const metadata = async endpoint => {
+    const contract = legacyArmContractMetadata(endpoint, f); if (contract) return contract;
     if (endpoint.includes('/actions/artifacts/')) return artifact;
     refreshes++; return refreshes > 1 ? finalRun : run;
   };

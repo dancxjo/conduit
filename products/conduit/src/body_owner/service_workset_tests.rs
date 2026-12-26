@@ -8,6 +8,17 @@ use std::{
 pub(super) const SOURCE: &str = "plot alpha {\n show: face/text(\"Alpha\")\n \"first output\" >> show\n}\nplot beta {\n show: face/text(\"Beta\")\n \"second output\" >> show\n}.";
 
 pub(crate) fn fixture() -> (std::path::PathBuf, Owner) {
+    fixture_with_source(SOURCE)
+}
+
+// A real standing authored Plot is required when a test must observe an
+// active Play after acknowledging Started. The finite two-output fixture
+// may legitimately complete before the controller observes that identity.
+pub(crate) fn standing_fixture() -> (std::path::PathBuf, Owner) {
+    fixture_with_source("plot alpha {\n clock: time/every(2s)\n clock >> face/tick(\"Clock tick\")\n}\nplot beta {\n show: face/text(\"Beta\")\n \"second output\" >> show\n}.")
+}
+
+fn fixture_with_source(source_text: &str) -> (std::path::PathBuf, Owner) {
     let root = std::env::temp_dir().join(super::super::super::fresh_identity(
         "service-workset",
         "resume",
@@ -32,7 +43,7 @@ pub(crate) fn fixture() -> (std::path::PathBuf, Owner) {
         boot_id: "boot/workset-service".into(),
         offer_generation: conduit_core::OfferGeneration(1),
     });
-    let source = crate::plot_source::parse(SOURCE).unwrap();
+    let source = crate::plot_source::parse(source_text).unwrap();
     let a = source.expand_named_for_authoring("alpha").unwrap();
     let b = source.expand_named_for_authoring("beta").unwrap();
     let resident = |plot: &conduit_plot::ExpandedAuthoringPlot| {
@@ -50,8 +61,8 @@ pub(crate) fn fixture() -> (std::path::PathBuf, Owner) {
     let sources = state::WorksetSources::checked(
         owner.session.evidence(),
         vec![
-            (SOURCE.into(), "alpha".into()),
-            (SOURCE.into(), "beta".into()),
+            (source_text.into(), "alpha".into()),
+            (source_text.into(), "beta".into()),
         ],
     )
     .unwrap();

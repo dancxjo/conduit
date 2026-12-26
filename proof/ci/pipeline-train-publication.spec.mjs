@@ -2,14 +2,25 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { lstat, readFile } from 'node:fs/promises';
+import { lstat, readFile, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fixture } from './helpers/train-fixture.mjs';
+import { legacyArmContractMetadata } from './helpers/legacy-arm-contract-fixture.mjs';
 import { stageTrainPublication } from '../../tools/ci/pipeline/train-publication.mjs';
+import { HOSTED_ARM_MARKER, HOSTED_ARM_MARKER_PATH } from '../../tools/ci/pipeline/hosted-arm-proof-contract.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
-async function setup(t, changeProducer = () => {}, ordinary = false) {
+async function setup(t, changeProducer = () => {}, ordinary = false, active = false) {
   const f = await fixture(t); const repository = f.manifest.repository;
+  if (active) {
+    assert.equal(ordinary, true);
+    await mkdir(path.join(f.directory, '.github'));
+    await writeFile(path.join(f.directory, HOSTED_ARM_MARKER_PATH), HOSTED_ARM_MARKER);
+    f.git('add', HOSTED_ARM_MARKER_PATH); f.git('commit', '-m', 'activate ARM proof');
+    f.source = f.git('rev-parse', 'HEAD');
+    f.manifest.tree = f.git('rev-parse', 'HEAD^{tree}');
+    f.observation.run.head_sha = f.source;
+  }
   const repo = { full_name: repository, id: 11 };
   const run = { ...f.observation.run, repository: repo, head_repository: repo, run_attempt: 2 };
   const pushRun = { ...run, id: 555, run_attempt: 1, event: 'push', head_branch: 'dev' };
@@ -46,6 +57,7 @@ sys.stdout.buffer.write(b.getvalue())`;
   const observed = { manifest: f.manifest, run, integrationRun: run.id, runAttempt: run.run_attempt,
     manifestDigest: f.manifest.digest, acceptedSource: f.source, development: f.source };
   const metadata = endpoint => {
+    const contract = legacyArmContractMetadata(endpoint, f); if (contract) return contract;
     if (endpoint.endsWith('/actions/runs/555')) return state.actualPush;
     if (endpoint.endsWith(`/actions/runs/${run.id}`)) return run;
     if (endpoint.includes('/artifacts?')) return { total_count: 1, artifacts: [artifact] };
@@ -112,5 +124,12 @@ for (const [name, alter] of [
 ]) test(`ordinary proof refuses ${name}`, async t => {
   const f = await setup(t, alter, true);
   await assert.rejects(f.stage());
+  await assert.rejects(lstat(path.join(f.directory, 'publication-staging.json')), { code: 'ENOENT' });
+});
+
+test('ordinary publication on actual activated Source refuses x86-only archive before staging publication', async t => {
+  const f = await setup(t, () => {}, true, true);
+  await assert.rejects(f.stage(), /mandatory hosted ARM subproof/);
+  assert.equal(f.state.downloads, 1);
   await assert.rejects(lstat(path.join(f.directory, 'publication-staging.json')), { code: 'ENOENT' });
 });

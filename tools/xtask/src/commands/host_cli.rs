@@ -66,6 +66,16 @@ pub(super) enum HostCommand {
         /// The selected target's SDL runtime SDK must already be available.
         #[arg(long)]
         native_display: bool,
+        /// Optional contained off-device SDK for linux-aarch64. Without it,
+        /// the release requires a real reviewed native Ubuntu Noble ARM64 Host.
+        #[arg(long)]
+        aarch64_sdk: Option<PathBuf>,
+        /// Independently reviewed SHA256 identity of the complete staged SDK.
+        #[arg(long)]
+        aarch64_sdk_sha256: Option<String>,
+        /// Explicit fresh, privately acquired Ubuntu ports Noble signed indices (native ARM64 only).
+        #[arg(long, conflicts_with_all = ["aarch64_sdk", "aarch64_sdk_sha256"])]
+        aarch64_native_apt_lists: Option<PathBuf>,
         /// Exact source identity; defaults to the current Git commit.
         #[arg(long)]
         source_identity: Option<String>,
@@ -361,5 +371,41 @@ mod release_tests {
         };
         assert_eq!(platform, host_release::ReleasePlatform::Linux);
         assert!(!native_display);
+    }
+    #[test]
+    fn native_arm64_signed_index_selection_is_explicit_and_conflicts_with_cross_sdk() {
+        let request = Cli::try_parse_from([
+            "xtask-host",
+            "release",
+            "--platform",
+            "linux-aarch64",
+            "--aarch64-native-apt-lists",
+            "/private/indices",
+        ])
+        .unwrap();
+        let Some(HostCommand::Release {
+            aarch64_native_apt_lists,
+            aarch64_sdk,
+            ..
+        }) = request.host.command
+        else {
+            panic!("expected release")
+        };
+        assert_eq!(
+            aarch64_native_apt_lists.as_deref(),
+            Some(std::path::Path::new("/private/indices"))
+        );
+        assert!(aarch64_sdk.is_none());
+        assert!(Cli::try_parse_from([
+            "xtask-host",
+            "release",
+            "--platform",
+            "linux-aarch64",
+            "--aarch64-native-apt-lists",
+            "/private/indices",
+            "--aarch64-sdk",
+            "/foreign/sdk"
+        ])
+        .is_err());
     }
 }

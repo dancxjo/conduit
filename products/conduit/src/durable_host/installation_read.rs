@@ -159,7 +159,10 @@ fn read(
     Ok(value)
 }
 
-fn read_envelope(path: &Path) -> Result<(Installation, Vec<u8>), String> {
+pub(super) fn read_envelope(path: &Path) -> Result<(Installation, Vec<u8>), String> {
+    super::arm_release::require_no_pending(
+        path.parent().ok_or("installation has no state directory")?,
+    )?;
     let bytes = bounded_read(path, 64 * 1024)?;
     let value: Installation =
         serde_json::from_slice(&bytes).map_err(|error| format!("installation state: {error}"))?;
