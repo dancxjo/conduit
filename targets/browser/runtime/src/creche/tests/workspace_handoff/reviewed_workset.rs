@@ -115,7 +115,7 @@ fn reviewed_revision_seals_complete_private_plan_without_wake_or_adoption() {
 #[test]
 fn actual_greenhouse_reviewed_stage_requested_allocation_census() {
     use crate::owner_face_mask::full_profile_pool::allocation_probe::{
-        live_requested_bytes, measure,
+        live_requested_bytes, measure, measure_reviewed_workset,
     };
     use sha2::{Digest, Sha256};
     std::thread::spawn(|| {
@@ -165,7 +165,7 @@ fn actual_greenhouse_reviewed_stage_requested_allocation_census() {
                 }
             });
             let input_bytes = serde_json::to_vec(&proposal).unwrap().len();
-            let ((stage, plan, held, after_discard), peak, allocations) = measure(|| {
+            let ((stage, plan, held, after_discard), peak, allocations, peak_occupied) = measure_reviewed_workset(|| {
                 // Includes the actual byte ABI serialization/decoding, current
                 // basis, catalog+AST, Plan+Mask, candidate and extent/summary.
                 let (status, prepared) = workspace(proposal);
@@ -193,7 +193,7 @@ fn actual_greenhouse_reviewed_stage_requested_allocation_census() {
             assert_eq!(workspace(serde_json::json!({"action":"Current"})).1, old);
             assert_eq!(workspace(serde_json::json!({"action":"Durable"})).1, old_durable);
             assert!(crate::plot_runner::workspace::require_empty().is_ok());
-            eprintln!("GREENHOUSE_STAGE_REQUESTED_ALLOCATIONS value={value} source_bytes={} input_bytes={input_bytes} peak_bytes={peak} held_bytes={held} after_discard_bytes={after_discard} allocation_calls={allocations} current_durable_baseline_peak_bytes={baseline_peak} current_durable_baseline_calls={baseline_allocations}", source.len());
+            eprintln!("GREENHOUSE_STAGE_REQUESTED_ALLOCATIONS value={value} source_bytes={} input_bytes={input_bytes} peak_bytes={peak} held_bytes={held} after_discard_bytes={after_discard} allocation_calls={allocations} peak_occupied={peak_occupied} current_durable_baseline_peak_bytes={baseline_peak} current_durable_baseline_calls={baseline_allocations}", source.len());
         }
     }).join().unwrap();
 }

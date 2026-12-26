@@ -5,7 +5,14 @@ use std::cell::RefCell;
 // The ordinary catalog planner transiently owns more than 8192 allocations.
 // Allocate this finite table before observation. Keeping its 1MiB inline in
 // native TLS consumes most of an unrelated test thread's normal stack mapping.
-const SLOTS: usize = 65536;
+const SLOTS: usize = 65_536;
+// The actual complete mixed-profile greenhouse stage exhausted all 65,536
+// entries with no duplicate/counter failure. 262,144 is the smallest
+// power of two allowing that demonstrated lower bound (65,537 pointers) at
+// below 50% load. On native64 this is 4MiB diagnostic backing, allocated
+// BEFORE observation; it is not a product allocation, grant or profile.
+// Keep the existing Full Mask default census independently unchanged.
+const REVIEWED_WORKSET_SLOTS: usize = 262_144;
 #[derive(Clone, Copy)]
 struct Entry {
     address: usize,
@@ -24,6 +31,8 @@ struct Probe {
     live: usize,
     peak: usize,
     allocations: usize,
+    occupied: usize,
+    peak_occupied: usize,
     failure: Option<Failure>,
 }
 impl Probe {
@@ -34,6 +43,8 @@ impl Probe {
             live: 0,
             peak: 0,
             allocations: 0,
+            occupied: 0,
+            peak_occupied: 0,
             failure: None,
         }
     }
@@ -75,6 +86,8 @@ impl Probe {
                 self.live = live;
                 self.peak = self.peak.max(self.live);
                 self.allocations = allocations;
+                self.occupied += 1;
+                self.peak_occupied = self.peak_occupied.max(self.occupied);
                 return;
             }
         }
@@ -108,6 +121,7 @@ impl Probe {
             }
             if e.address == address {
                 self.live -= e.bytes;
+                self.occupied -= 1;
                 self.remove_at(index);
                 return;
             }
@@ -188,11 +202,20 @@ unsafe impl GlobalAlloc for Observed {
     }
 }
 pub(crate) fn measure<T>(f: impl FnOnce() -> T) -> (T, usize, usize) {
+    let (result, peak, allocations, _) = measure_bounded(SLOTS, f);
+    (result, peak, allocations)
+}
+
+pub(crate) fn measure_reviewed_workset<T>(f: impl FnOnce() -> T) -> (T, usize, usize, usize) {
+    measure_bounded(REVIEWED_WORKSET_SLOTS, f)
+}
+
+fn measure_bounded<T>(slots: usize, f: impl FnOnce() -> T) -> (T, usize, usize, usize) {
     PROBE.with(|p| {
         let mut p = p.borrow_mut();
         assert!(!p.active);
         p.entries.resize(
-            SLOTS,
+            slots,
             Entry {
                 address: 0,
                 bytes: 0,
@@ -205,6 +228,8 @@ pub(crate) fn measure<T>(f: impl FnOnce() -> T) -> (T, usize, usize) {
         p.live = 0;
         p.peak = 0;
         p.allocations = 0;
+        p.occupied = 0;
+        p.peak_occupied = 0;
         p.failure = None;
         p.active = true;
     });
@@ -213,7 +238,10 @@ pub(crate) fn measure<T>(f: impl FnOnce() -> T) -> (T, usize, usize) {
         let mut p = p.borrow_mut();
         p.active = false;
         p.require_valid();
-        (result, p.peak, p.allocations)
+        let actual = p.entries.iter().filter(|e| e.address != 0).count();
+        assert_eq!(actual, p.occupied);
+        assert!(p.peak_occupied >= actual && p.peak_occupied <= slots);
+        (result, p.peak, p.allocations, p.peak_occupied)
     })
 }
 
@@ -296,6 +324,7 @@ mod tests {
             peak = peak.max(live);
             assert_eq!((p.live, p.peak, p.allocations), (live, peak, calls));
             assert_eq!(p.failure, None);
+            assert_eq!(p.occupied, expected.len());
         }
         // Occupancy limit is still the original fixed table, no silent loss.
         let mut p = small_probe();
@@ -308,6 +337,7 @@ mod tests {
         assert_eq!(p.live, 9);
         p.insert(colliders[2], 3);
         assert_eq!(p.failure, Some(Failure::Full));
+        assert_eq!((p.occupied, p.peak_occupied), (8, 8));
     }
 
     #[test]
