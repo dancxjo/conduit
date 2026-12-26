@@ -5,6 +5,7 @@ pub(crate) use controller::published_todo_test_fixture;
 #[cfg(test)]
 pub(crate) use controller::service_workset_tests::{
     fill_to_last_execution_slot, fixture as service_workset_fixture,
+    standing_fixture as standing_service_workset_fixture,
 };
 #[cfg(unix)]
 pub(crate) use controller::SelectedMcpActionGrant;
