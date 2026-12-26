@@ -97,7 +97,7 @@ async function archivedFixture(t, variation) {
     }
   }
   await writeFile(path.join(installer, 'linux-aarch64-build.json'), JSON.stringify(f.abi));
-  const common = ['conduit-linux-aarch64', 'linux-aarch64-build.json', 'install-linux-aarch64.sh', 'install-linux-aarch64.py',
+  const common = ['conduit-linux-aarch64', 'linux-aarch64-build.json', 'install-linux-aarch64.sh', 'install-linux-aarch64.py', 'install-linux-aarch64.md',
     'linux-aarch64-noble.InRelease', 'linux-aarch64-noble-updates.InRelease', 'linux-aarch64-noble-security.InRelease'];
   for (const name of common.slice(2)) await writeFile(path.join(installer, name), `inert fixture ${name}`);
   for (const profile of f.abi.profiles) {
@@ -108,6 +108,7 @@ async function archivedFixture(t, variation) {
     }
     if (variation === 'omitted-installer') files.splice(2, 1);
     if (variation === 'omitted-python-preflight') files.splice(3, 1);
+    if (variation === 'omitted-install-doc') files.splice(4, 1);
     if (variation === 'substituted-image') files.at(-1).sha256 = `sha256:${'0'.repeat(64)}`;
     const bundleHash = createHash('sha256').update('conduit.release/host-bundle-content@1\0');
     for (const file of files) bundleHash.update(file.path).update('\0').update(file.sha256).update('\n');
@@ -172,7 +173,7 @@ test('real nested restoration refuses expired artifact after otherwise valid dec
 });
 
 for (const [variation, expected] of [['wrong-board', /wrong board manifest/],
-  ['omitted-installer', /required files/], ['omitted-python-preflight', /required files/],
+  ['omitted-installer', /required files/], ['omitted-python-preflight', /required files/], ['omitted-install-doc', /required files/],
   ['substituted-image', /differs from sealed product bytes/]]) {
   test(`authentic nested ZIP refuses ${variation} despite valid outer archive digest`, async t => {
     const f = await archivedFixture(t, variation);

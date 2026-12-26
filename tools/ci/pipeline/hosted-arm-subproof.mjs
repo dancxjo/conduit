@@ -92,7 +92,7 @@ export function validateHostedArmProduct({ producer, abi, receipt, run, source, 
 
 
 export function validateHostedArmBoardManifest({ manifest, profile, receipt, source }) {
-  const required = ['conduit-linux-aarch64', 'linux-aarch64-build.json', 'install-linux-aarch64.sh', 'install-linux-aarch64.py',
+  const required = ['conduit-linux-aarch64', 'linux-aarch64-build.json', 'install-linux-aarch64.sh', 'install-linux-aarch64.py', 'install-linux-aarch64.md',
     'linux-aarch64-noble.InRelease', 'linux-aarch64-noble-updates.InRelease', 'linux-aarch64-noble-security.InRelease',
     profile.profile_artifact, profile.image_artifact];
   if (manifest?.schema !== 'conduit.release/host-bundle@1' || manifest.target_id !== profile.target_id ||
