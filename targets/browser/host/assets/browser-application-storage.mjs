@@ -173,7 +173,7 @@ export async function openBrowserApplicationStorage(applicationIdentity, applica
     return record;
   }
 
-  async function readJson(key) {
+  async function readJsonRecord(key) {
     const record = await readRecord(key);
     if (!record) return null;
     if (record.encoding !== undefined && record.encoding !== "json") {
@@ -182,11 +182,26 @@ export async function openBrowserApplicationStorage(applicationIdentity, applica
     if (!validStoredValue(record)) {
       refuse("CorruptRecord", "application storage JSON value is malformed");
     }
+    return record;
+  }
+
+  async function readJson(key) {
+    const record = await readJsonRecord(key);
+    if (!record) return null;
     try {
       return JSON.parse(record.value);
     } catch {
       refuse("CorruptRecord", "application storage record is malformed");
     }
+  }
+
+  // Exact retained representation, not re-stringified JSON. Null is absence.
+  async function readJsonGeneration(key) {
+    const record = await readJsonRecord(key);
+    if (!record) return null;
+    try { JSON.parse(record.value); }
+    catch { refuse("CorruptRecord", "application storage record is malformed"); }
+    return record.value;
   }
 
   async function writeValue(key, encoding, value, valueBytes, immutable = false, expected) {
@@ -273,6 +288,23 @@ export async function openBrowserApplicationStorage(applicationIdentity, applica
   // Commit related evidence records as one crash-safe storage transition.
   // Immutable entries are idempotent only when their exact bytes already exist.
   async function writeJsonBatch(entries) {
+    return writeJsonBatchChecked(entries);
+  }
+
+  // A storage realization primitive only, not permission to adopt a workset.
+  // The caller owns the staged revision and ensures its semantic generation advances.
+  async function compareExchangeJsonBatch(key, expected, entries) {
+    exactText(key, "application storage key", MAXIMUM_KEY_BYTES);
+    if (expected !== null) {
+      if (typeof expected !== "string") refuse("ValueEncoding", "expected JSON generation must be exact text or null");
+      if (encoder.encode(expected).length > MAXIMUM_VALUE_BYTES) refuse("ValueBound", "expected generation exceeds its admitted bound");
+      try { JSON.parse(expected); }
+      catch { refuse("ValueEncoding", "expected generation is not JSON"); }
+    }
+    return writeJsonBatchChecked(entries, { key, expected });
+  }
+
+  async function writeJsonBatchChecked(entries, comparison) {
     requireCurrent();
     if (!Array.isArray(entries) || entries.length < 1 || entries.length > MAXIMUM_RECORDS) refuse("AdmissionBound", "application storage batch is outside its admitted bound");
     const prepared = entries.map(({ key, value, immutable = false }) => {
@@ -286,6 +318,7 @@ export async function openBrowserApplicationStorage(applicationIdentity, applica
       return { key, encoded, valueBytes, immutable: immutable === true };
     });
     if (new Set(prepared.map(entry => entry.key)).size !== prepared.length) refuse("DuplicateKey", "application storage batch repeats a key");
+    if (comparison && !prepared.some(entry => entry.key === comparison.key)) refuse("AdmissionBound", "compared generation must be replaced in the batch");
     const transaction = database.transaction(STORE_NAME, "readwrite");
     const store = transaction.objectStore(STORE_NAME);
     const hostRecords = await requestResult(store.getAll(null, MAXIMUM_HOST_RECORDS + 1));
@@ -296,6 +329,22 @@ export async function openBrowserApplicationStorage(applicationIdentity, applica
     }
     const records = hostRecords.filter(record => record.applicationIdentity === applicationIdentity);
     const next = new Map(records.map(record => [record.identity, record]));
+    // The same readwrite transaction observes and replaces the generation.
+    // No read outside this transaction authorizes the following archive writes.
+    if (comparison) {
+      const current = next.get(prefix + comparison.key);
+      if (!current && records.some(record => record.key === comparison.key)) {
+        transaction.abort(); refuse("VersionMismatch", "retained application storage has an incompatible state version");
+      }
+      if (current && current.encoding !== undefined && current.encoding !== "json") {
+        transaction.abort(); refuse("ValueKindMismatch", "application storage value is not JSON");
+      }
+      if (current && current.immutable === true) {
+        transaction.abort(); refuse("PublishedImmutable", "published application bytes cannot be replaced");
+      }
+      const matches = comparison.expected === null ? !current : current?.value === comparison.expected;
+      if (!matches) { transaction.abort(); refuse("StaleGeneration", "retained JSON changed before publication"); }
+    }
     for (const entry of prepared) {
       const identity = prefix + entry.key;
       const current = next.get(identity);
@@ -407,8 +456,10 @@ export async function openBrowserApplicationStorage(applicationIdentity, applica
     }),
     durability,
     readJson,
+    readJsonGeneration,
     writeJson,
     writeJsonBatch,
+    compareExchangeJsonBatch,
     readBytes,
     writeBytes,
     publishBytes,
