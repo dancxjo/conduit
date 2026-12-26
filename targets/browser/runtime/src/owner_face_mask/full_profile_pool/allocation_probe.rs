@@ -25,6 +25,50 @@ enum Failure {
     LiveExtentOverflow,
     AllocationCountOverflow,
 }
+/// Diagnostic scope only. The recorded maxima are absolute live requested
+/// extents of ONE continuous census, not separate peaks to add/subtract.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(usize)]
+pub(crate) enum WorksetPhase {
+    Boundary,
+    BasisEdit,
+    OldInventory,
+    CandidateInventory,
+    HostOffers,
+    PlotCatalog,
+    PlotExpansion,
+    PlotPlanning,
+    MaskPlanning,
+    BodySeal,
+    RetainedExtent,
+    Summary,
+}
+
+impl WorksetPhase {
+    const ALL: [Self; 12] = [
+        Self::Boundary,
+        Self::BasisEdit,
+        Self::OldInventory,
+        Self::CandidateInventory,
+        Self::HostOffers,
+        Self::PlotCatalog,
+        Self::PlotExpansion,
+        Self::PlotPlanning,
+        Self::MaskPlanning,
+        Self::BodySeal,
+        Self::RetainedExtent,
+        Self::Summary,
+    ];
+}
+
+#[derive(Clone, Copy, Default)]
+struct PhaseExtent {
+    entries: usize,
+    allocations: usize,
+    largest_live: usize,
+    largest_occupied: usize,
+}
+
 struct Probe {
     active: bool,
     entries: Vec<Entry>,
@@ -34,6 +78,9 @@ struct Probe {
     occupied: usize,
     peak_occupied: usize,
     failure: Option<Failure>,
+    phase: WorksetPhase,
+    peak_phase: WorksetPhase,
+    phase_extents: [PhaseExtent; WorksetPhase::ALL.len()],
 }
 impl Probe {
     const fn new() -> Self {
@@ -46,6 +93,14 @@ impl Probe {
             occupied: 0,
             peak_occupied: 0,
             failure: None,
+            phase: WorksetPhase::Boundary,
+            peak_phase: WorksetPhase::Boundary,
+            phase_extents: [PhaseExtent {
+                entries: 0,
+                allocations: 0,
+                largest_live: 0,
+                largest_occupied: 0,
+            }; WorksetPhase::ALL.len()],
         }
     }
     // Mix pointer bits before mapping to the fixed power-of-two table.
@@ -84,14 +139,34 @@ impl Probe {
                 };
                 *e = Entry { address, bytes };
                 self.live = live;
-                self.peak = self.peak.max(self.live);
+                if self.live > self.peak {
+                    self.peak = self.live;
+                    self.peak_phase = self.phase;
+                }
                 self.allocations = allocations;
                 self.occupied += 1;
                 self.peak_occupied = self.peak_occupied.max(self.occupied);
+                let extent = &mut self.phase_extents[self.phase as usize];
+                extent.allocations += 1;
+                self.observe_phase_extent();
                 return;
             }
         }
         self.failure = Some(Failure::Full);
+    }
+
+    fn observe_phase_extent(&mut self) {
+        let extent = &mut self.phase_extents[self.phase as usize];
+        extent.largest_live = extent.largest_live.max(self.live);
+        extent.largest_occupied = extent.largest_occupied.max(self.occupied);
+    }
+
+    fn enter_phase(&mut self, phase: WorksetPhase) -> WorksetPhase {
+        let previous = self.phase;
+        self.phase = phase;
+        self.phase_extents[phase as usize].entries += 1;
+        self.observe_phase_extent();
+        previous
     }
 
     fn require_valid(&self) {
@@ -166,6 +241,55 @@ fn record(f: impl FnOnce(&mut Probe)) {
         }
     });
 }
+/// Stack-scoped phase markers never allocate, retain a Source, change
+/// the observed allocator, or reset a census. No action outside a census.
+pub(crate) struct PhaseGuard(Option<WorksetPhase>);
+pub(crate) fn workset_phase(phase: WorksetPhase) -> PhaseGuard {
+    let mut previous = None;
+    record(|probe| previous = Some(probe.enter_phase(phase)));
+    PhaseGuard(previous)
+}
+impl Drop for PhaseGuard {
+    fn drop(&mut self) {
+        if let Some(previous) = self.0 {
+            record(|probe| {
+                probe.enter_phase(previous);
+            });
+        }
+    }
+}
+
+/// Print after measurement has stopped: observer formatting itself is not
+/// counted. Peak is the actual phase that first achieved the aggregate peak.
+pub(crate) fn report_workset_phases(label: &str) {
+    let (peak, phase, extents) = PROBE.with(|probe| {
+        let probe = probe.borrow();
+        assert!(!probe.active);
+        probe.require_valid();
+        assert_eq!(
+            probe
+                .phase_extents
+                .iter()
+                .map(|entry| entry.largest_live)
+                .max(),
+            Some(probe.peak)
+        );
+        assert_eq!(
+            probe
+                .phase_extents
+                .iter()
+                .map(|entry| entry.allocations)
+                .sum::<usize>(),
+            probe.allocations
+        );
+        (probe.peak, probe.peak_phase, probe.phase_extents)
+    });
+    eprintln!("WORKSET_PHASE_CENSUS {label} aggregate_peak={peak} peak_phase={phase:?}");
+    for (phase, entry) in WorksetPhase::ALL.into_iter().zip(extents) {
+        eprintln!("WORKSET_PHASE {phase:?} entries={} allocation_calls={} max_live_bytes={} max_live_pointers={}",entry.entries,entry.allocations,entry.largest_live,entry.largest_occupied);
+    }
+}
+
 struct Observed;
 #[global_allocator]
 static ALLOCATOR: Observed = Observed;
@@ -231,6 +355,9 @@ fn measure_bounded<T>(slots: usize, f: impl FnOnce() -> T) -> (T, usize, usize, 
         p.occupied = 0;
         p.peak_occupied = 0;
         p.failure = None;
+        p.phase = WorksetPhase::Boundary;
+        p.peak_phase = WorksetPhase::Boundary;
+        p.phase_extents.fill(PhaseExtent::default());
         p.active = true;
     });
     let result = f();
@@ -374,6 +501,41 @@ mod tests {
         assert_eq!(
             pressure.entries.iter().filter(|e| e.address != 0).count(),
             8
+        );
+    }
+
+    #[test]
+    fn requested_census_phases_share_one_continuous_high_water() {
+        let mut p = small_probe();
+        p.insert(16, 100);
+        let prior = p.enter_phase(WorksetPhase::OldInventory);
+        p.insert(32, 200);
+        p.enter_phase(WorksetPhase::CandidateInventory);
+        p.remove(16);
+        p.insert(48, 150);
+        p.enter_phase(prior);
+        p.remove(32);
+        assert_eq!(p.peak_phase, WorksetPhase::CandidateInventory);
+        assert_eq!(p.peak, 350);
+        assert_eq!(p.live, 150);
+        assert_eq!(
+            p.phase_extents[WorksetPhase::OldInventory as usize].largest_live,
+            300
+        );
+        assert_eq!(
+            p.phase_extents[WorksetPhase::CandidateInventory as usize].largest_live,
+            350
+        );
+        assert_eq!(
+            p.phase_extents[WorksetPhase::Boundary as usize].largest_live,
+            350
+        );
+        assert_eq!(
+            p.phase_extents
+                .iter()
+                .map(|entry| entry.allocations)
+                .sum::<usize>(),
+            3
         );
     }
 

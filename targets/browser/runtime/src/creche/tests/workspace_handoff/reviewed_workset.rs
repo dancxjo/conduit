@@ -133,7 +133,7 @@ fn greenhouse_humidity_source(value: u32) -> String {
 #[test]
 fn actual_greenhouse_reviewed_stage_requested_allocation_census() {
     use crate::owner_face_mask::full_profile_pool::allocation_probe::{
-        live_requested_bytes, measure, measure_reviewed_workset,
+        live_requested_bytes, measure, measure_reviewed_workset, report_workset_phases,
     };
     use sha2::{Digest, Sha256};
     std::thread::spawn(|| {
@@ -195,6 +195,7 @@ fn actual_greenhouse_reviewed_stage_requested_allocation_census() {
                 let after_discard = live_requested_bytes();
                 (stage, plan, held, after_discard)
             });
+            report_workset_phases(if value == 500_000 { "greenhouse-install-50" } else { "greenhouse-install-65" });
             assert!(allocations > 0 && peak >= held && held > after_discard);
             assert_ne!(prior_stage.as_ref(), Some(&stage));
             assert_ne!(prior_plan.as_ref(), Some(&plan));
@@ -276,7 +277,7 @@ fn exact_checked_primitive_workset_matches_full_back_reference_plan_bytes() {
 #[test]
 fn same_entry_greenhouse_revision_retains_exact_source_for_private_recovery() {
     use crate::owner_face_mask::full_profile_pool::allocation_probe::{
-        live_requested_bytes, measure_reviewed_workset,
+        live_requested_bytes, measure_reviewed_workset, report_workset_phases,
     };
     use crate::workspace_runtime::{plan_decoded_candidate_for_test, prepared_generation_for_test};
     use sha2::{Digest, Sha256};
@@ -361,6 +362,7 @@ fn same_entry_greenhouse_revision_retains_exact_source_for_private_recovery() {
             let held=live_requested_bytes();
             (prepared,held)
         });
+        report_workset_phases("greenhouse-same-entry-50-to-65");
         eprintln!("GREENHOUSE_SAME_ENTRY_REPLACE_REQUESTED_ALLOCATIONS old_source_bytes={} candidate_source_bytes={} peak_bytes={peak} held_including_returned_summary_bytes={held} allocation_calls={calls} peak_occupied={peak_occupied}",current_source.len(),candidate_source.len());
         assert_eq!(prepared["disposition"],"conditional-plan-only");
         assert_eq!(prepared["candidate_revision"],born.workload_revision+2);
@@ -381,7 +383,11 @@ fn same_entry_greenhouse_revision_retains_exact_source_for_private_recovery() {
         // this same ordinary planning path, then compare the normal checked
         // reference Plan including Body/Mask sealing at the same Boot.
         let (recovered,plans,sealed)=plan_decoded_candidate_for_test(&bytes,&host.host_id,&host.boot_id,std::slice::from_ref(&host),false).unwrap();
-        let reference=crate::creche::plan_workspace_plots(recovered.evidence(),&candidate_source,std::slice::from_ref(&host),&host.host_id,&host.boot_id,&[],crate::creche::PlanningAuthority::default()).unwrap();
+        let (reference, reference_peak, reference_calls, reference_pointers) = measure_reviewed_workset(|| {
+            crate::creche::plan_workspace_plots(recovered.evidence(),&candidate_source,std::slice::from_ref(&host),&host.host_id,&host.boot_id,&[],crate::creche::PlanningAuthority::default()).unwrap()
+        });
+        report_workset_phases("greenhouse-independent-normal-plan");
+        eprintln!("GREENHOUSE_ORDINARY_REFERENCE_PLAN_REQUESTED_ALLOCATIONS peak_bytes={reference_peak} allocation_calls={reference_calls} peak_pointers={reference_pointers}");
         assert_eq!(serde_json::to_vec(&plans).unwrap(),serde_json::to_vec(&reference).unwrap());
         assert_eq!(sealed.plan_id.as_str(),prepared["prospective_body_plan_id"].as_str().unwrap());
 

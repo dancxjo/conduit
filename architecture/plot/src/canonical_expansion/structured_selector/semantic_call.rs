@@ -207,7 +207,6 @@ fn expand_argument_expression(
     let expected_type = crate::CheckedExpressionType::Semantic(expected_kind.clone());
     let semantic_kinds = catalog
         .canonical_kinds()
-        .values()
         .cloned()
         .map(|kind| (kind.kind_id.as_str().to_string(), kind))
         .collect::<BTreeMap<_, _>>();
