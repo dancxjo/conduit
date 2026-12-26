@@ -57,14 +57,16 @@ setBrowserSdkErrors({ PlanRefusalError, ResourceLossError, InvalidLifecycleError
 
 /** Validate the finite installed-executor disclosure without acquiring a Body. */
 export function checkedBrowserExecutionCapabilities(value) {
-  // The installed runtime discloses 130 executors, including PCM filtering and
-  // the typed document editor. A scoped Stem offer adds one. Membership is separate.
-  const maximumExecutionCapabilities = 130 + 1;
+  // Match the admitted Candidate capability envelope (architecture/body/src/candidate.rs);
+  // additionally disclose the one local-only buffered PCM realization outside discovery.
+  // This inventory is support, not an admitted offer or resource grant.
+  const maximumExecutionCapabilities = 147 + 1;
   if (value?.schema !== "conduit.browser/body-capabilities@1"
       || !Array.isArray(value.capability_ids)
       || value.capability_ids.length > maximumExecutionCapabilities
       || value.capability_ids.some(identity => typeof identity !== "string"
-        || identity.length < 1 || identity.length > 256)) {
+        || identity.length < 1 || identity.length > 256)
+      || new Set(value.capability_ids).size !== value.capability_ids.length) {
     throw new Error("invalid external Body execution capabilities");
   }
   return Object.freeze([...value.capability_ids]);

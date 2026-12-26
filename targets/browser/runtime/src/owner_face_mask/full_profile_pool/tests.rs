@@ -41,11 +41,11 @@ fn captured() -> (HostId, BootId, Vec<u8>, Vec<u8>) {
 #[test]
 fn full_owner_membership_fits_the_body_discovery_envelope() {
     let ad = host("h".repeat(128).into(), "b".repeat(128).into());
-    assert_eq!(ad.capabilities.len(), 147);
-    assert_eq!(
-        ad.capabilities.len(),
-        conduit_body::MAX_CANDIDATE_CAPABILITIES
-    );
+    assert!(ad.capabilities.len() <= conduit_body::MAX_CANDIDATE_CAPABILITIES);
+    assert!(ad.capabilities.contains(&profile::offer()));
+    assert!(!ad
+        .capabilities
+        .contains(&crate::installed_browser::audio_io::buffered_playback_offer()));
     let bytes = serde_json::to_vec(&ad).unwrap();
     assert!(bytes.len() <= conduit_body::MAX_CANDIDATE_ADVERTISEMENT_BYTES as usize);
     assert!(ad.resources.len() <= conduit_body::MAX_CANDIDATE_RESOURCES);

@@ -208,8 +208,11 @@ test("Pocket Theremin plays continuous two-axis PCM on the browser host", async 
   const sustained = await page.evaluate(({ start, end }) => globalThis.__thereminAudio.starts.slice(start + 1, end), { start: stationaryStart, end: highPitchEnd });
   expect(sustained.length).toBeGreaterThanOrEqual(750);
   for (let index = 1; index < sustained.length; index += 1) {
-    expect(sustained[index].when).toBeCloseTo(sustained[index - 1].when + sustained[index - 1].duration, 8);
-    expect(sustained[index].when - sustained[index].scheduledAt).toBeLessThanOrEqual(sustained[index].duration * 2);
+    expect(sustained[index].when, JSON.stringify({ previous: sustained[index - 1], next: sustained[index] })).toBeCloseTo(sustained[index - 1].when + sustained[index - 1].duration, 8);
+    // Opt-in six-source admitted render profile: startup lead 210ms,
+    // maximum buffered horizon (including this block) 465ms.
+    expect(sustained[index].when - sustained[index].scheduledAt).toBeGreaterThanOrEqual(0);
+    expect(sustained[index].when + sustained[index].duration - sustained[index].scheduledAt).toBeLessThanOrEqual(0.465);
   }
   const audio = await page.evaluate(() => globalThis.__thereminAudio);
   expect(audio.blocks.every(block => block.channels === 1 && block.frames === 2000 && block.sampleRate === 48000)).toBe(true);

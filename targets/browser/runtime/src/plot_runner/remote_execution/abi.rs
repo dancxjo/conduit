@@ -426,6 +426,14 @@ pub extern "C" fn conduit_browser_remote_drive() -> i32 {
                             "maximum_gain_millionths".into(),
                             crate::installed_browser::audio_io::MAXIMUM_SAFE_GAIN_MILLIONTHS.into(),
                         );
+                        if placement.implementation_id.as_str()
+                            == crate::installed_browser::audio_io::BUFFERED_PLAY_IMPLEMENTATION
+                        {
+                            object.insert(
+                                "render_profile".into(),
+                                crate::installed_browser::audio_io::BUFFERED_PLAY_PROFILE.into(),
+                            );
+                        }
                         if let Some(frame) = frame {
                             object.insert("frame_hex".into(), hex_bytes(frame).into());
                         }
@@ -438,7 +446,7 @@ pub extern "C" fn conduit_browser_remote_drive() -> i32 {
                         object.insert("effect_kind".into(), "clock-observation".into());
                     }
                     BrowserHostEffect::WallpaperClock => {
-                        return Err("wallpaper requires its prepared local Body Host".into())
+                        return Err("wallpaper requires its prepared local Body Host".into());
                     }
                     BrowserHostEffect::CivilClockObservation => {
                         object.insert("effect_kind".into(), "civil-clock-observation".into());
@@ -465,7 +473,7 @@ pub extern "C" fn conduit_browser_remote_drive() -> i32 {
                         object.insert("effect_kind".into(), "button-transition".into());
                     }
                     BrowserHostEffect::BodyState => {
-                        return Err("document storage requires the local Body owner".into())
+                        return Err("document storage requires the local Body owner".into());
                     }
                     BrowserHostEffect::TextEditor(document) => {
                         object.insert("effect_kind".into(), "text-editor".into());
@@ -478,7 +486,7 @@ pub extern "C" fn conduit_browser_remote_drive() -> i32 {
                         object.insert("effect_kind".into(), "application-event".into());
                     }
                     BrowserHostEffect::StemPrepare => {
-                        return Err("Stem requires the actual local Body owner".into())
+                        return Err("Stem requires the actual local Body owner".into());
                     }
                     BrowserHostEffect::TutorialPresenterRequest => {
                         object.insert("effect_kind".into(), "tutorial-presenter-request".into());

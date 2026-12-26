@@ -32,11 +32,23 @@ impl StdHost {
     ) -> Result<(), String> {
         let routed_marker = conduit_core::numerical_consumer_demand_profile();
         let has_consumer=plot.gears.iter().any(|gear|gear.semantic_contract.laws.iter().any(|law|matches!(law,conduit_core::KindSemanticLaw::RealizationRequirement{property_profile,..} if *property_profile==routed_marker)));
+        let mut alternatives = None;
         let routed = if has_consumer {
             plot.validate_expansion()
                 .map_err(|why| format!("numeric consumer Source identity: {why}"))?;
-            conduit_planner::resolve_numerical_consumers(&plot.gears, &plot.connections)
-                .map_err(|why| why.to_string())?
+            match conduit_planner::resolve_numerical_consumers(&plot.gears, &plot.connections) {
+                Ok(routed) => routed,
+                Err(why) => {
+                    if each.is_none() {
+                        alternatives = conduit_planner::closed_numerical_alternatives(plot)
+                            .map_err(|e| e.to_string())?;
+                    }
+                    if alternatives.is_none() {
+                        return Err(why.to_string());
+                    }
+                    std::collections::BTreeMap::new()
+                }
+            }
         } else {
             std::collections::BTreeMap::new()
         };
@@ -160,9 +172,30 @@ impl StdHost {
                 .get(&gear.gear_id)
                 .map(|r| r.policy())
                 .unwrap_or(&demand);
-            advertisement
-                .capabilities
-                .extend(installed_std::numerical_offers(&request, cumulative)?);
+            let offers = if let Some(alternative) = alternatives
+                .as_ref()
+                .filter(|scope| scope.producer() == &gear.gear_id)
+            {
+                prepare_closed_alternative_offers(&request, alternative)?
+            } else {
+                match installed_std::numerical_offers(&request, cumulative) {
+                    Ok(offers) => offers,
+                    Err(why) => {
+                        if each.is_some() {
+                            return Err(why);
+                        }
+                        let Some(alternative) =
+                            conduit_planner::closed_numerical_alternatives(plot)
+                                .map_err(|e| e.to_string())?
+                                .filter(|scope| scope.producer() == &gear.gear_id)
+                        else {
+                            return Err(why);
+                        };
+                        prepare_closed_alternative_offers(&request, &alternative)?
+                    }
+                }
+            };
+            advertisement.capabilities.extend(offers);
         }
         for gear in ieee_gears {
             conduit_semantic_catalog::ieee_binary64_configuration(
@@ -230,6 +263,39 @@ impl StdHost {
     }
 }
 
+// Deduplicate canonical equal offers, refuse incompatible IDs and bound the
+// aggregate number before retaining the candidate batch.
+fn prepare_closed_alternative_offers(
+    request: &conduit_core::NumericalRealizationRequest,
+    scope: &conduit_planner::ClosedNumericalAlternatives,
+) -> Result<Vec<conduit_core::CapabilityOffer>, String> {
+    let mut offers: Vec<conduit_core::CapabilityOffer> = Vec::new();
+    let mut verified_policies = Vec::new();
+    for (endpoints, demand) in scope.demands() {
+        if verified_policies.contains(&demand.policy()) {
+            continue;
+        }
+        verified_policies.push(demand.policy());
+        let candidates = installed_std::numerical_offers(request, demand.policy())
+            .map_err(|why| format!("numeric consumer '{}': {why}", endpoints.2.as_str()))?;
+        for candidate in candidates {
+            if let Some(prior) = offers
+                .iter()
+                .find(|prior| prior.capability_id == candidate.capability_id)
+            {
+                if prior != &candidate {
+                    return Err("conflicting numerical alternative offer identity".into());
+                }
+            } else {
+                if offers.len() >= 32 {
+                    return Err("numerical alternative offer capacity".into());
+                }
+                offers.push(candidate);
+            }
+        }
+    }
+    Ok(offers)
+}
 #[cfg(test)]
 #[path = "numerical_host/preparation_cost_tests.rs"]
 mod preparation_cost_tests;

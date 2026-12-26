@@ -115,10 +115,10 @@ pub(super) fn prepare_operations_with_native(
                 .any(|gear| gear.placement_id == node.placement_id && frame.matches(gear))
         }) {
             operations[usize::from(node.node.0)] = InstalledBack::HostedFrame(frame.prepare());
-        } else if let Some(scope) =
-            closed_numerical.filter(|scope| scope.placement_id() == &node.placement_id)
+        } else if let Some(driver) =
+            closed_numerical.and_then(|scope| scope.fresh_driver(&node.placement_id))
         {
-            operations[usize::from(node.node.0)] = scope.fresh_driver();
+            operations[usize::from(node.node.0)] = driver;
         } else {
             operations[usize::from(node.node.0)] =
                 prepare_ordinary_operation(fragment, &node.placement_id, values)?;

@@ -71,7 +71,7 @@ fn phone_theremin_checks_with_exact_two_axis_browser_realizations() {
     let required = &inventory.plots[0].required_kinds;
     for kind in [
         "input/pointer-source",
-        "audio/continuous-play",
+        "audio/buffered-continuous-play",
         "pocket-theremin",
     ] {
         assert!(required.iter().any(|required| required == kind), "{kind}");
@@ -117,6 +117,36 @@ fn phone_theremin_checks_with_exact_two_axis_browser_realizations() {
         &backs,
     )
     .unwrap();
+    let scoped = crate::installed_browser::audio_io::buffered_playback_offer();
+    assert!(host.capabilities.contains(&scoped));
+    let ordinary =
+        crate::installed_browser::advertisement(host.host_id.clone(), host.boot_id.clone());
+    assert!(!ordinary.capabilities.contains(&scoped));
+    assert!(
+        !ordinary
+            .resources
+            .iter()
+            .any(|r| r.class_id.as_str()
+                == crate::installed_browser::audio_io::BUFFERED_PLAY_RESOURCE)
+    );
+    let mut without_audio = ordinary.clone();
+    without_audio
+        .capabilities
+        .retain(|c| c.kind_id.as_str() != conduit_semantic_catalog::AUDIO_CONTINUOUS_PLAY_KIND);
+    assert!(
+        crate::installed_browser::audio_io::admit_buffered_render_for_expanded(
+            &mut without_audio,
+            &expanded
+        )
+        .is_err()
+    );
+    let mut local = ordinary;
+    crate::installed_browser::audio_io::admit_buffered_render_for_expanded(&mut local, &expanded)
+        .unwrap();
+    let once = local.clone();
+    crate::installed_browser::audio_io::admit_buffered_render_for_expanded(&mut local, &expanded)
+        .unwrap();
+    assert_eq!(local, once);
     let hosts = [host.clone()];
     let placements = conduit_planner::default_expanded_placements(&expanded, &hosts).unwrap();
     super::review::queue_plan::plan(

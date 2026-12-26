@@ -33,6 +33,9 @@ pub const MUSIC_PLAY_KIND: &str = "music/play";
 pub const MUSIC_SYNTH_KIND: &str = "music/synth";
 pub const AUDIO_PLAY_KIND: &str = "audio/play";
 pub const AUDIO_CONTINUOUS_PLAY_KIND: &str = "audio/continuous-play";
+pub const AUDIO_BUFFERED_CONTINUOUS_PLAY_KIND: &str = "audio/buffered-continuous-play";
+pub const AUDIO_BUFFERED_CONTINUOUS_PLAY_REVISION: &str =
+    "conduit.std/audio-buffered-continuous-play@1";
 pub const AUDIO_CONTINUOUS_PLAY_REVISION: &str = "conduit.std/audio-continuous-play@1";
 pub const AUDIO_TONE_KIND: &str = "audio/tone";
 pub const AUDIO_TONE_REVISION: &str = "conduit.std/audio-tone@1";
@@ -399,7 +402,7 @@ pub fn stream_semantics(kind: &str) -> Option<StreamSemantics> {
             CancellationDisposition::CancelAndReleaseFiniteState,
             SoundTerminalBehavior::CompletesWhenInputsClose,
         ),
-        AUDIO_CONTINUOUS_PLAY_KIND => (
+        AUDIO_CONTINUOUS_PLAY_KIND | AUDIO_BUFFERED_CONTINUOUS_PLAY_KIND => (
             2,
             2 * (conduit_audio::MAXIMUM_PCM_FRAME_BYTES + PCM_FRAME_HEADER_ENCODED_LEN as u32),
             0,

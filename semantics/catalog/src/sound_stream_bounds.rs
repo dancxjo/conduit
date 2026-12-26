@@ -43,10 +43,23 @@ pub fn audio_continuous_play_contract() -> StandardKindContract {
         CapabilityLimits {
             max_active_instances: 1,
             max_queue_items: 2,
-            max_queue_bytes: 2 * (conduit_audio::MAXIMUM_PCM_FRAME_BYTES + PCM_FRAME_HEADER_ENCODED_LEN as u32),
+            max_queue_bytes: 2
+                * (conduit_audio::MAXIMUM_PCM_FRAME_BYTES + PCM_FRAME_HEADER_ENCODED_LEN as u32),
         },
     );
     contract.inputs[0].temporal = PortTemporal::Flow { closes: true };
+    contract
+}
+
+/// Opt-in render-clock buffering. The portable Cord bound remains two
+/// items; the selected realization independently reserves decoded storage,
+/// startup lead and an explicit maximum render horizon.
+pub fn audio_buffered_continuous_play_contract() -> StandardKindContract {
+    let mut contract = audio_continuous_play_contract();
+    contract.kind_id = kind_id(AUDIO_BUFFERED_CONTINUOUS_PLAY_KIND);
+    contract.plain_name = "Play buffered continuous audio".into();
+    contract.summary = "Play a bounded continuous PCM stream with an explicitly selected render-clock buffer; refuse an underrun instead of silently inserting or dropping audio.".into();
+    contract.example = "play: audio/buffered-continuous-play".into();
     contract
 }
 

@@ -43,6 +43,8 @@ pub(in crate::plot_runner) struct TourAudioIoEffect {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(in crate::plot_runner) frame_hex: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub(in crate::plot_runner) render_profile: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(in crate::plot_runner) source_interaction: Option<SourceInteractionEvidence>,
 }
 

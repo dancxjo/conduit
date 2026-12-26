@@ -131,7 +131,7 @@ pub(super) fn bundle_workspace_catalog(root: &Path, output: &Path) -> Result<(),
             unavailable_hint: plot
                 .browser_safe_not_applicable
                 .as_deref()
-                .unwrap_or("The current admitted hosts and Bases cannot realize this plot."),
+                .unwrap_or("No current admitted Host/Base realization."),
             graceful_fallback,
         });
     }

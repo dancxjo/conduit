@@ -253,6 +253,14 @@ fn catalog_plot_plan(
             &document, &plot.name, &profile, &backs,
         )
         .map_err(|error| format!("Workspace resident Fore expansion refused: {error:?}"))?;
+        if authoring.expanded.gears.iter().any(|gear| {
+            gear.kind_id.as_str() == conduit_semantic_catalog::AUDIO_BUFFERED_CONTINUOUS_PLAY_KIND
+        }) {
+            crate::installed_browser::audio_io::admit_buffered_render_for_expanded(
+                &mut hosts.to_mut()[local],
+                &authoring.expanded,
+            )?;
+        }
         let stem = authoring
             .expanded
             .gears
@@ -301,6 +309,14 @@ fn catalog_plot_plan(
     let expanded =
         conduit_plot::expand_canonical_plot_with_backs(&document, &plot.name, &profile, &backs)
             .map_err(|error| format!("Workspace expansion refused: {error:?}"))?;
+    if expanded.gears.iter().any(|gear| {
+        gear.kind_id.as_str() == conduit_semantic_catalog::AUDIO_BUFFERED_CONTINUOUS_PLAY_KIND
+    }) {
+        crate::installed_browser::audio_io::admit_buffered_render_for_expanded(
+            &mut hosts.to_mut()[local],
+            &expanded,
+        )?;
+    }
     for offer in
         crate::installed_browser::catalogs::offers_for_expanded_pure_expressions(&expanded)?
     {

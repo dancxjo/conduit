@@ -16,6 +16,7 @@ pub(super) static INSTALLATIONS: &[&BrowserInstallation] = &[
     &crate::installed_browser::audio_io::CAPTURE,
     &crate::installed_browser::audio_io::PLAYBACK,
     &crate::installed_browser::audio_io::CONTINUOUS_PLAYBACK,
+    &crate::installed_browser::audio_io::BUFFERED_PLAYBACK,
     &crate::installed_browser::audio_gain::INSTALLATION,
     &crate::installed_browser::audio_filter::INSTALLATION,
     &crate::installed_browser::audio_tone::INSTALLATION,

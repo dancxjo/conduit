@@ -442,7 +442,30 @@ fn workspace_catalog_preserves_memory_lantern_semantic_editor_requirement() {
     bundle_workspace_catalog(&root, &output).unwrap();
     let bytes = fs::read(&output).unwrap();
     fs::remove_file(&output).unwrap();
+    assert!(bytes.len() <= WORKSPACE_CATALOG_BYTES);
     let catalog: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    // Compact only the shared fallback; retain every authored availability
+    // explanation and the exact existing nonempty string wire contract.
+    let inventory = load_inventory(&root).unwrap();
+    for entry in inventory.plots.iter().filter(|plot| plot.workspace_catalog) {
+        let plot = catalog["plots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|plot| plot["slug"].as_str() == Some(entry.slug.as_str()))
+            .unwrap();
+        assert_eq!(
+            plot["unavailable_hint"].as_str(),
+            Some(
+                entry
+                    .browser_safe_not_applicable
+                    .as_deref()
+                    .unwrap_or("No current admitted Host/Base realization.")
+            ),
+            "{}",
+            entry.slug
+        );
+    }
     assert_eq!(
         catalog["maximum_plots"],
         conduit_plot_library::MAX_LIBRARY_PLOTS
