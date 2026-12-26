@@ -43,7 +43,6 @@ pub(super) fn expand_when_filter(
         physical_literals::bind(&mut expression, source_plot, environment, catalog)?;
     let semantic_kinds = catalog
         .canonical_kinds()
-        .values()
         .cloned()
         .map(|kind| (kind.kind_id.as_str().to_string(), kind))
         .collect::<BTreeMap<_, _>>();
