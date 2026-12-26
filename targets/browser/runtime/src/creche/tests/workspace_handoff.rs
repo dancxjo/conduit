@@ -216,6 +216,8 @@ fn public_admitted_snapshot_cannot_reserve_issuer_provisioning() {
     }).join().unwrap();
 }
 
+#[path = "workspace_handoff/selected_start.rs"]
+mod selected_start;
 #[path = "workspace_handoff/stem_play.rs"]
 mod stem_play;
 

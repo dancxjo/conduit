@@ -52,13 +52,34 @@ pub extern "C" fn conduit_browser_body_start(length: usize) -> i32 {
         Ok(request) => request,
         Err(_) => return ERROR_INPUT,
     };
-    match super::super::body_start::prepare(request) {
-        Ok((session, started)) => {
+    let start = || -> Result<_, super::super::body_start::BodyStartRefusal> {
+        #[cfg(feature = "creche-surface")]
+        let selection = crate::workspace_runtime::selected_start::validate(
+            &request.wake,
+            &request.plan,
+            &request.local_host_id,
+            &request.local_boot_id,
+            &request.source,
+            request.body_evidence.as_ref(),
+        )?;
+        let prepared = super::super::body_start::prepare_dormant(request)?;
+        #[cfg(feature = "creche-surface")]
+        selection.require_current()?;
+        #[cfg(not(feature = "creche-surface"))]
+        let selection = ();
+        let (session, started) = prepared.start()?;
+        Ok((session, started, selection))
+    };
+    match start() {
+        Ok((session, started, _selection)) => {
             if write_output(&started).is_err() {
                 return ERROR_OUTPUT;
             }
             #[cfg(feature = "creche-surface")]
-            super::super::workspace::record_start(&started.play);
+            {
+                _selection.consume();
+                super::super::workspace::record_start(&started.play);
+            }
             if !matches!(&started.progress, super::super::TourProgress::Receipt(_)) {
                 SESSION.with(|slot| *slot.borrow_mut() = Some(session));
             }

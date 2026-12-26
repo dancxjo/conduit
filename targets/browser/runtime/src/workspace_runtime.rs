@@ -14,6 +14,7 @@ use refusal::Refusal;
 mod browser_spore;
 mod patchbay_draft;
 mod requests;
+pub(crate) mod selected_start;
 pub(crate) mod stem_provision;
 use requests::Request;
 #[path = "workspace_home_planning.rs"]
@@ -556,6 +557,8 @@ fn dispatch(request: Request) -> Result<Vec<u8>, Refusal> {
                     "body_evidence": candidate.evidence(),
                     "source": source,
                 }))?;
+                let selected = candidate.realization().ok_or("Workspace selected proposal is absent")?;
+                selected_start::record(&selected.wake, &selected.plan, host_id, boot_id, &source)?;
                 *slot = Some(candidate);
                 return Ok(bytes);
             }
@@ -619,6 +622,9 @@ fn dispatch(request: Request) -> Result<Vec<u8>, Refusal> {
             }
         }
         let bytes = snapshot(&candidate)?;
+        if candidate.realization().is_none() {
+            selected_start::clear();
+        }
         *slot = Some(candidate);
         Ok(bytes)
     })

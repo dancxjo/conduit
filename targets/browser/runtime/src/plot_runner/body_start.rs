@@ -72,9 +72,39 @@ impl From<&str> for BodyStartRefusal {
     }
 }
 
-pub(super) fn prepare(
+/// Owns the aggregate prepared scheduler and local resource admissions before
+/// polling any effect. No session slot or public Started receipt is published
+/// merely by construction. Dropping this single-use value retires the private
+/// preparation; it is not a Source adoption grant.
+pub(super) struct PreparedBodyStart {
+    session: TourSession,
+    play: BodyPlayIdentity,
+    wake_at_start: Wake,
+}
+
+impl PreparedBodyStart {
+    pub(super) fn start(self) -> Result<(TourSession, BodyStarted), BodyStartRefusal> {
+        let Self {
+            mut session,
+            play,
+            wake_at_start,
+        } = self;
+        let progress = session.poll_effect()?;
+        Ok((
+            session,
+            BodyStarted {
+                schema: "conduit.browser/body-started@1",
+                play,
+                wake_at_start,
+                progress,
+            },
+        ))
+    }
+}
+
+pub(super) fn prepare_dormant(
     request: BodyStartRequest,
-) -> Result<(TourSession, BodyStarted), BodyStartRefusal> {
+) -> Result<PreparedBodyStart, BodyStartRefusal> {
     use crate::installed_browser::*;
     request
         .plan
@@ -432,7 +462,7 @@ pub(super) fn prepare(
         started_evidence.as_ref(),
         home_sample.as_deref(),
     )?;
-    let mut session = TourSession {
+    let session = TourSession {
         home_sample,
         #[cfg(feature = "creche-surface")]
         home_publication,
@@ -487,16 +517,18 @@ pub(super) fn prepare(
         timer_completions: 0,
         manifestation_completions: 0,
     };
-    let progress = session.poll_effect()?;
-    Ok((
+    Ok(PreparedBodyStart {
         session,
-        BodyStarted {
-            schema: "conduit.browser/body-started@1",
-            play,
-            wake_at_start,
-            progress,
-        },
-    ))
+        play,
+        wake_at_start,
+    })
+}
+
+#[cfg(test)]
+pub(super) fn prepare(
+    request: BodyStartRequest,
+) -> Result<(TourSession, BodyStarted), BodyStartRefusal> {
+    prepare_dormant(request)?.start()
 }
 
 fn placement_authority_matches(
