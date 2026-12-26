@@ -383,7 +383,7 @@ impl<const MEMBER_SLOTS: usize, const POOL_SIGNS: usize, const OBSERVATION_SIGNS
             candidates,
             sources,
         };
-        debug_assert!(account.validate(&self.plan).is_ok());
+        debug_assert!(account.validate_admitted(&self.owner).is_ok());
         Ok(CostAwareSharedPoolAdmissionOutcome {
             admission,
             account,

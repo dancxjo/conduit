@@ -47,6 +47,19 @@ pub enum PoolSelectionEvidenceError {
 
 impl PoolSelectionEvidence {
     pub fn validate(&self, plan: &Plan) -> Result<(), PoolSelectionEvidenceError> {
+        self.validate_inner(plan, None)
+    }
+    pub fn validate_admitted(
+        &self,
+        owner: &super::PreparedPoolEnvelope,
+    ) -> Result<(), PoolSelectionEvidenceError> {
+        self.validate_inner(owner.plan(), Some(owner))
+    }
+    fn validate_inner(
+        &self,
+        plan: &Plan,
+        owner: Option<&super::PreparedPoolEnvelope>,
+    ) -> Result<(), PoolSelectionEvidenceError> {
         if self.operation_id.as_str().is_empty()
             || self.sign_id.as_str().is_empty()
             || self
@@ -56,19 +69,26 @@ impl PoolSelectionEvidence {
         {
             return Err(PoolSelectionEvidenceError::EmptyIdentity);
         }
-        if !crate::verify_plan(plan) || self.plan_id != plan.plan_id {
+        if !owner.map_or_else(
+            || crate::verify_plan(plan),
+            |o| o.pool().pool_id == self.pool_id,
+        ) || self.plan_id != plan.plan_id
+        {
             return Err(PoolSelectionEvidenceError::InvalidPlan);
         }
-        let pool = plan
-            .fragments
-            .first()
-            .and_then(|fragment| {
-                fragment
-                    .shared_pools
-                    .iter()
-                    .find(|pool| pool.pool_id == self.pool_id)
-            })
-            .ok_or(PoolSelectionEvidenceError::PoolOutsidePlan)?;
+        let pool = if let Some(o) = owner {
+            o.pool()
+        } else {
+            plan.fragments
+                .first()
+                .and_then(|fragment| {
+                    fragment
+                        .shared_pools
+                        .iter()
+                        .find(|pool| pool.pool_id == self.pool_id)
+                })
+                .ok_or(PoolSelectionEvidenceError::PoolOutsidePlan)?
+        };
         if self
             .selected_realization
             .is_some_and(|index| usize::from(index) >= pool.realization_envelope.len())

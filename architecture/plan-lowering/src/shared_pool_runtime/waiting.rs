@@ -108,7 +108,7 @@ impl<const M: usize, const S: usize, const O: usize> HostedSharedPool<M, S, O> {
         if self.waiting.is_some() {
             return Err(PoolWaitingError::AlreadyEnabled);
         }
-        if [self.plan.plan_id.as_str(), self.pool_id.as_str()]
+        if [self.owner.plan().plan_id.as_str(), self.pool_id.as_str()]
             .iter()
             .any(|id| id.is_empty() || id.len() > 256)
         {
@@ -145,7 +145,17 @@ impl<const M: usize, const S: usize, const O: usize> HostedSharedPool<M, S, O> {
         operation: QueuedPoolOperation,
         now: &MonotonicInstant,
     ) -> Result<(), PoolWaitingError> {
-        if operation.plan != self.plan.plan_id || operation.pool != self.pool_id {
+        self.queue_with_sequence(operation, now).map(|_| ())
+    }
+
+    /// Correlate owner-held inputs with this enqueue, even when cancellation
+    /// is followed by an identical submission in the same queue.
+    pub fn queue_with_sequence(
+        &mut self,
+        operation: QueuedPoolOperation,
+        now: &MonotonicInstant,
+    ) -> Result<(u64, &QueuedPoolOperation), PoolWaitingError> {
+        if operation.plan != self.owner.plan().plan_id || operation.pool != self.pool_id {
             return Err(PoolWaitingError::Correlation);
         }
         if [operation.operation.as_str(), operation.requester.as_str()]
@@ -199,32 +209,48 @@ impl<const M: usize, const S: usize, const O: usize> HostedSharedPool<M, S, O> {
             .iter_mut()
             .find(|e| e.is_none())
             .expect("bounded waiting slot available");
-        *slot = Some(Entry {
-            sequence: queue.next_sequence,
+        let sequence = queue.next_sequence;
+        let queued = slot.insert(Entry {
+            sequence,
             bypasses: 0,
             operation,
         });
         queue.next_sequence = next;
         queue.bytes = bytes;
         queue.last_now = now.clone();
-        Ok(())
+        Ok((sequence, &queued.operation))
     }
-    /// Borrow the FIFO request so the owner can prepare fresh operation-specific
+    /// Borrow the policy-selected request so the owner can prepare fresh operation-specific
     /// costs. Expired requests require explicit retirement, never silent loss.
     pub fn next_waiting_operation(
         &self,
         now: &MonotonicInstant,
     ) -> Result<Option<&QueuedPoolOperation>, PoolWaitingError> {
+        Ok(self.next_waiting_forecast(now)?.map(|head| head.operation))
+    }
+
+    /// Borrow the policy-selected request and the exact Plan used to lower it.
+    pub fn next_waiting_forecast(
+        &self,
+        now: &MonotonicInstant,
+    ) -> Result<Option<WaitingForecastHead<'_>>, PoolWaitingError> {
         let q = self.waiting.as_ref().ok_or(PoolWaitingError::NotEnabled)?;
         q.check_time(now)?;
         let Some(i) = q.first() else {
             return Ok(None);
         };
-        let operation = &q.entries[i].as_ref().unwrap().operation;
+        let entry = q.entries[i].as_ref().unwrap();
+        let operation = &entry.operation;
         if operation.waiting_expires.ticks() <= now.ticks() {
             return Err(PoolWaitingError::Expired);
         }
-        Ok(Some(operation))
+        Ok(Some(WaitingForecastHead {
+            operation,
+            sequence: entry.sequence,
+            plan: self.owner.plan(),
+            owner: &self.owner,
+            fragment_index: self.fragment_index,
+        }))
     }
     /// Cancellation returns the exact waiting custody. An admitted member is
     /// absent here; this method cannot release, migrate or replay its effects.
@@ -273,9 +299,42 @@ impl<const M: usize, const S: usize, const O: usize> HostedSharedPool<M, S, O> {
         prepared: &[conduit_core::PreparedPoolCost<'_>],
         evaluations: &[PoolCostEvaluation<'_>],
     ) -> Result<Option<QueuedCostAdmission>, PoolWaitingError> {
-        let Some(operation) = self.next_waiting_operation(now)? else {
+        self.admit_head(None, now, current, sign, prepared, evaluations)
+    }
+
+    /// Dispatch only the same enqueue observed by this queue's forecast owner.
+    /// A sequence is local to one waiting queue. It never grants authority,
+    /// replaces a demand binding or transfers across a replacement Play.
+    #[allow(clippy::too_many_arguments)]
+    pub fn admit_waiting_forecast(
+        &mut self,
+        sequence: u64,
+        now: &MonotonicInstant,
+        current: &[PoolRealizationObservation],
+        sign: SignId,
+        prepared: &[conduit_core::PreparedPoolCost<'_>],
+        evaluations: &[PoolCostEvaluation<'_>],
+    ) -> Result<QueuedCostAdmission, PoolWaitingError> {
+        self.admit_head(Some(sequence), now, current, sign, prepared, evaluations)?
+            .ok_or(PoolWaitingError::Missing)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn admit_head(
+        &mut self,
+        sequence: Option<u64>,
+        now: &MonotonicInstant,
+        current: &[PoolRealizationObservation],
+        sign: SignId,
+        prepared: &[conduit_core::PreparedPoolCost<'_>],
+        evaluations: &[PoolCostEvaluation<'_>],
+    ) -> Result<Option<QueuedCostAdmission>, PoolWaitingError> {
+        let Some(head) = self.next_waiting_forecast(now)? else {
             return Ok(None);
         };
+        if sequence.is_some_and(|expected| expected != head.sequence) {
+            return Err(PoolWaitingError::Correlation);
+        }
+        let operation = head.operation;
         let id = operation.operation.clone();
         let key = operation.key;
         let demand = operation.demand;
@@ -318,4 +377,12 @@ pub struct QueuedCostAdmission {
     pub decision: PoolWaitingDecision,
     pub outcome: CostAwareSharedPoolAdmissionOutcome,
     pub retired: Option<QueuedPoolOperation>,
+}
+
+pub struct WaitingForecastHead<'a> {
+    pub operation: &'a QueuedPoolOperation,
+    pub sequence: u64,
+    pub plan: &'a Plan,
+    pub owner: &'a conduit_core::PreparedPoolEnvelope,
+    pub fragment_index: usize,
 }

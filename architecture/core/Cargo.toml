@@ -3,6 +3,9 @@ name = "conduit-core"
 version = "0.1.0"
 edition = "2021"
 
+[features]
+plan-verification-probe = []
+
 [dependencies]
 conduit-assigned-plan = { path = "../assigned-plan", features = ["serde"] }
 serde = { version = "1", default-features = false, features = ["alloc", "derive"] }

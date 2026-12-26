@@ -1,6 +1,19 @@
 //! Existing canonical Plan verification and its bounded preparation descriptor.
 use super::*;
+// Proof-only thread-local instrumentation. No production cache or authority.
+#[cfg(all(feature = "plan-verification-probe", target_os = "linux"))]
+mod probe {
+    extern crate std;
+    std::thread_local! { pub(super) static CALLS:core::cell::Cell<u64>=const{core::cell::Cell::new(0)}; }
+}
+#[cfg(all(feature = "plan-verification-probe", target_os = "linux"))]
+pub fn plan_verification_count() -> u64 {
+    probe::CALLS.get()
+}
 pub fn verify_plan(plan: &Plan) -> bool {
+    #[cfg(all(feature = "plan-verification-probe", target_os = "linux"))]
+    probe::CALLS.set(probe::CALLS.get() + 1);
+
     verify_plan_at_depth(plan, 0)
 }
 

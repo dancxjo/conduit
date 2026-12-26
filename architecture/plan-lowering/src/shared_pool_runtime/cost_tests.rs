@@ -61,6 +61,16 @@ pub(super) fn costs_with_condition<'a>(
     operation: &PoolOperationId,
     condition: Option<CostExecutionCondition>,
 ) -> Vec<PreparedPoolCost<'a>> {
+    preparation(plan, hosts, operation, condition, None)
+}
+
+fn preparation<'a>(
+    plan: &Plan,
+    hosts: &'a [HostAdvertisement],
+    operation: &PoolOperationId,
+    condition: Option<CostExecutionCondition>,
+    owner: Option<&PreparedPoolEnvelope>,
+) -> Vec<PreparedPoolCost<'a>> {
     hosts
         .iter()
         .enumerate()
@@ -78,31 +88,32 @@ pub(super) fn costs_with_condition<'a>(
                 QuantityRole::Linear,
             )
             .unwrap();
-            PreparedPoolCost::prepare(
-                PoolCostPreparation {
-                    plan,
-                    fragment_index: 0,
-                    pool: &plan.fragments[0].shared_pools[0].pool_id,
-                    operation,
-                    demand: [9; 32],
-                    realization: index as u16,
-                    host,
-                    offer: &host.capabilities[0],
-                    resource: None,
-                    calibration: &revision(),
-                    expected_execution: condition,
-                    sign: &sign,
-                    supporting_signs: &[],
-                    observed: &instant(host, 10),
-                    expires: &instant(host, 20),
-                    evaluated_at: &instant(host, 15),
-                    duration,
-                    tolerance,
-                },
-                &mut ExactNumericWork::new(1_000_000_000),
-            )
-            .ok()
-            .unwrap()
+            let input = PoolCostPreparation {
+                plan,
+                fragment_index: 0,
+                pool: &plan.fragments[0].shared_pools[0].pool_id,
+                operation,
+                demand: [9; 32],
+                realization: index as u16,
+                host,
+                offer: &host.capabilities[0],
+                resource: None,
+                calibration: &revision(),
+                expected_execution: condition,
+                sign: &sign,
+                supporting_signs: &[],
+                observed: &instant(host, 10),
+                expires: &instant(host, 20),
+                evaluated_at: &instant(host, 15),
+                duration,
+                tolerance,
+            };
+            let mut work = ExactNumericWork::new(1_000_000_000);
+            if let Some(owner) = owner {
+                PreparedPoolCost::prepare_admitted(input, &mut work, owner).unwrap()
+            } else {
+                PreparedPoolCost::prepare(input, &mut work).unwrap()
+            }
         })
         .collect()
 }
@@ -145,6 +156,32 @@ fn sealed_completion_policy_selects_faster_member_and_released_capacity_without_
         Err(SharedPoolRuntimeError::MissingPreparedCosts)
     );
     assert_eq!(pool.population(), 0);
+    let mut second_owner = HostedSharedPool::<2, 32, 4>::new(
+        &plan,
+        0,
+        pool.owner.pool().pool_id.clone(),
+        NodeId(10),
+        1,
+    )
+    .unwrap();
+    let fast = preparation(
+        second_owner.owner.plan(),
+        &hosts,
+        &operation,
+        None,
+        Some(&second_owner.owner),
+    );
+    let optimized = second_owner
+        .admit_new_operation_with_costs(
+            operation.clone(),
+            key(1),
+            &observations,
+            "select/1".into(),
+            [9; 32],
+            &fast,
+            &evaluations,
+        )
+        .unwrap();
     let first = pool
         .admit_new_operation_with_costs(
             operation,
@@ -155,6 +192,19 @@ fn sealed_completion_policy_selects_faster_member_and_released_capacity_without_
             &prepared,
             &evaluations,
         )
+        .unwrap();
+    assert_eq!(first.admission, optimized.admission);
+    assert_eq!(first.account.evidence, optimized.account.evidence);
+    assert_eq!(first.account.candidates, optimized.account.candidates);
+    assert_eq!(first.account.choice, optimized.account.choice);
+    assert_eq!(
+        alloc::format!("{:?}", first.account.sources),
+        alloc::format!("{:?}", optimized.account.sources)
+    );
+    optimized.account.validate(&plan).unwrap();
+    optimized
+        .account
+        .validate_admitted(&second_owner.owner)
         .unwrap();
     let member = match first.admission {
         SharedPoolAdmissionOutcome::Selected { member, evidence } => {
@@ -340,6 +390,19 @@ fn empty_costs_explicitly_use_capacity_reference_and_policy_is_in_plan_identity(
     mutated.fragments[0].shared_pools[0].selection_policy =
         SharedPoolSelectionPolicy::MinimumPredictedCompletionThenCapacity;
     assert!(!verify_plan(&mutated));
+    let id = &plan.fragments[0].shared_pools[0].pool_id;
+    let owner = PreparedPoolEnvelope::admit(&plan, 0, id).unwrap();
+    assert!(owner.matches(owner.plan(), 0, id));
+    assert!(!owner.matches(&plan, 0, id));
+    assert!(!owner.matches(&capacity_plan, 0, id));
+    assert!(!owner.matches(owner.plan(), 1, id));
+    assert!(!owner.matches(owner.plan(), 0, &"other".into()));
+    assert!(matches!(
+        PreparedPoolEnvelope::admit(&mutated, 0, id),
+        Err(PoolEnvelopeRefusal::InvalidPlan)
+    ));
+    let renewed = PreparedPoolEnvelope::admit(&capacity_plan, 0, id).unwrap();
+    assert_ne!(renewed.plan().plan_id, owner.plan().plan_id);
     let observations = plan.fragments[0].shared_pools[0]
         .realization_envelope
         .iter()
