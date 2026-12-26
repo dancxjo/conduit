@@ -1,6 +1,4 @@
 use super::*;
-#[path = "allocation_probe.rs"]
-mod allocation_probe;
 fn capacities() -> (usize, usize) {
     (
         conduit_host_browser_make::OWNER_FACE_FULL_MAXIMUM_FRAME_BYTES as usize + 12 * 1024,

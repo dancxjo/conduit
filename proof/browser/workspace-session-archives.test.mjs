@@ -18,10 +18,9 @@ import { runtime } from "../../targets/browser/host/assets/browser-runtime-bridg
 
 // Finite ABI mock with Rust's exact-tail acknowledgement rule. This is a
 // workspace scheduling proof, not a Rust Body or IndexedDB integration proof.
-function fixture() {
+function fixture(records = new Map(), profile = "durable") {
   const api = runtime({ inputPointer: 65536, inputCapacity: 4096, outputCapacity: 4096 });
   const body = { schema: "conduit.workspace/body@1", evidence: { body_id: "body/fixture" } };
-  const records = new Map();
   const pending = [];
   const acknowledgements = [];
   const actions = [];
@@ -42,7 +41,7 @@ function fixture() {
     const request = JSON.parse(new TextDecoder().decode(new Uint8Array(api.memory.buffer, 65536, length)));
     actions.push(request.action);
     switch (request.action) {
-      case "Arrive": case "Current": return reply(body);
+      case "Arrive": case "Current": case "OpenAdmitted": return reply(body);
       case "Restore": return reply(body);
       case "Durable": return reply(snapshot());
       case "AcknowledgeArchives": {
@@ -62,9 +61,10 @@ function fixture() {
   };
   const storage = {
     async readJson(key) { return records.has(key) ? structuredClone(records.get(key)) : null; },
-    async writeJson(key, value) { records.set(key, structuredClone(value)); },
-    async writeJsonBatch(entries) {
+    async readJsonGeneration(key) { return records.has(key) ? JSON.stringify(records.get(key)) : null; },
+    async compareExchangeJsonBatch(key, expected, entries) {
       await beforeBatch?.();
+      if (expected !== (records.has(key) ? JSON.stringify(records.get(key)) : null)) throw Error('retained JSON changed before publication');
       const next = new Map(records);
       for (const { key, value, immutable } of entries) {
         if (immutable && next.has(key)) assert.deepEqual(next.get(key), value);
@@ -73,7 +73,7 @@ function fixture() {
       for (const [key, value] of next) records.set(key, value);
     },
   };
-  const session = openWorkspaceSession({ host: { runtime: api, hostId: "host/fixture", bootId: "boot/fixture", membership: { advertisement: () => ({}) } }, storage });
+  const session = openWorkspaceSession({ host: { runtime: api, hostId: "host/fixture", bootId: "boot/fixture", profile, membership: { advertisement: () => ({}) } }, storage });
   return {
     session, archive, actions, pending, records, acknowledgements,
     failNextBatch() { beforeBatch = async () => { beforeBatch = null; throw Error('fixture storage refused'); }; },
@@ -211,4 +211,50 @@ test("restore refuses foreign or stale pending archive identity even when matchi
     assert.deepEqual(f.acknowledgements, []);
     assert.deepEqual(f.records.get("body-session"), snapshot);
   }
+});
+
+
+test("a stale Workspace cannot overwrite a newer generation even with no pending archives", async () => {
+  const first = fixture();
+  await first.session.arrive();
+  const stale = fixture(first.records);
+  await stale.session.restore();
+  first.archive();
+  await first.session.save();
+  const retained = structuredClone(first.records.get("body-session"));
+  await assert.rejects(stale.session.save(), /retained JSON changed before publication/);
+  assert.deepEqual(first.records.get("body-session"), retained);
+  assert.equal(stale.session.persistenceFailure()?.message, "retained JSON changed before publication");
+  await assert.rejects(stale.session.createInvitation(new Uint8Array(32), new Uint8Array(32)), /retained JSON changed/);
+  assert.equal(stale.actions.includes("CreateInvitation"), false);
+});
+
+test("a new unobserved Workspace may not replace an existing retained generation", async () => {
+  const first = fixture();
+  await first.session.arrive();
+  first.archive(); await first.session.save();
+  const retained = structuredClone(first.records.get("body-session"));
+  const unobserved = fixture(first.records);
+  await assert.rejects(unobserved.session.arrive(), /retained JSON changed before publication/);
+  assert.deepEqual(first.records.get("body-session"), retained);
+  assert.equal(unobserved.acknowledgements.length, 0);
+});
+
+
+test("ephemeral admitted guest does not publish or acknowledge the owner's durable generation", async () => {
+  const owner = fixture();
+  await owner.session.arrive(); owner.archive(); await owner.session.save();
+  const retained = structuredClone(owner.records.get("body-session"));
+  const guest = fixture(owner.records, "ephemeral");
+  assert.equal(await guest.session.restore(), null);
+  await guest.session.openAdmitted({ evidence: retained.evidence, admission: {} });
+  await guest.session.save();
+  assert.deepEqual(owner.records.get("body-session"), retained);
+  guest.archive();
+  await assert.rejects(guest.session.save(), /Ephemeral Host has no durable archive backing/);
+  assert.deepEqual(guest.acknowledgements, []);
+  assert.equal(guest.pending.length, 1);
+  await assert.rejects(guest.session.createInvitation(new Uint8Array(32), new Uint8Array(32)), /no durable archive backing/);
+  assert.equal(guest.actions.includes("CreateInvitation"), false);
+  assert.deepEqual(owner.records.get("body-session"), retained);
 });

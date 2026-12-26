@@ -19,8 +19,8 @@ pub(crate) use initial_plots::admit_buffered_render_for_body_start;
 pub(crate) use initial_plots::inventory_application_subjects;
 #[cfg(feature = "plot-runner")]
 pub(crate) use workspace::{
-    handoff_workspace, plan_workspace_plots, require_workspace_plot, workspace_evidence,
-    workspace_library, WorkspaceIssuerCustody,
+    handoff_workspace, plan_reviewed_workspace_revision, plan_workspace_plots,
+    require_workspace_plot, workspace_evidence, workspace_library, WorkspaceIssuerCustody,
 };
 #[cfg(feature = "plot-runner")]
 pub(crate) fn check_stem_configuration(

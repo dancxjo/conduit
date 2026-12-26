@@ -16,13 +16,13 @@ import { retainThermostatEvidence } from './thermostat-evidence.mjs';
 const SPECS = [
   'workspace-arrival', 'workspace-birth-naming', 'sdk-external-body-execution',
   'workspace-membership', 'workspace-library', 'workspace-wallpaper', 'workspace-context', 'workspace-resident-applications',
-  'workspace-continuity', 'workspace-shared-journey',
+  'workspace-continuity', 'workspace-shared-journey', 'workspace-archive-custody',
   'field-station-clock',
   'sdk-body-participation',
   'static-body-application', 'thermostat-local', 'owner-face-component',
   'creche-browser-configuration', 'creche-rendezvous',
   'native-value-types', 'exact-quantity', 'scoped-glyphs', 'signal-dom-host', 'browser-body-time', 'browser-host-calls', 'browser-pointer', 'browser-human-input', 'browser-keymap', 'browser-preparation',
-  'browser-host-entrance', 'browser-media-host', 'browser-device-base', 'browser-usb-device-base',
+  'browser-host-entrance', 'browser-boot-profile', 'browser-media-host', 'browser-device-base', 'browser-usb-device-base',
   'rp2040-browser-deployment', 'esp32-browser-deployment',
 ];
 
@@ -130,7 +130,7 @@ export async function browser(directory) {
     'tools/ci/thermostat-journey.spec.mjs', 'tools/ci/exact-capture-json.spec.mjs',
     ...readdirSync('targets/browser/sdk').filter(name => name.endsWith('.test.mjs')).map(name => `targets/browser/sdk/${name}`),
     'targets/browser/tools/static-application-csp.test.mjs',
-    'proof/browser/workspace-owner-resource-closure.test.mjs',
+    'proof/browser/workspace-owner-resource-closure.test.mjs', 'proof/browser/workspace-session-archives.test.mjs',
     'proof/browser/application-graph-canvas.test.mjs', ...[
     'browser-body-input', 'browser-body-host', 'browser-text-editor', 'workspace-handoff', 'workspace-play', 'browser-plot-effects',
     'browser-pitch-tone', 'browser-host-calls', 'creche-rendezvous', 'installed-host-encounter', 'process-output', 'physical-host-workflow',

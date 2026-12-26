@@ -1,17 +1,18 @@
 import { prepareWorkspaceStemProvider } from "./workspace-host-configuration.mjs";
 import { bindBrowserRuntimeBridge } from "../../../targets/browser/host/assets/browser-runtime-bridge.mjs";
+import { openBrowserBodyGeneration, requireCommittedBodyArchives } from "../../../targets/browser/host/assets/browser-body-continuity.mjs";
 
-// Workspace orchestration of the existing Crèche lifecycle. Rust owns Body truth.
 const encoder = new TextEncoder();
 
 export function openWorkspaceSession({ host, storage }) {
-  const { hostId, bootId } = host;
+  const { hostId, bootId, profile } = host;
   const bridge = bindBrowserRuntimeBridge(host.runtime, { context: "workspace session runtime" });
   const advertisement = host.membership.advertisement();
   let sequence = 0;
   let write = Promise.resolve();
   let persistenceFailure = null;
   let workspace = null;
+  const continuity = openBrowserBodyGeneration(storage, 'body-session');
   const request = (action, fields = {}, binary = false) => {
     const { status, outputBytes: output, outputJson: result } = bridge.workspaceRequest({ action, ...fields }, { binary });
     if (!output) throw new Error(status < 0 ? `Workspace refused (${status})` : "Workspace output is unavailable");
@@ -22,7 +23,7 @@ export function openWorkspaceSession({ host, storage }) {
     return result;
   };
   const here = { host_id: hostId, boot_id: bootId };
-  const call = (result) => {
+  const call = result => {
     if (result.status < 0) throw new Error(result.outputJson?.message ?? `Body operation refused (${result.status})`);
     return result.outputJson;
   };
@@ -35,8 +36,7 @@ export function openWorkspaceSession({ host, storage }) {
     const at = nextSequence(); nextSequence();
     return call(bridge.crecheAttachHere(parts[0], parts[1], BigInt(at)));
   };
-  const archiveKey = ({ ordinal, digest }) => `body-history/${ordinal}-${digest.map(b => b.toString(16).padStart(2, '0')).join('')}`;
-  // Capture the pending tail only after earlier mutation, commit and ACK finish.
+  // Serialize mutation, CAS and archive ACK.
   const enqueue = operation => {
     const result = write.then(() => {
       if (persistenceFailure) throw persistenceFailure;
@@ -54,12 +54,12 @@ export function openWorkspaceSession({ host, storage }) {
       const snapshot = workspace ? request('Durable') : call(bridge.crecheDurableSnapshot());
       if (!snapshot) return;
       const archives = snapshot.pending_archives ?? [];
-      if (!archives.length) return await storage.writeJson('body-session', snapshot);
-      await storage.writeJsonBatch([
-        ...archives.map(segment => ({ key: archiveKey(segment), value: segment, immutable: true })),
-        { key: 'body-session', value: snapshot },
-      ]);
-      request('AcknowledgeArchives', { head_digest: archives.at(-1).digest });
+      if (profile === 'ephemeral') {
+        if (archives.length) throw new Error('Ephemeral Host has no durable archive backing');
+        return;
+      }
+      await continuity.publish(snapshot, archives);
+      if (archives.length) request('AcknowledgeArchives', { head_digest: archives.at(-1).digest });
     } catch (error) {
       persistenceFailure ??= error;
       throw error;
@@ -74,13 +74,12 @@ export function openWorkspaceSession({ host, storage }) {
   const retain = (action, fields) => mutate(() => request(action, fields));
   return Object.freeze({
     nextSequence,
-    // First-Host admission records both membership and presence.
     nextMembershipSequence() { const next = nextSequence(); nextSequence(); return next; },
     current() {
       if (!workspace) return call(bridge.crecheCurrent());
       const { evidence, realization } = request('Current');
       const part = evidence.membership.parts.find(part => part.current?.host_id === hostId && part.current?.boot_id === bootId);
-      const state = typeof evidence.body.state === 'object' && evidence.body.state?.Fulfilled
+      const state = evidence.body.state?.Fulfilled
         ? 'FULFILLED' : evidence.body.state === 'Lulled' ? 'LULLED' : 'AWAKE';
       return { body_id: evidence.body_id, friendly_name: evidence.friendly_name,
         state,
@@ -128,7 +127,7 @@ export function openWorkspaceSession({ host, storage }) {
     propose(source, joinedLines = [], browserAudioAuthority = false) {
       return mutate(() => {
         const proposal = request('Propose', { ...here, source, joined_lines: joinedLines, browser_audio_authority: browserAudioAuthority });
-        workspace = request('Current');
+        request('Current');
         return proposal;
       });
     },
@@ -166,10 +165,7 @@ export function openWorkspaceSession({ host, storage }) {
       });
     },
     hostLost(hostId, bootId) {
-      return mutate(() => {
-        request('HostLost', { ...here, lost_host_id: hostId, lost_boot_id: bootId });
-        return request('Current');
-      });
+      return retain('HostLost', { ...here, lost_host_id: hostId, lost_boot_id: bootId });
     },
     openAdmitted(durable) {
       return mutate(() => {
@@ -179,33 +175,21 @@ export function openWorkspaceSession({ host, storage }) {
         return workspace;
       });
     },
-    restore() { return enqueue(async () => {
-      const snapshot = await storage.readJson('body-session');
-      if (snapshot === null) return null;
+    restore() { return enqueue(async () => { try {
+      if (profile === 'ephemeral') return null;
+      const generation = await continuity.read();
+      if (generation === null) return null;
+      const snapshot = JSON.parse(generation);
       if (snapshot.schema === 'conduit.workspace/body@1') {
-        const missing = () => new Error('Retained archive is not durably committed');
-        const archives = snapshot.pending_archives ?? [], head = snapshot.evidence.compaction;
-        if (!Array.isArray(archives) || archives.length > 8) throw new Error('Retained archive list is invalid');
-        const tail = archives.at(-1);
-        if (tail && (tail.ordinal !== head?.sealed_segments ||
-          JSON.stringify(tail.digest) !== JSON.stringify(head.archive_head_digest))) throw missing();
-        for (const segment of archives) {
-          if (segment?.body_id !== snapshot.evidence.body_id ||
-            !Number.isSafeInteger(segment.ordinal) || segment.ordinal < 1 ||
-            !Array.isArray(segment.digest) || segment.digest.length !== 32 ||
-            segment.digest.some(b => !Number.isInteger(b) || b < 0 || b > 255) ||
-            JSON.stringify(await storage.readJson(archiveKey(segment))) !== JSON.stringify(segment)) {
-            throw missing();
-          }
-        }
+        await requireCommittedBodyArchives(storage, snapshot);
         const resumeWake = snapshot.evidence?.body?.state !== 'Lulled'
-          && !(typeof snapshot.evidence?.body?.state === 'object' && snapshot.evidence.body.state?.Fulfilled);
+          && !snapshot.evidence?.body?.state?.Fulfilled;
         request('Restore', { evidence: snapshot.evidence, admission: snapshot.admission ?? null, advertisement, ...here });
         if (snapshot.foreground) request('SelectPlot', { plot: snapshot.foreground });
         await persist();
         return { body: workspace, resume_wake: resumeWake };
       }
-      const bytes = encoder.encode(JSON.stringify(snapshot));
+      const bytes = encoder.encode(generation);
       const receipt = call(bridge.crecheRestoreDurable(bytes));
       const sequences = [receipt.birth_sequence, ...(snapshot.biography?.records ?? []).map(record => record.sequence)];
       if (sequences.some(value => !Number.isSafeInteger(value) || value < 0)) throw new Error('Retained body sequence is invalid');
@@ -217,6 +201,6 @@ export function openWorkspaceSession({ host, storage }) {
         return { body: restored, resume_wake: false };
       }
       return { body: receipt, resume_wake: false };
-    }); },
+    } catch (error) { persistenceFailure ??= error; throw error; } }); },
   });
 }

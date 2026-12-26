@@ -261,5 +261,9 @@ impl Drop for Lease {
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "full_profile_pool/allocation_probe.rs"]
+pub(crate) mod allocation_probe;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "full_profile_pool/tests.rs"]
 mod tests;

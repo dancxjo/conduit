@@ -5,6 +5,52 @@ mod fixture;
 pub(in crate::plot_runner) use fixture::{request, request_from_sources};
 
 #[test]
+fn dormant_complete_workset_owns_preparation_without_polling_or_publishing_start() {
+    let request = request();
+    let expected_plots = request.plan.plots.len();
+    assert!(expected_plots > 1);
+    let play = conduit_body::BodyPlayIdentity::bind(&request.plan, request.play_sequence);
+    let prepared = prepare_dormant(request).unwrap();
+    assert_eq!(prepared.play, play);
+    assert_eq!(prepared.session.fragments.len(), expected_plots);
+    assert!(prepared.session._resource_admissions.is_some());
+    assert!(prepared.session.pending.is_empty());
+    assert!(prepared.session.latest_face.is_none());
+    assert_eq!(prepared.session.timer_completions, 0);
+    assert_eq!(prepared.session.manifestation_completions, 0);
+    let signs = serde_json::to_value(prepared.session.kernel_signs()).unwrap();
+    assert_eq!(
+        signs["prepared_storage"]["partitions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        expected_plots
+    );
+    assert!(
+        signs["prepared_storage"]["reserved_storage_bytes"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
+    #[cfg(feature = "creche-surface")]
+    {
+        assert!(crate::plot_runner::workspace::require_empty().is_ok());
+        assert!(crate::plot_runner::workspace::require_started(&play).is_err());
+    }
+    // Dropping the private allocation is neither admission nor a started Play.
+    drop(prepared);
+    #[cfg(feature = "creche-surface")]
+    assert!(crate::plot_runner::workspace::require_started(&play).is_err());
+    let (session, started) = prepare_dormant(fixture::request())
+        .unwrap()
+        .start()
+        .unwrap();
+    assert_eq!(started.play, play);
+    assert!(matches!(started.progress, TourProgress::Effect(_)));
+    assert_eq!(session.cancel().unwrap().disposition, "cancelled");
+}
+
+#[test]
 fn checked_tutorial_plot_projects_current_body_truth_inside_its_admitted_play() {
     let request = request_from_sources(&[include_str!("../../../../../plots/tour/main.conduit")]);
     let body_id = request.plan.body_id.clone();

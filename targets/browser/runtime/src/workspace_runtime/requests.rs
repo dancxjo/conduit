@@ -181,6 +181,15 @@ pub(super) enum Request {
     InvitationQr {
         transfer_uri: String,
     },
+    PrepareReviewedWorkset {
+        proposal: Box<super::reviewed_workset::Proposal>,
+    },
+    InspectPreparedWorkset {
+        stage_id: [u8; 32],
+    },
+    DiscardPreparedWorkset {
+        stage_id: [u8; 32],
+    },
     ChangeWorkset {
         host_id: HostId,
         boot_id: BootId,
