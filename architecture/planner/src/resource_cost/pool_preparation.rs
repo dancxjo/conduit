@@ -169,6 +169,22 @@ pub fn prepare_pool_cost_forecast<'a>(
     input: PoolForecastPreparation<'a, '_>,
     work: &mut ExactNumericWork,
 ) -> Result<PreparedPoolForecast<'a>, PoolForecastPreparationRefusal> {
+    prepare_inner(input, work, None)
+}
+
+pub fn prepare_admitted_pool_cost_forecast<'a>(
+    input: PoolForecastPreparation<'a, '_>,
+    work: &mut ExactNumericWork,
+    owner: &conduit_core::PreparedPoolEnvelope,
+) -> Result<PreparedPoolForecast<'a>, PoolForecastPreparationRefusal> {
+    prepare_inner(input, work, Some(owner))
+}
+
+fn prepare_inner<'a>(
+    input: PoolForecastPreparation<'a, '_>,
+    work: &mut ExactNumericWork,
+    owner: Option<&conduit_core::PreparedPoolEnvelope>,
+) -> Result<PreparedPoolForecast<'a>, PoolForecastPreparationRefusal> {
     let forecast = input.forecast;
     // Neither an opaque key nor a request's preferred class can replace exact
     // checked meaning, owner codec/metric revision, work extent and inputs.
@@ -179,17 +195,24 @@ pub fn prepare_pool_cost_forecast<'a>(
         input.now,
         input.current_execution,
     )?;
-    let pool = input
-        .plan
-        .fragments
-        .get(input.fragment_index)
-        .and_then(|fragment| {
-            fragment
-                .shared_pools
-                .iter()
-                .find(|pool| &pool.pool_id == input.pool)
-        })
-        .ok_or(PoolCostPreparationRefusal::PoolMissing)?;
+    let pool = if let Some(o) = owner {
+        if !o.matches(input.plan, input.fragment_index, input.pool) {
+            return Err(PoolCostPreparationRefusal::InvalidPlan.into());
+        }
+        o.pool()
+    } else {
+        input
+            .plan
+            .fragments
+            .get(input.fragment_index)
+            .and_then(|fragment| {
+                fragment
+                    .shared_pools
+                    .iter()
+                    .find(|pool| &pool.pool_id == input.pool)
+            })
+            .ok_or(PoolCostPreparationRefusal::PoolMissing)?
+    };
     if input.request.class().gear().checked_front() != pool.member_front {
         return Err(PoolCostPreparationRefusal::IncompatibleFront.into());
     }
@@ -217,29 +240,30 @@ pub fn prepare_pool_cost_forecast<'a>(
         QuantityRole::Linear,
     )
     .map_err(CostEvidenceRefusal::from)?;
-    let cost = PreparedPoolCost::prepare(
-        PoolCostPreparation {
-            plan: input.plan,
-            fragment_index: input.fragment_index,
-            pool: input.pool,
-            operation: input.operation,
-            demand: input.demand_identity,
-            realization: input.realization,
-            host: source.host(),
-            offer: source.offer(),
-            resource: source.resource(),
-            calibration: &revision,
-            expected_execution: forecast.expected_execution_condition(),
-            sign: source.sign(),
-            supporting_signs: &supporting_signs,
-            observed,
-            expires,
-            evaluated_at: input.now,
-            duration,
-            tolerance: input.tolerance,
-        },
-        work,
-    )?;
+    let preparation = PoolCostPreparation {
+        plan: input.plan,
+        fragment_index: input.fragment_index,
+        pool: input.pool,
+        operation: input.operation,
+        demand: input.demand_identity,
+        realization: input.realization,
+        host: source.host(),
+        offer: source.offer(),
+        resource: source.resource(),
+        calibration: &revision,
+        expected_execution: forecast.expected_execution_condition(),
+        sign: source.sign(),
+        supporting_signs: &supporting_signs,
+        observed,
+        expires,
+        evaluated_at: input.now,
+        duration,
+        tolerance: input.tolerance,
+    };
+    let cost = match owner {
+        Some(o) => PreparedPoolCost::prepare_admitted(preparation, work, o),
+        None => PreparedPoolCost::prepare(preparation, work),
+    }?;
     Ok(PreparedPoolForecast {
         cost,
         account: PoolForecastPreparationAccount {

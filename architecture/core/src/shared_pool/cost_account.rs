@@ -88,6 +88,19 @@ impl PoolCostSelectionAccount {
     /// Check historical correlation and numeric/source custody, never rerank a
     /// decision or reconstruct current capacity from a prediction.
     pub fn validate(&self, plan: &Plan) -> Result<(), PoolCostAccountRefusal> {
+        self.validate_inner(plan, None)
+    }
+    pub fn validate_admitted(
+        &self,
+        owner: &super::PreparedPoolEnvelope,
+    ) -> Result<(), PoolCostAccountRefusal> {
+        self.validate_inner(owner.plan(), Some(owner))
+    }
+    fn validate_inner(
+        &self,
+        plan: &Plan,
+        owner: Option<&super::PreparedPoolEnvelope>,
+    ) -> Result<(), PoolCostAccountRefusal> {
         use PoolCostAccountRefusal as R;
         if self.candidates.len() > MAXIMUM_PREPARED_POOL_COSTS
             || self.sources.len() > MAXIMUM_PREPARED_POOL_COSTS
@@ -109,16 +122,23 @@ impl PoolCostSelectionAccount {
         {
             return Err(R::Extent);
         }
-        self.evidence.validate(plan).map_err(|_| R::Correlation)?;
-        let pool = plan
-            .fragments
-            .first()
-            .and_then(|f| {
-                f.shared_pools
-                    .iter()
-                    .find(|p| p.pool_id == self.evidence.pool_id)
-            })
-            .ok_or(R::Correlation)?;
+        match owner {
+            Some(o) => self.evidence.validate_admitted(o),
+            None => self.evidence.validate(plan),
+        }
+        .map_err(|_| R::Correlation)?;
+        let pool = if let Some(o) = owner {
+            o.pool()
+        } else {
+            plan.fragments
+                .first()
+                .and_then(|f| {
+                    f.shared_pools
+                        .iter()
+                        .find(|p| p.pool_id == self.evidence.pool_id)
+                })
+                .ok_or(R::Correlation)?
+        };
         if pool.selection_policy
             != SharedPoolSelectionPolicy::MinimumPredictedCompletionThenCapacity
             || self.candidates.len() != pool.realization_envelope.len()
