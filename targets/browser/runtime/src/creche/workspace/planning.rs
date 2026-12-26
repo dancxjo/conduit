@@ -11,7 +11,7 @@ pub(crate) fn plan_workspace_plots(
     authority: PlanningAuthority,
 ) -> Result<Vec<BodyPlotPlan>, String> {
     plan_workspace_plots_checked(
-        (evidence, None),
+        evidence,
         source,
         observed_hosts,
         host,
@@ -21,31 +21,98 @@ pub(crate) fn plan_workspace_plots(
     )
 }
 
-/// Conditional revision planning reuses the ordinary catalog and planner once.
-/// Both the exact current and prospective worksets must belong to the reviewed
-/// inventory's selected entries (not a hidden helper Plot in a bundle).
+/// Plan a private retained Source record using the ordinary planner. The
+/// prior and candidate inventories are independently checked with one
+/// preparation-local installed catalog owner. They may contain different
+/// exact checked/source IDs for the SAME selected entry name.
 pub(crate) fn plan_reviewed_workspace_revision(
-    current_and_candidate: (&BodyBiographyEvidence, &BodyBiographyEvidence),
-    source: &str,
+    original: Option<(&BodyBiographyEvidence, &str)>,
+    candidate: (&BodyBiographyEvidence, &str),
     observed_hosts: &[conduit_core::HostAdvertisement],
     host: &HostId,
     boot: &BootId,
     joined_lines: &[JoinedLineObservation],
     authority: PlanningAuthority,
 ) -> Result<Vec<BodyPlotPlan>, String> {
-    plan_workspace_plots_checked(
-        (current_and_candidate.1, Some(current_and_candidate.0)),
-        source,
+    let mut catalogs = super::super::catalog_preparation::CatalogPreparation::default();
+    if let Some((evidence, source)) = original {
+        if evidence.body_id != candidate.0.body_id
+            || evidence.body.workload_revision >= candidate.0.body.workload_revision
+        {
+            return Err("retained revision does not advance the same Body workload".into());
+        }
+        // Do not retain the old checked AST/registry during candidate
+        // preparation. Exact old Source verification is not a grant.
+        drop(exact_inventory(evidence, source, &mut catalogs)?);
+    }
+    plan_workspace_plots_with_catalogs(
+        candidate.0,
+        candidate.1,
         observed_hosts,
         host,
         boot,
         joined_lines,
         authority,
+        catalogs,
+        true,
     )
 }
 
+fn exact_inventory(
+    evidence: &BodyBiographyEvidence,
+    source: &str,
+    catalogs: &mut super::super::catalog_preparation::CatalogPreparation,
+) -> Result<Vec<super::super::initial_plots::CheckedInventoryEntry>, String> {
+    if source.is_empty() {
+        return if evidence.body.workset.plots().is_empty() {
+            Ok(Vec::new())
+        } else {
+            Err("retained workset has no exact selected Source".into())
+        };
+    }
+    let inventory = super::super::initial_plots::check_inventory_with_catalogs(source, catalogs)?;
+    let mut count = 0;
+    for entry in &inventory {
+        for plot in entry.checked.plots.iter().filter(|plot| {
+            entry
+                .entry_name
+                .as_ref()
+                .is_none_or(|name| name == &plot.name)
+        }) {
+            count += 1;
+            let resident = conduit_body::ResidentPlot::new(
+                entry.checked.source_document_id.clone(),
+                plot.checked_plot_id.clone(),
+            );
+            if !evidence.body.workset.contains(&resident) {
+                return Err(
+                    "retained workset Source contains an extra or substituted selected entry"
+                        .into(),
+                );
+            }
+        }
+    }
+    if count != evidence.body.workset.len()
+        || !evidence.body.workset.plots().iter().all(|resident| {
+            inventory.iter().any(|entry| {
+                entry.checked.source_document_id == resident.source_document_id
+                    && entry.checked.plots.iter().any(|plot| {
+                        plot.checked_plot_id == resident.checked_plot_id
+                            && entry
+                                .entry_name
+                                .as_ref()
+                                .is_none_or(|name| name == &plot.name)
+                    })
+            })
+        })
+    {
+        return Err("retained workset Source lacks an exact selected entry".into());
+    }
+    Ok(inventory)
+}
+
 fn plan_workspace_plots_checked(
-    evidence: (&BodyBiographyEvidence, Option<&BodyBiographyEvidence>),
+    evidence: &BodyBiographyEvidence,
     source: &str,
     observed_hosts: &[conduit_core::HostAdvertisement],
     host: &HostId,
@@ -62,6 +129,7 @@ fn plan_workspace_plots_checked(
         joined_lines,
         authority,
         super::super::catalog_preparation::CatalogPreparation::default(),
+        false,
     )
 }
 
@@ -77,7 +145,7 @@ pub(in crate::creche) fn plan_workspace_plots_full_reference(
     authority: PlanningAuthority,
 ) -> Result<Vec<BodyPlotPlan>, String> {
     plan_workspace_plots_with_catalogs(
-        (evidence, None),
+        evidence,
         source,
         observed_hosts,
         host,
@@ -85,12 +153,13 @@ pub(in crate::creche) fn plan_workspace_plots_full_reference(
         joined_lines,
         authority,
         super::super::catalog_preparation::CatalogPreparation::with_full_backs_for_test(),
+        false,
     )
 }
 
 #[allow(clippy::too_many_arguments)]
 fn plan_workspace_plots_with_catalogs(
-    evidence: (&BodyBiographyEvidence, Option<&BodyBiographyEvidence>),
+    evidence: &BodyBiographyEvidence,
     source: &str,
     observed_hosts: &[HostAdvertisement],
     host: &HostId,
@@ -98,35 +167,13 @@ fn plan_workspace_plots_with_catalogs(
     joined_lines: &[JoinedLineObservation],
     authority: PlanningAuthority,
     mut catalogs: super::super::catalog_preparation::CatalogPreparation,
+    require_exact: bool,
 ) -> Result<Vec<BodyPlotPlan>, String> {
-    let inventory =
-        super::super::initial_plots::check_inventory_with_catalogs(source, &mut catalogs)?;
-    let (evidence, original) = evidence;
-    if let Some(original) = original {
-        for resident in original
-            .body
-            .workset
-            .plots()
-            .iter()
-            .chain(evidence.body.workset.plots())
-        {
-            if !inventory.iter().any(|entry| {
-                entry.checked.source_document_id == resident.source_document_id
-                    && entry.checked.plots.iter().any(|plot| {
-                        plot.checked_plot_id == resident.checked_plot_id
-                            && entry
-                                .entry_name
-                                .as_ref()
-                                .is_none_or(|name| name == &plot.name)
-                    })
-            }) {
-                return Err(
-                    "reviewed revision lacks an exact current or prospective selected Source entry"
-                        .into(),
-                );
-            }
-        }
-    }
+    let inventory = if require_exact {
+        exact_inventory(evidence, source, &mut catalogs)?
+    } else {
+        super::super::initial_plots::check_inventory_with_catalogs(source, &mut catalogs)?
+    };
     if !observed_hosts
         .iter()
         .any(|observed| &observed.host_id == host && &observed.boot_id == boot)

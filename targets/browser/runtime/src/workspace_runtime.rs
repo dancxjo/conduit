@@ -15,6 +15,8 @@ mod browser_spore;
 mod patchbay_draft;
 mod requests;
 mod reviewed_workset;
+#[cfg(test)]
+pub(crate) use reviewed_workset::{plan_decoded_candidate_for_test, prepared_generation_for_test};
 pub(crate) mod selected_start;
 pub(crate) mod stem_provision;
 use requests::Request;

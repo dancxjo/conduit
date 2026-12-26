@@ -27,7 +27,7 @@ fn reviewed_revision_seals_complete_private_plan_without_wake_or_adoption() {
             "action":"PrepareReviewedWorkset", "proposal": {
                 "host_id":host.host_id,"boot_id":host.boot_id,
                 "expected_revision":born.workload_revision,"plot":plot,
-                "source":source,"edit":"Install"
+                "current_source":SEED,"candidate_source":source,"edit":"Install"
             }
         });
         let unchanged = || {
@@ -40,18 +40,18 @@ fn reviewed_revision_seals_complete_private_plan_without_wake_or_adoption() {
         let mut stale = proposal.clone();
         stale["proposal"]["expected_revision"] = (born.workload_revision + 1).into();
         let mut changed_source = proposal.clone();
-        changed_source["proposal"]["source"] = bundle(&SEED.replace("hello across one planned Cord", "substituted old Source"), new_source).into();
+        changed_source["proposal"]["current_source"] = SEED.replace("hello across one planned Cord", "substituted old Source").into();
         let mut missing_new = proposal.clone();
-        missing_new["proposal"]["source"] = bundle(SEED, &new_source.replace("independent checked value", "substituted new Source")).into();
+        missing_new["proposal"]["candidate_source"] = bundle(SEED, &new_source.replace("independent checked value", "substituted new Source")).into();
         let mut oversized = proposal.clone();
-        oversized["proposal"]["source"] = "x".repeat(24577).into();
+        oversized["proposal"]["candidate_source"] = "x".repeat(24577).into();
         // A valid inner helper Plot is not the selected reviewed bundle entry.
         let compound = format!("{new_source}\nplot hidden {{\n value: text/literal(\"hidden\")\n show: face/text(\"Hidden\")\n value >> show\n}}");
         let (catalog, _) = crate::installed_browser::catalogs_for_face(crate::installed_browser::FaceProfile::Annotation).unwrap();
         let checked = conduit_plot::check_syntax_document(&conduit_plot::parse_syntax_document(&compound), &catalog).unwrap();
         let hidden = checked.plots.iter().find(|plot| plot.name == "hidden").unwrap();
         let mut unselected = proposal.clone();
-        unselected["proposal"]["source"] = bundle(SEED, &compound).into();
+        unselected["proposal"]["candidate_source"] = bundle(SEED, &compound).into();
         unselected["proposal"]["plot"] = serde_json::to_value(conduit_body::ResidentPlot::new(checked.source_document_id.clone(), hidden.checked_plot_id.clone())).unwrap();
         for refused in [wrong_boot, stale, changed_source, missing_new, oversized, unselected] {
             let (status, evidence) = workspace(refused);
@@ -95,6 +95,10 @@ fn reviewed_revision_seals_complete_private_plan_without_wake_or_adoption() {
         // followed by its ordinary Propose must produce the exact same Plan.
         // Preparation itself never reached this live mutation or Wake.
         let mut ordinary = proposal["proposal"].clone();
+        let fields = ordinary.as_object_mut().unwrap();
+        fields.remove("current_source");
+        let candidate_source = fields.remove("candidate_source").unwrap();
+        fields.insert("source".into(), candidate_source);
         ordinary["action"] = "ChangeWorkset".into();
         assert_eq!(workspace(ordinary).0, 0);
         let (status, actual) = workspace(serde_json::json!({
@@ -167,7 +171,7 @@ fn actual_greenhouse_reviewed_stage_requested_allocation_census() {
                 "action":"PrepareReviewedWorkset","proposal":{
                     "host_id":host.host_id,"boot_id":host.boot_id,
                     "expected_revision":born.workload_revision,"plot":plot,
-                    "source":source,"edit":"Install"
+                    "current_source":SEED,"candidate_source":source,"edit":"Install"
                 }
             });
             let input_bytes = serde_json::to_vec(&proposal).unwrap().len();
@@ -263,5 +267,158 @@ fn exact_checked_primitive_workset_matches_full_back_reference_plan_bytes() {
         assert_eq!(actual.iter().map(|part| &part.plan.plan_id).collect::<Vec<_>>(),reference.iter().map(|part| &part.plan.plan_id).collect::<Vec<_>>());
         assert_eq!(workspace(serde_json::json!({"action":"Current"})).1,old);
         assert!(crate::plot_runner::workspace::require_empty().is_ok());
+    }).join().unwrap();
+}
+
+/// Actual same-name authored replacement, retaining the candidate Source bytes
+/// without publishing them or granting a caller authority to restore/adopt.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn same_entry_greenhouse_revision_retains_exact_source_for_private_recovery() {
+    use crate::owner_face_mask::full_profile_pool::allocation_probe::{
+        live_requested_bytes, measure_reviewed_workset,
+    };
+    use crate::workspace_runtime::{plan_decoded_candidate_for_test, prepared_generation_for_test};
+    use sha2::{Digest, Sha256};
+    std::thread::spawn(|| {
+        session::clear_for_test();
+        let bundle = |value| serde_json::json!({
+            "schema":"conduit.creche/reviewed-plot-bundle@2",
+            "plots":[{"slug":"hello-across","entry":"hello_across","source":SEED},
+                     {"slug":"greenhouse-humidity","entry":"greenhouse-humidity","face_profile":1,"source":greenhouse_humidity_source(value)}]
+        }).to_string();
+        let current_source = bundle(500_000);
+        let candidate_source = bundle(650_000);
+        let selected_plot = |source: &str| {
+            let inventory = crate::creche::initial_plots::reviewed_inventory(source).unwrap();
+            let entry = inventory.plots.iter().find(|p| p.name == "greenhouse-humidity").unwrap();
+            conduit_body::ResidentPlot::new(entry.source_document_id.clone().into(),entry.checked_plot_id.clone().into())
+        };
+        let previous = selected_plot(&current_source);
+        let next = selected_plot(&candidate_source);
+        assert_ne!(previous.source_document_id,next.source_document_id);
+        assert_ne!(previous.checked_plot_id,next.checked_plot_id);
+        let interaction = crate::source_interaction::admit_source(current_source.as_bytes(), 861).unwrap();
+        let born = session::birth(
+            "browser/creche","browser-boot/creche","Greenhouse",
+            &super::super::selection(&current_source,&["hello_across","greenhouse-humidity"]),
+            &current_source,861,interaction
+        ).unwrap();
+        session::attach_here("browser/creche","browser-boot/creche",862).unwrap();
+        let host=crate::installed_browser::advertisement("browser/creche".into(),"browser-boot/creche".into());
+        assert_eq!(workspace(serde_json::json!({"action":"Arrive","advertisement":host})).0,0);
+        let old=workspace(serde_json::json!({"action":"Current"})).1;
+        let durable=workspace(serde_json::json!({"action":"Durable"})).1;
+        let unchanged = || {
+            assert_eq!(workspace(serde_json::json!({"action":"Current"})).1,old);
+            assert_eq!(workspace(serde_json::json!({"action":"Durable"})).1,durable);
+            assert!(crate::plot_runner::workspace::require_empty().is_ok());
+        };
+        let proposal=serde_json::json!({"action":"PrepareReviewedWorkset","proposal":{
+            "host_id":host.host_id,"boot_id":host.boot_id,"expected_revision":born.workload_revision,
+            "plot":next,"current_source":current_source,"candidate_source":candidate_source,
+            "edit":{"Replace":{"previous":previous}}
+        }});
+        let mut stale=proposal.clone();
+        stale["proposal"]["expected_revision"]=(born.workload_revision+1).into();
+        let mut wrong_old=proposal.clone();
+        wrong_old["proposal"]["current_source"]=candidate_source.clone().into();
+        let mut wrong_new=proposal.clone();
+        wrong_new["proposal"]["candidate_source"]=current_source.clone().into();
+        let extra = |source: &str| {
+            let mut bundle:serde_json::Value=serde_json::from_str(source).unwrap();
+            bundle["plots"].as_array_mut().unwrap().push(serde_json::json!({
+                "slug":"extra","entry":"extra","source":r#"plot extra {
+ message: text/literal("not resident")
+ show: face/text("Extra")
+ message >> show
+}"#
+            }));
+            bundle.to_string()
+        };
+        let missing = |source: &str| {
+            let mut bundle:serde_json::Value=serde_json::from_str(source).unwrap();
+            bundle["plots"].as_array_mut().unwrap().remove(0);
+            bundle.to_string()
+        };
+        let mut extra_old=proposal.clone();
+        extra_old["proposal"]["current_source"]=extra(&current_source).into();
+        let mut extra_new=proposal.clone();
+        extra_new["proposal"]["candidate_source"]=extra(&candidate_source).into();
+        let mut missing_old=proposal.clone();
+        missing_old["proposal"]["current_source"]=missing(&current_source).into();
+        let mut missing_new=proposal.clone();
+        missing_new["proposal"]["candidate_source"]=missing(&candidate_source).into();
+        for wrong in [stale,wrong_old,wrong_new,extra_old,extra_new,missing_old,missing_new] {
+            let (status,error)=workspace(wrong);
+            assert_ne!(status,0,"{error}");
+            unchanged();
+        }
+
+        let ((prepared, held), peak, calls, peak_occupied)=measure_reviewed_workset(|| {
+            let (status,prepared)=workspace(proposal);
+            assert_eq!(status,0,"{prepared}");
+            let held=live_requested_bytes();
+            (prepared,held)
+        });
+        eprintln!("GREENHOUSE_SAME_ENTRY_REPLACE_REQUESTED_ALLOCATIONS old_source_bytes={} candidate_source_bytes={} peak_bytes={peak} held_including_returned_summary_bytes={held} allocation_calls={calls} peak_occupied={peak_occupied}",current_source.len(),candidate_source.len());
+        assert_eq!(prepared["disposition"],"conditional-plan-only");
+        assert_eq!(prepared["candidate_revision"],born.workload_revision+2);
+        assert_eq!(prepared["candidate_workset"].as_array().unwrap().len(),2);
+        assert!(prepared["candidate_workset"].as_array().unwrap().contains(&serde_json::to_value(&next).unwrap()));
+        assert!(!prepared["candidate_workset"].as_array().unwrap().contains(&serde_json::to_value(&previous).unwrap()));
+        assert_eq!(prepared["current_source_digest"],serde_json::json!(<[u8;32]>::from(Sha256::digest(current_source.as_bytes()))));
+        assert_eq!(prepared["source_digest"],serde_json::json!(<[u8;32]>::from(Sha256::digest(candidate_source.as_bytes()))));
+        let stage:[u8;32]=serde_json::from_value(prepared["stage_id"].clone()).unwrap();
+        let bytes=prepared_generation_for_test(stage).unwrap();
+        let record:serde_json::Value=serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(record["retained_source"]["exact_source"],candidate_source);
+        assert_eq!(record["retained_source"]["workload_revision"],prepared["candidate_revision"]);
+        assert_eq!(record["schema"],"conduit.workspace/authored-body-candidate@1");
+        unchanged();
+
+        // Decode the actual retained candidate bytes and independently use
+        // this same ordinary planning path, then compare the normal checked
+        // reference Plan including Body/Mask sealing at the same Boot.
+        let (recovered,plans,sealed)=plan_decoded_candidate_for_test(&bytes,&host.host_id,&host.boot_id,std::slice::from_ref(&host),false).unwrap();
+        let reference=crate::creche::plan_workspace_plots(recovered.evidence(),&candidate_source,std::slice::from_ref(&host),&host.host_id,&host.boot_id,&[],crate::creche::PlanningAuthority::default()).unwrap();
+        assert_eq!(serde_json::to_vec(&plans).unwrap(),serde_json::to_vec(&reference).unwrap());
+        assert_eq!(sealed.plan_id.as_str(),prepared["prospective_body_plan_id"].as_str().unwrap());
+
+        let rewrite_source = |source: String| {
+            let mut altered=record.clone();
+            altered["retained_source"]["exact_source"]=source.clone().into();
+            altered["retained_source"]["source_digest"]=serde_json::json!(<[u8;32]>::from(Sha256::digest(source.as_bytes())));
+            altered
+        };
+        let mut bad_digest=record.clone();
+        bad_digest["retained_source"]["source_digest"]=serde_json::json!(vec![0u8;32]);
+        let mut bad_revision=record.clone();
+        bad_revision["retained_source"]["workload_revision"]=(born.workload_revision+1).into();
+        let mut bad_body=record.clone();
+        bad_body["retained_source"]["body_id"]="body/foreign".into();
+        let mut altered_schema=record.clone();
+        altered_schema["retained_source"]["schema"]="conduit.workspace/retained-authored-source@9".into();
+        for wrong in [bad_digest,bad_revision,bad_body,altered_schema,rewrite_source(current_source.clone()),rewrite_source(extra(&candidate_source)),rewrite_source(missing(&candidate_source))] {
+            let invalid=serde_json::to_vec(&wrong).unwrap();
+            assert!(plan_decoded_candidate_for_test(&invalid,&host.host_id,&host.boot_id,std::slice::from_ref(&host),false).is_err());
+            unchanged();
+        }
+        // A separate disposable cold Boot cannot reuse the previous Plan;
+        // it rechecks exact retained Source against its newly observed offer.
+        let fresh=crate::installed_browser::advertisement(host.host_id.clone(),"browser-boot/creche-revision-recovery".into());
+        let (cold,plans,cold_sealed)=plan_decoded_candidate_for_test(&bytes,&fresh.host_id,&fresh.boot_id,std::slice::from_ref(&fresh),true).unwrap();
+        assert_eq!(cold.evidence().body_id.as_str(),prepared["body_id"].as_str().unwrap());
+        assert_eq!(cold.evidence().body.workload_revision,prepared["candidate_revision"].as_u64().unwrap());
+        assert!(cold.realization().is_none());
+        assert_eq!(plans.len(),2);
+        assert_ne!(cold_sealed.plan_id,sealed.plan_id);
+        assert!(plans.iter().flat_map(|part| &part.plan.fragments).all(|fragment| fragment.boot_id==fresh.boot_id));
+        // Public Restore and naked Commit do not accept the candidate schema.
+        assert_ne!(workspace(serde_json::json!({"action":"Restore","candidate":record})).0,0);
+        assert_ne!(workspace(serde_json::json!({"action":"CommitPreparedWorkset","stage_id":stage,"persisted":true})).0,0);
+        unchanged();
+        assert_eq!(workspace(serde_json::json!({"action":"DiscardPreparedWorkset","stage_id":stage})).0,0);
+        unchanged();
     }).join().unwrap();
 }

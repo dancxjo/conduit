@@ -11,6 +11,9 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::cell::{Cell, RefCell};
 use std::io::Write;
+#[path = "reviewed_workset/source_custody.rs"]
+mod source_custody;
+use source_custody::RetainedWorksetSource;
 
 // Exact existing reviewed Workspace inventory resource ceiling, not a funded
 // compiler allocation. A later admitted preparation must account for backing.
@@ -23,7 +26,8 @@ pub(super) struct Proposal {
     boot_id: BootId,
     expected_revision: u64,
     plot: ResidentPlot,
-    source: String,
+    current_source: String,
+    candidate_source: String,
     edit: workset::WorksetEdit,
 }
 
@@ -31,7 +35,8 @@ struct PreparedRevision {
     id: [u8; 32],
     basis: [u8; 32],
     expected_revision: u64,
-    source: String,
+    current_source_digest: [u8; 32],
+    source: RetainedWorksetSource,
     candidate: BodyLifecycleSession,
     prospective: Option<(Wake, BodyPlan)>,
 }
@@ -70,7 +75,8 @@ impl PreparedRevision {
             "candidate_revision": self.candidate.evidence().body.workload_revision,
             "candidate_workset": self.candidate.evidence().body.workset.plots(),
             "candidate_foreground": self.candidate.foreground(),
-            "source_digest": <[u8; 32]>::from(Sha256::digest(self.source.as_bytes())),
+            "current_source_digest": self.current_source_digest,
+            "source_digest": self.source.digest(),
             "prospective_wake_id": self.prospective.as_ref().map(|(wake, _)| &wake.wake_id),
             "prospective_body_plan_id": plan.map(|plan| &plan.plan_id),
             "prospective_plot_plans": plan.map(|plan| plan.plots.iter().map(|part| &part.plan.plan_id).collect::<Vec<_>>()).unwrap_or_default(),
@@ -94,7 +100,12 @@ pub(super) fn prepare(
     if current.evidence().body.state != BodyState::Lulled || current.realization().is_some() {
         return Err("reviewed revision requires the exact Lulled workset".into());
     }
-    if proposal.source.is_empty() || proposal.source.len() > MAXIMUM_SOURCE_BYTES {
+    if proposal
+        .current_source
+        .len()
+        .checked_add(proposal.candidate_source.len())
+        .is_none_or(|bytes| bytes > MAXIMUM_SOURCE_BYTES)
+    {
         return Err(
             "reviewed revision Source extent exceeds the existing inventory ceiling".into(),
         );
@@ -112,19 +123,19 @@ pub(super) fn prepare(
         proposal.plot,
         proposal.edit,
     )?;
-    // This is one checked catalog pass, not a second planner. No audio grant,
-    // remote Line, resource observation or effect authority is fabricated.
-    let plots = crate::creche::plan_reviewed_workspace_revision(
-        (current.evidence(), candidate.evidence()),
-        &proposal.source,
+    let current_source_digest: [u8; 32] = Sha256::digest(proposal.current_source.as_bytes()).into();
+    let source = RetainedWorksetSource::new(candidate.evidence(), proposal.candidate_source)?;
+    // Independently check old/candidate selected inventories using one
+    // preparation-local catalog owner, then ordinary candidate planning.
+    // Neither supplied old bytes nor this record confers adoption authority.
+    let plots = source.plan(
+        candidate.evidence(),
+        Some((current.evidence(), &proposal.current_source)),
         offers,
         &proposal.host_id,
         &proposal.boot_id,
-        &[],
-        crate::creche::PlanningAuthority {
-            browser_audio: crate::creche::BrowserAudioAuthority::None,
-        },
     )?;
+    drop(proposal.current_source);
     let prospective = if plots.is_empty() {
         None // Empty retained Body has no prospective Wake or Plan to start.
     } else {
@@ -192,10 +203,8 @@ pub(super) fn prepare(
     serde_json::to_writer(
         Extent(0),
         &(
-            &proposal.source,
-            candidate.evidence(),
-            candidate.foreground(),
-            candidate.pending_archives(),
+            source_custody::candidate_generation(&candidate, admissions, &source),
+            &current_source_digest,
             &prospective,
         ),
     )
@@ -208,10 +217,11 @@ pub(super) fn prepare(
         sequence.set(next);
         Ok::<u64, &str>(next)
     })?;
-    let source_digest: [u8; 32] = Sha256::digest(proposal.source.as_bytes()).into();
+    let source_digest = source.digest();
     let id = fingerprint(&(
         next,
         original_basis,
+        current_source_digest,
         source_digest,
         candidate.evidence(),
         candidate.foreground(),
@@ -221,7 +231,8 @@ pub(super) fn prepare(
         id,
         basis: original_basis,
         expected_revision: proposal.expected_revision,
-        source: proposal.source,
+        current_source_digest,
+        source,
         candidate,
         prospective,
     };
@@ -275,4 +286,90 @@ pub(super) fn discard(
 // exact correlated receipt and fully funded preparation have been verified.
 pub(super) fn retire() {
     PENDING.with(|slot| *slot.borrow_mut() = None);
+}
+
+#[cfg(test)]
+pub(crate) fn prepared_generation_for_test(id: [u8; 32]) -> Result<Vec<u8>, String> {
+    use super::{ADMISSIONS, BODY, HOST_OFFERS};
+    BODY.with(|body| {
+        ADMISSIONS.with(|admissions| {
+            HOST_OFFERS.with(|offers| {
+                let body = body.borrow();
+                let admissions = admissions.borrow();
+                let body = body.as_ref().ok_or("Workspace missing")?;
+                let admissions = admissions.as_ref().ok_or("Workspace admissions missing")?;
+                let basis = basis(body, admissions, offers.borrow().hosts())
+                    .map_err(|_| "Workspace basis invalid")?;
+                PENDING.with(|slot| {
+                    let slot = slot.borrow();
+                    let prepared = slot.as_ref().ok_or("Candidate stage missing")?;
+                    if prepared.id != id || prepared.basis != basis {
+                        return Err("Candidate stage differs from exact current basis".into());
+                    }
+                    serde_json::to_vec(&source_custody::candidate_generation(
+                        &prepared.candidate,
+                        admissions,
+                        &prepared.source,
+                    ))
+                    .map_err(|error| error.to_string())
+                })
+            })
+        })
+    })
+}
+
+#[cfg(test)]
+pub(crate) fn plan_decoded_candidate_for_test(
+    bytes: &[u8],
+    host: &HostId,
+    boot: &BootId,
+    offers: &[HostAdvertisement],
+    cold: bool,
+) -> Result<
+    (
+        BodyLifecycleSession,
+        Vec<conduit_body::BodyPlotPlan>,
+        BodyPlan,
+    ),
+    String,
+> {
+    // Test-only driver: the public Restore path does not accept this
+    // candidate schema or any caller-provided approval. Decode exact bytes,
+    // independently recheck Source, and use the ordinary Body session.
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Record {
+        schema: String,
+        evidence: conduit_body::BodyBiographyEvidence,
+        admission: AdmissionManager,
+        foreground: Option<ResidentPlot>,
+        pending_archives: Vec<conduit_body::BodyBiographyArchiveSegment>,
+        retained_source: RetainedWorksetSource,
+    }
+    let record: Record = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+    if record.schema != "conduit.workspace/authored-body-candidate@1"
+        || record.admission.body_id != record.evidence.body_id
+        || !record.pending_archives.is_empty()
+    {
+        return Err("unsupported disposable candidate recovery record".into());
+    }
+    let mut body = if cold {
+        BodyLifecycleSession::resume_here(record.evidence, host, boot)
+    } else {
+        BodyLifecycleSession::open(record.evidence)
+    }
+    .map_err(|error| format!("{error:?}"))?;
+    if let Some(foreground) = record.foreground {
+        body.select_plot(&foreground)
+            .map_err(|error| format!("{error:?}"))?;
+    }
+    let plans = record
+        .retained_source
+        .plan(body.evidence(), None, offers, host, boot)?;
+    let masks = home_planning::masks_for_wake(&plans, offers, host, boot, body.foreground())?;
+    let mut preview = body.clone();
+    let sealed = preview
+        .propose_with_masks(plans.clone(), masks, host, boot)
+        .map_err(|error| format!("{error:?}"))?;
+    Ok((body, plans, sealed.plan.clone()))
 }
