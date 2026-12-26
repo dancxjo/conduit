@@ -1,7 +1,7 @@
 import { prepareWorkspaceStemProvider } from "./workspace-host-configuration.mjs";
 import { bindBrowserRuntimeBridge } from "../../../targets/browser/host/assets/browser-runtime-bridge.mjs";
 
-// Workspace orchestration of the existing Crèche lifecycle. Rust owns Body truth.
+// Rust owns Body truth.
 const encoder = new TextEncoder();
 
 export function openWorkspaceSession({ host, storage }) {
@@ -11,7 +11,7 @@ export function openWorkspaceSession({ host, storage }) {
   let sequence = 0;
   let write = Promise.resolve();
   let persistenceFailure = null;
-  let workspace = null;
+  let workspace = null, generation = null, observed = false;
   const request = (action, fields = {}, binary = false) => {
     const { status, outputBytes: output, outputJson: result } = bridge.workspaceRequest({ action, ...fields }, { binary });
     if (!output) throw new Error(status < 0 ? `Workspace refused (${status})` : "Workspace output is unavailable");
@@ -22,7 +22,7 @@ export function openWorkspaceSession({ host, storage }) {
     return result;
   };
   const here = { host_id: hostId, boot_id: bootId };
-  const call = (result) => {
+  const call = result => {
     if (result.status < 0) throw new Error(result.outputJson?.message ?? `Body operation refused (${result.status})`);
     return result.outputJson;
   };
@@ -36,7 +36,7 @@ export function openWorkspaceSession({ host, storage }) {
     return call(bridge.crecheAttachHere(parts[0], parts[1], BigInt(at)));
   };
   const archiveKey = ({ ordinal, digest }) => `body-history/${ordinal}-${digest.map(b => b.toString(16).padStart(2, '0')).join('')}`;
-  // Capture the pending tail only after earlier mutation, commit and ACK finish.
+  // Serialize mutation, CAS and archive ACK.
   const enqueue = operation => {
     const result = write.then(() => {
       if (persistenceFailure) throw persistenceFailure;
@@ -54,12 +54,13 @@ export function openWorkspaceSession({ host, storage }) {
       const snapshot = workspace ? request('Durable') : call(bridge.crecheDurableSnapshot());
       if (!snapshot) return;
       const archives = snapshot.pending_archives ?? [];
-      if (!archives.length) return await storage.writeJson('body-session', snapshot);
-      await storage.writeJsonBatch([
+      observed = true;
+      await storage.compareExchangeJsonBatch('body-session', generation, [
         ...archives.map(segment => ({ key: archiveKey(segment), value: segment, immutable: true })),
         { key: 'body-session', value: snapshot },
       ]);
-      request('AcknowledgeArchives', { head_digest: archives.at(-1).digest });
+      generation = JSON.stringify(snapshot);
+      if (archives.length) request('AcknowledgeArchives', { head_digest: archives.at(-1).digest });
     } catch (error) {
       persistenceFailure ??= error;
       throw error;
@@ -74,7 +75,6 @@ export function openWorkspaceSession({ host, storage }) {
   const retain = (action, fields) => mutate(() => request(action, fields));
   return Object.freeze({
     nextSequence,
-    // First-Host admission records both membership and presence.
     nextMembershipSequence() { const next = nextSequence(); nextSequence(); return next; },
     current() {
       if (!workspace) return call(bridge.crecheCurrent());
@@ -128,7 +128,7 @@ export function openWorkspaceSession({ host, storage }) {
     propose(source, joinedLines = [], browserAudioAuthority = false) {
       return mutate(() => {
         const proposal = request('Propose', { ...here, source, joined_lines: joinedLines, browser_audio_authority: browserAudioAuthority });
-        workspace = request('Current');
+        request('Current');
         return proposal;
       });
     },
@@ -179,9 +179,12 @@ export function openWorkspaceSession({ host, storage }) {
         return workspace;
       });
     },
-    restore() { return enqueue(async () => {
-      const snapshot = await storage.readJson('body-session');
-      if (snapshot === null) return null;
+    restore() { return enqueue(async () => { try {
+      if (observed) throw new Error('Retained generation already read');
+      observed = true;
+      generation = await storage.readJsonGeneration('body-session');
+      if (generation === null) return null;
+      const snapshot = JSON.parse(generation);
       if (snapshot.schema === 'conduit.workspace/body@1') {
         const missing = () => new Error('Retained archive is not durably committed');
         const archives = snapshot.pending_archives ?? [], head = snapshot.evidence.compaction;
@@ -217,6 +220,6 @@ export function openWorkspaceSession({ host, storage }) {
         return { body: restored, resume_wake: false };
       }
       return { body: receipt, resume_wake: false };
-    }); },
+    } catch (error) { persistenceFailure ??= error; throw error; } }); },
   });
 }

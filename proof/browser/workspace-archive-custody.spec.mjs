@@ -172,6 +172,47 @@ async function reopen(page, context, original) {
   return returned;
 }
 
+test("an ordinary stale Workspace save cannot overwrite a competing durable generation", async ({ page }) => {
+  test.setTimeout(120_000);
+  const first = await birth(page);
+  const before = await retained(page, first.body_id);
+  // Keep the existing one-page Body ownership lock. Inject a competing
+  // storage publication using a genuine newer Rust foreground snapshot and
+  // an independent IndexedDB connection, not a second owning Workspace.
+  await page.evaluate(async () => {
+    const { bindBrowserRuntimeBridge } = await import(new URL("browser-runtime-bridge.mjs", location.href));
+    const { openBrowserApplicationStorage } = await import(new URL("browser-application-storage.mjs", location.href));
+    const bridge = bindBrowserRuntimeBridge(globalThis.__conduitWorkspace.host.runtime, { context: "generation custody proof" });
+    const current = bridge.workspaceRequest({ action: "Current" }).outputJson;
+    const next = current.evidence.body.workset.plots.find(plot => plot.checked_plot_id !== current.foreground.checked_plot_id);
+    if (!next) throw Error("Expected a second installed foreground");
+    const selected = bridge.workspaceRequest({ action: "SelectPlot", plot: next });
+    if (selected.status < 0) throw Error("Existing Rust selection refused");
+    const snapshot = bridge.workspaceRequest({ action: "Durable" }).outputJson;
+    if (snapshot.foreground.checked_plot_id !== next.checked_plot_id) throw Error("Wrong competing foreground");
+    const db = await new Promise((resolve, reject) => {
+      const open = indexedDB.open("conduit-browser-host-applications", 2);
+      open.onsuccess = () => resolve(open.result); open.onerror = () => reject(open.error);
+    });
+    const records = await new Promise((resolve, reject) => {
+      const get = db.transaction("application-state", "readonly").objectStore("application-state").getAll();
+      get.onsuccess = () => resolve(get.result); get.onerror = () => reject(get.error);
+    });
+    db.close();
+    const record = records.find(record => record.key === "body-session" && JSON.parse(record.value).evidence?.body_id === snapshot.evidence.body_id);
+    const competitor = await openBrowserApplicationStorage(record.applicationIdentity, record.applicationVersion, record.packageDigest, { implementationRegistry: ["browser/indexeddb@1"] });
+    try {
+      const expected = await competitor.readJsonGeneration("body-session");
+      await competitor.compareExchangeJsonBatch("body-session", expected, [{ key: "body-session", value: snapshot }]);
+    } finally { competitor.close(); }
+  });
+  const winner = await retained(page, first.body_id);
+  expect(winner.hash).not.toBe(before.hash);
+  await page.locator("button[data-checked-plot-id]").first().click();
+  await expect(settled(page)).rejects.toThrow("retained JSON changed before publication");
+  expect(await retained(page, first.body_id)).toEqual(winner);
+});
+
 test("ordinary overlapping retained Wake and foreground write acknowledge one committed archive and allow invitation", async ({ page, context }) => {
   test.setTimeout(120_000 + 10 * BROWSER_COLD_PREPARATION_MS);
   const first = await birth(page), lock = await contentionPage(context);
