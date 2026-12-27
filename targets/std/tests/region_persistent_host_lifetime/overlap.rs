@@ -7,7 +7,7 @@ use conduit_observatory::lane_evidence::{
     render_lane_evidence, LaneEvidence, WorkerInterval as Interval,
 };
 
-fn now(clock: libc::clockid_t) -> u64 {
+pub(super) fn now(clock: libc::clockid_t) -> u64 {
     let mut value = libc::timespec {
         tv_sec: 0,
         tv_nsec: 0,

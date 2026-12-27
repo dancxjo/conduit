@@ -289,8 +289,9 @@ fn finite_controller_delivers_original_cord_and_keeps_backing_fixed() {
             .unwrap();
         worker.start().unwrap();
     }
-    let mut controller =
-        controller::RegionController::new(vec![controller::Route::new(CordId(0), 0, 1)], 2);
+    let (mut controller, lane_bytes) = controller::RegionController::prepare(&prepared, 2).unwrap();
+    assert_eq!(lane_bytes, [2, 2, 0, 0]);
+    assert_eq!(controller.transfer_bytes(), 2);
     let backing = controller.backing_bytes();
     assert_eq!(controller.round_state(), None);
     let until = Instant::now() + Duration::from_secs(5);

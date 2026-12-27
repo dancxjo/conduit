@@ -1,4 +1,6 @@
 //! Fixed-clock policy conformance; declared forecasts are not measured speedups.
+#[path = "resource_common/replan_publication.rs"]
+mod publication;
 #[path = "resource_common/replan_policy.rs"]
 mod support;
 use conduit_planner::resource_cost::*;
@@ -233,5 +235,106 @@ fn capacity_and_numeric_refusals_do_not_consume_the_recommendation() {
             ),
             Err(ReluctantReplanRefusal::ObservationOrder)
         ));
+    });
+}
+
+#[test]
+fn relief_and_shorter_lifetime_must_each_pay_the_whole_switch_once() {
+    with_facts(|case, facts| {
+        let run = |minimum, service, waits| {
+            evaluate_scenario(
+                &mut ReluctantReplanGate::default(),
+                case,
+                facts,
+                &[1000, 1100, 1200],
+                &[service; 3],
+                1201,
+                Scenario {
+                    budget: 1_000_000_000,
+                    policy: horizon(10)
+                        .for_objective(ReplanObjective::ForegroundResponse, minimum)
+                        .unwrap(),
+                    waits,
+                },
+            )
+            .unwrap()
+        };
+        // A persistent backlog by itself cannot pay a replacement. At a
+        // loss the longest horizon is adverse, even with a short minimum.
+        let loaded = run(2, 10, [(40, 60), (0, 3)]);
+        assert_eq!(
+            loaded.keep_current,
+            Some(KeepCurrentPlanReason::SensitiveToReliefOrHorizon)
+        );
+        for row in loaded.observations {
+            assert_eq!(row.stationary_net_seconds, duration(355).seconds());
+            assert_eq!(
+                row.conservative_net_seconds,
+                conduit_core::ExactRational::ZERO
+                    .checked_subtract(duration(45).seconds(), &mut work())
+                    .unwrap()
+            );
+        }
+        // Five ns per demand after relief. The five-stage charge is 15 ns
+        // and equality with the 10 ns hysteresis margin must keep the Plan.
+        let edge = run(5, 18, [(40, 60), (0, 3)]);
+        assert_eq!(
+            edge.keep_current,
+            Some(KeepCurrentPlanReason::SensitiveToReliefOrHorizon)
+        );
+        assert_eq!(
+            edge.observations[0].conservative_net_seconds,
+            duration(10).seconds()
+        );
+        let paid = run(6, 18, [(40, 60), (0, 3)]);
+        assert!(paid.recommends_replacement());
+        assert_eq!(
+            paid.observations[0].conservative_net_seconds,
+            duration(15).seconds()
+        );
+        assert!(run(6, 18, [(0, 0), (0, 3)]).recommends_replacement());
+    });
+}
+
+#[test]
+fn throughput_needs_an_isolated_serial_forecast_and_refusal_does_not_latch() {
+    let objective = ReplanObjective::IsolatedSerialThroughput;
+    for minimum in [0, 11] {
+        assert_eq!(
+            horizon(10).for_objective(objective, minimum).unwrap_err(),
+            ReluctantReplanRefusal::InvalidPolicy
+        );
+    }
+    with_facts(|case, facts| {
+        let mut gate = ReluctantReplanGate::default();
+        let mut run = |waits| {
+            evaluate_scenario(
+                &mut gate,
+                case,
+                facts,
+                &[1000, 1100, 1200],
+                &[18; 3],
+                1201,
+                Scenario {
+                    policy: horizon(10).for_objective(objective, 4).unwrap(),
+                    budget: 1_000_000_000,
+                    waits,
+                },
+            )
+        };
+        for waits in [[(1, 1), (0, 0)], [(0, 0), (0, 1)]] {
+            assert_eq!(
+                run(waits).unwrap_err(),
+                ReluctantReplanRefusal::UnaccountedQueue
+            );
+        }
+        let paid = run([(0, 0); 2]).unwrap();
+        assert!(paid.recommends_replacement());
+        assert_eq!(paid.policy.operations(), (4, 10));
+        assert_eq!(paid.policy.objective(), objective);
+        assert_eq!(
+            paid.observations[0].conservative_net_seconds,
+            duration(17).seconds()
+        );
     });
 }

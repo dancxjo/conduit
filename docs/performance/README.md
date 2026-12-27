@@ -15,6 +15,7 @@ Start with [STATUS](../../STATUS.md) for accepted capability and the
 
 ## Execution, allocation, and inspection
 
+- [Two spectra](spectra.md) compares fresh startup, checked reuse, worker placement and direct Rust arithmetic.
 - [Compact output ownership](compact-output-ownership.md): explicit pre-admitted buffer transfer, not universal zero-copy
 - [Fusion inspection](fusion-inspection.md): retain logical Gear correspondence when physical dispatch is grouped
 - [Replacement cost facts](replacement-cost-facts.md): measured candidate inputs, not a replanning policy

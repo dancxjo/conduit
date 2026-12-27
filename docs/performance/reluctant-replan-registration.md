@@ -37,9 +37,13 @@ projection/hash. Non-applicability is measured and labeled, never a missing fact
 silently treated as zero. Actual resources or live mutable migration remain
 unsupported by this profile.
 
-The same declared horizon and threshold apply regardless of result. The planner
-uses `(old lower - candidate upper) * horizon - upper sequential overhead` and
-requires every persistent observation to exceed the threshold. Ordinary current
+The objective is foreground response over the exact declared horizon. The
+planner uses `(old service lower - candidate response upper) * horizon - upper sequential overhead`
+and requires every persistent observation to exceed the threshold. The
+incumbent has zero queue time in this protocol, so removing credit for its
+wait leaves the historical arithmetic unchanged. A separate stationary
+projection shows what repeating both queues would predict. Neither forecast
+establishes aggregate throughput under competing work. Ordinary current
 Host admission remains required after recommendation. A repeat consideration of
 the same old Plan must not retrigger. Full old/new Plan/Play/Sign/output custody,
 exact costs and the old-receipt fingerprint are retained.

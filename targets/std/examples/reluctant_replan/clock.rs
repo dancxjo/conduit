@@ -51,13 +51,13 @@ pub fn now(clock: &MonotonicClockIdentity) -> Result<MonotonicInstant, Error> {
 pub fn measure<T>(
     clock: &MonotonicClockIdentity,
     f: impl FnOnce() -> Result<T, Error>,
-) -> Result<(T, CostMeasuredDuration), Error> {
+) -> Result<(T, Box<CostMeasuredDuration>), Error> {
     let start = now(clock)?;
     let value = f()?;
     let end = now(clock)?;
     Ok((
         value,
-        CostMeasuredDuration::measure(&start, &end, &mut work()).map_err(fail)?,
+        Box::new(CostMeasuredDuration::measure(&start, &end, &mut work()).map_err(fail)?),
     ))
 }
 pub fn duration(ns: u64) -> Result<CostDuration, Error> {

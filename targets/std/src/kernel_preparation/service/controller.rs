@@ -9,17 +9,8 @@ pub(super) struct Route {
     pub cord: CordId,
     pub source: usize,
     pub sink: usize,
+    maximum: usize,
     closed: bool,
-}
-impl Route {
-    pub(super) fn new(cord: CordId, source: usize, sink: usize) -> Self {
-        Self {
-            cord,
-            source,
-            sink,
-            closed: false,
-        }
-    }
 }
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum RegionAdvance {
@@ -87,7 +78,52 @@ pub(super) struct RegionController {
     last_round: Option<RegionRoundState>,
 }
 impl RegionController {
-    pub(super) fn new(routes: Vec<Route>, transfer_bytes: usize) -> Self {
+    /// Project both endpoints before constructing any executable Back.
+    /// Only one offer can be in transit, so the largest Cord bounds staging.
+    pub(super) fn prepare(
+        prepared: &conduit_plan_lowering::execution_regions::PreparedExecutionRegions<'_>,
+        mailbox_bytes: usize,
+    ) -> Result<(Self, [usize; 4]), String> {
+        let mut lanes = [0usize; 4];
+        let mut routes = Vec::with_capacity(prepared.transfers().len());
+        for transfer in prepared.transfers() {
+            let cord = transfer.cord();
+            let lowered = prepared
+                .lowered()
+                .cords
+                .get(usize::from(cord.0))
+                .filter(|entry| {
+                    entry.spec.cord == cord
+                        && entry.connection_id == transfer.connection().connection_id
+                })
+                .ok_or("transfer does not match its lowered Cord")?;
+            let maximum = lowered.spec.maximum_value_bytes as usize;
+            if maximum > mailbox_bytes {
+                return Err("region transfer exceeds the initialized mailbox profile".into());
+            }
+            let source = transfer.source_region();
+            let sink = transfer.sink_region();
+            for lane in [source, sink] {
+                let bound = lanes
+                    .get_mut(lane)
+                    .ok_or("transfer exceeds service lanes")?;
+                *bound = (*bound).max(maximum);
+            }
+            routes.push(Route {
+                cord,
+                source,
+                sink,
+                maximum,
+                closed: false,
+            });
+        }
+        let transfer_bytes = lanes.iter().copied().max().unwrap_or_default();
+        Ok((Self::new(routes, transfer_bytes), lanes))
+    }
+    pub(super) fn transfer_bytes(&self) -> usize {
+        self.buffer.len()
+    }
+    fn new(routes: Vec<Route>, transfer_bytes: usize) -> Self {
         let open_transfers = routes.len();
         Self {
             routes,
@@ -233,7 +269,8 @@ impl RegionController {
                     AdmitWait | CloseWait => route.sink,
                     _ => route.source,
                 };
-                let Some(reply) = workers[lane].take_reply(&mut self.buffer)? else {
+                let Some(reply) = workers[lane].take_reply(&mut self.buffer[..route.maximum])?
+                else {
                     return Ok(RegionAdvance::Pending);
                 };
                 match (phase, reply?) {

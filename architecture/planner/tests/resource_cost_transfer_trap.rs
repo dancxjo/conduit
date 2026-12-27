@@ -1,5 +1,7 @@
 //! A supplied-cost connected placement trap, not measured physical performance.
 mod common;
+#[path = "resource_cost_transfer_trap/response.rs"]
+mod response;
 use conduit_core::*;
 use conduit_planner::{resource_cost::*, *};
 use conduit_signal_conformance::triple;
@@ -31,7 +33,18 @@ fn fulfillment(ms: i128) -> FulfillmentCostForecast {
     )
     .unwrap()
 }
-fn exercise(measure: bool) {
+fn exercise(
+    measure: bool,
+    inspect: impl FnOnce(
+        &conduit_plot::CheckedPlot,
+        CostPlanningInputs<'_, '_>,
+        &Plan,
+        &Plan,
+        &[CostObservationWindow],
+        &[CostInputCodec<'_>],
+        GlobalTransferInputs<'_>,
+    ),
+) {
     let fixture = triple::exact_plan().unwrap();
     let plot = conduit_plot::parse_with_startup(
         "plot transfer-trap {\n producer: flow/pulse(count = 1, period-ms = 0, initial = false)\n sink: face/show(\"Transfer sink\")\n producer >> sink\n}\n",
@@ -124,7 +137,7 @@ fn exercise(measure: bool) {
         .collect();
     let now: Vec<_> = windows
         .iter()
-        .map(|w| MonotonicInstant::new(101, w.observed().clock().clone()).unwrap())
+        .map(|w| MonotonicInstant::new(102, w.observed().clock().clone()).unwrap())
         .collect();
     let model = ArtifactId::from("fixture/transfer-trap-model@1");
     let calibrations = [CostCalibrationRevision::new(&model, 1).unwrap()];
@@ -325,6 +338,18 @@ fn exercise(measure: bool) {
     // The ordinary feasible greedy arrangement has a supplied 2+100+1 ms model;
     // the joint result has 10+1+1 ms. These are explicit fixture estimates.
     assert_eq!(global.disposition, GlobalPlacementDisposition::Exhaustive);
+    inspect(
+        &plot,
+        inputs,
+        &global.plan,
+        &greedy.plan,
+        &windows,
+        &codecs,
+        GlobalTransferInputs {
+            demands: &transfer_demands,
+            forecasts: &edge_forecasts,
+        },
+    );
     if measure {
         // This measures complete preparation and retirement of result Plans,
         // with fixed admitted fixture facts. It does not time model inference.
@@ -375,11 +400,11 @@ fn exercise(measure: bool) {
 
 #[test]
 fn slower_local_producer_beats_faster_remote_producer_after_transfer() {
-    exercise(false);
+    exercise(false, |_, _, _, _, _, _, _| {});
 }
 
 #[test]
 #[ignore = "manual finite planner processing measurement; not inference or physical acceptance"]
 fn measure_connected_placement_processing() {
-    exercise(true);
+    exercise(true, |_, _, _, _, _, _, _| {});
 }

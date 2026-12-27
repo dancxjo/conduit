@@ -146,11 +146,14 @@ impl FixedNumericOperationFactory {
             if !owns_implementation(&gear.implementation_id) {
                 continue; // A separate exact implementation owner must admit it.
             }
-            let offer = if capacity64 {
-                fixed_numeric_offer_capacity64(gear.kind_id.as_str())?
-            } else {
-                fixed_numeric_offer(gear.kind_id.as_str())?
-            };
+            let offer =
+                if !capacity64 && crate::fixed_numeric_dsp_catalog::selects_pure_dft320(gear) {
+                    crate::fixed_numeric_dsp_catalog::pure_dft320_offer()?
+                } else if capacity64 {
+                    fixed_numeric_offer_capacity64(gear.kind_id.as_str())?
+                } else {
+                    fixed_numeric_offer(gear.kind_id.as_str())?
+                };
             verify_fixed_placement(gear, &offer).map_err(|error| format!("{error:?}"))?;
             let count = counts.entry(offer.capability_id.clone()).or_default();
             *count = count

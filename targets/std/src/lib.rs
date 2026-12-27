@@ -177,6 +177,10 @@ pub mod hosted_wav_artifact;
 mod image_binding_tests;
 mod installed_std;
 pub use installed_std::hosted_frame_back::HostedFrameBack;
+#[cfg(target_os = "linux")]
+pub use installed_std::numeric_values::{
+    InstalledNumericValues, NumericRunError, NumericValuePolicy, NumericValueRun,
+};
 pub use installed_std::validate_recorded_closed_numerical_offer;
 pub use installed_std::PreparedIndependentRecordingHistoryFace;
 pub mod llm_spoken_mask;
@@ -241,9 +245,10 @@ pub use isolated_http_base::provider_main as isolated_http_provider_main;
 pub mod kernel_multivalue;
 mod kernel_preparation;
 pub use kernel_preparation::{
-    InitializedRegionService, RegionAdvance, RegionExecution, RegionRoundState,
-    RegionServiceConfig, RegionServiceRetirement, RegionWorkerCommand, RegionWorkerError,
-    RegionWorkerEvidence, RegionWorkerReply,
+    InitializedRegionService, RegionAdvance, RegionExecution, RegionRoundState, RegionRunBudget,
+    RegionRunOutcome, RegionRunReport, RegionRunTiming, RegionServiceConfig,
+    RegionServiceRetirement, RegionWorkerCommand, RegionWorkerError, RegionWorkerEvidence,
+    RegionWorkerReply,
 };
 pub mod episode_checkpoint;
 mod kernel_signal;

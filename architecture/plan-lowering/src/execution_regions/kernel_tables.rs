@@ -36,6 +36,24 @@ impl<'plan> PreparedExecutionRegions<'plan> {
         &'prepared self,
         region_index: usize,
     ) -> Result<PreparedRegionKernelTables<'prepared, 'plan>, RegionTableError> {
+        self.project_tables(region_index, false)
+    }
+
+    /// Only Host-owned Face slots may stay outside these kernel tables.
+    /// The retained original lowering still funds those slots in the Host
+    /// ledger. No bearer or resource Cord is projected into a worker.
+    pub fn prepare_presenting_tables(
+        &self,
+        region_index: usize,
+    ) -> Result<PreparedRegionKernelTables<'_, 'plan>, RegionTableError> {
+        self.project_tables(region_index, true)
+    }
+
+    fn project_tables(
+        &self,
+        region_index: usize,
+        present: bool,
+    ) -> Result<PreparedRegionKernelTables<'_, 'plan>, RegionTableError> {
         use RegionTableError::{CapacityExceeded, InvalidIdentity};
         let region = self
             .regions()
@@ -49,7 +67,21 @@ impl<'plan> PreparedExecutionRegions<'plan> {
         }
         if !lowered.states.is_empty()
             || !lowered.fusions.is_empty()
-            || !lowered.resources.is_empty()
+            || (!lowered.resources.is_empty()
+                && (!present
+                    || lowered.resources.iter().any(|r| {
+                        let Some(id) = lowered.identity.placement_for_node(r.node) else {
+                            return true;
+                        };
+                        !self.fragment().execution_regions[0]
+                            .admitted_placements
+                            .contains(id)
+                            || !self
+                                .fragment()
+                                .placements
+                                .iter()
+                                .any(|p| &p.placement_id == id && p.is_local_presentation_sink())
+                    })))
             || !lowered.resource_cords.is_empty()
             || !lowered.shared_pools.is_empty()
             || !self.activations().entries.is_empty()
