@@ -381,8 +381,8 @@ export async function presentCanvas(context) {
         const label = element('label',row,setting.key);
         const input = element('input',label);
         input.setAttribute('aria-label', label.textContent);
-        input.inputMode = 'numeric';
-        input.maxLength = 21;
+        input.inputMode = setting.input_mode ?? 'numeric';
+        input.maxLength = input.inputMode === 'numeric' ? 21 : 32768;
         input.value = setting.value;
         const submit = button(row,'Apply', () => editor.apply({
           kind:'Configure',gear:setting.gear,key:setting.key,value:input.value,
@@ -569,8 +569,22 @@ function draftControls({context, session, board, toolbar, area, redraw, inspecto
     const filter = () => {
       choices.replaceChildren();
       const query = search.value.toLowerCase().trim();
-      for (const entry of draft.palette.filter(e => [e.id,e.name,e.summary].join(' ').toLowerCase().includes(query))) {
-        const place = button(choices,entry.name, () => apply({kind:'Place', kind_id:entry.id}));
+      for (const entry of draft.palette.filter(e => [e.id,e.name,e.summary,...(e.tags ?? [])].join(' ').toLowerCase().includes(query))) {
+        const place = button(choices,entry.name, () => {
+          if (!entry.requires_data_label) { apply({kind:'Place', kind_id:entry.id}); return; }
+          panel(entry.name);
+          const label = element('label', inspector, 'Data name');
+          const input = element('input', label);
+          input.setAttribute('aria-label', 'Data name');
+          input.maxLength = 32768;
+          const submit = button(inspector, 'Place Gear', () => apply({
+            kind:'Place', kind_id:entry.id, data_label:input.value,
+          }));
+          input.onkeydown = event => {
+            if (event.key === 'Enter') { event.preventDefault(); submit.click(); }
+          };
+          input.focus();
+        });
         place.dataset.kind = entry.id;
         place.title = entry.summary;
         element('small',place,entry.id);
