@@ -1,5 +1,6 @@
 //! Process Boot and Return on this machine, never ARM activation evidence.
 use super::*;
+#[path = "boot/stop.rs"]
 mod stop;
 use std::os::unix::fs::DirBuilderExt;
 
