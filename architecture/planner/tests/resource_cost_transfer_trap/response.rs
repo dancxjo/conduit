@@ -346,6 +346,21 @@ fn only_current_complete_response_profiles_compete() {
             assert_eq!(&resource_horizon(128).unwrap().placement().plan, local);
 
             let clock = windows[0].observed().clock();
+            let recent = CostObservationWindow::admit(
+                MonotonicInstant::new(101, clock.clone()).unwrap(),
+                windows[0].expires().clone(),
+            )
+            .unwrap();
+            assert_eq!(
+                reject(ResponseProfile {
+                    hosts: &[ResponseHost {
+                        validity: &recent,
+                        ..subjects[0]
+                    }],
+                    ..local_proof
+                }),
+                R::Stale
+            );
             let changed_quality = MonotonicClockIdentity::new(
                 clock.host_id().clone(),
                 clock.boot_id().clone(),

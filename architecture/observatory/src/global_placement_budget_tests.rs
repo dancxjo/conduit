@@ -239,7 +239,7 @@ fn response_inspection_keeps_the_same_sealed_best_known_plan_and_separate_foreca
                 ..inputs
             },
             comparison.budget(),
-            MonotonicDuration::new(6, TemporalScale::Milliseconds),
+            MonotonicDuration::new(7, TemporalScale::Milliseconds),
             &[ResponseProfile {
                 sign: &basis,
                 plan,
@@ -265,7 +265,7 @@ fn response_inspection_keeps_the_same_sealed_best_known_plan_and_separate_foreca
         assert_eq!(report, render_scoped_response(&receipt).unwrap());
         assert!(report.contains(plan.plan_id.as_str()));
         assert!(report.contains(basis.as_str()));
-        assert!(report.contains("deadline_ns=6000000 required_ns=6000000"));
+        assert!(report.contains("deadline_ns=7000000 required_ns=7000000"));
         assert!(report.contains("search=StateLimit states=2/2"));
         assert!(report.contains("forecast unknown_operations=0"));
         assert!(report.contains("no execution grant"));

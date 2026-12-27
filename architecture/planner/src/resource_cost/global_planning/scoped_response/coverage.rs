@@ -27,14 +27,15 @@ fn bound(value: ResponseBound, required_work: bool) -> Result<Duration, R> {
     }
 }
 
-// One quantization interval plus both endpoint errors. Never subtract
-// absolute ticks produced by different clocks or round sub-microsecond work.
+// Each endpoint contributes resolution and uncertainty, just as in
+// CostMeasuredDuration. No shared quantization phase is guaranteed.
+// Never subtract absolute ticks produced by different clocks.
 fn margin(now: &MonotonicInstant) -> Result<Duration, R> {
     let clock = now.clock();
     let ticks = clock
         .uncertainty_ticks()
-        .checked_mul(2)
-        .and_then(|e| e.checked_add(clock.resolution_ticks()))
+        .checked_add(clock.resolution_ticks())
+        .and_then(|e| e.checked_mul(2))
         .ok_or(R::Overflow)?;
     Ok(duration(MonotonicDuration::new(ticks, clock.scale())))
 }
@@ -78,6 +79,10 @@ fn check_line(
                 || expected.admitted_line() != *selected
             {
                 return Err(R::LineChanged);
+            }
+            // Readiness alone does not bound delivery after loss.
+            if selected.contract.reliability != conduit_core::LineReliability::Reliable {
+                return Err(R::UnsupportedRealization);
             }
             Ok(())
         }
@@ -163,6 +168,26 @@ pub(super) fn check(
     for proof in profile.cords {
         let c = cords.remove(proof.connection).ok_or(R::MissingCoverage)?;
         check_line(c, proof, inputs.options.line_offers)?;
+        // Sealing checks the declared minimum. A submitted value can be
+        // larger. Flow items may drain sequentially, so check each item.
+        if c.track == conduit_core::ConnectionTrack::Payload {
+            let sink = plan
+                .fragments
+                .iter()
+                .flat_map(|f| &f.placements)
+                .find(|p| p.placement_id == c.sink_placement_id)
+                .ok_or(R::PlanChanged)?;
+            let operation = profile
+                .operations
+                .iter()
+                .find(|op| op.demand.class().gear().gear_id == sink.gear_id)
+                .ok_or(R::MissingCoverage)?;
+            if operation.demand.inputs().iter().any(|item| {
+                item.port == &c.sink_port_id && item.value.encoded.len() > c.byte_capacity as usize
+            }) {
+                return Err(R::UnsupportedRealization);
+            }
+        }
         add(&mut totals.delivery, bound(proof.delivery, true)?)?;
     }
     for part in [
