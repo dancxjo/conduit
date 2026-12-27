@@ -1,4 +1,6 @@
 mod host_service;
+#[cfg(target_os = "linux")]
+pub(crate) use host_service::MemberMigration;
 pub(crate) use host_service::{ConfigureOptions, HostServiceCommand};
 #[cfg(target_os = "linux")]
 mod notebook;

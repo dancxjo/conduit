@@ -38,6 +38,31 @@ pub(crate) struct ConfigureOptions {
     pub(crate) state_dir: PathBuf,
 }
 
+/// Local review only. No service activation or membership transition.
+#[cfg(target_os = "linux")]
+#[derive(Debug, clap::Args)]
+pub(crate) struct MemberMigration {
+    /// Exact new reviewed board manifest.
+    pub(crate) manifest: PathBuf,
+    #[arg(long)]
+    pub(crate) state_dir: PathBuf,
+    /// Original single-product ARM64 manifest from independent release custody.
+    #[arg(long)]
+    pub(crate) legacy_manifest: PathBuf,
+    /// Reviewed release, selector, unit, member and public continuity-key identities.
+    #[arg(long)]
+    pub(crate) review: PathBuf,
+    /// Independently approved sha256: digest of the exact review document.
+    #[arg(long)]
+    pub(crate) review_sha256: String,
+    /// Confirm legacy service, stale activation and restart paths are stopped and fenced.
+    #[arg(long)]
+    pub(crate) authorize_stopped_migration: bool,
+    /// Resolve an interruption at the selector commit point. This cannot downgrade.
+    #[arg(long)]
+    pub(crate) recover_interrupted: bool,
+}
+
 #[derive(Debug, Subcommand)]
 // This one-shot command keeps its reviewed speech and model selections explicit
 // for Clap's flattened arguments; the enum is not retained in a running Play.
@@ -65,6 +90,18 @@ pub(crate) enum HostServiceCommand {
         #[arg(long)]
         state_dir: PathBuf,
     },
+    /// Compare public installed member status to the original owner's current admission.
+    #[cfg(target_os = "linux")]
+    ReviewMember {
+        #[arg(long)]
+        state_dir: PathBuf,
+        /// JSON from the member's body status command. Never supply a key.
+        #[arg(long)]
+        member_status: PathBuf,
+    },
+    /// Move a stopped legacy ARM64 member to a reviewed release without joining or starting.
+    #[cfg(target_os = "linux")]
+    MigrateArm64Member(MemberMigration),
     /// Verify and install one reviewed release bundle without replacing durable identity.
     Install {
         manifest: PathBuf,

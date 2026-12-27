@@ -102,12 +102,20 @@ pub(crate) fn serve_body_member_route(
     let selected: MembershipCredential =
         serde_json::from_slice(&bounded_read(credential_path, 64 * 1024)?)
             .map_err(|_| "invalid selected member credential")?;
-    let listener = SecureWebSocketListener::bind(
+    let bind_tls = if bind.ip().is_loopback() {
+        if !public_url.starts_with(&format!("wss://{bind}/")) {
+            return Err("local member route requires its exact loopback URL".into());
+        }
+        SecureWebSocketListener::bind_loopback
+    } else {
+        SecureWebSocketListener::bind
+    };
+    let listener = bind_tls(
         bind,
         certificate,
         private_key,
         MAXIMUM_ROUTE_FRAME_BYTES as u32,
-        true,
+        authorize,
     )
     .map_err(|e| format!("bind member route: {e:?}"))?;
     if listener

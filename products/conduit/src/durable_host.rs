@@ -46,9 +46,11 @@ use installation_read::{read_installation, read_installation_for_equipment_chang
 mod arm_release;
 #[path = "durable_host/installation_configured.rs"]
 mod installation_configured;
+#[cfg(target_os = "linux")]
+pub(crate) mod member_review;
+use installation_configured::install_with_equipment;
 #[cfg(test)]
-use installation_configured::install_configured;
-use installation_configured::install_configured_with_todo;
+use installation_configured::{install_configured, install_configured_with_todo};
 
 #[path = "durable_host/linux_direct_display.rs"]
 mod linux_direct_display;
@@ -170,6 +172,13 @@ pub(crate) fn dispatch(command: HostServiceCommand) -> Result<(), String> {
                 Err("native Mask cache requires a Linux native-display build".into())
             }
         }
+        #[cfg(target_os = "linux")]
+        HostServiceCommand::ReviewMember {
+            state_dir,
+            member_status,
+        } => member_review::run(&state_dir, &member_status),
+        #[cfg(target_os = "linux")]
+        HostServiceCommand::MigrateArm64Member(options) => arm_release::migrate(options),
         HostServiceCommand::Install {
             manifest,
             state_dir,
@@ -337,26 +346,6 @@ fn install_with_selection(
         selected_model::Change::Preserve,
         selected_todo::Change::Preserve,
     )
-}
-
-fn install_with_equipment(
-    manifest: &Path,
-    state_dir: &Path,
-    speech_change: selected_speech::Change,
-    model_change: selected_model::Change,
-    todo_change: selected_todo::Change,
-) -> Result<InstalledHostIdentity, String> {
-    let installation = install_configured_with_todo(
-        manifest,
-        state_dir,
-        speech_change,
-        model_change,
-        todo_change,
-    )?;
-    Ok(InstalledHostIdentity {
-        host_id: installation.host_id,
-        release_bundle_sha256: installation.release_bundle_sha256,
-    })
 }
 
 fn own_body(evidence_path: &Path, state_dir: &Path) -> Result<(), String> {

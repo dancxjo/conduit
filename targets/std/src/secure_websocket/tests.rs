@@ -12,7 +12,7 @@ fn secure_remote_listener_cannot_rebrand_loopback() {
         Path::new("missing-cert.pem"),
         Path::new("missing-key.pem"),
         1024,
-        false,
+        true,
     );
     assert!(matches!(
         result,
@@ -243,4 +243,27 @@ fn pinned_tls_partial_frame_survives_poll_timeout() {
     drop(accepted);
     drop(listener);
     fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn local_tls_requires_loopback_explicit_authorization_and_a_fixed_bounded_endpoint() {
+    for (address, limit, authorized) in [
+        ("0.0.0.0:443", 1024, true),
+        ("[::]:443", 1024, true),
+        ("192.0.2.1:443", 1024, true),
+        ("[::1]:443", 1024, false),
+        ("127.0.0.1:0", 1024, true),
+        ("127.0.0.1:443", 0, true),
+    ] {
+        assert!(matches!(
+            SecureWebSocketListener::bind_loopback(
+                address.parse().unwrap(),
+                Path::new("unused"),
+                Path::new("unused"),
+                limit,
+                authorized
+            ),
+            Err(SecureWebSocketError::InvalidConfiguration)
+        ));
+    }
 }

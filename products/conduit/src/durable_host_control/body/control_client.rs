@@ -170,6 +170,7 @@ fn clear_token(request: &mut Request) {
         Request::BodyMemberImageReturn { token, .. } => token.fill(0),
         #[cfg(target_os = "linux")]
         Request::Notebook { token, .. }
+        | Request::BodyMemberReview { token, .. }
         | Request::MemberRecordingBegin { token, .. }
         | Request::MemberRecordingPublish { token, .. }
         | Request::MemberRecordingRecover { token, .. } => token.fill(0),

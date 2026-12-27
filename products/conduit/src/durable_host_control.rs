@@ -723,6 +723,8 @@ pub(crate) struct DurableJoinProof {
 
 #[path = "durable_host_control/member_carrier_dispatch.rs"]
 mod member_carrier_dispatch;
+#[cfg(target_os = "linux")]
+pub(crate) use member_carrier_dispatch::review_member;
 #[path = "durable_host_control/request.rs"]
 mod request;
 use request::Request;
@@ -730,6 +732,11 @@ use request::Request;
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 enum Response {
+    #[cfg(target_os = "linux")]
+    BodyMemberReviewed {
+        protocol: u16,
+        review: Box<crate::durable_host::member_review::Projection>,
+    },
     BodyMemberCarrierReceiver {
         protocol: u16,
         peer: conduit_body::FederationPeer,
@@ -1485,6 +1492,14 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
         && !speech_route::ordinary_request_allowed(&request)
     {
         return refused("selected-speech-active");
+    }
+    // A read-only review must not consume even a pending startup handshake.
+    #[cfg(target_os = "linux")]
+    if let Request::BodyMemberReview {
+        protocol, status, ..
+    } = &request
+    {
+        return member_carrier_dispatch::review(runtime, *protocol, status);
     }
     if !matches!(
         &request,

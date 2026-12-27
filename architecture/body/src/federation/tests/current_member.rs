@@ -233,3 +233,37 @@ mod challenge_slot;
 
 #[path = "current_member/member_payload.rs"]
 mod member_payload;
+
+#[test]
+fn fingerprint_requires_current_unique_attachment_and_latest_receipt() {
+    use sha2::{Digest, Sha256};
+    let mut f = admitted();
+    let (credential, generation, fingerprint) = f
+        .manager
+        .current_member_fingerprint(&f.membership, &f.part)
+        .unwrap();
+    assert_eq!(credential, &f.manager.receipts.last().unwrap().credential);
+    assert_eq!(generation, f.advertisement.offer_generation);
+    assert_eq!(
+        fingerprint,
+        <[u8; 32]>::from(Sha256::digest(witness(&f).peer().verifying_key))
+    );
+    let mut duplicate = f.membership.clone();
+    duplicate.parts.push(duplicate.parts[0].clone());
+    assert_eq!(
+        f.manager.current_member_fingerprint(&duplicate, &f.part),
+        Err(AdmissionRefusal::CandidateNotEligible)
+    );
+    let mut stale = f.manager.receipts.last().unwrap().clone();
+    stale.credential.boot_id = "boot/other".into();
+    f.manager.receipts.push(stale);
+    assert_eq!(
+        f.manager.current_member_fingerprint(&f.membership, &f.part),
+        Err(AdmissionRefusal::StaleBoot)
+    );
+    f.manager.receipts.clear();
+    assert_eq!(
+        f.manager.current_member_fingerprint(&f.membership, &f.part),
+        Err(AdmissionRefusal::InvalidProof)
+    );
+}

@@ -268,3 +268,36 @@ impl Owner {
         Ok(())
     }
 }
+
+#[cfg(target_os = "linux")]
+use crate::durable_host::member_review::{Projection, Status};
+
+#[cfg(target_os = "linux")]
+impl Owner {
+    /// Resolve the retained identity without acquiring a carrier, preparing an
+    /// owner key or consuming an in-progress challenge.
+    pub(crate) fn review_member(&self, status: &Status) -> Result<Projection, String> {
+        self.require_workset_recovered()?;
+        let evidence = self.session.evidence();
+        let manager = self
+            .admissions
+            .as_ref()
+            .ok_or("member-review-no-admission")?;
+        let (credential, generation, fingerprint) = manager
+            .current_member_fingerprint(&evidence.membership, &status.part_id)
+            .map_err(|_| "member-review-not-current")?;
+        if credential.body_id != evidence.body_id
+            || credential.host_id == self.host.advertisement().host_id
+        {
+            return Err("member-review-not-remote".into());
+        }
+        let review = Projection::from_admission(
+            credential,
+            generation,
+            evidence.membership.revision.0,
+            fingerprint,
+        )?;
+        review.check(status)?;
+        Ok(review)
+    }
+}
