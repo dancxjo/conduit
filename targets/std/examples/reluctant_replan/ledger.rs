@@ -2,7 +2,12 @@
 //! This is evidence custody only. It cannot authorize execution on restart.
 use super::*;
 use serde_json::Value;
-use std::{collections::BTreeSet, fs::File, io::BufReader, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::File,
+    io::BufReader,
+    path::Path,
+};
 
 fn check_receipt(receipt: &Value) -> Result<(ActivePlayIdentity, SignId), Error> {
     let play: ActivePlayIdentity = serde_json::from_value(receipt["active_play"].clone())?;
@@ -41,6 +46,8 @@ fn check_receipt(receipt: &Value) -> Result<(ActivePlayIdentity, SignId), Error>
         || count("BackCompleted") != 1
         || count("RemoteValueDelivered") != 1
         || receipt["output"]["bytes"] != json!(231u64.to_le_bytes())
+        || receipt["output"]["sequence"] != 0
+        || receipt["output"]["kind"] != "value/u64"
         || receipt["output"]["port"] != "result"
         || receipt["output"]["track"] != "payload"
         || receipt["value_capacity_before"] != receipt["value_capacity_after"]
@@ -50,9 +57,102 @@ fn check_receipt(receipt: &Value) -> Result<(ActivePlayIdentity, SignId), Error>
     Ok((play, terminal.sign_id))
 }
 
+type Span = (MonotonicInstant, MonotonicInstant);
+
+fn measured(row: &Value, play: &ActivePlayIdentity) -> Result<Span, Error> {
+    let clock = identity(play.host_id.clone(), play.boot_id.clone())?;
+    let read = |stage: &Value| -> Result<Span, Error> {
+        let endpoint = |key: &str| -> Result<MonotonicInstant, Error> {
+            MonotonicInstant::new(
+                stage[key].as_str().ok_or("missing tick")?.parse()?,
+                clock.clone(),
+            )
+            .map_err(fail)
+        };
+        let start = endpoint("start")?;
+        let end = endpoint("end")?;
+        let expected = CostMeasuredDuration::measure(&start, &end, &mut work()).map_err(fail)?;
+        if stage != &observation(&expected)? {
+            return Err("changed timing evidence".into());
+        }
+        Ok((start, end))
+    };
+    let (start, ready) = read(&row["queue"])?;
+    let (service, end) = read(&row["service"])?;
+    if ready != service {
+        return Err("queue/service discontinuity".into());
+    }
+    Ok((start, end))
+}
+
+// Reconstruct totals from the reopened per-Play receipts and independent
+// outer spans. A consistent subtraction between two altered totals is not enough.
+fn check_totals(
+    row: &Value,
+    requests: &BTreeMap<String, Span>,
+    trials: &BTreeMap<String, Span>,
+) -> Result<(), Error> {
+    for arm in ["reference", "candidate", "same-order"] {
+        let mut foreground = 0u64;
+        let mut outer = 0u64;
+        let mut loaded = 0u64;
+        for i in 0..COUNT {
+            let pressure = (1..COUNT / 2).contains(&i);
+            if arm == "same-order" && !pressure {
+                continue;
+            }
+            let key = format!("{arm}/{i}");
+            let (start, end) = requests.get(&key).ok_or("response missing")?;
+            let (begin, finish) = trials.get(&key).ok_or("trial missing")?;
+            if start != begin || end.clock() != finish.clock() || end.ticks() > finish.ticks() {
+                return Err("invalid trial span".into());
+            }
+            if pressure {
+                let mut cursor = if arm == "candidate" { end } else { start };
+                for j in 0..PEERS {
+                    let (a, b) = requests
+                        .get(&format!("{key}/peer/{j}"))
+                        .ok_or("missing peer")?;
+                    if a.clock() != start.clock() || cursor.ticks() > a.ticks() {
+                        return Err("peer order".into());
+                    }
+                    cursor = b;
+                }
+                if cursor.ticks()
+                    > if arm == "candidate" {
+                        finish.ticks()
+                    } else {
+                        end.ticks()
+                    }
+                {
+                    return Err("peer outside trial".into());
+                }
+                loaded = loaded.checked_add(ticks(start, end)).ok_or("overflow")?;
+            }
+            foreground = foreground
+                .checked_add(ticks(start, end))
+                .ok_or("overflow")?;
+            outer = outer.checked_add(ticks(begin, finish)).ok_or("overflow")?;
+        }
+        if arm != "same-order"
+            && (row[format!("{arm}_ns")] != foreground
+                || row[format!("{arm}_including_peers_ns")] != outer)
+        {
+            return Err("trial totals changed".into());
+        }
+        if (arm == "reference" && row["loaded_reference_ns"] != loaded)
+            || (arm == "same-order" && row["same_order_loaded_ns"] != loaded)
+        {
+            return Err("loaded comparison changed".into());
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn verify(file: &Path) -> Result<(), Error> {
     let mut plays = BTreeSet::new();
-    let mut names = BTreeSet::new();
+    let mut requests = BTreeMap::new();
+    let mut trials = BTreeMap::new();
     let mut original = None;
     let mut previous = Value::Null;
     let mut candidate = Value::Null;
@@ -88,8 +188,17 @@ pub(super) fn verify(file: &Path) -> Result<(), Error> {
                     eprintln!("original={r}");
                 } else {
                     let name = row["request"].as_str().ok_or("request identity")?;
-                    assert!(names.insert(name.to_owned()));
-                    assert_eq!(row["ordinal"], names.len());
+                    assert!(requests
+                        .insert(name.to_owned(), measured(&row, &play)?)
+                        .is_none());
+                    assert_eq!(row["ordinal"], requests.len());
+                    if name == "candidate/1" {
+                        let mut corrupt = row.clone();
+                        corrupt["service"]["end"] = json!("0");
+                        assert!(measured(&corrupt, &play).is_err());
+                        corrupt["receipt"]["output"]["sequence"] = json!(1);
+                        assert!(check_receipt(&corrupt["receipt"]).is_err());
+                    }
                     assert_eq!(r["source_document_id"], source);
                     let origin = first.as_ref().ok_or("no old report")?;
                     assert_eq!(play.host_id, origin.host_id);
@@ -126,6 +235,18 @@ pub(super) fn verify(file: &Path) -> Result<(), Error> {
                     }
                     sequence = Some(play.play_sequence);
                 }
+            }
+            "trial" => {
+                let label = row["label"].as_str().ok_or("trial label")?.to_owned();
+                assert!(trials
+                    .insert(
+                        label,
+                        (
+                            serde_json::from_value(row["start"].clone())?,
+                            serde_json::from_value(row["end"].clone())?
+                        )
+                    )
+                    .is_none());
             }
             "definition" => {
                 previous = row["previous_plan"]["plan_id"].clone();
@@ -167,6 +288,12 @@ pub(super) fn verify(file: &Path) -> Result<(), Error> {
             "matched" => {
                 assert!(!matched);
                 matched = true;
+                check_totals(&row, &requests, &trials)?;
+                let mut changed = row.clone();
+                for key in ["reference_ns", "foreground_net_ns"] {
+                    changed[key] = json!(row[key].as_i64().unwrap() + 1);
+                }
+                assert!(check_totals(&changed, &requests, &trials).is_err());
                 assert_eq!(row["switched"], switched == 1);
                 assert_eq!(
                     row["selected_arm"],
@@ -204,19 +331,19 @@ pub(super) fn verify(file: &Path) -> Result<(), Error> {
     assert!(matched && switched <= 1);
     assert_eq!(decisions, 3);
     assert_eq!(report["replacement_accepted"], switched == 1);
-    assert!(names.contains("new-boot"));
+    assert!(requests.contains_key("new-boot"));
     for i in 0..COUNT {
         if (1..COUNT / 2).contains(&i) {
-            assert!(names.contains(&format!("same-order/{i}")));
+            assert!(requests.contains_key(&format!("same-order/{i}")));
             for j in 0..PEERS {
-                assert!(names.contains(&format!("same-order/{i}/peer/{j}")));
+                assert!(requests.contains_key(&format!("same-order/{i}/peer/{j}")));
             }
         }
         for arm in ["reference", "candidate"] {
-            assert!(names.contains(&format!("{arm}/{i}")));
+            assert!(requests.contains_key(&format!("{arm}/{i}")));
             if (1..COUNT / 2).contains(&i) {
                 for j in 0..PEERS {
-                    assert!(names.contains(&format!("{arm}/{i}/peer/{j}")));
+                    assert!(requests.contains_key(&format!("{arm}/{i}/peer/{j}")));
                 }
             }
         }

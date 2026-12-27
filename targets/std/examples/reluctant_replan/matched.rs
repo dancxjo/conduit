@@ -32,11 +32,12 @@ pub(super) fn compare_horizon(
     // Request zero includes the entire installed bridge on a switch. Neither
     // arm receives peers for this first request. The oracle has no effects.
     if let Some(sample) = first {
-        eprintln!(
-            "trial=candidate/0 bounds={}..{}",
-            sample.queue.started().ticks(),
-            sample.service.completed().ticks()
-        );
+        trial_span(
+            log,
+            "candidate/0",
+            sample.queue.started(),
+            sample.service.completed(),
+        )?;
         alternative.add(
             &sample,
             ticks(sample.queue.started(), sample.service.completed()),

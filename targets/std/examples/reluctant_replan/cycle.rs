@@ -49,8 +49,19 @@ fn trial(
     }
     let end = now(e.clock)?;
     record(log, label, priority, &measured, &peers)?;
-    eprintln!("trial={label} bounds={}..{}", start.ticks(), end.ticks());
+    trial_span(log, label, &start, &end)?;
     Ok((measured, ticks(&start, &end)))
+}
+
+fn trial_span(
+    log: &mut Log,
+    label: &str,
+    start: &MonotonicInstant,
+    end: &MonotonicInstant,
+) -> Result<(), Error> {
+    log.row(&json!({"case":"trial","label":label,"start":start,"end":end}))?;
+    eprintln!("trial={label} bounds={}..{}", start.ticks(), end.ticks());
+    Ok(())
 }
 
 fn record(
