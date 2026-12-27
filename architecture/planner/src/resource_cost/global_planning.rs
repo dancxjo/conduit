@@ -8,6 +8,8 @@ use conduit_plot::CheckedPlot;
 mod deadline;
 pub(super) use deadline::DeadlineGate;
 pub use deadline::*;
+mod scoped_response;
+pub use scoped_response::*;
 mod objective;
 mod prefix_capacity;
 mod search;
@@ -131,7 +133,7 @@ fn plan_global<'a>(
     budget: GlobalPlacementBudget,
     objective: GlobalPlacementObjective,
     transfer: Option<GlobalTransferInputs<'a>>,
-    deadline: Option<&mut DeadlineGate>,
+    deadline: Option<&mut dyn DeadlineGate>,
     work: &mut ExactNumericWork,
 ) -> Result<GlobalPlacementResult, GlobalPlacementRefusal> {
     use GlobalPlacementRefusal as R;

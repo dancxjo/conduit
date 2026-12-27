@@ -10,7 +10,7 @@ use crate::{
 use alloc::{boxed::Box, string::ToString};
 use conduit_core::PlanId;
 
-const MAXIMUM_BASES: usize = 64;
+pub(super) const MAXIMUM_BASES: usize = 64;
 
 #[derive(Debug)]
 pub struct GlobalDeadline<'a> {
@@ -44,13 +44,17 @@ pub struct DeadlinePlacement {
     pub checks: DeadlineChecks,
 }
 
-pub(in crate::resource_cost) struct DeadlineGate {
+pub(in crate::resource_cost) trait DeadlineGate {
+    fn accepts(&mut self, plan: &Plan) -> bool;
+}
+
+struct WholePlanGate {
     entries: BTreeMap<PlanId, Result<DeadlineAdmission, WcetRefusal>>,
     checks: DeadlineChecks,
 }
 
-impl DeadlineGate {
-    pub(super) fn accepts(&mut self, plan: &Plan) -> bool {
+impl DeadlineGate for WholePlanGate {
+    fn accepts(&mut self, plan: &Plan) -> bool {
         match self.entries.get(&plan.plan_id) {
             None => {
                 self.checks.missing_plans += 1;
@@ -89,7 +93,7 @@ pub fn plan_global_bounded_response(
     {
         return Err(R::InvalidContract);
     }
-    let mut gate = DeadlineGate {
+    let mut gate = WholePlanGate {
         entries: BTreeMap::new(),
         checks: DeadlineChecks::default(),
     };

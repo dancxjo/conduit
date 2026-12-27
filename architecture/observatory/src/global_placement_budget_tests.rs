@@ -203,3 +203,72 @@ fn exhaustive_two_provider_search_reports_same_metric_for_both_sealed_plans() {
         assert!(report.contains("optimal for the finite admitted cost model"));
     });
 }
+
+#[test]
+fn response_inspection_keeps_the_same_sealed_best_known_plan_and_separate_forecast() {
+    compare(2, |comparison| {
+        let inputs = comparison.inputs();
+        let plan = &comparison.global().as_ref().unwrap().plan;
+        let ctx = inputs
+            .contexts
+            .iter()
+            .find(|ctx| ctx.host.host_id == plan.fragments[0].host_id)
+            .unwrap();
+        let host = ctx.host;
+        let basis = SignId::from("fixture/reviewed-only");
+        let validity = CostObservationWindow::admit(
+            MonotonicInstant::new(100, ctx.now.clock().clone()).unwrap(),
+            MonotonicInstant::new(200, ctx.now.clock().clone()).unwrap(),
+        )
+        .unwrap();
+        let op = &inputs.operations[0];
+        let operations = [CostPlanningOperation {
+            demand: op.demand,
+            forecasts: op.forecasts,
+            requirements: op.requirements,
+            tie_policy: op.tie_policy,
+            intent: PerformanceIntent::BoundedResponse,
+            unavailable: op.unavailable,
+        }];
+        let worst =
+            |n| ResponseBound::WorstCase(MonotonicDuration::new(n, TemporalScale::Milliseconds));
+        let receipt = plan_global_scoped_response(
+            comparison.plot(),
+            CostPlanningInputs {
+                operations: &operations,
+                ..inputs
+            },
+            comparison.budget(),
+            MonotonicDuration::new(6, TemporalScale::Milliseconds),
+            &[ResponseProfile {
+                sign: &basis,
+                plan,
+                hosts: &[ResponseHost {
+                    host,
+                    validity: &validity,
+                    dispatch: worst(1),
+                }],
+                operations: &[ResponseOperation {
+                    demand: op.demand,
+                    queue: worst(1),
+                    compute: worst(3),
+                }],
+                cords: &[],
+            }],
+            None,
+            &mut ExactNumericWork::new(100_000_000),
+        )
+        .unwrap();
+        let report = render_scoped_response(&receipt).unwrap();
+        extern crate std;
+        std::eprintln!("{report}");
+        assert_eq!(report, render_scoped_response(&receipt).unwrap());
+        assert!(report.contains(plan.plan_id.as_str()));
+        assert!(report.contains(basis.as_str()));
+        assert!(report.contains("deadline_ns=6000000 required_ns=6000000"));
+        assert!(report.contains("search=StateLimit states=2/2"));
+        assert!(report.contains("forecast unknown_operations=0"));
+        assert!(report.contains("no execution grant"));
+        assert_eq!(&receipt.into_placement().plan, plan);
+    });
+}
