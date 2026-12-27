@@ -362,7 +362,8 @@ test('ordinary quantity and history authoring preserves typed Cords, names and s
     await port(to).press('Enter');
   };
   await connect('literal/output/value', 'quantity/input/input');
-  await expect(status).toContainText('IncompatiblePorts');
+  await expect(status).toContainText('Incompatible Ports');
+  await expect(status).toContainText('IncompatibleInfo');
   await connect('literal/output/value', 'map-quantity/input/in');
   await connect('map-quantity/output/out', 'wrap-quantity/input/in');
   await connect('wrap-quantity/output/out', 'quantity/input/input');
@@ -370,11 +371,14 @@ test('ordinary quantity and history authoring preserves typed Cords, names and s
   await add('face/measurement-plot', 'Simulated humidity history');
   await connect('map-quantity/output/out', 'measurement-observation/input/quantity');
   await connect('measurement-observation/output/measurement', 'measurement-count-window/input/measurement');
+  await expect(status).toContainText('Incompatible Ports');
   await expect(status).toContainText('IncompatibleTemporal');
+  await testInfo.attach('history-flow-refusal', {body:await status.innerText(), contentType:'text/plain'});
   await connect('measurement-count-window/output/window', 'measurement-plot/input/window');
   await connect('measurement-plot/output/series', 'measurement-plot-2/input/series');
   await connect('map-quantity/output/out', 'measurement-count-window/input/profile');
-  await expect(status).toContainText('IncompatiblePorts');
+  await expect(status).toContainText('Incompatible Ports');
+  await expect(status).toContainText('IncompatibleInfo');
   await press('Source');
   const source = await board.locator('pre').innerText();
   expect(source).toContain('literal: scalar/literal(650000)');
@@ -382,11 +386,15 @@ test('ordinary quantity and history authoring preserves typed Cords, names and s
   expect(source).toContain('wrap-quantity.out >> quantity.input');
   expect(source).toContain('measurement-plot.series >> measurement-plot-2.series');
   expect(source).not.toContain('>> measurement-count-window.profile');
+  expect(source).not.toContain('literal.value >> quantity.input');
+  expect(source).not.toContain('measurement-observation.measurement >> measurement-count-window.measurement');
   await testInfo.attach('quantity-authoring.conduit', {body:source, contentType:'text/plain'});
   await press('Close');
   await press('Save draft');
   await expect(status).toHaveText('Draft saved in this Workspace.');
   expect((await current()).active_play_id).toBe(active.active_play_id);
+  expect((await current()).initial_plots).toEqual(active.initial_plots);
+  await testInfo.attach('saved-quantity-draft', {body:await page.screenshot(), contentType:'image/png'});
   await control('lull body').click();
   await expect(control('wake body')).toBeEnabled();
   await page.reload();
@@ -398,4 +406,6 @@ test('ordinary quantity and history authoring preserves typed Cords, names and s
   await press('Source');
   expect(await board.locator('pre').innerText()).toEqual(source);
   expect((await current()).body_id).toBe(active.body_id);
+  expect((await current()).initial_plots).toEqual(active.initial_plots);
+  await testInfo.attach('reopened-source', {body:await page.screenshot(), contentType:'image/png'});
 });
