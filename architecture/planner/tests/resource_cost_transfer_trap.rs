@@ -137,7 +137,7 @@ fn exercise(
         .collect();
     let now: Vec<_> = windows
         .iter()
-        .map(|w| MonotonicInstant::new(101, w.observed().clock().clone()).unwrap())
+        .map(|w| MonotonicInstant::new(102, w.observed().clock().clone()).unwrap())
         .collect();
     let model = ArtifactId::from("fixture/transfer-trap-model@1");
     let calibrations = [CostCalibrationRevision::new(&model, 1).unwrap()];

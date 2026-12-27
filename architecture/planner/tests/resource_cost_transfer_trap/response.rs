@@ -1,6 +1,8 @@
 //! Controlled premises only. This exercises the production search over a
 //! checked pulse→Face Plot, not a real clock or a Host timing certification.
 use super::*;
+#[path = "coverage.rs"]
+mod coverage;
 use std::time::{Duration, Instant};
 
 fn us(ticks: u64) -> ResponseBound {
@@ -123,17 +125,17 @@ fn only_current_complete_response_profiles_compete() {
                     limit,
                 )
             };
-            // Hard timing: 2 x (500us queue + 10ms compute), 1.5ms per Host
+            // Hard timing: 2 x (500us queue + 10ms compute), 2.5ms per Host
             // including resolution, and exactly one 1.5ms local or 101ms remote Cord.
             // Forecast: greedy selects 3ms remote vs 11ms local, excluding transfer.
             let start = Instant::now();
-            let both = cold(125_000_000, 64).unwrap();
+            let both = cold(127_000_000, 64).unwrap();
             let first = start.elapsed();
             let linked = plan_global_scoped_response(
                 plot,
                 inputs,
                 GlobalPlacementBudget { maximum_states: 64 },
-                MonotonicDuration::new(125, TemporalScale::Milliseconds),
+                MonotonicDuration::new(127, TemporalScale::Milliseconds),
                 &[
                     ResponseProfile { ..local_proof },
                     ResponseProfile { ..remote_proof },
@@ -148,7 +150,7 @@ fn only_current_complete_response_profiles_compete() {
                 linked.placement().score.critical_path_upper_seconds,
                 Some(duration(12).upper().seconds())
             );
-            assert_eq!(linked.bound().required, Duration::from_millis(24));
+            assert_eq!(linked.bound().required, Duration::from_millis(25));
             assert_eq!(linked.checks().refused, 0);
             assert_eq!(&both.placement().plan, remote);
             assert!(verify_plan(&both.placement().plan));
@@ -157,11 +159,11 @@ fn only_current_complete_response_profiles_compete() {
                 both.bound(),
                 ResponseBreakdown {
                     dispatch: Duration::from_millis(1),
-                    clock: Duration::from_millis(2),
+                    clock: Duration::from_millis(4),
                     queue: Duration::from_millis(1),
                     compute: Duration::from_millis(20),
                     delivery: Duration::from_millis(101),
-                    required: Duration::from_millis(125)
+                    required: Duration::from_millis(127)
                 }
             );
             assert_eq!(both.deadline(), both.bound().required);
@@ -174,7 +176,7 @@ fn only_current_complete_response_profiles_compete() {
                 duration(3).upper().seconds()
             );
             let start = Instant::now();
-            let admissible = cold(124_999_999, 64).unwrap();
+            let admissible = cold(126_999_999, 64).unwrap();
             let second = start.elapsed();
             assert_eq!(&admissible.placement().plan, local);
             assert!(verify_plan(&admissible.placement().plan));
@@ -182,20 +184,20 @@ fn only_current_complete_response_profiles_compete() {
                 admissible.placement().score.known_upper_seconds,
                 duration(11).upper().seconds()
             );
-            assert_eq!(admissible.bound().required, Duration::from_millis(24));
+            assert_eq!(admissible.bound().required, Duration::from_millis(25));
             assert_eq!(
                 admissible.checks().first_refusal.as_deref(),
                 Some(&(
                     remote.plan_id.clone(),
                     ResponseRefusal::DeadlineExceeded {
-                        required: Duration::from_millis(125),
-                        deadline: Duration::from_nanos(124_999_999)
+                        required: Duration::from_millis(127),
+                        deadline: Duration::from_nanos(126_999_999)
                     }
                 ))
             );
-            assert_eq!(cold(24_000_000, 64).unwrap().placement().plan, *local);
+            assert_eq!(cold(25_000_000, 64).unwrap().placement().plan, *local);
             assert!(matches!(
-                cold(23_999_999, 64),
+                cold(24_999_999, 64),
                 Err(ScopedResponseError::Placement {
                     checks: ResponseChecks {
                         missing: 0,
@@ -206,7 +208,7 @@ fn only_current_complete_response_profiles_compete() {
                 })
             ));
             assert!(matches!(
-                cold(125_000_000, 1),
+                cold(127_000_000, 1),
                 Err(ScopedResponseError::Placement {
                     reason: GlobalPlacementRefusal::NoFeasibleAssignment {
                         disposition: GlobalPlacementDisposition::StateLimit,
@@ -215,7 +217,7 @@ fn only_current_complete_response_profiles_compete() {
                     ..
                 })
             ));
-            let first_only = cold(125_000_000, 3).unwrap();
+            let first_only = cold(127_000_000, 3).unwrap();
             assert_eq!(
                 first_only.placement().disposition,
                 GlobalPlacementDisposition::StateLimit
@@ -225,7 +227,7 @@ fn only_current_complete_response_profiles_compete() {
             eprintln!("controlled cold search elapsed={first:?}/{second:?} greedy={} local={} exact={:?} short={:?} limited={:?} states={}/{}/{}",
         remote.plan_id.as_str(),local.plan_id.as_str(),both.bound(),admissible.bound(),first_only.placement().disposition,both.placement().states,admissible.placement().states,first_only.placement().states);
             assert!(matches!(
-                run(&[], 125_000_000, 64),
+                run(&[], 127_000_000, 64),
                 Err(ScopedResponseError::Placement {
                     checks: ResponseChecks {
                         missing: 2,
@@ -241,12 +243,12 @@ fn only_current_complete_response_profiles_compete() {
                         ResponseProfile { ..local_proof },
                         ResponseProfile { ..local_proof }
                     ],
-                    125_000_000,
+                    127_000_000,
                     64
                 ),
                 Err(ScopedResponseError::AmbiguousEvidence)
             ));
-            let reject = |proof: ResponseProfile<'_>| failure(run(&[proof], 125_000_000, 64));
+            let reject = |proof: ResponseProfile<'_>| failure(run(&[proof], 127_000_000, 64));
             use ResponseRefusal as R;
             for (queue, expected) in [
                 (ResponseBound::Unknown, R::UnknownBound),
@@ -308,7 +310,7 @@ fn only_current_complete_response_profiles_compete() {
                 R::PlanChanged
             );
             // Expiry is exclusive. The ordinary observation is current at
-            // tick 101. It cannot support a 24ms response ending at 125.
+            // tick 102. It cannot support a 25ms response ending at 127.
             let resource_horizon = |expiry| {
                 let observations = inputs
                     .observations
@@ -334,14 +336,14 @@ fn only_current_complete_response_profiles_compete() {
                         ..inputs
                     },
                     GlobalPlacementBudget { maximum_states: 64 },
-                    MonotonicDuration::new(24, TemporalScale::Milliseconds),
+                    MonotonicDuration::new(25, TemporalScale::Milliseconds),
                     &[ResponseProfile { ..local_proof }],
                     None,
                     &mut ExactNumericWork::new(100_000_000),
                 )
             };
-            assert_eq!(failure(resource_horizon(125)), R::Stale);
-            assert_eq!(&resource_horizon(126).unwrap().placement().plan, local);
+            assert_eq!(failure(resource_horizon(127)), R::Stale);
+            assert_eq!(&resource_horizon(128).unwrap().placement().plan, local);
 
             let clock = windows[0].observed().clock();
             let changed_quality = MonotonicClockIdentity::new(
@@ -438,7 +440,7 @@ fn only_current_complete_response_profiles_compete() {
                 plot,
                 without,
                 GlobalPlacementBudget { maximum_states: 64 },
-                MonotonicDuration::new(125, TemporalScale::Milliseconds),
+                MonotonicDuration::new(127, TemporalScale::Milliseconds),
                 &[
                     ResponseProfile { ..local_proof },
                     ResponseProfile { ..remote_proof },
