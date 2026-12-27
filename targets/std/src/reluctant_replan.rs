@@ -190,65 +190,130 @@ fn profile(plan: &Plan) -> Result<&PlannedGear, StdReluctantReplanRefusal> {
 }
 fn validate_previous(plan: &Plan, report: &StdRunReport) -> Result<(), StdReluctantReplanRefusal> {
     use StdReluctantReplanRefusal::PreviousOutcomeUnavailable as R;
+    let (identity, _) = completed_value(report)?;
+    let fragment = &plan.fragments[0];
+    if identity.plan_id != plan.plan_id
+        || identity.host_id != fragment.host_id
+        || identity.boot_id != fragment.boot_id
+    {
+        return Err(R);
+    }
+    Ok(())
+}
+
+// Both re-entry and read-only inspection consume the same one-Value
+// receipt. A terminal alone cannot override a contradictory kernel trace.
+fn completed_value(
+    report: &StdRunReport,
+) -> Result<
+    (
+        &conduit_core::ActivePlayIdentity,
+        &conduit_core::Observation,
+    ),
+    StdReluctantReplanRefusal,
+> {
+    use conduit_kernel::KernelEventKind as K;
+    use StdReluctantReplanRefusal::PreviousOutcomeUnavailable as R;
     let kernel = report.kernel.as_ref().ok_or(R)?;
     // This one-Value profile has a finite retained historical input budget.
     // Refuse a foreign oversized report before scanning its observations.
     if report.observations.len() > STD_REPLAN_PREVIOUS_EVIDENCE_CAPACITY
         || kernel.kernel_sign.len() > STD_REPLAN_PREVIOUS_EVIDENCE_CAPACITY
+        || kernel.identity.lengths().2 > STD_REPLAN_PREVIOUS_EVIDENCE_CAPACITY
     {
         return Err(R);
     }
     let identity = &kernel.active_play;
-    let fragment = &plan.fragments[0];
-    if identity.plan_id != plan.plan_id
-        || identity.host_id != fragment.host_id
-        || identity.boot_id != fragment.boot_id
+    if !identity.has_canonical_id()
         || identity.active_play_id != kernel.active_play_id
-        || kernel.identity.plan_id != plan.plan_id
+        || kernel.identity.plan_id != identity.plan_id
         || kernel.identity.active_play_id != identity.active_play_id
         || usize::from(kernel.kernel_events) != kernel.kernel_sign.len()
     {
         return Err(R);
     }
-    if kernel
-        .kernel_sign
-        .iter()
-        .enumerate()
-        .any(|(i, event)| event.sequence != i as u32)
-        || kernel
-            .kernel_sign
-            .iter()
-            .filter(|e| e.kind == conduit_kernel::KernelEventKind::BackCompleted)
-            .count()
-            != 1
-        || kernel
-            .kernel_sign
-            .iter()
-            .filter(|e| e.kind == conduit_kernel::KernelEventKind::RemoteValueDelivered)
-            .count()
-            != 1
-    {
+    // The supported profile lowers exactly one node and one port in
+    // each direction. Refuse unknown event kinds until explicitly covered.
+    let mut delivered = false;
+    let mut completed = false;
+    for (index, event) in kernel.kernel_sign.iter().enumerate() {
+        if event.sequence != index as u32
+            || event.node != conduit_kernel::NodeId(0)
+            || event.port.is_some_and(|p| p != conduit_kernel::PortId(0))
+        {
+            return Err(R);
+        }
+        match event.kind {
+            K::RemoteValueDelivered
+                if !delivered && event.port.is_some() && event.request.is_none() =>
+            {
+                delivered = true
+            }
+            K::BackCompleted if !completed && event.port.is_none() && event.request.is_none() => {
+                completed = true
+            }
+            K::StepFuelGranted
+            | K::StepYielded
+            | K::ValueStored
+            | K::ValueRouted
+            | K::ValueConsumed
+            | K::RemoteValueOffered
+            | K::RemoteValueAccepted
+            | K::RemoteOutputClosed
+            | K::RemoteInputAdmitted
+            | K::RemoteInputClosed
+            | K::InputClosed
+            | K::HostCallRequested
+            | K::HostCallCompleted => {}
+            _ => return Err(R),
+        }
+    }
+    if !delivered || !completed {
         return Err(R);
     }
-    let mut terminals = report.observations.iter().filter(|o| {
-        o.plan_id.as_ref() == Some(&plan.plan_id)
-            && o.active_play_id.as_ref() == Some(&identity.active_play_id)
-            && o.host_id == identity.host_id
-            && o.boot_id == identity.boot_id
-            && matches!(o.kind, ObservationKind::PlanTerminal { .. })
-    });
-    if !terminals.next().is_some_and(|o| {
-        matches!(
-            o.kind,
+    // This profile owns one completed Play. Filtering by identity first
+    // would hide a second terminal belonging to another Play or Boot.
+    let mut terminals = report
+        .observations
+        .iter()
+        .filter(|o| matches!(o.kind, ObservationKind::PlanTerminal { .. }));
+    let terminal = terminals.next().ok_or(R)?;
+    let sign = kernel.identity.sign_identity(&terminal.sign_id).ok_or(R)?;
+    if terminals.next().is_some()
+        || terminal.plan_id.as_ref() != Some(&identity.plan_id)
+        || terminal.active_play_id.as_ref() != Some(&identity.active_play_id)
+        || terminal.host_id != identity.host_id
+        || terminal.boot_id != identity.boot_id
+        || terminal.placement_id.is_some()
+        || terminal.connection_id.is_some()
+        || terminal.face_id.is_some()
+        || sign.node.is_some()
+        || sign.request.is_some()
+        || sign.face_id.is_some()
+        || conduit_core::bind_sign(
+            &identity.host_id,
+            &identity.boot_id,
+            Some(&identity.active_play_id),
+            sign.sequence,
+        )
+        .sign_id
+            != terminal.sign_id
+        || report
+            .observations
+            .iter()
+            .filter(|o| o.sign_id == terminal.sign_id)
+            .count()
+            != 1
+        || !matches!(
+            terminal.kind,
             ObservationKind::PlanTerminal {
                 disposition: TerminalDisposition::Completed
             }
         )
-    }) || terminals.next().is_some()
     {
         return Err(R);
     }
-    Ok(())
+    Ok((identity, terminal))
 }
 fn validate_request(
     plan: &Plan,

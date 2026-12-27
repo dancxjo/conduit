@@ -125,3 +125,53 @@ fn render(c: &GlobalPlacementComparison<'_, '_>, out: &mut impl Write) -> fmt::R
     }
     Ok(())
 }
+
+/// Inspect a Planner-owned decision without re-running selection or making
+/// a clock, reservation or Play claim. No mutable or decoded record enters.
+pub fn render_scoped_response(
+    decision: &ScopedResponsePlacement,
+) -> Result<String, CostExplanationRefusal> {
+    let mut out = BoundedText(String::new());
+    render_response(decision, &mut out).map_err(|_| CostExplanationRefusal::Extent)?;
+    Ok(out.0)
+}
+
+fn render_response(d: &ScopedResponsePlacement, out: &mut impl Write) -> fmt::Result {
+    let result = d.placement();
+    let p = &result.plan;
+    let b = d.bound();
+    writeln!(
+        out,
+        "bounded response, historical planning only, owner-supplied premises, no execution grant"
+    )?;
+    writeln!(
+        out,
+        "plan={:?} source={:?} checked={:?} expanded={:?} basis={:?}",
+        p.plan_id.as_str(),
+        p.source_document_id.as_str(),
+        p.checked_plot_id.as_str(),
+        p.expanded_plot_id.as_str(),
+        d.basis().as_str()
+    )?;
+    for f in &p.fragments {
+        writeln!(
+            out,
+            "host={:?} boot={:?} generation={} fragment={:?}",
+            f.host_id.as_str(),
+            f.boot_id.as_str(),
+            f.offer_generation.0,
+            f.fragment_id.as_str()
+        )?;
+    }
+    writeln!(out,"deadline_ns={} required_ns={} clock_ns={} dispatch_ns={} queue_ns={} compute_ns={} delivery_ns={}",
+        d.deadline().as_nanos(),b.required.as_nanos(),b.clock.as_nanos(),b.dispatch.as_nanos(),b.queue.as_nanos(),b.compute.as_nanos(),b.delivery.as_nanos())?;
+    writeln!(out,"search={:?} states={}/{} candidates={} complete={} refused={} capacity_pruned={} missing_profiles={} refused_profiles={} first_refusal={:?}",
+        result.disposition,result.states,d.budget().maximum_states,result.candidate_count,result.complete_assignments,result.refused_assignments,
+        result.capacity_pruned_prefixes,d.checks().missing,d.checks().refused,d.checks().first_refusal)?;
+    writeln!(
+        out,
+        "objective={:?} incremental_transfer_model={}",
+        result.objective, result.includes_transfer
+    )?;
+    score("forecast", &result.score, out)
+}

@@ -87,7 +87,7 @@ pub(super) fn select_candidates<'a>(
     demand: CostDemand<'a>,
     inputs: CostSelectionInputs<'a, '_>,
     work: &mut ExactNumericWork,
-    deadline: Option<&super::global_planning::DeadlineGate>,
+    deadline: Option<&dyn super::global_planning::DeadlineGate>,
     routed: Option<&crate::RoutedNumericalDemand>,
 ) -> Result<CostRealizationSelection<'a>, CostSelectionError> {
     let initial_work = work.spent();

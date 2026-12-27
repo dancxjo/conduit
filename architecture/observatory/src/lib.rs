@@ -64,7 +64,9 @@ mod cost_plan_explanation_tests;
 mod pool_cost_explanation_tests;
 
 mod global_placement_explanation;
-pub use global_placement_explanation::render_global_placement_comparison;
+pub use global_placement_explanation::{
+    render_global_placement_comparison, render_scoped_response,
+};
 
 #[cfg(test)]
 mod global_placement_budget_tests;

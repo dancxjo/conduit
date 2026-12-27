@@ -176,6 +176,7 @@ impl<'a> ReplacementCostFacts<'a> {
             || previous.source_document_id != candidate.source_document_id
             || previous.checked_plot_id != candidate.checked_plot_id
             || previous.expanded_plot_id != candidate.expanded_plot_id
+            || previous.completion_policy != candidate.completion_policy
             || previous_gear.gear_id != candidate_gear.gear_id
             || previous_gear.kind_id != candidate_gear.kind_id
             || previous_gear.kind_contract_revision != candidate_gear.kind_contract_revision
@@ -235,7 +236,7 @@ impl<'a> ReplacementCostFacts<'a> {
             if residences[..index].iter().any(|old| {
                 old.plan().plan_id == residence.plan().plan_id
                     && old.placement().placement_id == residence.placement().placement_id
-                    && old.provider().cost_binding() == residence.provider().cost_binding()
+                    && old.binding() == residence.binding()
             }) {
                 return Err(R::DuplicateResidence);
             }
@@ -251,11 +252,10 @@ impl<'a> ReplacementCostFacts<'a> {
                 if binding.content.is_none() {
                     return Err(R::UnsupportedResource);
                 }
-                if !residences.iter().any(|r| {
-                    r.plan() == plan
-                        && r.placement() == gear
-                        && r.provider().cost_binding() == binding
-                }) {
+                if !residences
+                    .iter()
+                    .any(|r| r.plan() == plan && r.placement() == gear && r.binding() == binding)
+                {
                     return Err(R::MissingResidence);
                 }
             }
@@ -268,8 +268,8 @@ impl<'a> ReplacementCostFacts<'a> {
                     .expect("bound resource workload");
                 if !residences.iter().any(|r| {
                     r.plan() == component.plan
-                        && r.provider().cost_binding().pool_id == pool.pool_id
-                        && r.provider().cost_published_reference().ok() == Some(reference)
+                        && r.binding().pool_id == pool.pool_id
+                        && r.reference() == reference
                 }) {
                     return Err(R::ResourceWorkloadChanged);
                 }
@@ -309,6 +309,28 @@ impl<'a> ReplacementCostFacts<'a> {
             total,
         })
     }
+
+    /// Only admission can construct these facts. Both Plans, placements, five
+    /// measured ranges and their sum are immutable for this borrow. Coverage
+    /// and uniqueness used the pinned publications that validate_at rechecks.
+    /// Never carry freshness, reservation or a policy outcome between decisions.
+    pub(super) fn revalidate_at(
+        &self,
+        context: &CostEvaluationContext<'_>,
+    ) -> Result<(), ReplacementCostRefusal> {
+        let contexts = core::slice::from_ref(context);
+        for component in self.components {
+            validate_source(component.source, contexts)?;
+        }
+        for residence in self.residences {
+            let current = context_for(residence.source(), contexts)?;
+            residence
+                .validate_at(current, residence.owner())
+                .map_err(ReplacementCostRefusal::Residence)?;
+        }
+        Ok(())
+    }
+
     pub fn previous(&self) -> &'a Plan {
         self.previous
     }

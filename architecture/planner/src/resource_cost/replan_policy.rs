@@ -15,6 +15,11 @@ pub enum ReluctantReplanRefusal {
     Evidence(CostEvidenceRefusal),
     Replacement(ReplacementCostRefusal),
     InvalidPolicy,
+    /// Calibration history does not bound future non-queue work. In
+    /// particular a completion estimate can replace the entire stage sum.
+    UnsupportedCalibration,
+    /// The two foreground forecasts do not account for other queued work.
+    UnaccountedQueue,
     Capacity,
     ScopeChanged,
     ObservationOrder,
@@ -37,6 +42,18 @@ impl From<ReplacementCostRefusal> for ReluctantReplanRefusal {
     }
 }
 
+/// The comparison is conditional on the admitted stage models. Neither
+/// objective predicts system-wide throughput or certifies future latency.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplanObjective {
+    /// Model foreground latency even if all prior backlog drains immediately.
+    ForegroundResponse,
+    /// Minimize total duration of just this isolated stream of serial demands.
+    /// The owner must supply an isolated workload. Nonzero queue ranges
+    /// contradict that model. Zero wait alone cannot prove isolation.
+    IsolatedSerialThroughput,
+}
+
 /// A finite horizon of equal exact demands. This is a forecast horizon, not
 /// permission to execute or replay those operations.
 #[derive(Debug, Clone, Copy)]
@@ -48,6 +65,8 @@ pub struct ReluctantReplanPolicy {
     cooldown: CostDuration,
     minimum_net_savings: CostDuration,
     horizon_operations: u16,
+    minimum_operations: u16,
+    objective: ReplanObjective,
 }
 impl ReluctantReplanPolicy {
     #[allow(clippy::too_many_arguments)]
@@ -87,7 +106,33 @@ impl ReluctantReplanPolicy {
             cooldown,
             minimum_net_savings,
             horizon_operations,
+            minimum_operations: horizon_operations,
+            objective: ReplanObjective::ForegroundResponse,
         })
+    }
+
+    /// Account for a shorter useful lifetime than the nominal horizon.
+    /// The owner supplies this demand scenario independently of sample count.
+    /// Zero remaining demand cannot amortize a switch.
+    pub fn for_objective(
+        mut self,
+        objective: ReplanObjective,
+        minimum_operations: u16,
+    ) -> Result<Self, ReluctantReplanRefusal> {
+        if minimum_operations == 0 || minimum_operations > self.horizon_operations {
+            return Err(ReluctantReplanRefusal::InvalidPolicy);
+        }
+        self.minimum_operations = minimum_operations;
+        self.objective = objective;
+        Ok(self)
+    }
+
+    pub fn objective(&self) -> ReplanObjective {
+        self.objective
+    }
+
+    pub fn operations(&self) -> (u16, u16) {
+        (self.minimum_operations, self.horizon_operations)
     }
 }
 
@@ -99,6 +144,8 @@ pub struct ReplanCostObservation<'a> {
 pub enum KeepCurrentPlanReason {
     InsufficientPersistence,
     NetBenefitNotPersistent,
+    /// Only repeating the observed waits at the full horizon clears the margin.
+    SensitiveToReliefOrHorizon,
     ObservationGap,
     Cooldown,
     AlreadyRecommended,
@@ -107,8 +154,11 @@ pub enum KeepCurrentPlanReason {
 pub struct ReplanObservationAccount {
     pub previous: CostSourceAttribution,
     pub candidate: CostSourceAttribution,
-    /// Old lower fulfillment bound minus candidate upper, times finite horizon,
-    /// minus upper replacement overhead. Negative values remain explicit.
+    /// Diagnostic only. Repeating both sampled queues for the full horizon
+    /// can credit the same backlog many times.
+    pub stationary_net_seconds: ExactRational,
+    /// Least savings over the admitted demand range with no incumbent
+    /// queue credit. Includes upper switch cost once. May be negative.
     pub conservative_net_seconds: ExactRational,
 }
 #[derive(Debug)]
@@ -148,7 +198,11 @@ impl ReluctantReplanGate {
         work: &mut ExactNumericWork,
     ) -> Result<ReluctantReplanDecision, ReluctantReplanRefusal> {
         use ReluctantReplanRefusal as R;
-        if observations.is_empty() || observations.len() > MAXIMUM_REPLAN_OBSERVATIONS {
+        if observations.is_empty()
+            || observations.len() > MAXIMUM_REPLAN_OBSERVATIONS
+            || context.calibrations.len() > super::MAXIMUM_REPLACEMENT_COST_HOSTS
+            || context.execution_observations.len() > MAXIMUM_REPLAN_OBSERVATIONS
+        {
             return Err(R::Capacity);
         }
         if costs.previous().plan_id == costs.candidate().plan_id {
@@ -156,18 +210,7 @@ impl ReluctantReplanGate {
         }
         let spent = work.spent();
         let (old_gear, new_gear) = costs.gears();
-        // Recheck every measured stage and actual live residence now. An old
-        // admitted comparison is not perpetual freshness or resource custody.
-        ReplacementCostFacts::admit(
-            costs.previous(),
-            old_gear,
-            costs.candidate(),
-            new_gear,
-            core::array::from_fn(|i| Some(costs.components()[i])),
-            costs.residences(),
-            core::slice::from_ref(context),
-            work,
-        )?;
+        costs.revalidate_at(context)?;
         if let Some(last) = &self.last_evaluation {
             if context.now.clock() != last.clock() || context.now.ticks() <= last.ticks() {
                 return Err(R::ObservationOrder);
@@ -179,6 +222,7 @@ impl ReluctantReplanGate {
         let mut latest = None;
         let mut gap = false;
         let mut profitable = true;
+        let mut stationary_profitable = true;
         for observation in observations {
             let old = observation.previous;
             let new = observation.candidate;
@@ -187,6 +231,13 @@ impl ReluctantReplanGate {
                 .validate_match(observations[0].previous.demand())?;
             for (forecast, gear) in [(old, old_gear), (new, new_gear)] {
                 if !super::residence::matches_placement_source(gear, forecast.source())
+                    // An offer can use multiple pools of one class. A
+                    // pool-specific forecast must describe the reservation
+                    // already checked against the current publication.
+                    || forecast.source().resource().is_some_and(|resource| {
+                        !gear.resources.iter().any(|r| r.pool_id == resource.pool_id
+                            && r.class_id == resource.class_id)
+                    })
                     || forecast.demand().class().gear().gear_id != gear.gear_id
                     || forecast.demand().class().gear().semantic_contract != gear.semantic_contract
                     || forecast.demand().class().gear().configuration != gear.configuration
@@ -234,17 +285,22 @@ impl ReluctantReplanGate {
             first.get_or_insert(instant);
             latest = Some(instant);
             previous_tick = Some(instant.ticks());
-            let horizon = ExactRational::ratio(policy.horizon_operations.into(), 1, work)?;
-            let net = old
-                .lower_seconds()
-                .checked_subtract(new.upper_seconds(), work)?
-                .checked_multiply(horizon, work)?
-                .checked_subtract(costs.sequential_overhead().upper().seconds(), work)?;
+            let (stationary, net) = projected_savings(
+                policy,
+                old,
+                new,
+                costs.sequential_overhead().upper().seconds(),
+                work,
+            )?;
+            stationary_profitable &= stationary
+                .checked_compare(policy.minimum_net_savings.seconds(), work)?
+                == Ordering::Greater;
             profitable &= net.checked_compare(policy.minimum_net_savings.seconds(), work)?
                 == Ordering::Greater;
             accounts.push(ReplanObservationAccount {
                 previous: CostSourceAttribution::from_source(old.source()),
                 candidate: CostSourceAttribution::from_source(new.source()),
+                stationary_net_seconds: stationary,
                 conservative_net_seconds: net,
             });
         }
@@ -271,6 +327,8 @@ impl ReluctantReplanGate {
                 != Ordering::Less;
         let mut reason = if gap {
             Some(KeepCurrentPlanReason::ObservationGap)
+        } else if !profitable && stationary_profitable {
+            Some(KeepCurrentPlanReason::SensitiveToReliefOrHorizon)
         } else if !profitable {
             Some(KeepCurrentPlanReason::NetBenefitNotPersistent)
         } else if !persistent {
@@ -313,6 +371,50 @@ impl ReluctantReplanGate {
         })
     }
 }
+fn projected_savings(
+    policy: ReluctantReplanPolicy,
+    old: &CostedForecast<'_>,
+    new: &CostedForecast<'_>,
+    overhead: ExactRational,
+    work: &mut ExactNumericWork,
+) -> Result<(ExactRational, ExactRational), ReluctantReplanRefusal> {
+    if old.calibration().is_some() || new.calibration().is_some() {
+        return Err(ReluctantReplanRefusal::UnsupportedCalibration);
+    }
+    let backlog = old.forecast().queue_range();
+    if policy.objective == ReplanObjective::IsolatedSerialThroughput
+        && [backlog, new.forecast().queue_range()]
+            .iter()
+            .any(|queue| queue.upper().seconds() != ExactRational::ZERO)
+    {
+        return Err(ReluctantReplanRefusal::UnaccountedQueue);
+    }
+
+    // These are additive, sequential stages. Stress the incumbent at zero
+    // wait and the candidate at its full upper wait, even under relief.
+    // Savings are affine in operation count, so only the adverse endpoint
+    // matters. Do not truncate losses or amortize the switch twice.
+    let marginal = old
+        .lower_seconds()
+        .checked_subtract(new.upper_seconds(), work)?;
+    let relieved = marginal.checked_subtract(backlog.lower().seconds(), work)?;
+    let operations = if relieved.checked_compare(ExactRational::ZERO, work)? == Ordering::Greater {
+        policy.minimum_operations
+    } else {
+        policy.horizon_operations
+    };
+    let mut project = |seconds: ExactRational, count: u16| {
+        let horizon = ExactRational::ratio(count.into(), 1, work)?;
+        seconds
+            .checked_multiply(horizon, work)?
+            .checked_subtract(overhead, work)
+    };
+    Ok((
+        project(marginal, policy.horizon_operations)?,
+        project(relieved, operations)?,
+    ))
+}
+
 fn elapsed(
     end: &MonotonicInstant,
     start: &MonotonicInstant,
@@ -324,11 +426,6 @@ fn validate_forecast(
     forecast: &CostedForecast<'_>,
     context: &CostEvaluationContext<'_>,
 ) -> Result<(), ReluctantReplanRefusal> {
-    if context.calibrations.len() > super::MAXIMUM_REPLACEMENT_COST_HOSTS
-        || context.execution_observations.len() > super::MAXIMUM_REPLAN_OBSERVATIONS
-    {
-        return Err(ReluctantReplanRefusal::Capacity);
-    }
     let revision = forecast.source().calibration();
     if !context.calibrations.contains(&revision) {
         return Err(CostEvidenceRefusal::Scope(super::CostScopeChange::Calibration).into());

@@ -19,6 +19,11 @@ impl Log {
             executions: 0,
         })
     }
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn sync(&self) -> Result<(), Error> {
+        self.file.sync_all()?;
+        Ok(())
+    }
     pub fn row(&mut self, value: &Value) -> Result<(), Error> {
         serde_json::to_writer(&mut self.file, value)?;
         self.file.write_all(b"\n")?;
@@ -69,17 +74,28 @@ pub fn project(
     }
     let signs=k.kernel_sign.iter().map(|e| {let conduit_kernel::KernelEvent {sequence,node,port,request,kind}=e;json!({"sequence":sequence,"node":node.0,"port":port.map(|p|p.0),"request":request.map(|r|r.0),"kind":format!("{kind:?}")})}).collect::<Vec<_>>();
     let output = &outputs.0[0];
-    Ok((
-        json!({"plan_id":plan.plan_id,"source_document_id":plan.source_document_id,"active_play":k.active_play,"terminal":terminal,"observations":report.observations,"kernel_sign":signs,"value_capacity_before":k.value_allocation_capacity_before,"value_capacity_after":k.value_allocation_capacity_after,
-        "output":{"port":output.front_port_id,"kind":output.value_kind,"track":output.track,"sequence":output.sequence,"bytes":output.bytes}}),
-        terminal.sign_id.clone(),
-    ))
+    let receipt = json!({"plan_id":plan.plan_id,"source_document_id":plan.source_document_id,"active_play":k.active_play,"terminal":terminal,"observations":report.observations,"kernel_sign":signs,"value_capacity_before":k.value_allocation_capacity_before,"value_capacity_after":k.value_allocation_capacity_after,
+        "output":{"port":output.front_port_id,"kind":output.value_kind,"track":output.track,"sequence":output.sequence,"bytes":output.bytes}});
+    #[cfg(all(test, target_os = "linux"))]
+    let receipt = {
+        let mut row = receipt;
+        row["terminal_sequence"] = json!(
+            k.identity
+                .sign_identity(&terminal.sign_id)
+                .ok_or("missing terminal sign binding")?
+                .sequence
+        );
+        row
+    };
+    Ok((receipt, terminal.sign_id.clone()))
 }
 pub struct Sample {
     pub receipt: Value,
     pub terminal: SignId,
-    pub queue: CostMeasuredDuration,
-    pub service: CostMeasuredDuration,
+    // Keep wide exact ranges off nested debug execution frames. These
+    // bounded observations are created only after completed Play.
+    pub queue: Box<CostMeasuredDuration>,
+    pub service: Box<CostMeasuredDuration>,
 }
 pub fn submit(
     host: &mut StdHost,
@@ -107,14 +123,16 @@ pub fn submit(
     Ok(Sample {
         receipt,
         terminal,
-        queue: CostMeasuredDuration::measure(&arrival, &ready, &mut work()).map_err(fail)?,
-        service: CostMeasuredDuration::measure(&ready, &end, &mut work()).map_err(fail)?,
+        queue: Box::new(
+            CostMeasuredDuration::measure(&arrival, &ready, &mut work()).map_err(fail)?,
+        ),
+        service: Box::new(CostMeasuredDuration::measure(&ready, &end, &mut work()).map_err(fail)?),
     })
 }
 pub fn decision(d: &ReluctantReplanDecision) -> Result<Value, Error> {
-    let rows=d.observations.iter().map(|r|Ok(json!({"previous":attribution(&r.previous),"candidate":attribution(&r.candidate),"net_seconds":ratio(r.conservative_net_seconds)?}))).collect::<Result<Vec<_>,Error>>()?;
+    let rows=d.observations.iter().map(|r|Ok(json!({"previous":attribution(&r.previous),"candidate":attribution(&r.candidate),"net_seconds":ratio(r.conservative_net_seconds)?,"stationary_net_seconds":ratio(r.stationary_net_seconds)?}))).collect::<Result<Vec<_>,Error>>()?;
     Ok(
-        json!({"previous_plan_id":d.previous_plan_id,"candidate_plan_id":d.candidate_plan_id,"at":d.evaluated_at,"keep_current":d.keep_current.map(|r|format!("{r:?}")),"overhead_upper":ratio(d.replacement_upper_seconds)?,"observations":rows,"replacement_sources":d.replacement_sources.iter().map(attribution).collect::<Vec<_>>(),"arithmetic_work":d.arithmetic_work_spent}),
+        json!({"objective":format!("{:?}",d.policy.objective()),"operations":d.policy.operations(),"previous_plan_id":d.previous_plan_id,"candidate_plan_id":d.candidate_plan_id,"at":d.evaluated_at,"keep_current":d.keep_current.map(|r|format!("{r:?}")),"overhead_upper":ratio(d.replacement_upper_seconds)?,"observations":rows,"replacement_sources":d.replacement_sources.iter().map(attribution).collect::<Vec<_>>(),"arithmetic_work":d.arithmetic_work_spent}),
     )
 }
 

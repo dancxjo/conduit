@@ -3,6 +3,10 @@ use conduit_core::*;
 use conduit_planner::resource_cost::*;
 use conduit_std_host::*;
 use serde_json::json;
+#[cfg(all(test, target_os = "linux"))]
+#[path = "cycle.rs"]
+mod cycle;
+
 pub const HORIZON: usize = 1024;
 struct Pairs {
     old: Vec<Sample>,
@@ -89,7 +93,7 @@ fn source<'a>(
     )
     .map_err(fail)
 }
-fn forecast(s: &Sample) -> Result<FulfillmentCostForecast, Error> {
+fn forecast(s: &Sample) -> Result<Box<FulfillmentCostForecast>, Error> {
     let zero =
         Some(CostDurationRange::admit(duration(0)?, duration(0)?, &mut work()).map_err(fail)?);
     // Service is the complete ordinary API call, input validation, output ACK,
@@ -104,6 +108,20 @@ fn forecast(s: &Sample) -> Result<FulfillmentCostForecast, Error> {
         },
         &mut work(),
     )
+    .map(Box::new)
+    .map_err(fail)
+}
+fn policy(horizon: u16) -> Result<ReluctantReplanPolicy, Error> {
+    ReluctantReplanPolicy::admit(
+        3,
+        duration(100_000)?,
+        duration(10_000_000_000)?,
+        duration(2_000_000_000)?,
+        duration(1_000_000_000)?,
+        duration(1_000_000)?,
+        horizon,
+        &mut work(),
+    )
     .map_err(fail)
 }
 struct Evaluation<'a> {
@@ -116,14 +134,12 @@ struct Evaluation<'a> {
     demand: CostDemand<'a>,
 }
 impl Evaluation<'_> {
-    fn run(
+    fn with_request<T>(
         &self,
-        host: &mut StdHost,
-        gate: &mut ReluctantReplanGate,
         samples: &Pairs,
-        log: &mut Log,
-        label: &str,
-    ) -> Result<Option<StdRunReport>, Error> {
+        horizon: u16,
+        run: impl FnOnce(StdReluctantReplanRequest<'_>) -> Result<T, Error>,
+    ) -> Result<T, Error> {
         let (previous, candidate) = self.costs.gears();
         let sources = (0..3)
             .map(|i| {
@@ -173,35 +189,36 @@ impl Evaluation<'_> {
             now: &now,
             execution_observations: &[],
         };
-        let policy = ReluctantReplanPolicy::admit(
-            3,
-            duration(100_000)?,
-            duration(10_000_000_000)?,
-            duration(2_000_000_000)?,
-            duration(1_000_000_000)?,
-            duration(1_000_000)?,
-            HORIZON as u16,
-            &mut work(),
-        )
-        .map_err(fail)?;
+        let policy = policy(horizon)?;
+        run(StdReluctantReplanRequest {
+            previous_report: self.old_report,
+            policy,
+            costs: self.costs,
+            observations: &observations,
+            context: &context,
+            inputs: self.inputs,
+        })
+    }
+    fn run(
+        &self,
+        host: &mut StdHost,
+        gate: &mut ReluctantReplanGate,
+        samples: &Pairs,
+        log: &mut Log,
+        label: &str,
+    ) -> Result<Option<StdRunReport>, Error> {
         let mut outputs = fixture::Outputs::default();
-        let outcome = host
-            .run_reluctant_replacement_to(
+        let outcome = self.with_request(samples, HORIZON as u16, |request| {
+            host.run_reluctant_replacement_to(
                 gate,
-                StdReluctantReplanRequest {
-                    previous_report: self.old_report,
-                    policy,
-                    costs: self.costs,
-                    observations: &observations,
-                    context: &context,
-                    inputs: self.inputs,
-                },
+                request,
                 &mut outputs,
                 &mut std::io::sink(),
                 &mut fixture::NoTimer,
                 &mut work(),
             )
-            .map_err(fail)?;
+            .map_err(fail)
+        })?;
         log.row(&json!({"case":"decision","label":label,"account":decision(&outcome.decision)?,"output_count":outputs.0.len()}))?;
         if let Some(report) = &outcome.replacement_report {
             let (receipt, terminal) = project(self.costs.candidate(), report, &outputs)?;
@@ -215,6 +232,95 @@ impl Evaluation<'_> {
 pub fn run(log: &mut Log, host_id: HostId, boot: BootId) -> Result<(), Error> {
     let clock = identity(host_id.clone(), boot.clone())?;
     log.row(&json!({"case":"registration","horizon":HORIZON,"minimum_observations":3,"minimum_span_ns":"100000","maximum_gap_ns":"2000000000","maximum_window_ns":"10000000000","cooldown_ns":"1000000000","minimum_net_ns":"1000000","maximum_explicit_backlog":4,"calibration_identity":"std/reluctant-replan-measured@1","calibration_revision":1,"clock":clock,"limitations":["one hosted pure Value Gear; no Body/UI automatic policy or physical reboot","clock resolution is not certified accuracy or a future timing guarantee","artifact file I/O is outside per-request response windows; no allocation/RSS or universal speedup claim"]}))?;
+    with_measurements(
+        log,
+        host_id,
+        boot,
+        clock,
+        HORIZON,
+        |host, evaluation, log, _| registered_horizon(host, evaluation, log),
+    )
+}
+fn registered_horizon(
+    host: &mut StdHost,
+    evaluation: &Evaluation<'_>,
+    log: &mut Log,
+) -> Result<bool, Error> {
+    let mut gate = ReluctantReplanGate::default();
+    let noisy = pairs_parts(
+        host,
+        evaluation.costs.previous(),
+        evaluation.costs.candidate(),
+        evaluation.inputs,
+        evaluation.clock,
+        log,
+        true,
+    )?;
+    let noisy_result = evaluation.run(host, &mut gate, &noisy, log, "noisy")?;
+    if noisy_result.is_some() {
+        return Err("controlled queued load unexpectedly recommended replacement".into());
+    }
+    let persistent = pairs_parts(
+        host,
+        evaluation.costs.previous(),
+        evaluation.costs.candidate(),
+        evaluation.inputs,
+        evaluation.clock,
+        log,
+        false,
+    )?;
+    let replacement = evaluation.run(host, &mut gate, &persistent, log, "persistent")?;
+    let accepted = replacement.is_some();
+    if accepted {
+        if evaluation
+            .run(host, &mut gate, &persistent, log, "already-recommended")?
+            .is_some()
+        {
+            return Err("old recommendation retriggered".into());
+        }
+        for i in 1..HORIZON {
+            let sample = submit(
+                host,
+                evaluation.costs.candidate(),
+                evaluation.inputs,
+                evaluation.clock,
+                None,
+            )?;
+            log.execution(&format!("horizon/{i}"), &sample)?;
+        }
+    }
+    if !accepted {
+        // The finite workload exists independently of the profitability result.
+        // Keep executing the ordinary reference Plan when replacement is refused.
+        for i in 0..HORIZON {
+            let sample = submit(
+                host,
+                evaluation.costs.previous(),
+                evaluation.inputs,
+                evaluation.clock,
+                None,
+            )?;
+            log.execution(&format!("reference-horizon/{i}"), &sample)?;
+        }
+    }
+    Ok(accepted)
+}
+
+// Both protocols use the same measured stages and the same original terminal.
+// Keep the registered release horizon and ledger separate from conformance.
+fn with_measurements(
+    log: &mut Log,
+    host_id: HostId,
+    boot: BootId,
+    clock: MonotonicClockIdentity,
+    horizon: usize,
+    run: impl FnOnce(
+        &mut StdHost,
+        &Evaluation<'_>,
+        &mut Log,
+        &conduit_plot::ExpandedAuthoringPlot,
+    ) -> Result<bool, Error>,
+) -> Result<(), Error> {
     let (mut case, preparation) = measure(&clock, || {
         Ok(fixture::case_with_profile(
             StdHostConfig {
@@ -341,16 +447,6 @@ pub fn run(log: &mut Log, host_id: HostId, boot: BootId) -> Result<(), Error> {
     }];
     let demand = CostDemand::admit(&case.authored.expanded.gears[0], &cost_inputs).map_err(fail)?;
     // Borrow Plans separately from the mutable Host while retaining old outcomes.
-    let mut gate = ReluctantReplanGate::default();
-    let noisy = pairs_parts(
-        &mut case.host,
-        &case.previous,
-        &case.candidate,
-        &inputs,
-        &clock,
-        log,
-        true,
-    )?;
     let evaluation = Evaluation {
         costs: &facts,
         ad: &ad,
@@ -360,51 +456,16 @@ pub fn run(log: &mut Log, host_id: HostId, boot: BootId) -> Result<(), Error> {
         inputs: &inputs,
         demand,
     };
-    let noisy_result = evaluation.run(&mut case.host, &mut gate, &noisy, log, "noisy")?;
-    if noisy_result.is_some() {
-        return Err("controlled queued load unexpectedly recommended replacement".into());
-    }
-    let persistent = pairs_parts(
-        &mut case.host,
-        &case.previous,
-        &case.candidate,
-        &inputs,
-        &clock,
-        log,
-        false,
-    )?;
-    let replacement = evaluation.run(&mut case.host, &mut gate, &persistent, log, "persistent")?;
-    let accepted = replacement.is_some();
-    if accepted {
-        if evaluation
-            .run(
-                &mut case.host,
-                &mut gate,
-                &persistent,
-                log,
-                "already-recommended",
-            )?
-            .is_some()
-        {
-            return Err("old recommendation retriggered".into());
-        }
-        for i in 1..HORIZON {
-            let sample = submit(&mut case.host, &case.candidate, &inputs, &clock, None)?;
-            log.execution(&format!("horizon/{i}"), &sample)?;
-        }
-    }
-    if !accepted {
-        // The finite workload exists independently of the profitability result.
-        // Keep executing the ordinary reference Plan when replacement is refused.
-        for i in 0..HORIZON {
-            let sample = submit(&mut case.host, &case.previous, &inputs, &clock, None)?;
-            log.execution(&format!("reference-horizon/{i}"), &sample)?;
-        }
-    }
+    let accepted = run(&mut case.host, &evaluation, log, &case.authored)?;
     let after = digest(&project(&case.previous, &old, &old_outputs)?.0)?;
     if after != before || !verify_plan(&case.previous) || !verify_plan(&case.candidate) {
         return Err("old custody or immutable Plans changed".into());
     }
-    log.row(&json!({"case":"summary","persistent_replacement_accepted":accepted,"executed_horizon_requests":HORIZON,"selected_plan":if accepted {"candidate"} else {"previous"},"old_receipt_before":before,"old_receipt_after":after,"source_scope":"actual installed same-meaning Value execution; local identified producer observations"}))?;
+    let field = if horizon == HORIZON {
+        "persistent_replacement_accepted"
+    } else {
+        "replacement_accepted"
+    };
+    log.row(&json!({"case":"summary",(field):accepted,"executed_horizon_requests":horizon,"selected_plan":if accepted {"candidate"} else {"previous"},"old_receipt_before":before,"old_receipt_after":after,"source_scope":"actual installed same-meaning Value execution; local identified producer observations"}))?;
     Ok(())
 }

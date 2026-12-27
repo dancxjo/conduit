@@ -24,3 +24,40 @@ fn independently_planned_boots_require_another_transfer_profile() {
         Err(ReplacementCostRefusal::UnsupportedTransfer)
     ));
 }
+
+#[test]
+fn resealed_candidate_cannot_change_the_completion_contract() {
+    use conduit_core::{
+        seal_plan_with_completion, verify_plan, PlanCompletionPolicy, PlotIdentity,
+    };
+    let case = actual_cases::Cases::new().unwrap();
+    let original = &case.candidate;
+    let policy = match original.completion_policy {
+        PlanCompletionPolicy::Live => PlanCompletionPolicy::SemanticCompletion,
+        PlanCompletionPolicy::SemanticCompletion => PlanCompletionPolicy::Live,
+    };
+    let changed = seal_plan_with_completion(
+        PlotIdentity {
+            source_document_id: original.source_document_id.clone(),
+            checked_plot_id: original.checked_plot_id.clone(),
+            expanded_plot_id: original.expanded_plot_id.clone(),
+        },
+        policy,
+        original.fragments.clone(),
+    );
+    assert!(verify_plan(&changed));
+    assert_ne!(changed.plan_id, original.plan_id);
+    assert!(matches!(
+        ReplacementCostFacts::admit(
+            &case.previous,
+            &case.previous.fragments[0].placements[0],
+            &changed,
+            &changed.fragments[0].placements[0],
+            [None; 5],
+            &[],
+            &[],
+            &mut ExactNumericWork::new(100_000_000)
+        ),
+        Err(ReplacementCostRefusal::LogicalWorkChanged)
+    ));
+}

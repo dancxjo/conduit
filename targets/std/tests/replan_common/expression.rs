@@ -88,53 +88,7 @@ pub fn case_for_source(
     ad.capabilities
         .sort_by(|a, b| a.capability_id.cmp(&b.capability_id));
     let host = StdHost::from_advertisement(ad).unwrap();
-    let plan = |capability_id| {
-        let placements = PlacementChoices {
-            by_gear: BTreeMap::from([(
-                gear.gear_id.clone(),
-                PlacementChoice {
-                    host_id: host.advertisement().host_id.clone(),
-                    capability_id,
-                },
-            )]),
-        };
-        let boundaries = authored
-            .front
-            .inputs()
-            .iter()
-            .chain(authored.front.outputs())
-            .map(|port| {
-                (
-                    ForeBoundaryKey {
-                        direction: port.direction,
-                        front_port_id: port.port_id.clone(),
-                        track: ConnectionTrack::Payload,
-                    },
-                    ConnectionQueueLimits {
-                        item_capacity: 1,
-                        byte_capacity: 4096,
-                    },
-                )
-            })
-            .collect();
-        plan_expanded_authoring_with_options(
-            &authored,
-            &[host.advertisement().clone()],
-            &placements,
-            &["conduit.base/local@1".into()],
-            PlanningOptions {
-                connection_bases: &BTreeMap::new(),
-                line_candidates: &BTreeMap::new(),
-                connection_item_capacity: 1,
-                connection_byte_capacity: 4096,
-                authority_grants: &[],
-                protected_resource_grants: &[],
-                line_offers: &[],
-            },
-            &boundaries,
-        )
-        .unwrap()
-    };
+    let plan = |capability_id| plan_on(&host, &authored, capability_id).unwrap();
     let previous = plan(generic.capability_id);
     let candidate = plan(tape.capability_id);
     (
@@ -145,6 +99,57 @@ pub fn case_for_source(
             authored,
         },
         program,
+    )
+}
+pub fn plan_on(
+    host: &StdHost,
+    authored: &ExpandedAuthoringPlot,
+    capability_id: CapabilityId,
+) -> Result<Plan, PlannerError> {
+    let gear = &authored.expanded.gears[0];
+    let placements = PlacementChoices {
+        by_gear: BTreeMap::from([(
+            gear.gear_id.clone(),
+            PlacementChoice {
+                host_id: host.advertisement().host_id.clone(),
+                capability_id,
+            },
+        )]),
+    };
+    let boundaries = authored
+        .front
+        .inputs()
+        .iter()
+        .chain(authored.front.outputs())
+        .map(|port| {
+            (
+                ForeBoundaryKey {
+                    direction: port.direction,
+                    front_port_id: port.port_id.clone(),
+                    track: ConnectionTrack::Payload,
+                },
+                ConnectionQueueLimits {
+                    item_capacity: 1,
+                    byte_capacity: 4096,
+                },
+            )
+        })
+        .collect();
+    plan_expanded_authoring_with_options(
+        authored,
+        &[host.advertisement().clone()],
+        &placements,
+        &["conduit.base/local@1".into()],
+        PlanningOptions {
+            connection_bases: &BTreeMap::new(),
+            line_candidates: &BTreeMap::new(),
+            connection_item_capacity: 1,
+            connection_byte_capacity: 4096,
+            authority_grants: &[],
+            protected_resource_grants: &[],
+            line_offers: &[],
+        },
+        &boundaries,
     )
 }
 pub fn old_run(case: &mut Case) -> StdRunReport {

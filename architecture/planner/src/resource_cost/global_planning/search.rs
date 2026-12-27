@@ -2,12 +2,12 @@
 use super::*;
 use core::cmp::Ordering;
 
-pub(super) struct Search<'a, 'b, 'c> {
+pub(super) struct Search<'a, 'b, 'c, 'gate> {
     pub(super) plot: &'b CheckedPlot,
     pub(super) inputs: CostPlanningInputs<'a, 'c>,
     pub(super) grids: &'b [Vec<Candidate<'a>>],
     pub(super) requirements: &'b BTreeMap<conduit_core::GearId, crate::HardRealizationRequirements>,
-    pub(super) deadline: Option<&'b mut DeadlineGate>,
+    pub(super) deadline: Option<&'gate mut dyn DeadlineGate>,
     pub(super) maximum_states: u32,
     pub(super) states: u32,
     pub(super) complete: u32,
@@ -20,7 +20,7 @@ pub(super) struct Search<'a, 'b, 'c> {
     pub(super) transfer: Option<GlobalTransferInputs<'a>>,
     pub(super) order: Option<&'b [usize]>,
 }
-impl Search<'_, '_, '_> {
+impl Search<'_, '_, '_, '_> {
     pub(super) fn visit(&mut self, depth: usize, chosen: &mut Vec<usize>) {
         if self.disposition != GlobalPlacementDisposition::Exhaustive {
             return;
