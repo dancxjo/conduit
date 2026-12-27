@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 
 fn body() -> BodyLifecycleSession {
     let checked = conduit_plot::check_syntax_document(
-        &conduit_plot::parse_syntax_document("plot empty {}"),
+        &conduit_plot::parse_syntax_document("plot making {\n}\n"),
         &StartupCatalog::new(),
     )
     .unwrap();
