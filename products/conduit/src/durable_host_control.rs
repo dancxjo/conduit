@@ -182,6 +182,8 @@ pub(crate) struct DurableHostTruth {
 #[path = "durable_host_control/presentation_host.rs"]
 mod presentation_host;
 
+#[cfg(target_os = "linux")]
+pub(crate) mod member_stop;
 mod pool_stream_poll;
 pub(crate) use pool_stream_poll::poll_pool_stream;
 mod pool_member_frames;
@@ -732,6 +734,12 @@ use request::Request;
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 enum Response {
+    #[cfg(target_os = "linux")]
+    MemberStopAccepted {
+        protocol: u16,
+        boot_id: conduit_core::BootId,
+        process_id: u32,
+    },
     #[cfg(target_os = "linux")]
     BodyMemberReviewed {
         protocol: u16,
@@ -1493,13 +1501,10 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
     {
         return refused("selected-speech-active");
     }
-    // A read-only review must not consume even a pending startup handshake.
+    // Neither a review nor a refused stop may discard a pending handshake.
     #[cfg(target_os = "linux")]
-    if let Request::BodyMemberReview {
-        protocol, status, ..
-    } = &request
-    {
-        return member_carrier_dispatch::review(runtime, *protocol, status);
+    if let Some(reply) = member_stop::lifecycle(runtime, &request) {
+        return reply;
     }
     if !matches!(
         &request,

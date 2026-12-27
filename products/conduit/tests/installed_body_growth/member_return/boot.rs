@@ -1,5 +1,6 @@
 //! Process Boot and Return on this machine, never ARM activation evidence.
 use super::*;
+mod stop;
 use std::os::unix::fs::DirBuilderExt;
 
 struct Private(PathBuf);
@@ -57,8 +58,12 @@ fn exercise(product_image: Option<&Path>) {
     negatives(root, &owner, &member, &prior);
     assert_eq!(confirm(&owner, &prior, &expected), initial);
 
-    // Stop the actual child before replacement. A stale marker is not a live Boot.
-    drop(joining);
+    if product_image.is_some() {
+        stop::supervised(joining, &member, &owner, &initial);
+    } else {
+        // Seeded selectors do not establish executable or unit custody.
+        drop(joining);
+    }
     let offline = status(&member);
     assert_eq!(offline["presence"], "admitted-offline");
     assert_eq!(confirm(&owner, &offline, &expected), initial);
@@ -70,7 +75,7 @@ fn exercise(product_image: Option<&Path>) {
     } else {
         original
     };
-    let _next = boot(&member, &selected, Some(&prior["boot_id"]));
+    let next_process = boot(&member, &selected, Some(&prior["boot_id"]));
     let pending = status(&member);
     assert_ne!(pending["boot_id"], prior["boot_id"]);
     assert_eq!(
@@ -102,6 +107,9 @@ fn exercise(product_image: Option<&Path>) {
     reject(&owner, &offline, "superseded credential without Boot claim");
     assert_eq!(confirm(&owner, &current, &expected), after);
     assert_eq!(status(&member), current);
+    if product_image.is_some() {
+        stop::lost_reply(next_process, &member, &initial, &after);
+    }
     eprintln!("actual installed selector={} Body/Part/Host unchanged, new Boot, new credential, exact retained key fingerprint, owner revisions {} -> {}, no Play",product_image.is_some(),initial["membership_revision"],after["membership_revision"]);
 }
 

@@ -5,6 +5,16 @@ use super::{bounded_read, write_json_atomic, RuntimeStatus, RUNTIME_SCHEMA};
 use conduit_core::{BootId, HostId, OfferGeneration};
 use std::path::Path;
 
+pub(super) fn finish(runtime: &Path, outcome: Result<(), String>) -> Result<(), String> {
+    match std::fs::remove_file(runtime) {
+        Ok(()) => outcome,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => outcome,
+        Err(error) => Err(format!(
+            "durable host stopped but its runtime marker could not be retired: {error}"
+        )),
+    }
+}
+
 pub(crate) fn refresh_offer_generation(
     state_dir: &Path,
     host: &HostId,

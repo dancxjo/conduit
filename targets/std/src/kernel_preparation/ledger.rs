@@ -230,3 +230,15 @@ impl KernelResourceLedger {
         Ok(observations)
     }
 }
+
+#[cfg(target_os = "linux")]
+impl crate::StdHost {
+    /// Local kernel and attachment custody only. The service still owns
+    /// protocol sessions, provider workers and any pending transitions.
+    pub fn member_resources_idle(&self) -> bool {
+        self.kernel_resources.is_idle()
+            && self.terminal_attachment.is_none()
+            && self.mcp_attachment.is_none()
+            && self.body_conversation_context.is_none()
+    }
+}

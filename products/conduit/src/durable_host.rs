@@ -178,6 +178,20 @@ pub(crate) fn dispatch(command: HostServiceCommand) -> Result<(), String> {
             member_status,
         } => member_review::run(&state_dir, &member_status),
         #[cfg(target_os = "linux")]
+        HostServiceCommand::StopMember {
+            state_dir,
+            owner_review,
+            process_id,
+            confirm_restarts_fenced,
+            authorize_stop,
+        } => member_review::stop::request(
+            &state_dir,
+            &owner_review,
+            process_id,
+            confirm_restarts_fenced,
+            authorize_stop,
+        ),
+        #[cfg(target_os = "linux")]
         HostServiceCommand::MigrateArm64Member(options) => arm_release::migrate(options),
         HostServiceCommand::Install {
             manifest,
@@ -548,13 +562,20 @@ fn run(state_dir: &Path) -> Result<(), String> {
         status.host_id, status.boot_id
     );
     let outcome = crate::durable_host_control::serve(state_dir, truth);
-    match fs::remove_file(&runtime) {
-        Ok(()) => outcome,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => outcome,
-        Err(error) => Err(format!(
-            "durable host stopped but its runtime marker could not be retired: {error}"
-        )),
-    }
+    #[cfg(target_os = "linux")]
+    let outcome = match outcome {
+        Ok(stop) => return stop.retire(state_dir),
+        // A fault is not an idle stop. A member can join after this Boot began.
+        Err(error)
+            if status.body_id.is_some() && !owns_body
+                || !matches!(installation_read::read_envelope(&state_dir.join("installation.json")),
+                Ok((current,_)) if current.joined_body_state.is_none()) =>
+        {
+            return Err(error)
+        }
+        Err(error) => Err(error),
+    };
+    runtime_marker::finish(&runtime, outcome)
 }
 
 #[cfg(test)]

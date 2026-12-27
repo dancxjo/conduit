@@ -99,6 +99,23 @@ pub(crate) enum HostServiceCommand {
         #[arg(long)]
         member_status: PathBuf,
     },
+    /// Ask an idle joined service to retire its own exact Boot. Verify exit separately.
+    #[cfg(target_os = "linux")]
+    StopMember {
+        #[arg(long)]
+        state_dir: PathBuf,
+        /// Public JSON confirmation from the original owner's review-member.
+        #[arg(long)]
+        owner_review: PathBuf,
+        /// Exact supervised process matching the current Boot.
+        #[arg(long)]
+        process_id: u32,
+        /// Confirm the supervisor and other activation paths cannot restart this service.
+        #[arg(long)]
+        confirm_restarts_fenced: bool,
+        #[arg(long)]
+        authorize_stop: bool,
+    },
     /// Move a stopped legacy ARM64 member to a reviewed release without joining or starting.
     #[cfg(target_os = "linux")]
     MigrateArm64Member(MemberMigration),

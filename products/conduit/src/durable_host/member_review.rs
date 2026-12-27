@@ -1,5 +1,6 @@
 //! Compare the member's public installed-status projection with owner custody.
 //! Neither document constitutes a liveness proof, grant or Return challenge.
+pub(crate) mod stop;
 use super::{bounded_read, digest, valid_digest};
 use conduit_body::{BodyId, MembershipCredential, PartId};
 use conduit_core::{BootId, HostId, OfferGeneration};

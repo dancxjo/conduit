@@ -29,7 +29,9 @@ impl Request {
             | Request::MemberRecordingRecover { token, .. } => token,
 
             #[cfg(target_os = "linux")]
-            Request::BodyMemberReview { token, .. } | Request::Notebook { token, .. } => token,
+            Request::StopMember { token, .. }
+            | Request::BodyMemberReview { token, .. }
+            | Request::Notebook { token, .. } => token,
             Request::Status { token, .. }
             | Request::BodyInspect { token, .. }
             | Request::BodyInvite { token, .. }
