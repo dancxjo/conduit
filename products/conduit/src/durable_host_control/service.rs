@@ -1,7 +1,12 @@
 //! Existing local control loop with explicit main-thread physical lifetime polling.
 use super::*;
 pub(crate) type ForegroundPoll<'a> = dyn FnMut(&mut DurableHostRuntime) -> Result<(), String> + 'a;
-pub(crate) fn serve(state_dir: &Path, runtime: DurableHostRuntime) -> Result<(), String> {
+#[cfg(target_os = "linux")]
+type ServiceExit = crate::durable_host::member_review::stop::Retirement;
+#[cfg(not(target_os = "linux"))]
+type ServiceExit = ();
+
+pub(crate) fn serve(state_dir: &Path, runtime: DurableHostRuntime) -> Result<ServiceExit, String> {
     serve_inner(state_dir, runtime, None)
 }
 #[cfg(all(unix, feature = "native-display"))]
@@ -10,7 +15,7 @@ pub(crate) fn serve_with_foreground(
     runtime: DurableHostRuntime,
     foreground: &mut ForegroundPoll<'_>,
 ) -> Result<(), String> {
-    serve_inner(state_dir, runtime, Some(foreground))
+    serve_inner(state_dir, runtime, Some(foreground)).map(|_| ())
 }
 /// Test-only bounded foreground custody; uses the exact production dispatch loop.
 #[cfg(test)]
@@ -19,13 +24,17 @@ pub(crate) fn serve_with_test_foreground(
     runtime: DurableHostRuntime,
     foreground: &mut ForegroundPoll<'_>,
 ) -> Result<(), String> {
-    serve_inner(state_dir, runtime, Some(foreground))
+    serve_inner(state_dir, runtime, Some(foreground)).map(|_| ())
 }
 fn serve_inner(
     state_dir: &Path,
     mut runtime: DurableHostRuntime,
     mut foreground: Option<&mut ForegroundPoll<'_>>,
-) -> Result<(), String> {
+) -> Result<ServiceExit, String> {
+    #[cfg(target_os = "linux")]
+    if foreground.is_none() {
+        runtime.stop = member_stop::Phase::Listening;
+    }
     runtime.install_cancellation_signal(state_dir);
     runtime.birth_root = Some(state_dir.to_path_buf());
     #[cfg(unix)]
@@ -82,6 +91,13 @@ fn serve_inner(
         };
         #[cfg(unix)]
         client_frame::serve_client(state_dir, &mut stream, &mut runtime, &token)?;
+        // Acceptance is one-way even if the caller dropped the reply. Return
+        // before polling or accepting anything else. The owner still holds both
+        // locks while this drops the listener, client and initialized runtime.
+        #[cfg(target_os = "linux")]
+        if let member_stop::Phase::Accepted(stop) = runtime.stop {
+            return Ok(stop);
+        }
         #[cfg(windows)]
         client_frame::serve_windows_client(&mut stream, &mut runtime, &token);
     }

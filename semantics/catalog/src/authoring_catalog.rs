@@ -3,6 +3,9 @@ use crate::*;
 use alloc::vec::Vec;
 use conduit_core::Kind;
 
+#[path = "quantity_authoring.rs"]
+pub(crate) mod quantity;
+
 pub(crate) fn nucleus_kind(contract: StandardKindContract, revision: &str) -> Kind {
     match contract.kind_id.as_str() {
         conduit_text::TEXT_LITERAL_KIND => {
@@ -101,6 +104,7 @@ pub(crate) fn palette_semantics() -> Vec<(StandardKindContract, Kind)> {
             conduit_web::http_server_semantics().into_semantic_contract(),
         ),
     ]);
+    entries.extend(quantity::contracts());
     entries
 }
 

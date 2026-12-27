@@ -1,8 +1,8 @@
-//! Explicit TLS-authenticated WebSocket Line for non-loopback rendezvous.
+//! Explicit TLS-authenticated WebSocket Line for scoped rendezvous.
 //!
 //! This is deliberately separate from [`crate::websocket`]: the local
 //! `C1-WS` carrier remains plaintext and loopback-only, while this listener
-//! requires operator-supplied TLS identity and an explicit network bind.
+//! requires operator-supplied TLS identity and separates local and network binds.
 
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{verify_tls12_signature, verify_tls13_signature, WebPkiSupportedAlgorithms};
@@ -57,13 +57,46 @@ impl SecureWebSocketListener {
         maximum_message_bytes: u32,
         authorize_network: bool,
     ) -> Result<Self, SecureWebSocketError> {
+        if !authorize_network || address.ip().is_loopback() {
+            return Err(SecureWebSocketError::InvalidConfiguration);
+        }
+        Self::bind_tls(
+            address,
+            certificate_pem,
+            private_key_pem,
+            maximum_message_bytes,
+        )
+    }
+
+    /// Local TLS rendezvous is never evidence of a remote network listener.
+    /// Keep the caller's exact loopback address, certificate and frame bound.
+    pub fn bind_loopback(
+        address: SocketAddr,
+        certificate_pem: &Path,
+        private_key_pem: &Path,
+        maximum_message_bytes: u32,
+        authorize_local: bool,
+    ) -> Result<Self, SecureWebSocketError> {
+        if !authorize_local || !address.ip().is_loopback() {
+            return Err(SecureWebSocketError::InvalidConfiguration);
+        }
+        Self::bind_tls(
+            address,
+            certificate_pem,
+            private_key_pem,
+            maximum_message_bytes,
+        )
+    }
+
+    fn bind_tls(
+        address: SocketAddr,
+        certificate_pem: &Path,
+        private_key_pem: &Path,
+        maximum_message_bytes: u32,
+    ) -> Result<Self, SecureWebSocketError> {
         let maximum_message_bytes = usize::try_from(maximum_message_bytes)
             .map_err(|_| SecureWebSocketError::InvalidConfiguration)?;
-        if maximum_message_bytes == 0
-            || !authorize_network
-            || address.ip().is_loopback()
-            || address.port() == 0
-        {
+        if maximum_message_bytes == 0 || address.port() == 0 {
             return Err(SecureWebSocketError::InvalidConfiguration);
         }
         let certificates = read_certificates(certificate_pem)?;

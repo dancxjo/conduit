@@ -1,6 +1,26 @@
 //! Review and persist exact installed equipment selections.
 use super::*;
 
+pub(super) fn install_with_equipment(
+    manifest: &Path,
+    state_dir: &Path,
+    speech_change: selected_speech::Change,
+    model_change: selected_model::Change,
+    todo_change: selected_todo::Change,
+) -> Result<InstalledHostIdentity, String> {
+    let installation = install_configured_with_todo(
+        manifest,
+        state_dir,
+        speech_change,
+        model_change,
+        todo_change,
+    )?;
+    Ok(InstalledHostIdentity {
+        host_id: installation.host_id,
+        release_bundle_sha256: installation.release_bundle_sha256,
+    })
+}
+
 #[cfg(test)]
 pub(super) fn install_configured(
     manifest_path: &Path,

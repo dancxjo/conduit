@@ -140,3 +140,45 @@ pub(super) fn handle(request: Request, runtime: &mut DurableHostRuntime) -> Resp
         _ => refused("protocol"),
     }
 }
+
+#[cfg(target_os = "linux")]
+use crate::durable_host::member_review::{Projection, Status};
+
+#[cfg(target_os = "linux")]
+pub(super) fn review(runtime: &DurableHostRuntime, protocol: u16, status: &Status) -> Response {
+    if protocol != PROTOCOL || runtime.startup_member_custody_retained() {
+        return refused("member-review-unavailable");
+    }
+    let HostSource::Body { owner, .. } = &runtime.host else {
+        return refused("member-review-requires-original-owner");
+    };
+    match owner.review_member(status) {
+        Ok(review) => Response::BodyMemberReviewed {
+            protocol,
+            review: Box::new(review),
+        },
+        Err(code) => refused(&code),
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn review_member(state: &std::path::Path, status: Status) -> Result<Projection, String> {
+    match body::call(
+        state,
+        Request::BodyMemberReview {
+            protocol: PROTOCOL,
+            token: body::token(state)?,
+            status: Box::new(status.clone()),
+        },
+    )? {
+        Response::BodyMemberReviewed {
+            protocol: PROTOCOL,
+            review,
+        } => {
+            review.check(&status)?;
+            Ok(*review)
+        }
+        Response::Refused { code, .. } => Err(code),
+        _ => Err("unexpected member review response".into()),
+    }
+}

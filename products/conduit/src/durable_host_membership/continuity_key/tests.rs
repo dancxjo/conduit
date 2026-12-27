@@ -326,7 +326,16 @@ fn restart_after_key_publication_finishes_membership_without_clobbering_stage() 
     assert!(!f.root.join("body/pending-join.json").exists());
 }
 
-fn returning_fixture(
+#[cfg(target_os = "linux")]
+impl Fixture {
+    pub(in crate::durable_host) fn finish_member_setup(&self) {
+        durable_host::write_json_atomic(&self.root.join("body/pending-join.json"), &self.pending)
+            .unwrap();
+        complete(self).unwrap();
+    }
+}
+
+pub(in crate::durable_host) fn returning_fixture(
     fresh_boot: bool,
 ) -> (
     Fixture,
