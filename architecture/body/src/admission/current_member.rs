@@ -1,6 +1,6 @@
 //! Read-only attribution of one currently attached member to its retained key.
 //! No return admission, membership change, challenge or Line is issued here.
-use super::{AdmissionManager, AdmissionRefusal};
+use super::{AdmissionManager, AdmissionRefusal, MembershipCredential};
 use crate::{BodyId, BodyMembership, FederationPeer, MembershipRefusal, PartId};
 use conduit_core::HostAdvertisement;
 
@@ -32,6 +32,77 @@ impl AdmissionManager {
         part_id: &PartId,
         advertisement: &HostAdvertisement,
     ) -> Result<CurrentMemberContinuity, AdmissionRefusal> {
+        let current = self.attachment(membership, part_id)?;
+        if current.host_id != advertisement.host_id {
+            return Err(AdmissionRefusal::WrongHost);
+        }
+        if current.boot_id != advertisement.boot_id {
+            return Err(AdmissionRefusal::StaleBoot);
+        }
+        if current.offer_generation != advertisement.offer_generation {
+            return Err(AdmissionRefusal::StaleOfferGeneration);
+        }
+        let verifying_key = self.retained_member_key(part_id, current)?;
+        Ok(CurrentMemberContinuity {
+            body_id: self.body_id.clone(),
+            part_id: part_id.clone(),
+            peer: FederationPeer {
+                host_id: current.host_id.clone(),
+                boot_id: current.boot_id.clone(),
+                offer_generation: current.offer_generation,
+                verifying_key,
+            },
+        })
+    }
+
+    /// Public fingerprint of the key held against the latest still-attached
+    /// admission. This is historical owner evidence, never a liveness check.
+    pub fn current_member_fingerprint(
+        &self,
+        membership: &BodyMembership,
+        part_id: &PartId,
+    ) -> Result<
+        (
+            &MembershipCredential,
+            conduit_core::OfferGeneration,
+            [u8; 32],
+        ),
+        AdmissionRefusal,
+    > {
+        use sha2::{Digest, Sha256};
+
+        let current = self.attachment(membership, part_id)?;
+        let receipt = self
+            .receipts
+            .iter()
+            .rfind(|r| &r.credential.part_id == part_id)
+            .ok_or(AdmissionRefusal::InvalidProof)?;
+        let credential = &receipt.credential;
+        if credential.body_id != self.body_id {
+            return Err(AdmissionRefusal::WrongBody);
+        }
+        if credential.host_id != current.host_id {
+            return Err(AdmissionRefusal::WrongHost);
+        }
+        if credential.boot_id != current.boot_id {
+            return Err(AdmissionRefusal::StaleBoot);
+        }
+        if current.offer_generation.0 == 0 {
+            return Err(AdmissionRefusal::StaleOfferGeneration);
+        }
+        let key = self.retained_member_key(part_id, current)?;
+        Ok((
+            credential,
+            current.offer_generation,
+            Sha256::digest(key).into(),
+        ))
+    }
+
+    fn attachment<'a>(
+        &self,
+        membership: &'a BodyMembership,
+        part_id: &PartId,
+    ) -> Result<&'a crate::AuthenticatedHostObservation, AdmissionRefusal> {
         if membership.body_id != self.body_id {
             return Err(AdmissionRefusal::WrongBody);
         }
@@ -45,19 +116,16 @@ impl AdmissionManager {
         if parts.next().is_some() || !part.is_present() {
             return Err(AdmissionRefusal::CandidateNotEligible);
         }
-        let current = part
-            .current
+        part.current
             .as_ref()
-            .ok_or(AdmissionRefusal::CandidateNotEligible)?;
-        if current.host_id != advertisement.host_id {
-            return Err(AdmissionRefusal::WrongHost);
-        }
-        if current.boot_id != advertisement.boot_id {
-            return Err(AdmissionRefusal::StaleBoot);
-        }
-        if current.offer_generation != advertisement.offer_generation {
-            return Err(AdmissionRefusal::StaleOfferGeneration);
-        }
+            .ok_or(AdmissionRefusal::CandidateNotEligible)
+    }
+
+    fn retained_member_key(
+        &self,
+        part_id: &PartId,
+        current: &crate::AuthenticatedHostObservation,
+    ) -> Result<[u8; 32], AdmissionRefusal> {
         let mut keys = self
             .continuity_keys
             .iter()
@@ -69,16 +137,7 @@ impl AdmissionManager {
         if key.host_id != current.host_id {
             return Err(AdmissionRefusal::WrongHost);
         }
-        Ok(CurrentMemberContinuity {
-            body_id: self.body_id.clone(),
-            part_id: part_id.clone(),
-            peer: FederationPeer {
-                host_id: current.host_id.clone(),
-                boot_id: current.boot_id.clone(),
-                offer_generation: current.offer_generation,
-                verifying_key: key.verifying_key,
-            },
-        })
+        Ok(key.verifying_key)
     }
 }
 

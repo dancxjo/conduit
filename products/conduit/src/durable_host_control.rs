@@ -182,6 +182,8 @@ pub(crate) struct DurableHostTruth {
 #[path = "durable_host_control/presentation_host.rs"]
 mod presentation_host;
 
+#[cfg(target_os = "linux")]
+pub(crate) mod member_stop;
 mod pool_stream_poll;
 pub(crate) use pool_stream_poll::poll_pool_stream;
 mod pool_member_frames;
@@ -723,6 +725,8 @@ pub(crate) struct DurableJoinProof {
 
 #[path = "durable_host_control/member_carrier_dispatch.rs"]
 mod member_carrier_dispatch;
+#[cfg(target_os = "linux")]
+pub(crate) use member_carrier_dispatch::review_member;
 #[path = "durable_host_control/request.rs"]
 mod request;
 use request::Request;
@@ -730,6 +734,17 @@ use request::Request;
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 enum Response {
+    #[cfg(target_os = "linux")]
+    MemberStopAccepted {
+        protocol: u16,
+        boot_id: conduit_core::BootId,
+        process_id: u32,
+    },
+    #[cfg(target_os = "linux")]
+    BodyMemberReviewed {
+        protocol: u16,
+        review: Box<crate::durable_host::member_review::Projection>,
+    },
     BodyMemberCarrierReceiver {
         protocol: u16,
         peer: conduit_body::FederationPeer,
@@ -1485,6 +1500,11 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
         && !speech_route::ordinary_request_allowed(&request)
     {
         return refused("selected-speech-active");
+    }
+    // Neither a review nor a refused stop may discard a pending handshake.
+    #[cfg(target_os = "linux")]
+    if let Some(reply) = member_stop::lifecycle(runtime, &request) {
+        return reply;
     }
     if !matches!(
         &request,

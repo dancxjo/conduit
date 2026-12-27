@@ -2,6 +2,8 @@
 use super::*;
 
 pub(crate) struct DurableHostRuntime {
+    #[cfg(target_os = "linux")]
+    pub(super) stop: member_stop::Phase,
     pub(super) target_id: String,
     pub(super) image_content_digest: String,
     pub(super) host: HostSource,
@@ -69,6 +71,8 @@ impl DurableHostRuntime {
 
     pub(crate) fn new(target_id: String, image_content_digest: String, host: StdHost) -> Self {
         Self {
+            #[cfg(target_os = "linux")]
+            stop: member_stop::Phase::Unavailable,
             target_id,
             image_content_digest,
             host: HostSource::Bare(Box::new(host)),

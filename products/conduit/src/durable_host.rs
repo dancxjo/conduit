@@ -46,9 +46,11 @@ use installation_read::{read_installation, read_installation_for_equipment_chang
 mod arm_release;
 #[path = "durable_host/installation_configured.rs"]
 mod installation_configured;
+#[cfg(target_os = "linux")]
+pub(crate) mod member_review;
+use installation_configured::install_with_equipment;
 #[cfg(test)]
-use installation_configured::install_configured;
-use installation_configured::install_configured_with_todo;
+use installation_configured::{install_configured, install_configured_with_todo};
 
 #[path = "durable_host/linux_direct_display.rs"]
 mod linux_direct_display;
@@ -170,6 +172,27 @@ pub(crate) fn dispatch(command: HostServiceCommand) -> Result<(), String> {
                 Err("native Mask cache requires a Linux native-display build".into())
             }
         }
+        #[cfg(target_os = "linux")]
+        HostServiceCommand::ReviewMember {
+            state_dir,
+            member_status,
+        } => member_review::run(&state_dir, &member_status),
+        #[cfg(target_os = "linux")]
+        HostServiceCommand::StopMember {
+            state_dir,
+            owner_review,
+            process_id,
+            confirm_restarts_fenced,
+            authorize_stop,
+        } => member_review::stop::request(
+            &state_dir,
+            &owner_review,
+            process_id,
+            confirm_restarts_fenced,
+            authorize_stop,
+        ),
+        #[cfg(target_os = "linux")]
+        HostServiceCommand::MigrateArm64Member(options) => arm_release::migrate(options),
         HostServiceCommand::Install {
             manifest,
             state_dir,
@@ -337,26 +360,6 @@ fn install_with_selection(
         selected_model::Change::Preserve,
         selected_todo::Change::Preserve,
     )
-}
-
-fn install_with_equipment(
-    manifest: &Path,
-    state_dir: &Path,
-    speech_change: selected_speech::Change,
-    model_change: selected_model::Change,
-    todo_change: selected_todo::Change,
-) -> Result<InstalledHostIdentity, String> {
-    let installation = install_configured_with_todo(
-        manifest,
-        state_dir,
-        speech_change,
-        model_change,
-        todo_change,
-    )?;
-    Ok(InstalledHostIdentity {
-        host_id: installation.host_id,
-        release_bundle_sha256: installation.release_bundle_sha256,
-    })
 }
 
 fn own_body(evidence_path: &Path, state_dir: &Path) -> Result<(), String> {
@@ -559,13 +562,20 @@ fn run(state_dir: &Path) -> Result<(), String> {
         status.host_id, status.boot_id
     );
     let outcome = crate::durable_host_control::serve(state_dir, truth);
-    match fs::remove_file(&runtime) {
-        Ok(()) => outcome,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => outcome,
-        Err(error) => Err(format!(
-            "durable host stopped but its runtime marker could not be retired: {error}"
-        )),
-    }
+    #[cfg(target_os = "linux")]
+    let outcome = match outcome {
+        Ok(stop) => return stop.retire(state_dir, &_ownership, &_body_ownership),
+        // A fault is not an idle stop. A member can join after this Boot began.
+        Err(error)
+            if status.body_id.is_some() && !owns_body
+                || !matches!(installation_read::read_envelope(&state_dir.join("installation.json")),
+                Ok((current,_)) if current.joined_body_state.is_none()) =>
+        {
+            return Err(error)
+        }
+        Err(error) => Err(error),
+    };
+    runtime_marker::finish(&runtime, outcome)
 }
 
 #[cfg(test)]

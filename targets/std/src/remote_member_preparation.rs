@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 mod context;
 mod kernel_turn;
 mod owner;
+#[cfg(target_os = "linux")]
+mod retirement;
 pub use kernel_turn::MemberKernelTurn;
 mod storage;
 mod tcp;
