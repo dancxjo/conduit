@@ -453,6 +453,8 @@ fn selected_direct_readout_stops_and_restores_the_one_current_host() {
 fn runtime(owner: Owner, root: &std::path::Path) -> DurableHostRuntime {
     DurableHostRuntime {
         #[cfg(target_os = "linux")]
+        stop: crate::durable_host_control::member_stop::Phase::Unavailable,
+        #[cfg(target_os = "linux")]
         residence: None,
         body_renewal: None,
         target_id: "std/x86_64/computer".into(),

@@ -8,6 +8,21 @@ pub(crate) struct OwnershipLock {
     file: File,
 }
 
+#[cfg(target_os = "linux")]
+impl OwnershipLock {
+    /// Reopening a replaced name would lock a different file description.
+    pub(crate) fn still_names(&self, path: &Path) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        let (Ok(held), Ok(named)) = (self.file.metadata(), std::fs::symlink_metadata(path)) else {
+            return false;
+        };
+        named.is_file()
+            && named.nlink() == 1
+            && named.dev() == held.dev()
+            && named.ino() == held.ino()
+    }
+}
+
 impl Drop for OwnershipLock {
     fn drop(&mut self) {
         // A fork may retain the same open file description until exec. Closing

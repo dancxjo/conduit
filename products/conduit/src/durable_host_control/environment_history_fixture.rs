@@ -59,6 +59,8 @@ pub(crate) fn serve_owner(
     let expected_host = owner.host.advertisement().host_id.clone();
     let expected_boot = owner.host.advertisement().boot_id.clone();
     let runtime = DurableHostRuntime {
+        #[cfg(target_os = "linux")]
+        stop: super::member_stop::Phase::Unavailable,
         target_id: identity.target_id,
         image_content_digest: identity.image_content_digest,
         host: HostSource::Body {

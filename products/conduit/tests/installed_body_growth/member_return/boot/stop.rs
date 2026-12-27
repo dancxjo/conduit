@@ -84,6 +84,8 @@ pub(super) fn supervised(child: RunningHost, state: &Path, owner: &Path, review:
     for pending in [
         "body/pending-join.json",
         "body/owner-transaction.json",
+        "body/admission-transaction.json",
+        "remote-cancellation.signal.pending",
         "arm64-install-pending.json",
         "body/recording-generation.json",
         "remote-cancellation.signal",

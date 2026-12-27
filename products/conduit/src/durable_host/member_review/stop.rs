@@ -2,7 +2,7 @@
 //! the subject of the local operator's request. It grants no authority.
 use super::super::{
     arm_release, bounded_read, digest, installation_read, linux_service_definition, membership,
-    RuntimeStatus, RUNTIME_SCHEMA,
+    owner_lock::OwnershipLock, RuntimeStatus, RUNTIME_SCHEMA,
 };
 use super::Projection;
 use conduit_core::{BootId, HostAdvertisement};
@@ -138,7 +138,7 @@ impl Command {
         {
             return Err("member-stop-membership-mismatch");
         }
-        Ok(Retirement(snapshot))
+        Retirement::pin(state, snapshot).map_err(|_| "member-stop-lost-marker")
     }
 }
 
@@ -175,8 +175,10 @@ impl Snapshot {
         for name in [
             "body/pending-join.json",
             "body/owner-transaction.json",
+            "body/admission-transaction.json",
             "body/recording-generation.json",
             "remote-cancellation.signal",
+            "remote-cancellation.signal.pending",
             "runtime.tmp",
             "installation.tmp",
         ] {
@@ -202,10 +204,33 @@ impl Snapshot {
     }
 }
 
-pub(crate) struct Retirement(Snapshot);
+pub(crate) struct Retirement {
+    snapshot: Snapshot,
+    // Prevent inode reuse between acceptance and the final comparison.
+    _marker: fs::File,
+}
 impl Retirement {
-    pub(in crate::durable_host) fn retire(self, state: &Path) -> Result<(), String> {
-        if self.0 != Snapshot::read(state)? {
+    fn pin(state: &Path, snapshot: Snapshot) -> Result<Self, String> {
+        let marker = fs::File::open(state.join("runtime.json")).map_err(|e| e.to_string())?;
+        let entry = marker.metadata().map_err(|e| e.to_string())?;
+        if entry.dev() != snapshot.marker_dev || entry.ino() != snapshot.marker_ino {
+            return Err("member marker changed before acceptance".into());
+        }
+        Ok(Self {
+            snapshot,
+            _marker: marker,
+        })
+    }
+    pub(in crate::durable_host) fn retire(
+        self,
+        state: &Path,
+        host: &OwnershipLock,
+        body: &OwnershipLock,
+    ) -> Result<(), String> {
+        if !host.still_names(&state.join("host-owner.lock"))
+            || !body.still_names(&state.join("body-owner.lock"))
+            || self.snapshot != Snapshot::read(state)?
+        {
             return Err("member stop lost exact state custody; keep restart fenced".into());
         }
         fs::remove_file(state.join("runtime.json"))
@@ -213,5 +238,46 @@ impl Retirement {
         fs::File::open(state)
             .and_then(|f| f.sync_all())
             .map_err(|_| "member marker durability unknown; keep restart fenced".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::durable_host::owner_lock;
+
+    #[test]
+    fn change_after_acceptance_preserves_the_marker_even_for_identical_replacement_bytes() {
+        for changed in [
+            "runtime.json",
+            "installation.json",
+            "host-owner.lock",
+            "body-owner.lock",
+            "body/admission-transaction.json",
+            "remote-cancellation.signal.pending",
+        ] {
+            let fixture = membership::producer_fixture();
+            membership::complete_fixture_join(&fixture).unwrap();
+            let state = &fixture.root;
+            let host = owner_lock::acquire(state).unwrap();
+            let body = owner_lock::body(state).unwrap();
+            let marker = state.join("runtime.json");
+            // Fault injection only at the filesystem commit boundary.
+            fs::write(&marker, b"original").unwrap();
+            let stop = Retirement::pin(state, Snapshot::read(state).unwrap()).unwrap();
+            let replacement = state.join("replacement");
+            fs::write(
+                &replacement,
+                if changed == "runtime.json" {
+                    b"original"
+                } else {
+                    b"replaced"
+                },
+            )
+            .unwrap();
+            fs::rename(replacement, state.join(changed)).unwrap();
+            assert!(stop.retire(state, &host, &body).is_err(), "{changed}");
+            assert_eq!(fs::read(&marker).unwrap(), b"original");
+        }
     }
 }

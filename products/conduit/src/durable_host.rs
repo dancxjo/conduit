@@ -564,7 +564,7 @@ fn run(state_dir: &Path) -> Result<(), String> {
     let outcome = crate::durable_host_control::serve(state_dir, truth);
     #[cfg(target_os = "linux")]
     let outcome = match outcome {
-        Ok(stop) => return stop.retire(state_dir),
+        Ok(stop) => return stop.retire(state_dir, &_ownership, &_body_ownership),
         // A fault is not an idle stop. A member can join after this Boot began.
         Err(error)
             if status.body_id.is_some() && !owns_body
