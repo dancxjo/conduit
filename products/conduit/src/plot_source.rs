@@ -7,6 +7,7 @@ use std::path::Path;
 #[path = "plot_source/catalogs.rs"]
 mod catalogs;
 #[cfg(all(test, target_os = "linux"))]
+#[path = "plot_source/measurement.rs"]
 pub(crate) mod measurement;
 use catalogs::shared_dsp_catalogs;
 pub(crate) use catalogs::standard_catalogs;
@@ -40,6 +41,7 @@ pub(crate) fn parse(source: &str) -> Result<CanonicalSource, String> {
     parse_owned(source.into())
 }
 
+#[path = "plot_source/loading.rs"]
 mod loading;
 pub(crate) use loading::parse_owned;
 
