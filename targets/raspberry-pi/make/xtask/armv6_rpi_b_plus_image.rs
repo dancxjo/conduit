@@ -309,7 +309,11 @@ fn prepare_firmware(paths: &Paths) -> Result<PathBuf, ConduitosError> {
             "https://raw.githubusercontent.com/raspberrypi/firmware/{FIRMWARE_COMMIT}/boot/{}",
             asset.name
         );
-        firmware_fetch::obtain(&url, &path, asset)?;
+        let alternate = format!(
+            "https://api.github.com/repos/raspberrypi/firmware/contents/boot/{}?ref={FIRMWARE_COMMIT}",
+            asset.name
+        );
+        firmware_fetch::obtain(&url, &alternate, &path, asset)?;
     }
     Ok(vendor)
 }

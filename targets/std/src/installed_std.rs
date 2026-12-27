@@ -83,6 +83,8 @@ mod ipa_constructor_back;
 pub(crate) use coordinate_back::{offer as coordinate_offer, owns_offer as owns_coordinate_offer};
 pub(crate) mod closed_numerical_scope;
 mod near_back;
+#[cfg(target_os = "linux")]
+pub(crate) mod numeric_values;
 mod numerical_back;
 mod patchbay_interaction_factory;
 mod pcm_block_back;

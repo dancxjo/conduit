@@ -151,3 +151,33 @@ fn prepare_catalogs(include_dsp: bool) -> Result<(StartupCatalog, ProfileCatalog
     conduit_alife::install_lenia_catalogs(&mut startup, &mut profiles)?;
     Ok((startup, profiles))
 }
+
+// Scoped to Source naming the owned result kind. Existing catalogs and
+// ordinary application startup do not gain new offers or registry authority.
+#[cfg(target_os = "linux")]
+pub(super) fn shared_numeric_values(
+    dsp: bool,
+) -> Result<&'static (StartupCatalog, ProfileCatalog), String> {
+    type Cache = std::sync::OnceLock<Result<(StartupCatalog, ProfileCatalog), String>>;
+    static VALUES: Cache = Cache::new();
+    static WITH_DSP: Cache = Cache::new();
+    let catalog = if dsp { &WITH_DSP } else { &VALUES };
+    catalog
+        .get_or_init(|| {
+            #[cfg(test)]
+            super::measurement::mark("select_numeric");
+            let (mut startup, mut profile) = if dsp {
+                shared_dsp_catalogs()?.clone()
+            } else {
+                standard_catalogs()?
+            };
+            #[cfg(all(test, target_os = "linux"))]
+            super::measurement::mark("numeric_clone");
+            conduit_std_host::InstalledNumericValues::install_catalog(&mut startup, &mut profile)?;
+            #[cfg(all(test, target_os = "linux"))]
+            super::measurement::mark("numeric_install");
+            Ok((startup, profile))
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}

@@ -145,3 +145,36 @@ fn compact_offer_layout_requires_exact_owned_type_envelope_and_artifact() {
         "immutable tensor custody needs its own explicit realization proof"
     );
 }
+
+#[test]
+fn dft_value_movement_requires_a_separate_checked_revision_and_pure_back() {
+    use conduit_ai::fixed_numeric_dsp_catalog::*;
+    let pure = pure_dft320_contract().unwrap();
+    let offer = pure_dft320_offer().unwrap();
+    let movable = |kind: &Kind, owner: &Back| {
+        derive_transformation_eligibility(kind, owner)
+            .and_then(|facts| facts.require(WorkTransformation::Move))
+            .is_ok()
+    };
+    let owner = back(&offer);
+    assert!(movable(&pure, &owner));
+    for flow in [false, true] {
+        let legacy = fixed_dsp_contract(FixedDspOperation::RealDft320, flow).unwrap();
+        let offered = fixed_dsp_offer(FixedDspOperation::RealDft320, flow).unwrap();
+        assert_ne!(pure.kind_contract_revision, legacy.kind_contract_revision);
+        assert_ne!(offer.capability_id, offered.capability_id);
+        assert!(!movable(&legacy, &back(&offered)));
+        if !flow {
+            assert_eq!(pure.inputs, legacy.inputs);
+            assert_eq!(pure.outputs, legacy.outputs);
+            assert_eq!(pure.limits, legacy.limits);
+        }
+    }
+    let mut changed = pure;
+    for law in &mut changed.semantic_laws {
+        if let KindSemanticLaw::ExternalEffects(effect) = law {
+            *effect = ExternalEffectBehavior::Observable;
+        }
+    }
+    assert!(!movable(&changed, &owner));
+}

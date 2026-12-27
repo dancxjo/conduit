@@ -2,11 +2,8 @@
 //! Actual service/planner/ledger/worker modules with a minimal Host shell.
 //! This does not exercise the full StdHost adapter or prove product overlap.
 extern crate alloc;
-extern crate self as conduit_planner;
 use conduit_core::*;
 use conduit_std_host::kernel_multivalue;
-#[path = "../../../architecture/planner/src/execution_regions.rs"]
-pub mod execution_regions;
 #[path = "../../../architecture/composite/tests/support/region_fixture.rs"]
 mod fixture;
 #[allow(dead_code, unused_imports)]

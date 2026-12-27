@@ -268,3 +268,36 @@ pub fn region_startup_supported(fragment: &PlanFragment) -> bool {
                 }))
     })
 }
+
+impl crate::PlannedGear {
+    /// Structural eligibility for *initial* pinning of a unary presentation
+    /// client. Never an authorization to move or execute the effect. The Host
+    /// retains the Face slot, validates its installed Back and services the call.
+    pub fn is_local_presentation_sink(&self) -> bool {
+        let ([input], [call], [slot]) = (
+            self.inputs.as_slice(),
+            self.host_calls.as_slice(),
+            self.resources.as_slice(),
+        ) else {
+            return false;
+        };
+        input.temporal == crate::PortTemporal::Value
+            && input.direction == crate::PortDirection::Input
+            && input.abnormal_kind.is_none()
+            && self.outputs.is_empty()
+            && self.authority.is_empty()
+            && self.base.is_none()
+            && self.pool_references.is_empty()
+            && self.terminal_transductions.is_empty()
+            && slot.class_id.as_str() == crate::FACE_RESOURCE_CLASS
+            && slot.units == 1
+            && slot.protected.is_none()
+            && slot.compute.is_none()
+            && slot.content.is_none()
+            && call.contract_id.as_str() == crate::PRESENT_HOST_CALL_CONTRACT
+            && call.maximum_in_flight == 1
+            && call.target_kind.is_some()
+            && call.maximum_input_bytes > 0
+            && call.maximum_output_bytes == crate::MAX_FACE_COMPLETION_BYTES
+    }
+}

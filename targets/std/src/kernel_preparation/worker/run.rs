@@ -102,6 +102,14 @@ fn execute(
         return Err(WorkerError::NotStarted);
     }
     match command {
+        Command::TakePresentation => kernel
+            .take_presentation(buffer)
+            .map(WorkerReply::Presentation)
+            .map_err(WorkerError::Execution),
+        Command::CompletePresentation(node, id) => kernel
+            .complete_presentation(node, id)
+            .map(|()| WorkerReply::Presented)
+            .map_err(WorkerError::Execution),
         Command::Step => kernel
             .step()
             .map(WorkerReply::Step)

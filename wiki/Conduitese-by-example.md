@@ -11,6 +11,10 @@ For a deeper worked tutorial, start with [[units and quantities|Units-and-quanti
 The [[feature example index|Conduitese-feature-coverage]] maps the remaining
 language surfaces and separates current source from proposed extensions.
 
+For a local Linux example with two independent transforms and ordered
+presentations, see [[Two spectra|Numerical-Conduitese]]. Its qualification
+and release limits are recorded with the lesson.
+
 ## Hello: a finite pipeline
 
 Current tree: [plots/hello/main.conduit](https://github.com/dancxjo/conduit/blob/dev/plots/hello/main.conduit)

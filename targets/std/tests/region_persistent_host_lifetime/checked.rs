@@ -198,6 +198,10 @@ fn checked_transfers_reserve_and_retire_one_two_four_linux_workers() {
         let before = counts.consumed.load(Ordering::SeqCst);
         let dropped = counts.dropped.load(Ordering::SeqCst);
         service.prepare(plan.clone(), &registry).unwrap();
+        assert_eq!(
+            service.prepared_transfer_bytes(),
+            Some(if lanes == 1 { 0 } else { 2 })
+        );
         assert_eq!(service.prepared_region_count(), usize::from(lanes));
         let held = service.current_resource_observations().unwrap();
         assert_eq!(held.len(), 2);
@@ -222,6 +226,20 @@ fn checked_transfers_reserve_and_retire_one_two_four_linux_workers() {
         assert_eq!(counts.consumed.load(Ordering::SeqCst), before + 2);
         let receipt = execution.shutdown();
         retired(&receipt, &plan, &play);
+        assert_eq!(receipt.workers.len(), usize::from(lanes));
+        for worker in &receipt.workers {
+            let memory = worker.memory.as_ref().unwrap();
+            assert_eq!(memory.scratch_bytes, 4096);
+            assert_eq!(memory.stack_reservation_bytes, config.stack_bytes as usize);
+            assert_eq!(
+                memory.total_admitted_bytes,
+                memory.kernel_backing_bytes
+                    + memory.identity_backing_bytes
+                    + memory.scratch_bytes
+                    + memory.stack_reservation_bytes
+            );
+            assert!(memory.total_admitted_bytes <= config.worker_memory_bytes as usize);
+        }
         assert_eq!(counts.dropped.load(Ordering::SeqCst), dropped + 4);
         println!(
             "lanes={lanes} source={} plan={} play={}",
@@ -264,6 +282,18 @@ fn effect_or_short_mailbox_refuses_before_play_and_keeps_quota() {
             .iter()
             .map(|id| vec![id.clone()])
             .collect();
+        let derived = service
+            .prepare_pure_regions(plan.clone(), 4096, &registry)
+            .unwrap_err();
+        assert!(
+            derived.contains(if effect {
+                "MovementIneligible"
+            } else {
+                "mailbox profile"
+            }),
+            "{derived}"
+        );
+        assert!(service.prepared_plan().is_none());
         let selected = service.select_plan_regions(plan, groups, 4096);
         if effect {
             assert!(selected.unwrap_err().contains("MovementIneligible"));
@@ -282,6 +312,50 @@ fn effect_or_short_mailbox_refuses_before_play_and_keeps_quota() {
             assert_eq!(a.unreserved_units, b.unreserved_units);
         }
         assert_eq!(counts.consumed.load(Ordering::SeqCst), 0);
-        assert!(service.shutdown().host_error.is_none());
+        assert_eq!(counts.dropped.load(Ordering::SeqCst), 0);
+        assert_eq!(service.prepared_transfer_bytes(), None);
+        let receipt = service.shutdown();
+        assert!(receipt.host_error.is_none());
+        assert!(receipt.workers.iter().all(|worker| worker.memory.is_none()));
     }
+}
+
+#[test]
+fn same_profile_reinitialization_rejects_old_generation_before_back_construction() {
+    let plot = checked(false);
+    let counts = Arc::new(fixture::Counts::default());
+    let (mut host, registry) = initialized(&plot, &counts);
+    let config = RegionServiceConfig::new(1);
+    let select = |service: &InitializedRegionService<'_>| {
+        let plan = draft(&plot, service);
+        let group = plan.fragments[0].startup_order.clone();
+        service
+            .select_plan_regions(plan, vec![group], 4096)
+            .unwrap()
+    };
+    let original = InitializedRegionService::initialize(&mut host, config).unwrap();
+    let stale_draft = draft(&plot, &original);
+    let stale = select(&original);
+    assert!(original.shutdown().host_error.is_none());
+    let mut service = InitializedRegionService::initialize(&mut host, config).unwrap();
+    let current = select(&service);
+    assert_ne!(
+        stale.fragments[0].offer_generation,
+        current.fragments[0].offer_generation
+    );
+    assert!(service
+        .prepare_pure_regions(stale_draft, 4096, &registry)
+        .unwrap_err()
+        .contains("stale"));
+    let err = service.prepare(stale, &registry).unwrap_err();
+    assert!(err.contains("current host boot and offer"), "{err}");
+    assert_eq!(counts.dropped.load(Ordering::SeqCst), 0);
+    assert_eq!(service.prepared_transfer_bytes(), None);
+    assert!(service.start().is_err());
+    service.prepare(current, &registry).unwrap();
+    assert_eq!(service.prepared_transfer_bytes(), Some(0));
+    let receipt = service.shutdown();
+    assert!(receipt.host_error.is_none());
+    assert_eq!(counts.dropped.load(Ordering::SeqCst), 4);
+    assert_eq!(counts.consumed.load(Ordering::SeqCst), 0);
 }

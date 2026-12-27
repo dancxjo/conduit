@@ -18,7 +18,11 @@ pub(super) fn select(
             planned,
             gear,
             fuel,
-            fixed_dsp_offer(FixedDspOperation::RealDft320, flow),
+            if !flow && planned.is_some_and(|(gear, _)| selects_pure_dft320(gear)) {
+                pure_dft320_offer()
+            } else {
+                fixed_dsp_offer(FixedDspOperation::RealDft320, flow)
+            },
             FixedDspBack::<320, 322>::prepare_planned::<FIXED_KERNEL_STORAGE_PORTS_PER_NODE>(
                 gear,
                 fuel,

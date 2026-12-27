@@ -25,6 +25,7 @@ pub use worker::WorkerReply as RegionWorkerReply;
 
 pub struct RegionWorkerEvidence {
     pub lane: usize,
+    pub memory: Option<conduit_composite::RegionMemoryReceipt>,
     pub plan_id: Option<conduit_core::PlanId>,
     pub region_id: Option<conduit_core::ExecutionRegionId>,
     pub original_nodes: Vec<conduit_kernel::NodeId>,
@@ -68,6 +69,7 @@ pub struct InitializedRegionService<'host> {
     config: RegionServiceConfig,
     workers: Vec<worker::InitializedRegionWorker>,
     control_backing_bytes: usize,
+    controller: Option<controller::RegionController>,
     plan: Option<conduit_core::Plan>,
     active_play: Option<conduit_core::ActivePlayIdentity>,
     reservation: Option<super::region_resources::RegionResourceReservation>,
@@ -108,6 +110,7 @@ impl<'host> InitializedRegionService<'host> {
             config,
             workers,
             control_backing_bytes: ready.control_backing_bytes,
+            controller: None,
             plan: None,
             active_play: None,
             reservation: None,
@@ -116,6 +119,12 @@ impl<'host> InitializedRegionService<'host> {
             retired: None,
             next_observation_sequence: 0,
         })
+    }
+    pub(super) fn into_synchronous_execution(mut self) -> Result<RegionExecution<'host>, String> {
+        for worker in &mut self.workers {
+            worker.use_synchronous_mailbox();
+        }
+        self.into_execution()
     }
     pub fn advertisement(&self) -> Result<&HostAdvertisement, String> {
         if self.previous_advertisement.is_none() || self.workers.iter().any(|w| !w.is_alive()) {
@@ -141,6 +150,7 @@ impl<'host> InitializedRegionService<'host> {
             return self.retired.take().unwrap_or_default();
         };
         self.prepared_count = 0;
+        self.controller = None;
         result.plan = self.plan.take();
         result.active_play = self.active_play.take();
         result.admission_observations = std::mem::take(&mut self.admission_observations);
@@ -148,6 +158,7 @@ impl<'host> InitializedRegionService<'host> {
             let retired = worker.shutdown();
             let mut evidence = RegionWorkerEvidence {
                 lane,
+                memory: None,
                 plan_id: None,
                 region_id: None,
                 original_nodes: Vec::new(),
@@ -162,6 +173,7 @@ impl<'host> InitializedRegionService<'host> {
                     evidence.failure = retired.failure;
                     evidence.cancellation = retired.cancellation;
                     if let Some(kernel) = retired.kernel {
+                        evidence.memory = Some(kernel.memory_receipt());
                         evidence.plan_id = Some(kernel.plan_id().clone());
                         evidence.region_id = Some(kernel.region_id().clone());
                         evidence.original_nodes = kernel.original_nodes().to_vec();

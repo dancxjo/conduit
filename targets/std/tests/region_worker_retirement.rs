@@ -51,6 +51,7 @@ fn host() -> StdHost {
 }
 #[derive(Default)]
 struct Counts {
+    prepared: AtomicUsize,
     steps: AtomicUsize,
     cancels: AtomicUsize,
     drops: AtomicUsize,
@@ -111,6 +112,9 @@ impl KernelOperationFactory for Factory {
         _: &mut HostedValueStore,
     ) -> Result<Box<dyn StepBack<16> + Send>, String> {
         let source = p.inputs.is_empty();
+        self.counts[usize::from(!source)]
+            .prepared
+            .fetch_add(1, Ordering::SeqCst);
         Ok(Box::new(Back {
             source,
             count: self.counts[usize::from(!source)].clone(),
@@ -264,6 +268,7 @@ fn exercise(panic_step: bool) {
     assert_eq!(retirement.workers[1].failure, None);
     assert_eq!(retirement.workers[1].cancellation, Some(Ok(())));
     for c in &a {
+        assert_eq!(c.prepared.load(Ordering::SeqCst), 1);
         assert_eq!(c.cancels.load(Ordering::SeqCst), 1);
         assert_eq!(c.drops.load(Ordering::SeqCst), 1);
     }
@@ -276,19 +281,21 @@ fn exercise(panic_step: bool) {
     let mut next =
         InitializedRegionService::initialize(&mut host, RegionServiceConfig::new(2)).unwrap();
     let rejected = [Arc::new(Counts::default()), Arc::new(Counts::default())];
-    assert!(
-        next.prepare(
+    let error = next
+        .prepare(
             old_plan.clone(),
-            &registry(&old_plan, &rejected, false, false)
+            &registry(&old_plan, &rejected, false, false),
         )
-        .is_err(),
-        "retired physical Plan cannot reenter the new Base generation"
-    );
+        .unwrap_err();
+    assert!(error.contains("current host boot and offer"), "{error}");
     assert!(next.prepared_plan().is_none());
+    assert_eq!(next.prepared_transfer_bytes(), None);
     for c in &rejected {
+        // A stale generation now stops before constructing even one Back.
+        assert_eq!(c.prepared.load(Ordering::SeqCst), 0);
         assert_eq!(c.steps.load(Ordering::SeqCst), 0);
         assert_eq!(c.cancels.load(Ordering::SeqCst), 0);
-        assert_eq!(c.drops.load(Ordering::SeqCst), 1);
+        assert_eq!(c.drops.load(Ordering::SeqCst), 0);
     }
     for c in &b {
         assert_eq!(c.steps.load(Ordering::SeqCst), 0);
@@ -321,10 +328,12 @@ fn exercise(panic_step: bool) {
         .iter()
         .all(|w| w.failure.is_none() && w.cancellation == Some(Ok(()))));
     for c in &b {
+        assert_eq!(c.prepared.load(Ordering::SeqCst), 1);
         assert_eq!(c.cancels.load(Ordering::SeqCst), 1);
         assert_eq!(c.drops.load(Ordering::SeqCst), 1);
     }
     for c in &a {
+        assert_eq!(c.prepared.load(Ordering::SeqCst), 1);
         assert_eq!(c.cancels.load(Ordering::SeqCst), 1);
         assert_eq!(c.drops.load(Ordering::SeqCst), 1);
     }

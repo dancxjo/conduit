@@ -105,11 +105,41 @@ pub fn fixed_dsp_offer(
     flow: bool,
 ) -> Result<CapabilityOffer, String> {
     let kind = fixed_dsp_contract(operation, flow)?;
+    Ok(dsp_offer(kind, ""))
+}
+
+// This is a separate opt-in Value contract. Keep the ordinary catalog and
+// closing Flow identities unchanged. A 320-sample frame is the entire input,
+// with a fixed-order finite traversal, no retained signal history, ambient
+// state, callback, resource or external action. Publication state in the
+// Back is invocation bookkeeping. No property transfers to a stream.
+const PURE_DFT_REVISION: &str = "conduit.numeric/dsp-f64-libm@1/real-dft320/pure-value@1";
+
+/// Install this Kind instead of the legacy DFT in an explicit Value catalog.
+pub fn pure_dft320_contract() -> Result<Kind, String> {
+    let mut kind = fixed_dsp_contract(FixedDspOperation::RealDft320, false)?;
+    kind.kind_contract_revision = KindIdentity::from(PURE_DFT_REVISION);
+    kind.semantic_laws
+        .extend(conduit_plot::pure_expression_semantic_laws());
+    Ok(kind)
+}
+
+pub fn pure_dft320_offer() -> Result<CapabilityOffer, String> {
+    Ok(dsp_offer(pure_dft320_contract()?, "/pure-value@1"))
+}
+
+#[cfg(feature = "kernel-step")]
+pub(crate) fn selects_pure_dft320(gear: &PlannedGear) -> bool {
+    gear.kind_id.as_str() == "numeric/real-dft320"
+        && gear.kind_contract_revision.as_str() == PURE_DFT_REVISION
+}
+
+fn dsp_offer(kind: Kind, suffix: &str) -> CapabilityOffer {
     let identity = String::from(kind.kind_id.as_str());
-    Ok(BackOfferBuilder::new(
+    BackOfferBuilder::new(
         kind,
         Back {
-            capability_id: CapabilityId::from(format!("{DSP_IMPLEMENTATION}/{identity}")),
+            capability_id: CapabilityId::from(format!("{DSP_IMPLEMENTATION}/{identity}{suffix}")),
             execution_profile_id: ExecutionProfileId::from(DSP_IMPLEMENTATION),
             implementation_id: ImplementationId::from(DSP_IMPLEMENTATION),
             artifact_id: ArtifactId::from(DSP_IMPLEMENTATION),
@@ -118,7 +148,7 @@ pub fn fixed_dsp_offer(
             authority_requirements: vec![],
         },
     )
-    .build())
+    .build()
 }
 
 pub fn install_fixed_dsp_flow_catalogs(
