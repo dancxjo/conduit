@@ -1,6 +1,7 @@
 /** Signed-repository acquisition with a content-verified, baseline-specific deb cache. */
 import { assertAptResolution } from './apt-resolution.mjs';
 import { aptScope } from './apt-scope.mjs';
+import { retainNativeArmIndices } from './native-arm-indices.mjs';
 import { emitAptFailureDiagnostics, privilegedCommand } from './apt-failure-diagnostics.mjs';
 import { recoverUbuntuDns, ubuntuDnsFailure } from './ubuntu-dns.mjs';
 import { recordOperation, recordTool } from './metrics.mjs';
@@ -46,6 +47,8 @@ export function acquireApt(requested, options = {}) {
   const arch = run('dpkg', ['--print-architecture']).trim();
   if (!/^[a-z0-9-]+$/.test(arch)) throw new Error('Invalid native APT architecture');
   const scope = aptScope(root, arch);
+  const nativeDestination = options.nativeArmIndexDestination;
+  if (nativeDestination !== undefined && (arch !== 'arm64' || scope.suite !== 'noble')) throw new Error('Native ARM signed index retention requires Noble arm64');
   const before = installed(run);
   const report = { schema: 'conduit.ci/apt-acquisition@1', requested: packages, repositoryScope: scope, cache: 'installed', downloadedPackages: 0, downloadedBytes: 0, installedVersions: {}, durationMs: 0 };
   const finish = () => {
@@ -62,7 +65,7 @@ export function acquireApt(requested, options = {}) {
     return report;
   };
   const missing = packages.filter(name => !packageVersion(before, name, arch));
-  if (!missing.length) return finish();
+  if (!missing.length && nativeDestination === undefined) return finish();
   const baseline = {
     architecture: arch,
     os: scope.os,
@@ -93,7 +96,7 @@ export function acquireApt(requested, options = {}) {
     writeFileSync(sourceFile, scope.source);
     mkdirSync(lists);
     const scopeOptions = () => ['-o', `Dir::Etc::sourcelist=${sourceFile}`, '-o', 'Dir::Etc::sourceparts=-', '-o', 'Dir::Cache::pkgcache=', '-o', 'Dir::Cache::srcpkgcache=', '-o', `Dir::State::lists=${lists}`];
-    const aptOptions = () => [...scopeOptions(), '-o', 'APT::Get::Allow-Downgrades=true', '-o', 'APT::Keep-Downloaded-Packages=true', '-o', 'Binary::apt-get::APT::Keep-Downloaded-Packages=true', '-o', 'APT::Update::Error-Mode=any', '-o', 'Acquire::Retries=1', '-o', 'Acquire::http::Timeout=30', '-o', 'Acquire::https::Timeout=30', '-o', 'APT::Get::AllowUnauthenticated=false', '-o', 'Acquire::AllowWeakRepositories=false', '-o', 'Acquire::AllowInsecureRepositories=false', '-o', 'Acquire::AllowDowngradeToInsecureRepositories=false', '-o', `Dir::Cache::archives=${archives}`];
+    const aptOptions = () => [...scopeOptions(), ...(nativeDestination === undefined ? [] : ['-o', 'Acquire::Check-Valid-Until=true', '-o', 'Acquire::Check-Date=true']), '-o', 'APT::Get::Allow-Downgrades=true', '-o', 'APT::Keep-Downloaded-Packages=true', '-o', 'Binary::apt-get::APT::Keep-Downloaded-Packages=true', '-o', 'APT::Update::Error-Mode=any', '-o', 'Acquire::Retries=1', '-o', 'Acquire::http::Timeout=30', '-o', 'Acquire::https::Timeout=30', '-o', 'APT::Get::AllowUnauthenticated=false', '-o', 'Acquire::AllowWeakRepositories=false', '-o', 'Acquire::AllowInsecureRepositories=false', '-o', 'Acquire::AllowDowngradeToInsecureRepositories=false', '-o', `Dir::Cache::archives=${archives}`];
     const validateResolution = identities => {
       const simulation = run('apt-get', [...aptOptions(), 'install', '--simulate', '--no-install-recommends', ...identities]);
       assertAptResolution(simulation, before, arch,
@@ -127,6 +130,17 @@ export function acquireApt(requested, options = {}) {
         throw error;
       }
     }
+    const retainIndices = () => {
+      if (nativeDestination === undefined) return;
+      const receipt = retainNativeArmIndices(lists, nativeDestination, {
+        keyring: path.join(root, 'usr/share/keyrings/ubuntu-archive-keyring.gpg'),
+        ...(options.verifyNativeArmSignature ? { verify: options.verifyNativeArmSignature } : {}),
+      });
+      if (receipt.keyringSha256 !== scope.signingKeySha256 || (report.effectiveSource && report.effectiveSource !== scope.source)) throw new Error('Native ARM signed index source or keyring differs');
+      report.nativeArmIndices = receipt;
+      (options.recordTool ?? recordTool)('native-arm-noble-indices', receipt);
+    };
+    if (!missing.length) { retainIndices(); return finish(); }
     let manifest;
     if (existsSync(manifestPath)) {
       assertFile(manifestPath);
@@ -187,6 +201,7 @@ export function acquireApt(requested, options = {}) {
     privileged('chmod', ['-R', 'a+rX', archives]);
     report.resolvedPackages = manifest.debs.map(({ name, version, architecture, sha256, bytes }) => ({ name, version, architecture, sha256, bytes }));
     writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+    retainIndices();
     return finish();
   } finally {
     try { dns?.restore(); }

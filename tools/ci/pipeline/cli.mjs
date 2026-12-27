@@ -324,7 +324,17 @@ try {
       output('docs-only', String(plan.docsOnly));
       output('unit-matrix', { shard: plan.unitShards });
       output('conduitos-proof', String(plan.conduitosProof));
-      output('matrix', { include: TARGETS.filter(item => plan.families.includes(item.family)) });
+      const selected = TARGETS.filter(item => plan.families.includes(item.family));
+      if (args[2] === 'candidate' && selected.some(item => item.id === 'hosted-linux')) {
+        throw new Error('Scoped Candidate cannot admit hosted Linux until an exact merge-preview ARM proof is supported');
+      }
+      const hosted = selected.filter(item => item.id === 'hosted-linux');
+      const other = selected.filter(item => item.id !== 'hosted-linux');
+      output('hosted-linux-selected', String(hosted.length === 1));
+      output('has-other-targets', String(other.length > 0));
+      output('hosted-linux-matrix', { include: hosted });
+      output('other-target-matrix', { include: other });
+      output('matrix', { include: selected });
       output('sha', head);
       break;
     }
@@ -389,6 +399,27 @@ try {
       target(args[0]);
       await measureAcquisition(args[0], () => setupTarget(args[0]));
       break;
+    case 'setup-hosted-arm': {
+      if (args.length) throw new Error('usage: setup-hosted-arm');
+      const { setupNativeArm } = await import('./hosted-arm-production.mjs');
+      await measureAcquisition('hosted-linux-arm64', setupNativeArm);
+      break;
+    }
+    case 'hosted-arm-subproof': {
+      if (args.length !== 1) throw new Error('usage: hosted-arm-subproof <sha>');
+      const sha = exactSha(args[0]);
+      assertSourceCheckout(sha);
+      const directory = resolve('target/pipeline/hosted-linux-arm64');
+      if (existsSync(directory)) throw new Error('refusing stale hosted ARM proof');
+      mkdirSync(directory, { recursive: true });
+      const { runNativeArmProducer } = await import('./hosted-arm-production.mjs');
+      beginProductCustody({ source: sha, target: 'hosted-linux-arm64' });
+      await runNativeArmProducer({ source: sha, directory });
+      assertSourceCheckout(sha);
+      finishProductCustody(directory);
+      await sealTarget({ directory, target: 'hosted-linux-arm64', sha, proofClass: 'executable' });
+      break;
+    }
     case 'target': {
       if (args.length !== 2) throw new Error('usage: target <target> <sha>');
       const item = target(args[0]);
@@ -399,6 +430,13 @@ try {
       mkdirSync(directory, { recursive: true });
       beginProductCustody({ source: sha, target: item.id });
       await runTarget(item.id, directory, sha);
+      if (item.id === 'hosted-linux') {
+        const { hostedArmContractAtGit } = await import('./hosted-arm-proof-contract.mjs');
+        if (hostedArmContractAtGit(sha, args => run('git', args, true))) {
+          const { combineNativeArmSubproof } = await import('./hosted-arm-production.mjs');
+          await combineNativeArmSubproof({ source: sha, directory });
+        }
+      }
       assertSourceCheckout(sha);
       finishProductCustody(directory);
       await sealTarget({ directory, target: item.id, sha, proofClass: item.proofClass });
