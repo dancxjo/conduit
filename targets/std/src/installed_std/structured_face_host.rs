@@ -77,6 +77,21 @@ impl StructuredFaceHost {
         Ok(Self { slots })
     }
 
+    #[cfg(target_os = "linux")]
+    pub(super) fn backing_bytes(&self) -> usize {
+        self.slots.capacity() * std::mem::size_of::<CaptureSlot>()
+            + self
+                .slots
+                .iter()
+                .map(|slot| {
+                    slot.encoded.capacity()
+                        + slot.placement_id.0.capacity()
+                        + slot.connection_id.0.capacity()
+                        + slot.value_kind.0.capacity()
+                })
+                .sum::<usize>()
+    }
+
     pub(super) fn capture(&mut self, request: HostCallRequest, input: &[u8]) -> Result<(), String> {
         let slot = self
             .slots
@@ -97,6 +112,17 @@ impl StructuredFaceHost {
     /// Keep effects that happened, but never make an effect for an idle sink.
     pub(super) fn retain_realized_effects(&mut self) {
         self.slots.retain(|slot| slot.request.is_some());
+    }
+
+    /// A synchronous owner can stage an input before completion is
+    /// acknowledged. Staging alone is never a presentation receipt.
+    #[cfg(target_os = "linux")]
+    pub(super) fn keep_acknowledged_prefix(&mut self, count: usize) -> Result<(), String> {
+        if count > self.slots.len() || self.slots[..count].iter().any(|s| s.request.is_none()) {
+            return Err("missing acknowledged Face input".into());
+        }
+        self.slots.truncate(count);
+        Ok(())
     }
 
     fn into_captured(self) -> Result<Vec<CapturedStructuredFace>, String> {

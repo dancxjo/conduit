@@ -344,3 +344,8 @@ mod checked;
 
 #[path = "region_persistent_host_lifetime/overlap.rs"]
 mod overlap;
+
+#[path = "region_persistent_host_lifetime/derived.rs"]
+mod derived;
+#[path = "region_persistent_host_lifetime/installed_numeric.rs"]
+mod installed_numeric;

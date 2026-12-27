@@ -6,6 +6,23 @@ use conduit_plan_lowering::execution_regions::PreparedExecutionRegions;
 pub(crate) struct RegionResourceReservation(KernelResourceReservation);
 
 impl KernelResourceLedger {
+    /// Check before constructing any Back and again at resource commitment.
+    pub(crate) fn validate_worker_placements(
+        host: &HostAdvertisement,
+        prepared: &PreparedExecutionRegions<'_>,
+    ) -> Result<(), String> {
+        super::exact_profile::validate_selected_placements(host, prepared.fragment())?;
+        if prepared.fragment().placements.iter().any(|p| {
+            host.capabilities
+                .iter()
+                .find(|offer| offer.capability_id == p.capability_id)
+                .is_none_or(|offer| offer.limits != p.limits)
+        }) {
+            return Err("worker placement limits differ from the current offer".into());
+        }
+        Ok(())
+    }
+
     /// Atomically reserve selected placements, lanes and managed worker memory.
     /// The service prepares every executable instance before calling this; the
     /// reservation alone is not permission to start a worker Play.
@@ -21,15 +38,7 @@ impl KernelResourceLedger {
                 "selected timer IMAGE has no initialized region-worker storage profile".into(),
             );
         }
-        super::exact_profile::validate_selected_placements(host, prepared.fragment())?;
-        if prepared.fragment().placements.iter().any(|p| {
-            host.capabilities
-                .iter()
-                .find(|offer| offer.capability_id == p.capability_id)
-                .is_none_or(|offer| offer.limits != p.limits)
-        }) {
-            return Err("worker placement limits differ from the current offer".into());
-        }
+        Self::validate_worker_placements(host, prepared)?;
         let checked = prepared
             .check_resource_offers(host, observations)
             .map_err(|e| format!("worker resource admission: {e:?}"))?;

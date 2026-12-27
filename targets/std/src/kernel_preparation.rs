@@ -16,8 +16,12 @@ use conduit_plan_lowering::lowering::{
 
 mod pool_usage;
 use pool_usage::PoolUsage;
+mod installed_regions;
+#[cfg(target_os = "linux")]
+pub(crate) use installed_regions::{PresentationClient, RegionPresentation};
 mod region_resources;
 mod service;
+pub use installed_regions::{RegionRunBudget, RegionRunOutcome, RegionRunReport, RegionRunTiming};
 pub use service::{
     InitializedRegionService, RegionAdvance, RegionExecution, RegionRoundState,
     RegionServiceConfig, RegionServiceRetirement, RegionWorkerCommand, RegionWorkerError,

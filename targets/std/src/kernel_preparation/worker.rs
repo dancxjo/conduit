@@ -34,6 +34,8 @@ pub enum WorkerReply {
     Installed(RegionMemoryReceipt),
     Started,
     Step(SchedulerStatus),
+    Presentation(Option<conduit_kernel::scheduler::HostCallRequest>),
+    Presented,
     Offer { sequence: Option<u64>, bytes: usize },
     Ingress(RemoteIngressOutcome),
     Delivered,
@@ -48,6 +50,8 @@ enum Command {
     Install(PreparedRegionKernel),
     Start,
     Step,
+    TakePresentation,
+    CompletePresentation(conduit_kernel::NodeId, conduit_kernel::RequestId),
     Offer(CordId),
     Admit { cord: CordId, sequence: u64 },
     Delivered { cord: CordId, sequence: u64 },
@@ -81,6 +85,7 @@ struct Control {
 pub(crate) struct InitializedRegionWorker {
     control: Arc<Control>,
     thread: Option<JoinHandle<WorkerRetirement>>,
+    synchronous: bool,
 }
 impl InitializedRegionWorker {
     pub(crate) fn spawn(stack_bytes: u32, transfer_bytes: u32) -> Result<Self, String> {
@@ -113,6 +118,7 @@ impl InitializedRegionWorker {
         let worker = Self {
             control,
             thread: Some(thread),
+            synchronous: false,
         };
         {
             let mut state = worker
@@ -133,11 +139,22 @@ impl InitializedRegionWorker {
         }
         Ok(worker)
     }
-    fn submit(&mut self, command: Command, payload: Option<&[u8]>) -> Result<(), WorkerError> {
-        let mut state = self.control.state.try_lock().map_err(|e| match e {
+    // Exclusive finite driver only. All Step commands still go out before
+    // waiting for any reply. The manual and asynchronous entrances keep try_lock.
+    pub(super) fn use_synchronous_mailbox(&mut self) {
+        self.synchronous = true;
+    }
+    fn mailbox(&self) -> Result<std::sync::MutexGuard<'_, State>, WorkerError> {
+        if self.synchronous {
+            return self.control.state.lock().map_err(|_| WorkerError::Poisoned);
+        }
+        self.control.state.try_lock().map_err(|e| match e {
             std::sync::TryLockError::WouldBlock => WorkerError::Busy,
             std::sync::TryLockError::Poisoned(_) => WorkerError::Poisoned,
-        })?;
+        })
+    }
+    fn submit(&mut self, command: Command, payload: Option<&[u8]>) -> Result<(), WorkerError> {
+        let mut state = self.mailbox()?;
         self.commit_command(&mut state, command, payload)
     }
     fn submit_preparation(&self, command: Command) -> Result<(), WorkerError> {
@@ -177,10 +194,14 @@ impl InitializedRegionWorker {
         &mut self,
         output: &mut [u8],
     ) -> Result<Option<Result<WorkerReply, WorkerError>>, WorkerError> {
-        let mut state = self.control.state.try_lock().map_err(|e| match e {
-            std::sync::TryLockError::WouldBlock => WorkerError::Busy,
-            std::sync::TryLockError::Poisoned(_) => WorkerError::Poisoned,
-        })?;
+        let mut state = self.mailbox()?;
+        if self.synchronous {
+            state = self
+                .control
+                .changed
+                .wait_while(state, |s| s.reply.is_none() && !s.exited)
+                .map_err(|_| WorkerError::Poisoned)?;
+        }
         if let Some(Ok(WorkerReply::Offer { bytes, .. })) = state.reply {
             if bytes > output.len() {
                 return Err(WorkerError::BufferTooSmall);
@@ -227,6 +248,42 @@ impl InitializedRegionWorker {
         match self.wait_reply()? {
             WorkerReply::Started => Ok(()),
             _ => Err(WorkerError::NotStarted),
+        }
+    }
+    /// Exclusive synchronous controller only, between complete rounds.
+    pub(super) fn take_presentation(
+        &mut self,
+        output: &mut [u8],
+    ) -> Result<Option<conduit_kernel::scheduler::HostCallRequest>, WorkerError> {
+        if !self.synchronous {
+            return Err(WorkerError::NotStarted);
+        }
+        self.submit(Command::TakePresentation, None)?;
+        let WorkerReply::Presentation(request) = self.wait_reply()? else {
+            return Err(WorkerError::UnexpectedReply);
+        };
+        if let Some(r) = request {
+            let state = self.mailbox()?;
+            if state.buffer.len() != r.input.value.byte_len as usize
+                || state.buffer.len() > output.len()
+            {
+                return Err(WorkerError::BufferTooSmall);
+            }
+            output[..state.buffer.len()].copy_from_slice(&state.buffer);
+        }
+        Ok(request)
+    }
+    pub(super) fn complete_presentation(
+        &mut self,
+        request: conduit_kernel::scheduler::HostCallRequest,
+    ) -> Result<(), WorkerError> {
+        self.submit(
+            Command::CompletePresentation(request.node, request.request),
+            None,
+        )?;
+        match self.wait_reply()? {
+            WorkerReply::Presented => Ok(()),
+            _ => Err(WorkerError::UnexpectedReply),
         }
     }
     pub(crate) fn step(&mut self) -> Result<(), WorkerError> {

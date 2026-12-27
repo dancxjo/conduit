@@ -164,3 +164,6 @@ fn real_dft320_preserves_forward_phase_shift_and_nyquist() {
     // Nyquist is counted once, interior bins twice, in a real one-sided spectrum.
     assert!((power[160] / 320. - nyquist.iter().map(|v| v * v).sum::<f32>()).abs() < 1e-5);
 }
+
+#[path = "fixed_numeric_dsp/spectra.rs"]
+mod spectra;

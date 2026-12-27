@@ -6,8 +6,10 @@ use std::path::Path;
 
 #[path = "plot_source/catalogs.rs"]
 mod catalogs;
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) mod measurement;
+use catalogs::shared_dsp_catalogs;
 pub(crate) use catalogs::standard_catalogs;
-use catalogs::{shared_dsp_catalogs, shared_standard_catalogs};
 
 #[path = "plot_source/authoring.rs"]
 mod authoring;
@@ -38,31 +40,8 @@ pub(crate) fn parse(source: &str) -> Result<CanonicalSource, String> {
     parse_owned(source.into())
 }
 
-/// Take immutable capture ownership; callers separately fund checking and retention.
-/// The bytes and descriptive identity never grant adoption or execution authority.
-pub(crate) fn parse_owned(source: String) -> Result<CanonicalSource, String> {
-    let standard = shared_standard_catalogs()?;
-    let (mut startup, mut profiles) = (&standard.0, &standard.1);
-    let mut syntax = conduit_plot::parse_syntax_document_with_glyph_notations(&source, startup);
-    // Canonical paths remain present in direct invocations, Type references or
-    // explicit `with` declarations. Kind aliases resolve only to exact installed
-    // paths, so their declarations retain the dependency. Quoted text and
-    // comments must not turn an unrelated Body into DSP preparation.
-    if syntax.tokens.iter().any(|token| {
-        token.kind == conduit_plot::CstTokenKind::Lexeme
-            && (token.text == "audio/dsp" || token.text.starts_with("audio/dsp/"))
-    }) {
-        let dsp = shared_dsp_catalogs()?;
-        (startup, profiles) = (&dsp.0, &dsp.1);
-        syntax = conduit_plot::parse_syntax_document_with_glyph_notations(&source, startup);
-    }
-    Ok(CanonicalSource {
-        source,
-        syntax,
-        startup,
-        profiles,
-    })
-}
+mod loading;
+pub(crate) use loading::parse_owned;
 
 impl CanonicalSource {
     /// Checked Plots may be reordered for dependency lowering. The public
@@ -137,7 +116,11 @@ impl CanonicalSource {
     }
 
     fn expand_entry_with_backs(&self, recursive: bool) -> Result<ExpandedCanonicalPlot, String> {
+        #[cfg(all(test, target_os = "linux"))]
+        measurement::mark("route");
         let checked = self.check()?;
+        #[cfg(all(test, target_os = "linux"))]
+        measurement::mark("check");
         let entry = self.authored_entry_name()?;
         let dsp = dsp_source_backs_for(&checked)?;
         if recursive {

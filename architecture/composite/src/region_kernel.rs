@@ -38,6 +38,26 @@ impl PreparedRegionKernel {
         registry: &KernelOperationRegistry,
         signs: KernelCompositeSignStorage,
     ) -> Result<Self, String> {
+        Self::install(prepared, region_index, registry, signs, false)
+    }
+
+    /// Explicit Host service for initially pinned clients only. The driver
+    /// must reserve and service every presentation on the original Host.
+    pub fn prepare_presenting(
+        prepared: &PreparedExecutionRegions<'_>,
+        region_index: usize,
+        registry: &KernelOperationRegistry,
+        signs: KernelCompositeSignStorage,
+    ) -> Result<Self, String> {
+        Self::install(prepared, region_index, registry, signs, true)
+    }
+    fn install(
+        prepared: &PreparedExecutionRegions<'_>,
+        region_index: usize,
+        registry: &KernelOperationRegistry,
+        signs: KernelCompositeSignStorage,
+        present: bool,
+    ) -> Result<Self, String> {
         let region = prepared
             .regions()
             .get(region_index)
@@ -70,9 +90,12 @@ impl PreparedRegionKernel {
         if floor > capacity {
             return Err("worker memory cannot hold the fixed kernel, stack and scratch".into());
         }
-        let tables = prepared
-            .prepare_kernel_tables(region_index)
-            .map_err(|e| format!("region tables: {e:?}"))?;
+        let tables = if present {
+            prepared.prepare_presenting_tables(region_index)
+        } else {
+            prepared.prepare_kernel_tables(region_index)
+        }
+        .map_err(|e| format!("region tables: {e:?}"))?;
         let mut placements = Vec::with_capacity(tables.original_nodes().len());
         for node in tables.original_nodes() {
             let id = prepared
@@ -86,6 +109,10 @@ impl PreparedRegionKernel {
                 .iter()
                 .find(|p| &p.placement_id == id)
                 .ok_or("region placement disappeared")?;
+            if present && region_index == 0 && placement.is_local_presentation_sink() {
+                placements.push(placement);
+                continue;
+            }
             derive_planned_transformation_eligibility(placement)
                 .and_then(|facts| facts.require(WorkTransformation::Move))
                 .map_err(|e| format!("region movement is ineligible: {e:?}"))?;
@@ -155,6 +182,49 @@ impl PreparedRegionKernel {
     pub fn step(&mut self) -> Result<SchedulerStatus, ChildExecutionError> {
         self.kernel.step()
     }
+    /// Borrow the actual pending Host Call and copy into an existing mailbox.
+    /// Return original Plan node ordinals. The input remains in kernel custody
+    /// through the completion or cancellation.
+    pub fn take_presentation(
+        &mut self,
+        buffer: &mut Vec<u8>,
+    ) -> Result<Option<conduit_kernel::scheduler::HostCallRequest>, ChildExecutionError> {
+        let Some(mut request) = self.kernel.next_host_request() else {
+            return Ok(None);
+        };
+        let input = self.kernel.host_value(request.input.value)?;
+        if input.len() > buffer.capacity() {
+            return Err(ChildExecutionError::BufferContractMismatch);
+        }
+        buffer.clear();
+        buffer.extend_from_slice(input);
+        request.node = *self
+            .original_nodes
+            .get(usize::from(request.node.0))
+            .ok_or(ChildExecutionError::UnknownFront)?;
+        Ok(Some(request))
+    }
+    pub fn complete_presentation(
+        &mut self,
+        node: NodeId,
+        id: conduit_kernel::RequestId,
+    ) -> Result<(), ChildExecutionError> {
+        let local = self
+            .original_nodes
+            .iter()
+            .position(|n| *n == node)
+            .ok_or(ChildExecutionError::UnknownFront)?;
+        self.kernel.complete_host_call(
+            NodeId(local as u16),
+            id,
+            conduit_kernel::HostCallOutcome {
+                disposition: conduit_kernel::HostCallDisposition::Completed,
+                output: None,
+                failure: None,
+            },
+        )
+    }
+
     pub fn cancel(&mut self) -> Result<(), SchedulerError> {
         self.kernel.cancel()
     }

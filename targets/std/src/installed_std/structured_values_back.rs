@@ -107,7 +107,15 @@ fn step_failure(detail: u16) -> conduit_kernel::Failure {
     }
 }
 
-impl StructuredFaceBack {}
+impl StructuredFaceBack {
+    pub(super) fn prepared(placement: &PlannedGear) -> Result<Self, String> {
+        validate_face(placement)?;
+        Ok(Self {
+            pending: None,
+            next: 0,
+        })
+    }
+}
 
 fn configured(placement: &PlannedGear) -> Result<std::borrow::Cow<'_, [u8]>, String> {
     let [entry] = placement.configuration.as_slice() else {
@@ -232,7 +240,7 @@ fn literal_budget(placement: &PlannedGear) -> Result<BackBudget, String> {
     })
 }
 
-fn face_budget(placement: &PlannedGear) -> Result<BackBudget, String> {
+pub(super) fn face_budget(placement: &PlannedGear) -> Result<BackBudget, String> {
     validate_face(placement)?;
     Ok(BackBudget {
         value_items: 0,
@@ -260,9 +268,7 @@ fn prepare_face(
     placement: &PlannedGear,
     _values: &mut conduit_kernel::HostedValueStore,
 ) -> Result<InstalledBack, String> {
-    validate_face(placement)?;
-    Ok(InstalledBack::StructuredFace(StructuredFaceBack {
-        pending: None,
-        next: 0,
-    }))
+    Ok(InstalledBack::StructuredFace(StructuredFaceBack::prepared(
+        placement,
+    )?))
 }
