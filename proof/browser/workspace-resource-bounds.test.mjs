@@ -64,10 +64,24 @@ test("Workspace admits its current storage module and still refuses an undersize
 
 test("Workspace packages the Body host and owner adapter dependency closure with exact byte custody", async () => {
   const template = JSON.parse(await readFile("targets/browser/workspace/workspace.application.template.json", "utf8"));
-  assert.ok(template.resources.length <= 96);
-  assert.equal(template.resources.reduce((sum, resource) => sum + resource.maximum_bytes, 0), 22561792);
-  assert.ok(template.resources.reduce((sum, resource) => sum + resource.maximum_bytes, 0) <= 32 * 1024 * 1024);
+  // Match the independent, unchanged package producer and runtime loader
+  // admission limits; the authored inventory count is not a historical census.
+  const maximumResources = 100;
+  const maximumTotalBytes = 32 * 1024 * 1024;
+  assert.ok(template.resources.length > 0 && template.resources.length <= maximumResources);
+  assert.ok(template.resources.every(resource => Number.isSafeInteger(resource.maximum_bytes) && resource.maximum_bytes > 0));
+  assert.ok(template.resources.reduce((sum, resource) => sum + resource.maximum_bytes, 0) <= maximumTotalBytes);
   const byRole = new Map(template.resources.map(resource => [resource.role, resource]));
+  assert.equal(byRole.size, template.resources.length, "every authored resource has one role");
+  assert.equal(new Set(template.resources.map(resource => resource.path)).size, template.resources.length,
+    "each distinct role has independent byte custody");
+  for (const resource of template.resources) {
+    const dependencies = resource.dependencies ?? [];
+    assert.equal(new Set(dependencies.map(dependency => dependency.specifier)).size, dependencies.length);
+    for (const dependency of dependencies) {
+      assert.equal(byRole.get(dependency.role)?.kind, "module", `${resource.role}: declared import target must exist`);
+    }
+  }
   const included = new Set();
   function include(role) {
     if (included.has(role)) return;
@@ -98,6 +112,17 @@ test("Workspace packages the Body host and owner adapter dependency closure with
       `actual Body host module must cross 32 KiB within its role bound: ${bytes.length}`);
     const input = path.join(scratch, "template.json");
     const producer = path.resolve("targets/browser/tools/build-browser-application-package.mjs");
+    await writeFile(input, JSON.stringify({ ...template, resources }));
+    // The actual producer refuses the existing admission limit's one-extra
+    // control before reading candidate files; this is not a census assertion.
+    const overCount = Array.from({ length: maximumResources + 1 }, (_, i) => ({
+      ...resources[0], role: `over-count-${i}`, path: `over-count-${i}.mjs`, dependencies: [],
+    }));
+    await writeFile(input, JSON.stringify({ ...template, resources: overCount }));
+    const overCountResult = spawnSync(process.execPath, [producer, input, scratch, "over-count.application.json"], { encoding: "utf8" });
+    assert.notEqual(overCountResult.status, 0);
+    assert.match(overCountResult.stderr, /resource count is outside its admitted bound/);
+    await assert.rejects(readFile(path.join(scratch, "over-count.application.json")), { code: "ENOENT" });
     await writeFile(input, JSON.stringify({ ...template, resources }));
     const built = spawnSync(process.execPath, [producer, input, scratch, "body-host.application.json"], { encoding: "utf8" });
     assert.equal(built.status, 0, built.stderr);

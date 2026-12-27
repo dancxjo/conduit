@@ -1,11 +1,14 @@
 //! Pure, bounded Workspace authoring. No installation, Host offer or mutation of the active Play.
 use super::{encode, BodyLifecycleSession, Refusal};
-use conduit_core::{ConfigurationValue, KindConfigurationRule};
+use conduit_core::KindConfigurationRule;
 use conduit_plot::{BackStatement, CordStage, ProfileCatalog, StartupCatalog};
 use conduit_semantic_catalog::GearPalette;
 use patchbay_application::authoring::{self, PatchbayGraph, PatchbayPortCompatibility};
 use serde::Deserialize;
 use serde_json::json;
+
+#[path = "patchbay_draft_settings.rs"]
+mod settings;
 
 const SOURCE_BYTES: usize = 32 * 1024;
 const ENTRY: &str = "making";
@@ -33,6 +36,7 @@ struct Edit {
 enum Operation {
     Place {
         kind_id: String,
+        data_label: Option<String>,
     },
     Configure {
         gear: String,
@@ -197,18 +201,17 @@ pub(super) fn project(body: &BodyLifecycleSession, draft: Draft) -> Result<Vec<u
     conduit_semantic_catalog::install_math_catalogs(&mut startup, &mut profile)?;
     conduit_time::install_time_every_catalog(&mut startup, &mut profile)?;
     conduit_semantic_catalog::install_sound_catalogs(&mut startup, &mut profile)?;
+    conduit_semantic_catalog::install_quantity_mapping_catalog(&mut startup, &mut profile)?;
+    conduit_semantic_catalog::install_quantity_info_catalog(&mut startup, &mut profile)?;
+    conduit_data::install_measurement_observation_catalog(&mut startup, &mut profile)?;
+    conduit_data::install_measurement_window_catalog(&mut startup, &mut profile)?;
+    conduit_data::install_measurement_plot_catalog(&mut startup, &mut profile)?;
     let palette =
         GearPalette::standard().map_err(|e| Refusal::new("DraftPalette", format!("{e:?}")))?;
     let entries = palette
         .entries()
         .iter()
-        .filter(|entry| {
-            authoring::accepts(entry, &startup, &profile)
-                && !entry
-                    .configuration
-                    .iter()
-                    .any(|field| matches!(field.rule, KindConfigurationRule::DataLabel { .. }))
-        })
+        .filter(|entry| authoring::accepts(entry, &startup, &profile))
         .collect::<Vec<_>>();
     let mut revision = draft.revision;
     let mut source = draft.source;
@@ -248,17 +251,7 @@ pub(super) fn project(body: &BodyLifecycleSession, draft: Draft) -> Result<Vec<u
                     .enumerate()
                     .find(|(_, f)| f.key == key)
                     .ok_or("Unknown setting")?;
-                let number = match field.default_value {
-                    ConfigurationValue::I64(_) => {
-                        ConfigurationValue::I64(value.parse().map_err(|_| "Expected an integer")?)
-                    }
-                    ConfigurationValue::U64(_) => ConfigurationValue::U64(
-                        value.parse().map_err(|_| "Expected an unsigned integer")?,
-                    ),
-                    _ => return Err("Not a numeric setting".into()),
-                };
-                conduit_plot::validate_configuration_value(field, &number)
-                    .map_err(|e| Refusal::new("InvalidSetting", e.to_string()))?;
+                let value = settings::parse(field, &value)?;
                 let syntax =
                     conduit_plot::parse_syntax_document_with_glyph_notations(&source, &startup);
                 let invocation = syntax.plots[0]
@@ -276,18 +269,25 @@ pub(super) fn project(body: &BodyLifecycleSession, draft: Draft) -> Result<Vec<u
                     invocation,
                     index,
                     &key,
-                    &authoring::configuration_spelling(&field.rule, &number),
+                    &authoring::configuration_spelling(&field.rule, &value),
                 )
                 .ok_or("Invalid argument span")?;
             }
-            Operation::Place { kind_id } => {
+            Operation::Place {
+                kind_id,
+                data_label,
+            } => {
                 let entry = entries
                     .iter()
                     .find(|e| e.kind_id.as_str() == kind_id)
                     .ok_or_else(|| Refusal::new("UnknownKind", "Kind unavailable for placement"))?;
                 let stem = authoring::canonical_gear_stem(&kind_id).ok_or("Invalid Gear name")?;
                 let name = fresh_name(&graph, &stem)?;
-                source.insert_str(close, &authoring::gear_statement(entry, &name, None));
+                let label = settings::data_label(entry, data_label)?;
+                source.insert_str(
+                    close,
+                    &authoring::gear_statement(entry, &name, label.as_ref()),
+                );
             }
             Operation::Connect { source: from, sink } => {
                 if let mismatch @ (PatchbayPortCompatibility::DuplicateCord
@@ -334,17 +334,15 @@ pub(super) fn project(body: &BodyLifecycleSession, draft: Draft) -> Result<Vec<u
     let mut settings = Vec::new();
     for gear in &graph.gears {
         for control in &gear.controls {
-            let value = match control.value {
-                ConfigurationValue::U64(v) => v.to_string(),
-                ConfigurationValue::I64(v) => v.to_string(),
-                _ => continue,
-            };
-            settings.push(json!({"gear":gear.identity,"key":control.key,"value":value}));
+            if let Some((value, input_mode)) = settings::display(&control.value) {
+                settings.push(json!({"gear":gear.identity,"key":control.key,"value":value,"input_mode":input_mode}));
+            }
         }
     }
     let palette = entries
         .iter()
-        .map(|e| json!({"id":e.kind_id,"name":e.plain_name,"summary":e.summary}))
+        .map(|e| json!({"id":e.kind_id,"name":e.plain_name,"summary":e.summary,"tags":e.tags,
+            "requires_data_label": e.configuration.iter().any(|field| matches!(field.rule, KindConfigurationRule::DataLabel { .. }))}))
         .collect::<Vec<_>>();
     encode(
         &json!({"schema":"conduit.workspace/checked-draft@1","source":source,"revision":revision,
@@ -353,3 +351,7 @@ pub(super) fn project(body: &BodyLifecycleSession, draft: Draft) -> Result<Vec<u
         "subjects":subjects,"relationships":relationships,"properties":properties}),
     )
 }
+
+#[cfg(test)]
+#[path = "patchbay_draft_tests.rs"]
+mod tests;
