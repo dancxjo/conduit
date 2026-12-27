@@ -375,8 +375,30 @@ fn inspect_sign(bytes: &[u8]) -> Result<String, String> {
     let artifact: conduit_observatory::SignArtifact =
         serde_json::from_slice(bytes).map_err(|error| format!("decode Sign artifact: {error}"))?;
     conduit_observatory::validate_sign_artifact(&artifact)?;
+    #[cfg(target_os = "linux")]
+    let result = artifact
+        .play
+        .as_ref()
+        .map(|play| crate::numeric_results::render(&play.plan, &play.play, &artifact.sign))
+        .transpose()?
+        .flatten();
+    #[cfg(not(target_os = "linux"))]
+    let result: Option<String> = None;
+    let kind = result.map_or_else(
+        || format!("{:?}", artifact.sign.kind),
+        |r| {
+            if matches!(
+                artifact.sign.kind,
+                conduit_core::ObservationKind::ValuePresented { .. }
+            ) {
+                format!("ValuePresented\n{}", r.trim_end())
+            } else {
+                format!("ValueAccepted\n{}", r.trim_end())
+            }
+        },
+    );
     Ok(format!(
-        "Sign {}\nHost {}\nBoot {}\nsequence {}\nPlay {}\nPlan {}\nplacement {}\nconnection {}\nface {}\nkind {:?}\n",
+        "Sign {}\nHost {}\nBoot {}\nsequence {}\nPlay {}\nPlan {}\nplacement {}\nconnection {}\nface {}\nkind {}\n",
         artifact.identity.sign_id.as_str(),
         artifact.identity.host_id.as_str(),
         artifact.identity.boot_id.as_str(),
@@ -406,16 +428,19 @@ fn inspect_sign(bytes: &[u8]) -> Result<String, String> {
             .face_id
             .as_ref()
             .map_or("none", conduit_core::FaceId::as_str),
-        artifact.sign.kind,
+        kind,
     ))
 }
 
 fn inspect_report(bytes: &[u8]) -> Result<String, String> {
     let snapshot: conduit_observatory::ObservatorySnapshot = serde_json::from_slice(bytes)
         .map_err(|error| format!("decode Observatory report: {error}"))?;
-    conduit_observatory::validate_snapshot(&snapshot)?;
+    // build_report validates the complete external snapshot before projection.
     let report = build_report(&snapshot)?;
-    Ok(render_text_report(&report))
+    let text = render_text_report(&report);
+    #[cfg(target_os = "linux")]
+    let text = text + &crate::numeric_results::render_report(&snapshot, true)?;
+    Ok(text)
 }
 
 fn inspect_body(bytes: &[u8]) -> Result<String, String> {

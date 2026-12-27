@@ -6,6 +6,20 @@ use conduit_composite::{
 use conduit_core::{Plan, ResourceObservation, SignId};
 use conduit_plan_lowering::execution_regions::{ExecutionRegionLimits, PreparedExecutionRegions};
 impl InitializedRegionService<'_> {
+    pub(in super::super) fn region_limits(&self) -> ExecutionRegionLimits {
+        ExecutionRegionLimits {
+            maximum_regions: usize::from(self.config.lanes),
+            maximum_lanes: u32::from(self.config.lanes),
+            maximum_nodes: usize::from(self.config.lanes) * 64,
+            maximum_cords: usize::from(self.config.lanes) * 128,
+        }
+    }
+    /// Automatic controller staging only. Worker mailboxes belong to the Base.
+    pub fn prepared_transfer_bytes(&self) -> Option<usize> {
+        self.controller
+            .as_ref()
+            .map(controller::RegionController::transfer_bytes)
+    }
     pub fn prepared_region_count(&self) -> usize {
         self.prepared_count
     }
@@ -47,6 +61,14 @@ impl InitializedRegionService<'_> {
         plan: Plan,
         registry: &KernelOperationRegistry,
     ) -> Result<(), String> {
+        self.prepare_local(plan, registry, false)
+    }
+    pub(in super::super) fn prepare_local(
+        &mut self,
+        plan: Plan,
+        registry: &KernelOperationRegistry,
+        present: bool,
+    ) -> Result<(), String> {
         self.advertisement()?;
         if self.plan.is_some() {
             return Err("region service already owns a prepared Plan".into());
@@ -54,17 +76,10 @@ impl InitializedRegionService<'_> {
         let [fragment] = plan.fragments.as_slice() else {
             return Err("Std region service requires one exact local fragment".into());
         };
-        let prepared = PreparedExecutionRegions::prepare(
-            &plan,
-            &fragment.fragment_id,
-            ExecutionRegionLimits {
-                maximum_regions: usize::from(self.config.lanes),
-                maximum_lanes: u32::from(self.config.lanes),
-                maximum_nodes: usize::from(self.config.lanes) * 64,
-                maximum_cords: usize::from(self.config.lanes) * 128,
-            },
-        )
-        .map_err(|e| format!("worker Plan preparation: {e:?}"))?;
+        let prepared =
+            PreparedExecutionRegions::prepare(&plan, &fragment.fragment_id, self.region_limits())
+                .map_err(|e| format!("worker Plan preparation: {e:?}"))?;
+        KernelResourceLedger::validate_worker_placements(self.advertisement()?, &prepared)?;
         for region in prepared.regions() {
             let region = region.admitted();
             if !region.scheduling.is_partitioned() {
@@ -84,16 +99,23 @@ impl InitializedRegionService<'_> {
                 return Err("region profile does not match the initialized worker service".into());
             }
         }
+        let (controller, lane_bytes) =
+            controller::RegionController::prepare(&prepared, self.config.transfer_bytes as usize)?;
         let mut kernels = Vec::with_capacity(prepared.regions().len());
-        for region in 0..prepared.regions().len() {
-            let kernel = PreparedRegionKernel::prepare(
+        for (region, &expected) in lane_bytes[..prepared.regions().len()].iter().enumerate() {
+            let install = if present {
+                PreparedRegionKernel::prepare_presenting
+            } else {
+                PreparedRegionKernel::prepare
+            };
+            let kernel = install(
                 &prepared,
                 region,
                 registry,
                 KernelCompositeSignStorage::default(),
             )?;
-            if kernel.maximum_transfer_bytes() > self.config.transfer_bytes as usize {
-                return Err("region transfer exceeds the initialized mailbox profile".into());
+            if kernel.maximum_transfer_bytes() != expected {
+                return Err("worker transfer layout differs from admitted Cords".into());
             }
             kernels.push(kernel);
         }
@@ -106,6 +128,7 @@ impl InitializedRegionService<'_> {
         self.reservation = Some(reservation);
         self.admission_observations = observations;
         self.prepared_count = kernels.len();
+        self.controller = Some(controller);
         self.plan = Some(plan);
         for (lane, kernel) in kernels.into_iter().enumerate() {
             if let Err(error) = self.workers[lane].install(kernel) {

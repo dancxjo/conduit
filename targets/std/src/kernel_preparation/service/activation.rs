@@ -37,6 +37,8 @@ impl InitializedRegionService<'_> {
         }
         let plan = self.plan.as_ref().ok_or("region service has no Plan")?;
         let issued = self.host.issue_kernel_play(&plan.fragments[0])?;
+        // Manual activation cannot later adopt the automatic controller.
+        self.controller = None;
         // Retain the consumed identity even if one start acknowledgement fails.
         self.active_play = Some(issued.identity().clone());
         for lane in 0..self.prepared_count {

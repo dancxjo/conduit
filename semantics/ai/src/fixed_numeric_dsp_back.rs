@@ -38,8 +38,13 @@ impl<const IN: usize, const OUT: usize> FixedDspBack<IN, OUT> {
         if operation.shape() != (IN, OUT) || PORTS < inputs || fuel < (inputs + 1) as u16 {
             return Err("DSP shape/step bound".into());
         }
-        verify_fixed_placement(gear, &fixed_dsp_offer(operation, flow)?)
-            .map_err(|error| format!("{error:?}"))?;
+        let expected =
+            if operation == FixedDspOperation::RealDft320 && !flow && selects_pure_dft320(gear) {
+                pure_dft320_offer()?
+            } else {
+                fixed_dsp_offer(operation, flow)?
+            };
+        verify_fixed_placement(gear, &expected).map_err(|error| format!("{error:?}"))?;
         let codec = || {
             FixedF32VectorCodec::prepare(&fixed_numeric_type(&format!("NumericF32Vector{IN}"))?)
                 .map_err(|error| format!("{error:?}"))

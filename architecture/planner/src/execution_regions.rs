@@ -35,41 +35,30 @@ pub enum RegionPlanningError {
 /// retained state, external Fore, shared pools, fusion or activation coordinator.
 /// Effects retain their existing owner and are refused rather than migrated.
 pub fn seal_partitioned_execution(
-    mut plan: Plan,
+    plan: Plan,
     selections: Vec<PartitionedRegionSelection>,
 ) -> Result<Plan, RegionPlanningError> {
+    eligible_fragment(&plan, selections.len(), false)?;
+    seal_eligible(plan, selections, false)
+}
+
+// Private to the two entrances above and in partition. Both retain exclusive
+// ownership of the checked draft from eligibility through selection.
+fn seal_eligible(
+    mut plan: Plan,
+    selections: Vec<PartitionedRegionSelection>,
+    present: bool,
+) -> Result<Plan, RegionPlanningError> {
     use RegionPlanningError::*;
-    if !verify_plan(&plan) {
-        return Err(InvalidPlan);
-    }
-    if !matches!(selections.len(), 1 | 2 | 4) || !plan.activations.is_empty() {
-        return Err(UnsupportedPlan);
-    }
-    let [fragment] = plan.fragments.as_mut_slice() else {
-        return Err(UnsupportedPlan);
-    };
-    if !fragment.execution_regions.is_empty()
-        || !fragment.states.is_empty()
-        || !fragment.fore_ports.is_empty()
-        || !fragment.shared_pools.is_empty()
-        || !fragment.execution_fusions.is_empty()
+    let part = &plan.fragments[0];
+    if present
+        && part.placements.iter().any(|p| {
+            p.is_local_presentation_sink() && !selections[0].placements.contains(&p.placement_id)
+        })
     {
-        return Err(UnsupportedPlan);
+        return Err(InvalidPartition);
     }
-    for placement in &fragment.placements {
-        derive_planned_transformation_eligibility(placement)
-            .and_then(|facts| facts.require(WorkTransformation::Move))
-            .map_err(|_| MovementIneligible)?;
-        if placement.base.is_some()
-            || placement
-                .inputs
-                .iter()
-                .chain(&placement.outputs)
-                .any(|p| p.temporal != PortTemporal::Value)
-        {
-            return Err(MovementIneligible);
-        }
-    }
+    let fragment = &mut plan.fragments[0];
     for selection in selections {
         let mut placements = selection.placements;
         placements.sort();
@@ -145,3 +134,58 @@ pub fn seal_partitioned_execution(
     }
     Ok(selected)
 }
+
+fn eligible_fragment(
+    plan: &Plan,
+    lanes: usize,
+    present: bool,
+) -> Result<&PlanFragment, RegionPlanningError> {
+    use RegionPlanningError::*;
+    if !verify_plan(plan) {
+        return Err(InvalidPlan);
+    }
+    if !matches!(lanes, 1 | 2 | 4) || !plan.activations.is_empty() {
+        return Err(UnsupportedPlan);
+    }
+    let [fragment] = plan.fragments.as_slice() else {
+        return Err(UnsupportedPlan);
+    };
+    if !fragment.execution_regions.is_empty()
+        || !fragment.states.is_empty()
+        || !fragment.fore_ports.is_empty()
+        || !fragment.shared_pools.is_empty()
+        || !fragment.execution_fusions.is_empty()
+    {
+        return Err(UnsupportedPlan);
+    }
+    if present
+        && !fragment
+            .placements
+            .iter()
+            .any(PlannedGear::is_local_presentation_sink)
+    {
+        return Err(UnsupportedPlan);
+    }
+    for placement in &fragment.placements {
+        if present && placement.is_local_presentation_sink() {
+            continue;
+        }
+        derive_planned_transformation_eligibility(placement)
+            .and_then(|facts| facts.require(WorkTransformation::Move))
+            .map_err(|_| MovementIneligible)?;
+        if placement.base.is_some()
+            || placement
+                .inputs
+                .iter()
+                .chain(&placement.outputs)
+                .any(|p| p.temporal != PortTemporal::Value)
+        {
+            return Err(MovementIneligible);
+        }
+    }
+    Ok(fragment)
+}
+
+#[path = "execution_regions/partition.rs"]
+mod partition;
+pub use partition::{derive_partitioned_execution, RegionProfile};
