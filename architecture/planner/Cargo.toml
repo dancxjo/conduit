@@ -3,6 +3,9 @@ name = "conduit-planner"
 version = "0.1.0"
 edition = "2021"
 
+[features]
+dispatch-verification-proof = ["conduit-core/plan-verification-probe"]
+
 [dependencies]
 conduit-core = { path = "../core" }
 conduit-language = { path = "../../semantics/language" }

@@ -58,6 +58,7 @@ struct Transaction {
 }
 
 pub(super) fn recover(root: &Path) -> Result<(), String> {
+    super::super::arm_release::require_no_pending(root)?;
     let file = root.join("body/owner-transaction.json");
     let pending_transfer = match execution_custody::transfer_journal_path(root).symlink_metadata() {
         Ok(_) => true,

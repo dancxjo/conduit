@@ -36,7 +36,7 @@ export function createTrainCommands({ command = spawnSync, directory = process.c
     return `repos/${repository}`;
   };
   const selection = (repository, numbers) => readTrainSelections(repository, numbers, api).map(snapshot => {
-    const cheap = candidateAdmission(snapshot.candidateRun, snapshot.candidateJobs).tier === 'cheap-input-v1';
+    const cheap = candidateAdmission(snapshot.candidateRun, snapshot.candidateJobs, snapshot.hostedArmProof).tier === 'cheap-input-v1';
     if (cheap && typeof observeCheapPolicy !== 'function') fail('Fresh external cheap policy observer required');
     return { ...snapshot, ...(cheap ? { cheapPolicy: () => observeCheapPolicy({ repository }) } : {}) };
   });

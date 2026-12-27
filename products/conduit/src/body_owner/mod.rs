@@ -5,6 +5,7 @@ pub(crate) use controller::published_todo_test_fixture;
 #[cfg(test)]
 pub(crate) use controller::service_workset_tests::{
     fill_to_last_execution_slot, fixture as service_workset_fixture,
+    standing_fixture as standing_service_workset_fixture,
 };
 #[cfg(unix)]
 pub(crate) use controller::SelectedMcpActionGrant;
@@ -317,6 +318,7 @@ pub(crate) fn run(source: &Path, directory: &Path, name: &str) -> Result<(), Str
         .map_err(|e| format!("installed Host state: {e}"))?;
     let _ownership = super::owner_lock::acquire(&root)?;
     let _body_ownership = super::owner_lock::body(&root)?;
+    super::arm_release::require_running_executable(&root)?;
     state::recover(&root)?;
     image::verify(&root)?;
     let source_bytes = super::bounded_read(source, MAXIMUM_SOURCE)?;

@@ -1,5 +1,6 @@
 // Read-only, bounded live Candidate observations shared by controller and proof
 // scheduling. This module accepts no writer/policy credential or mutation API.
+import { observeHostedArmContract } from './hosted-arm-proof-contract.mjs';
 const fail = message => { throw new Error(message); };
 const number = value => {
   if (!/^[1-9][0-9]*$/.test(String(value)) || !Number.isSafeInteger(Number(value))) fail('Invalid numeric identity');
@@ -38,6 +39,7 @@ export function readTrainSelections(repository, numbers, api) {
       .sort((a, b) => number(b.id) - number(a.id))[0];
     if (!finalLatest || finalLatest.id !== after.id || finalLatest.run_attempt !== after.run_attempt ||
         finalLatest.status !== after.status || finalLatest.conclusion !== after.conclusion) fail('Latest Candidate changed while observing jobs');
-    return { pr, candidateRun: after, candidateJobs: jobs };
+    const hostedArmProof = observeHostedArmContract(repository, pr.base?.sha, pr.head.sha, api);
+    return { pr, candidateRun: after, candidateJobs: jobs, hostedArmProof };
   });
 }

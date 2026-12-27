@@ -1,7 +1,11 @@
 use super::*;
 
-fn fixture() -> (std::path::PathBuf, DurableHostRuntime) {
-    let (root, owner) = crate::durable_host::owner::service_workset_fixture();
+fn fixture(standing: bool) -> (std::path::PathBuf, DurableHostRuntime) {
+    let (root, owner) = if standing {
+        crate::durable_host::owner::standing_service_workset_fixture()
+    } else {
+        crate::durable_host::owner::service_workset_fixture()
+    };
     let mut runtime = DurableHostRuntime::new(
         "std/x86_64/computer".into(),
         "fixture".into(),
@@ -16,7 +20,7 @@ fn fixture() -> (std::path::PathBuf, DurableHostRuntime) {
 }
 
 fn wait_for_started_play(runtime: &mut DurableHostRuntime) -> String {
-    let wait = Instant::now() + Duration::from_secs(4);
+    let wait = Instant::now() + Duration::from_secs(30);
     loop {
         runtime.progress_owned_body().unwrap();
         let HostSource::Body { owner, .. } = &runtime.host else {
@@ -25,14 +29,19 @@ fn wait_for_started_play(runtime: &mut DurableHostRuntime) -> String {
         if let Some(play) = owner.current_play_id() {
             break play.as_str().to_owned();
         }
-        assert!(Instant::now() < wait, "Play must start");
+        assert!(
+            runtime.host.body_is_running(),
+            "Play retired before it could be observed: {}",
+            owner.truth()["last_execution"]
+        );
+        assert!(Instant::now() < wait, "standing Play must start");
         std::thread::sleep(Duration::from_millis(5));
     }
 }
 
 #[test]
 fn clean_deadline_starts_one_additional_play_on_the_same_boot() {
-    let (root, mut runtime) = fixture();
+    let (root, mut runtime) = fixture(false);
     let original_boot = runtime.host.advertisement().boot_id.clone();
     let HostSource::Body { owner, .. } = &runtime.host else {
         panic!("expected installed owner");
@@ -72,7 +81,7 @@ fn clean_deadline_starts_one_additional_play_on_the_same_boot() {
 
 #[test]
 fn explicit_lull_disarms_renewal_even_when_deadline_already_requested_stop() {
-    let (root, mut runtime) = fixture();
+    let (root, mut runtime) = fixture(false);
     runtime
         .start_owned_body_selected(100, None, None, 1, false, false)
         .unwrap();
@@ -96,13 +105,13 @@ fn explicit_lull_disarms_renewal_even_when_deadline_already_requested_stop() {
 
 #[test]
 fn maintenance_lull_leaves_running_play_at_the_last_outcome_slot() {
-    let (root, mut runtime) = fixture();
+    let (root, mut runtime) = fixture(true);
     let HostSource::Body { owner, .. } = &runtime.host else {
         panic!("expected installed owner");
     };
     crate::durable_host::owner::fill_to_last_execution_slot(&root, owner);
     runtime
-        .start_owned_body_selected(5_000, None, None, 0, false, false)
+        .start_owned_body_selected(60_000, None, None, 0, false, false)
         .unwrap();
     let play = wait_for_started_play(&mut runtime);
 
@@ -114,7 +123,7 @@ fn maintenance_lull_leaves_running_play_at_the_last_outcome_slot() {
     );
     assert_eq!(
         runtime.request_owned_body_lull().unwrap(),
-        (Some(play), true),
+        (Some(play.clone()), true),
         "ordinary Lull must still be able to stop the same Play"
     );
     let wait = Instant::now() + Duration::from_secs(10);
@@ -123,6 +132,17 @@ fn maintenance_lull_leaves_running_play_at_the_last_outcome_slot() {
         assert!(Instant::now() < wait, "owner must settle after Lull");
         std::thread::sleep(Duration::from_millis(5));
     }
+    let HostSource::Body { owner, .. } = &runtime.host else {
+        panic!("expected installed owner after Lull");
+    };
+    assert!(owner.current_play_id().is_none());
+    let receipt = &owner.truth()["last_execution"];
+    assert_eq!(receipt["play"]["active_play_id"], play);
+    assert_eq!(receipt["accepted_stop_request_id"], "owner/service-lull");
+    assert_eq!(
+        receipt["terminal"]["Cancelled"]["reason"],
+        "OperatorRequested"
+    );
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -135,7 +155,7 @@ fn standing_contact_can_recheck_a_prepared_peer_during_play() {
         token: token.to_vec(),
     };
     for prepare_first in [false, true] {
-        let (root, mut runtime) = fixture();
+        let (root, mut runtime) = fixture(true);
         let prepared = prepare_first.then(|| {
             let Response::BodyMemberCarrierReceiver { peer, .. } =
                 super::super::handle(request(), &token, &mut runtime)
@@ -145,7 +165,7 @@ fn standing_contact_can_recheck_a_prepared_peer_during_play() {
             peer
         });
         runtime
-            .start_owned_body_selected(5_000, None, None, 0, false, false)
+            .start_owned_body_selected(60_000, None, None, 0, false, false)
             .unwrap();
         let play = wait_for_started_play(&mut runtime);
         match (

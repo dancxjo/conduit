@@ -126,6 +126,10 @@ fn readonly_template_becomes_writable_private_vars_without_template_mutation() {
 fn package(f: &Fixture, include_vars: bool) -> (Manifest, PathBuf) {
     let source = f.0.join("package");
     fs::create_dir_all(source.join("DEBIAN")).unwrap();
+    // Debian requires an explicit control-directory mode, even when the test
+    // runs inside a private fixture under a restrictive process umask.
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(source.join("DEBIAN"), fs::Permissions::from_mode(0o755)).unwrap();
     fs::write(source.join("DEBIAN/control"), "Package: conduit-firmware-test\nVersion: 1\nArchitecture: all\nMaintainer: Test <test@example.invalid>\nDescription: fixture\n").unwrap();
     install(&source.join("usr/share/OVMF"));
     if !include_vars {

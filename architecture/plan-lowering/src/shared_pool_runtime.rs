@@ -60,7 +60,7 @@ pub struct HostedSharedPool<
     const POOL_SIGNS: usize,
     const OBSERVATION_SIGNS: usize,
 > {
-    plan: Plan,
+    owner: conduit_core::PreparedPoolEnvelope,
     pool_id: SharedPoolId,
     lowered: LoweredSharedPool,
     kernel: FixedSharedPool<MEMBER_SLOTS, POOL_SIGNS>,
@@ -80,13 +80,15 @@ impl<const MEMBER_SLOTS: usize, const POOL_SIGNS: usize, const OBSERVATION_SIGNS
         first_member_node: NodeId,
         play: u16,
     ) -> Result<Self, SharedPoolRuntimeError> {
-        if !conduit_core::verify_plan(plan) {
-            return Err(SharedPoolRuntimeError::InvalidPlan);
-        }
-        let fragment = plan
-            .fragments
-            .get(fragment_index)
-            .ok_or(SharedPoolRuntimeError::FragmentOutsidePlan)?;
+        use conduit_core::PoolEnvelopeRefusal as R;
+        let owner = conduit_core::PreparedPoolEnvelope::admit(plan, fragment_index, &pool_id)
+            .map_err(|e| match e {
+                R::InvalidPlan => SharedPoolRuntimeError::InvalidPlan,
+                R::FragmentOutsidePlan => SharedPoolRuntimeError::FragmentOutsidePlan,
+                R::PoolMissing => SharedPoolRuntimeError::PoolMissing,
+                R::PoolIdentityAmbiguous => SharedPoolRuntimeError::PoolIdentityAmbiguous,
+            })?;
+        let fragment = &owner.plan().fragments[owner.fragment_index()];
         let lowered =
             lower_plan_fragment(fragment).map_err(|_| SharedPoolRuntimeError::InvalidPlan)?;
         let mut matching = lowered
@@ -110,7 +112,7 @@ impl<const MEMBER_SLOTS: usize, const POOL_SIGNS: usize, const OBSERVATION_SIGNS
         )
         .map_err(SharedPoolRuntimeError::Lifecycle)?;
         Ok(Self {
-            plan: plan.clone(),
+            owner,
             pool_id,
             lowered,
             kernel,
@@ -122,7 +124,7 @@ impl<const MEMBER_SLOTS: usize, const POOL_SIGNS: usize, const OBSERVATION_SIGNS
     }
 
     pub fn plan_id(&self) -> &PlanId {
-        &self.plan.plan_id
+        &self.owner.plan().plan_id
     }
 
     pub fn population(&self) -> u16 {
@@ -275,7 +277,7 @@ impl<const MEMBER_SLOTS: usize, const POOL_SIGNS: usize, const OBSERVATION_SIGNS
         sign_id: SignId,
     ) -> Result<PoolSelectionEvidence, SharedPoolRuntimeError> {
         let evidence = PoolSelectionEvidence {
-            plan_id: self.plan.plan_id.clone(),
+            plan_id: self.owner.plan().plan_id.clone(),
             pool_id: self.pool_id.clone(),
             operation_id,
             selected_realization,
@@ -284,7 +286,7 @@ impl<const MEMBER_SLOTS: usize, const POOL_SIGNS: usize, const OBSERVATION_SIGNS
             sign_id,
         };
         evidence
-            .validate(&self.plan)
+            .validate_admitted(&self.owner)
             .map_err(|_| SharedPoolRuntimeError::InvalidEvidence)?;
         Ok(evidence)
     }

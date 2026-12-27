@@ -36,7 +36,7 @@ pub(super) fn linker_search(target: Option<&str>) -> Result<OsString, Box<dyn st
     }
     Ok(std::env::join_paths(paths)?)
 }
-fn alias(
+pub(super) fn alias(
     runtime: &Path,
     target: Option<&str>,
     directory: &Path,

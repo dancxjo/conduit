@@ -16,6 +16,9 @@ fn parse_options(options: &[String]) -> Result<ParsedRelease, String> {
     let mut json = false;
     let mut quiet = false;
     let mut native_display = false;
+    let mut aarch64_sdk = None;
+    let mut aarch64_sdk_sha256 = None;
+    let mut aarch64_native_apt_lists = None;
     while let Some(argument) = values.next() {
         match argument.as_str() {
             "--locked" => {}
@@ -38,6 +41,31 @@ fn parse_options(options: &[String]) -> Result<ParsedRelease, String> {
                     None => return Err("missing --platform value".into()),
                 });
             }
+            "--aarch64-sdk" => {
+                let path = PathBuf::from(values.next().ok_or("missing --aarch64-sdk path")?);
+                if aarch64_sdk.replace(path).is_some() {
+                    return Err("duplicate --aarch64-sdk".into());
+                }
+            }
+            "--aarch64-sdk-sha256" => {
+                let pin = values
+                    .next()
+                    .cloned()
+                    .ok_or("missing --aarch64-sdk-sha256 value")?;
+                if aarch64_sdk_sha256.replace(pin).is_some() {
+                    return Err("duplicate --aarch64-sdk-sha256".into());
+                }
+            }
+            "--aarch64-native-apt-lists" => {
+                let path = PathBuf::from(
+                    values
+                        .next()
+                        .ok_or("missing --aarch64-native-apt-lists path")?,
+                );
+                if aarch64_native_apt_lists.replace(path).is_some() {
+                    return Err("duplicate --aarch64-native-apt-lists".into());
+                }
+            }
             "--source-identity" => {
                 source_identity = Some(
                     values
@@ -59,6 +87,9 @@ fn parse_options(options: &[String]) -> Result<ParsedRelease, String> {
             json,
             quiet,
             native_display,
+            aarch64_sdk,
+            aarch64_sdk_sha256,
+            aarch64_native_apt_lists,
             retained_linux_executable: None,
         },
     })
@@ -145,4 +176,117 @@ fn native_release_selection_is_parsed_without_building_or_resolving_source() {
     ])
     .unwrap();
     assert!(!defaults.options.native_display);
+}
+
+#[cfg(test)]
+#[test]
+fn dispatcher_preserves_native_and_pinned_cross_release_selection() {
+    let common = [
+        "--platform",
+        "linux-aarch64",
+        "--native-display",
+        "--source-identity",
+        "fixture",
+        "--output",
+        "target/fixture",
+        "--locked",
+    ]
+    .map(str::to_owned);
+    let mut native = common.to_vec();
+    native.extend(["--aarch64-native-apt-lists", "/private/signed-noble"].map(str::to_owned));
+    let parsed = parse_options(&native).unwrap();
+    assert_eq!(parsed.platform, host_release::ReleasePlatform::LinuxAarch64);
+    assert!(parsed.options.native_display);
+    assert_eq!(
+        parsed.options.aarch64_native_apt_lists,
+        Some(PathBuf::from("/private/signed-noble"))
+    );
+    assert!(parsed.options.aarch64_sdk.is_none());
+    assert!(parsed.options.aarch64_sdk_sha256.is_none());
+
+    let mut cross = common.to_vec();
+    cross.extend(
+        [
+            "--aarch64-sdk",
+            "/private/reviewed-sdk",
+            "--aarch64-sdk-sha256",
+            "sha256:fixture",
+        ]
+        .map(str::to_owned),
+    );
+    let parsed = parse_options(&cross).unwrap();
+    assert_eq!(
+        parsed.options.aarch64_sdk,
+        Some(PathBuf::from("/private/reviewed-sdk"))
+    );
+    assert_eq!(
+        parsed.options.aarch64_sdk_sha256.as_deref(),
+        Some("sha256:fixture")
+    );
+    assert!(parsed.options.aarch64_native_apt_lists.is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn legacy_release_defaults_and_non_arm_refusal_use_shared_release_validation() {
+    for platform in [
+        "browser",
+        "windows",
+        "linux",
+        "linux-x86-64",
+        "linux-armv6",
+        "macos",
+    ] {
+        let values = [
+            "--platform",
+            platform,
+            "--output",
+            "target/fixture",
+            "--source-identity",
+            "fixture",
+        ]
+        .map(str::to_owned);
+        let parsed = parse_options(&values).unwrap();
+        assert!(parsed.options.aarch64_sdk.is_none());
+        assert!(parsed.options.aarch64_sdk_sha256.is_none());
+        assert!(parsed.options.aarch64_native_apt_lists.is_none());
+        if matches!(platform, "browser" | "windows") {
+            for option in [
+                "--aarch64-sdk",
+                "--aarch64-sdk-sha256",
+                "--aarch64-native-apt-lists",
+            ] {
+                let mut invalid = values.to_vec();
+                invalid.extend([option, "fixture"].map(str::to_owned));
+                assert_eq!(
+                    run_host_release(&invalid).unwrap_err(),
+                    "AArch64 SDK or native apt index selection requires --platform linux-aarch64"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn arm_release_custody_flags_require_single_explicit_values() {
+    let base = ["--platform", "linux-aarch64", "--output", "target/fixture"].map(str::to_owned);
+    for (option, missing) in [
+        ("--aarch64-sdk", "missing --aarch64-sdk path"),
+        ("--aarch64-sdk-sha256", "missing --aarch64-sdk-sha256 value"),
+        (
+            "--aarch64-native-apt-lists",
+            "missing --aarch64-native-apt-lists path",
+        ),
+    ] {
+        let mut absent = base.to_vec();
+        absent.push(option.into());
+        assert_eq!(parse_options(&absent).err().unwrap(), missing);
+        let mut duplicate = base.to_vec();
+        duplicate.extend([option, "first", option, "second"].map(str::to_owned));
+        assert_eq!(
+            parse_options(&duplicate).err().unwrap(),
+            format!("duplicate {option}")
+        );
+    }
 }
