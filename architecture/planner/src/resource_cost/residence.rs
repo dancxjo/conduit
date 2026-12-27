@@ -31,6 +31,15 @@ pub trait CostResourceResidence {
     fn cost_resident_bytes(&self) -> u64;
 }
 
+// Keep the exact subjects of admission by borrow. A provider can have interior
+// state: re-read it at each use, even though the sealed Plan cannot change.
+#[derive(PartialEq, Eq)]
+struct Publication<'a> {
+    binding: &'a ResourceBinding,
+    handle: &'a ResourceHandleId,
+    reference: &'a BoundedResourceRef,
+}
+
 /// One current Plan placement, provider and resource-owner reservation. No
 /// serialized snapshot can recreate this borrow or grant possession.
 pub struct CostResidentResource<'a> {
@@ -39,6 +48,7 @@ pub struct CostResidentResource<'a> {
     placement: &'a PlannedGear,
     owner: &'a ResourceAdmissionOwner,
     provider: &'a dyn CostResourceResidence,
+    publication: Publication<'a>,
 }
 impl<'a> CostResidentResource<'a> {
     pub fn bind(
@@ -48,51 +58,57 @@ impl<'a> CostResidentResource<'a> {
         owner: &'a ResourceAdmissionOwner,
         provider: &'a dyn CostResourceResidence,
     ) -> Result<Self, CostResidenceRefusal> {
-        let evidence = Self {
+        use CostResidenceRefusal as R;
+        if !verify_plan(plan) {
+            return Err(R::InvalidPlan);
+        }
+        if owner.host() != source.host() {
+            return Err(R::OwnerChanged);
+        }
+        if !plan
+            .fragments
+            .iter()
+            .flat_map(|f| &f.placements)
+            .any(|g| g == placement)
+            || !matches_placement_source(placement, source)
+        {
+            return Err(R::PlacementChanged);
+        }
+        let publication = Self::observe(source, plan, placement, owner, provider)?;
+        Ok(Self {
             source,
             plan,
             placement,
             owner,
             provider,
-        };
-        evidence.validate_owner(owner)?;
-        Ok(evidence)
+            publication,
+        })
     }
 
-    fn validate_owner(&self, owner: &ResourceAdmissionOwner) -> Result<(), CostResidenceRefusal> {
+    fn observe(
+        source: &CostEvidenceSource<'_>,
+        plan: &Plan,
+        p: &PlannedGear,
+        owner: &ResourceAdmissionOwner,
+        provider: &'a dyn CostResourceResidence,
+    ) -> Result<Publication<'a>, CostResidenceRefusal> {
         use CostResidenceRefusal as R;
-        if !verify_plan(self.plan) {
-            return Err(R::InvalidPlan);
-        }
-        let host = self.source.host();
-        if owner.host() != host {
-            return Err(R::OwnerChanged);
-        }
-        let p = self.placement;
-        if !self
-            .plan
-            .fragments
-            .iter()
-            .flat_map(|f| &f.placements)
-            .any(|g| g == p)
-            || !matches_placement_source(p, self.source)
-        {
-            return Err(R::PlacementChanged);
-        }
-        let binding = self.provider.cost_binding();
-        let resource = self.source.resource().ok_or(R::ResourceChanged)?;
+        let host = source.host();
+        let binding = provider.cost_binding();
+        let resource = source.resource().ok_or(R::ResourceChanged)?;
+        let handle = provider.cost_handle();
         if !p.resources.contains(binding)
             || binding.pool_id != resource.pool_id
             || binding.class_id != resource.class_id
-            || self.provider.cost_handle().as_str().is_empty()
-            || self.provider.cost_handle().as_str().len() > super::MAXIMUM_COST_ID_BYTES
+            || handle.as_str().is_empty()
+            || handle.as_str().len() > super::MAXIMUM_COST_ID_BYTES
         {
             return Err(R::ResourceChanged);
         }
         let mut admissions = owner
             .admissions()
             .iter()
-            .filter(|a| a.plan_id == self.plan.plan_id && a.placement_id == p.placement_id);
+            .filter(|a| a.plan_id == plan.plan_id && a.placement_id == p.placement_id);
         let admission = admissions.next().ok_or(R::MissingReservation)?;
         if admissions.next().is_some()
             || admission.host_id != host.host_id
@@ -106,7 +122,7 @@ impl<'a> CostResidentResource<'a> {
         if content.owner_host != host.host_id || content.owner_boot != host.boot_id {
             return Err(R::ResourceChanged);
         }
-        let reference = self.provider.cost_published_reference()?;
+        let reference = provider.cost_published_reference()?;
         if content.contract.retention != conduit_core::ResourceRetention::Play
             || reference.lifetime.expires_at.is_some()
         {
@@ -117,11 +133,22 @@ impl<'a> CostResidentResource<'a> {
             .accepts_reference(reference)
             .map_err(|_| R::ResourceChanged)?;
         if reference.access_class != binding.class_id
-            || self.provider.cost_resident_bytes() != reference.extent.bytes
+            || provider.cost_resident_bytes() != reference.extent.bytes
         {
             return Err(R::ResourceChanged);
         }
-        Ok(())
+        Ok(Publication {
+            binding,
+            handle,
+            reference,
+        })
+    }
+
+    pub(super) fn binding(&self) -> &ResourceBinding {
+        self.publication.binding
+    }
+    pub(super) fn reference(&self) -> &BoundedResourceRef {
+        self.publication.reference
     }
 
     /// Fresh inventory, calibration, clock and original reservation are checked
@@ -139,7 +166,14 @@ impl<'a> CostResidentResource<'a> {
         self.source
             .validate_at(context.host, self.source.calibration(), context.now)
             .map_err(CostResidenceRefusal::Evidence)?;
-        self.validate_owner(owner)
+        if owner.host() != self.source.host() {
+            return Err(CostResidenceRefusal::OwnerChanged);
+        }
+        let current = Self::observe(self.source, self.plan, self.placement, owner, self.provider)?;
+        if current != self.publication {
+            return Err(CostResidenceRefusal::ResourceChanged);
+        }
+        Ok(())
     }
     pub fn source(&self) -> &'a CostEvidenceSource<'a> {
         self.source

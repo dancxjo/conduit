@@ -72,6 +72,12 @@ impl FulfillmentCostForecast {
             upper_seconds: upper,
         })
     }
+    pub(super) fn queue_range(&self) -> &CostDurationRange {
+        self.stages
+            .queue
+            .as_ref()
+            .expect("sequential requires all stages")
+    }
     pub const fn stages(self) -> CostForecastStages {
         self.stages
     }

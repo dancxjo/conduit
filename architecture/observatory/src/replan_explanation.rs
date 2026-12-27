@@ -51,6 +51,12 @@ pub fn render_replan(
                 );
             }
         }
+        let (minimum, maximum) = decision.policy.operations();
+        writeln!(
+            out,
+            "objective={:?} operations={minimum}..={maximum} incumbent_queue_credit=none conditional_forecast",
+            decision.policy.objective()
+        )?;
         for account in &decision.observations {
             for (role, source) in [
                 ("previous", &account.previous),

@@ -3,6 +3,8 @@
 mod fixed_costs;
 #[path = "replan_common/expression.rs"]
 mod fixture;
+#[path = "replan_common/incremental.rs"]
+mod incremental;
 use conduit_core::ExactNumericWork;
 use conduit_planner::resource_cost::*;
 use conduit_std_host::*;
@@ -37,6 +39,8 @@ fn persistent_benefit_enters_ordinary_fresh_play_and_preserves_the_old_report() 
     )
     .unwrap();
     let view = result.explain_replan().unwrap();
+    assert!(view.contains("objective=ForegroundResponse"));
+    assert!(view.contains("incumbent_queue_credit=none conditional_forecast"));
     assert!(view.contains("disposition=Completed"), "{view}");
     assert!(view.contains(case.previous.plan_id.as_str()));
     assert!(view.contains(case.candidate.plan_id.as_str()));
@@ -344,7 +348,31 @@ fn foreign_duplicate_and_oversized_terminal_evidence_refuse_before_execution() {
         .find(|o| matches!(o.kind, conduit_core::ObservationKind::PlanTerminal { .. }))
         .unwrap()
         .clone();
-    duplicate.observations.push(terminal);
+    duplicate.observations.push(terminal.clone());
+    let mut replaced_sign = old.clone();
+    replaced_sign
+        .observations
+        .iter_mut()
+        .find(|o| o.sign_id == terminal.sign_id)
+        .unwrap()
+        .sign_id = conduit_core::bind_sign(
+        &terminal.host_id,
+        &terminal.boot_id,
+        Some(&"foreign-play".into()),
+        0,
+    )
+    .sign_id;
+    let mut mixed = old.clone();
+    let mut other = terminal;
+    other.boot_id = "other-boot".into();
+    mixed.observations.push(other);
+    let mut changed_sequence = old.clone();
+    changed_sequence
+        .kernel
+        .as_mut()
+        .unwrap()
+        .active_play
+        .play_sequence += 1;
     let mut oversized = old.clone();
     oversized.observations.resize(
         STD_REPLAN_PREVIOUS_EVIDENCE_CAPACITY + 1,
@@ -356,7 +384,16 @@ fn foreign_duplicate_and_oversized_terminal_evidence_refuse_before_execution() {
     k.kernel_events = 0;
     let mut wrong_map = old.clone();
     wrong_map.kernel.as_mut().unwrap().identity.plan_id = case.candidate.plan_id.clone();
-    for invalid in [&foreign, &duplicate, &oversized, &incomplete, &wrong_map] {
+    for invalid in [
+        &foreign,
+        &duplicate,
+        &replaced_sign,
+        &mixed,
+        &changed_sequence,
+        &oversized,
+        &incomplete,
+        &wrong_map,
+    ] {
         let error = with_request(
             &mut case,
             invalid,

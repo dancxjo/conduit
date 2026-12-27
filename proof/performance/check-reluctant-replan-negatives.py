@@ -8,7 +8,14 @@ rows,status,worker=module.load(sys.argv[1]);module.verify(rows,status,worker)
 def row(rows,case): return next(r for r in rows if r['case']==case)
 def execution(rows,name): return next(r for r in rows if r['case']=='execution' and r['request']==name)
 def decision(rows,label): return next(r for r in rows if r['case']=='decision' and r['label']==label)
+def substitute_wait(rows):
+    # Keep the interval internally consistent, including clock resolution.
+    q=execution(rows,'persistent/0/previous')['queue']
+    error=2*(q['clock']['resolution_ticks']+q['clock']['uncertainty_ticks'])
+    q['start']=str(int(q['end'])-1)
+    q['range']['upper']={'numerator':str(error+1),'denominator':'1000000000'}
 controls=[
+ ('substituted incumbent wait',substitute_wait),
  ('missing old receipt',lambda r:r.remove(row(r,'initial'))),
  ('missing replacement stage',lambda r:row(r,'definition')['stages'].pop()),
  ('fabricated net benefit',lambda r:decision(r,'persistent')['account']['observations'][0].__setitem__('net_seconds',{'numerator':'999','denominator':'1'})),

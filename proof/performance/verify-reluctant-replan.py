@@ -17,6 +17,17 @@ def load(directory):
         require(hashlib.sha256(data(root/name)).hexdigest()==expected, 'artifact hash differs: '+name)
     return [json.loads(line) for line in data(root/'raw.jsonl').decode().splitlines()],status,worker
 
+def foreground_net(previous,candidate,measurement,horizon,overhead):
+    # The registered protocol queues only the candidate in the noisy arm.
+    # A substituted previous wait cannot supply repeatable savings.
+    measurement(previous['queue'])
+    require(previous['queue']['start']==previous['queue']['end']==previous['service']['start'],
+            'unexpected incumbent queue in registered profile')
+    old_lower,_=measurement(previous['service'])
+    _,wait=measurement(candidate['queue'])
+    _,service=measurement(candidate['service'])
+    return (old_lower-wait-service)*horizon-overhead
+
 def verify(rows,status,worker,positive=True):
     require(status['source_custody_verified'] and status['worker_success'], 'outer source/worker refusal')
     require(worker['source_custody'] and worker['success'], 'worker source/measurement refusal')
@@ -91,9 +102,12 @@ def verify(rows,status,worker,positive=True):
         observed=[];nets=[]
         for i,observation in enumerate(account['observations']):
             a,b=executions[f'{family}/{i}/previous'],executions[f'{family}/{i}/candidate']
-            alo,ahi=measurement(a['queue']);slo,shi=measurement(a['service']);oldlower=alo+slo
-            blo,bhi=measurement(b['queue']);tlo,thi=measurement(b['service']);newupper=bhi+thi
-            net=(oldlower-newupper)*reg['horizon']-overhead
+            net=foreground_net(a,b,measurement,reg['horizon'],overhead)
+            # Earlier captures lack the diagnostic fields. A registered
+            # zero-wait incumbent gives identical stationary and stress nets.
+            if 'objective' in account or 'operations' in account or 'stationary_net_seconds' in observation:
+                require(account['objective']=='ForegroundResponse' and account['operations']==[reg['horizon']]*2,'objective or lifetime changed')
+                require(ratio(observation['stationary_net_seconds'])==net,'stationary projection differs')
             require(ratio(observation['net_seconds'])==net,'fabricated conservative net benefit');nets.append(net)
             left,right=observation['previous'],observation['candidate']
             for source,record,gear in [(left,a,oldgear),(right,b,newgear)]:

@@ -24,6 +24,9 @@ pub(super) fn duration(ns: u64) -> CostDuration {
 }
 
 pub(super) fn policy() -> ReluctantReplanPolicy {
+    horizon(1)
+}
+pub(super) fn horizon(count: u16) -> ReluctantReplanPolicy {
     ReluctantReplanPolicy::admit(
         3,
         duration(100),
@@ -31,7 +34,7 @@ pub(super) fn policy() -> ReluctantReplanPolicy {
         duration(250),
         duration(1_000),
         duration(10),
-        1,
+        count,
         &mut work(),
     )
     .unwrap()
@@ -190,6 +193,38 @@ pub(super) fn evaluate_with_budget(
     now: u64,
     budget: u64,
 ) -> Result<ReluctantReplanDecision, ReluctantReplanRefusal> {
+    evaluate_scenario(
+        gate,
+        case,
+        facts,
+        ticks,
+        old_ns,
+        now,
+        Scenario {
+            budget,
+            policy: policy(),
+            waits: [(0, 0); 2],
+        },
+    )
+}
+pub(super) struct Scenario {
+    pub budget: u64,
+    pub policy: ReluctantReplanPolicy,
+    pub waits: [(u64, u64); 2],
+}
+pub(super) fn evaluate_scenario(
+    gate: &mut ReluctantReplanGate,
+    case: &Cases,
+    facts: &ReplacementCostFacts<'_>,
+    ticks: &[u64],
+    old_ns: &[u64],
+    now: u64,
+    Scenario {
+        budget,
+        policy,
+        waits,
+    }: Scenario,
+) -> Result<ReluctantReplanDecision, ReluctantReplanRefusal> {
     let old = &case.previous.fragments[0].placements[0];
     let new = &case.candidate.fragments[0].placements[0];
     let identity: ArtifactId = "fixture/replan-costs".into();
@@ -214,29 +249,9 @@ pub(super) fn evaluate_with_budget(
         })
         .collect();
     let demand = CostDemand::admit(&case.expanded.gears[0], &[]).unwrap();
-    let forecast = |ns| {
-        FulfillmentCostForecast::sequential(
-            CostForecastStages {
-                setup: Some(
-                    CostDurationRange::admit(duration(0), duration(0), &mut work()).unwrap(),
-                ),
-                queue: Some(
-                    CostDurationRange::admit(duration(0), duration(0), &mut work()).unwrap(),
-                ),
-                service: Some(
-                    CostDurationRange::admit(duration(ns), duration(ns), &mut work()).unwrap(),
-                ),
-                transfer: Some(
-                    CostDurationRange::admit(duration(0), duration(0), &mut work()).unwrap(),
-                ),
-            },
-            &mut work(),
-        )
-        .unwrap()
-    };
     let models: Vec<_> = old_ns
         .iter()
-        .flat_map(|n| [forecast(*n), forecast(10)])
+        .flat_map(|n| [forecast(*n, waits[0]), forecast(10, waits[1])])
         .collect();
     let forecasts: Vec<_> = sources
         .iter()
@@ -261,7 +276,7 @@ pub(super) fn evaluate_with_budget(
         execution_observations: &[],
     };
     gate.evaluate(
-        policy(),
+        policy,
         facts,
         &observations,
         &context,
@@ -277,4 +292,115 @@ pub(super) fn evaluate(
     now: u64,
 ) -> Result<ReluctantReplanDecision, ReluctantReplanRefusal> {
     evaluate_with_budget(gate, case, facts, ticks, old_ns, now, 1_000_000_000)
+}
+
+fn forecast(ns: u64, (lower, upper): (u64, u64)) -> FulfillmentCostForecast {
+    FulfillmentCostForecast::sequential(
+        CostForecastStages {
+            setup: Some(CostDurationRange::admit(duration(0), duration(0), &mut work()).unwrap()),
+            queue: Some(
+                CostDurationRange::admit(duration(lower), duration(upper), &mut work()).unwrap(),
+            ),
+            service: Some(
+                CostDurationRange::admit(duration(ns), duration(ns), &mut work()).unwrap(),
+            ),
+            transfer: Some(
+                CostDurationRange::admit(duration(0), duration(0), &mut work()).unwrap(),
+            ),
+        },
+        &mut work(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn fresh_calibrated_means_do_not_bound_savings_or_consume_a_tick() {
+    with_facts(|case, facts| {
+        let mut gate = ReluctantReplanGate::default();
+        for scope in [
+            CostCalibrationScope::Service,
+            CostCalibrationScope::Fulfillment,
+        ] {
+            refuse_mean(case, facts, &mut gate, scope);
+        }
+        assert!(
+            evaluate(&mut gate, case, facts, &[1000, 1100, 1200], &[100; 3], 1201)
+                .unwrap()
+                .recommends_replacement()
+        );
+    });
+}
+fn refuse_mean(
+    case: &Cases,
+    facts: &ReplacementCostFacts<'_>,
+    gate: &mut ReluctantReplanGate,
+    scope: CostCalibrationScope,
+) {
+    let (old, new) = facts.gears();
+    let id: ArtifactId = "fixture/replan-costs".into();
+    let revision = CostCalibrationRevision::new(&id, 1).unwrap();
+    let signs: [SignId; 4] =
+        ["forecast/old", "forecast/new", "completion", "condition"].map(Into::into);
+    let old_source = source(case, old, &signs[0], revision, 1000);
+    let new_source = source(case, new, &signs[1], revision, 1000);
+    let completion = source(case, old, &signs[2], revision, 1100);
+    let condition = source(case, old, &signs[3], revision, 1200);
+    let demand = CostDemand::admit(&case.expanded.gears[0], &[]).unwrap();
+    let old_model = forecast(100, (0, 0));
+    let new_model = forecast(10, (0, 0));
+    let previous = CostedForecast::bind(&old_source, demand, &old_model).unwrap();
+    let candidate = CostedForecast::bind(&new_source, demand, &new_model).unwrap();
+    let cold = CostExecutionCondition::Cold;
+    let dispatched = instant(case, 1001);
+    let record = match scope {
+        CostCalibrationScope::Service => CostCalibrationRecord::admit_service(
+            &previous,
+            &completion,
+            &dispatched,
+            cold,
+            &mut work(),
+        ),
+        CostCalibrationScope::Fulfillment => {
+            CostCalibrationRecord::admit(&previous, &completion, &dispatched, cold, &mut work())
+        }
+    }
+    .unwrap();
+    let mut model = BoundedCostCalibration::admit(CostCalibrationPolicy {
+        history_capacity: 2,
+        maximum_updates: 10,
+        minimum_update_ticks: 10,
+    })
+    .unwrap();
+    model.update(&record, &mut work()).unwrap();
+    let now = instant(case, 1201);
+    let estimate = model
+        .snapshot_at(&case.host, revision, &now)
+        .unwrap()
+        .unwrap();
+    let base = CostedForecast::bind(&old_source, demand, &old_model).unwrap();
+    let service;
+    let adjusted = match scope {
+        CostCalibrationScope::Service => {
+            service = base
+                .prepare_service_calibration(&estimate, cold, &now, &mut work())
+                .unwrap();
+            service.bind()
+        }
+        CostCalibrationScope::Fulfillment => base.with_calibration(&estimate, cold, &now).unwrap(),
+    };
+    let context = CostEvaluationContext {
+        host: &case.host,
+        calibrations: &[revision],
+        now: &now,
+        execution_observations: &[CostExecutionObservation::admit(&condition, cold).unwrap()],
+    };
+    let pair = ReplanCostObservation {
+        previous: &adjusted,
+        candidate: &candidate,
+    };
+    assert_eq!(
+        gate.evaluate(policy(), facts, &[pair], &context, &mut work())
+            .unwrap_err(),
+        ReluctantReplanRefusal::UnsupportedCalibration
+    );
 }
