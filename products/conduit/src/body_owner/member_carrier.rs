@@ -21,6 +21,12 @@ pub(super) struct MemberCarrierCustody {
     #[cfg(target_os = "linux")]
     recording: Option<PendingRecording>,
 }
+#[cfg(target_os = "linux")]
+impl MemberCarrierCustody {
+    pub(super) fn unsettled(&self) -> bool {
+        self.active.is_some() || self.pending.is_some() || self.recording.is_some()
+    }
+}
 struct Pending {
     slot: CurrentMemberChallengeSlot,
     challenge: FederationChallenge,

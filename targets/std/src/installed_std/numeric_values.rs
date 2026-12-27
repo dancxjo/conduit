@@ -22,6 +22,10 @@ const CORD_BYTES: u32 = 16384;
 pub enum NumericValuePolicy {
     MinimumBacking,
     BalanceIndependentTransforms,
+    /// Probe real, explicitly requested Host reservations without changing
+    /// automatic placement, Source, the Planner or the command line.
+    #[cfg(test)]
+    QualifyReservation(u8),
 }
 
 pub struct InstalledNumericValues {
@@ -45,8 +49,9 @@ pub struct NumericValueRun {
     pub results: BTreeMap<PlacementId, [f32; 322]>,
 }
 
-/// A failure never returns a successful run. When the Host already
-/// acknowledged a presentation, retain the exact failed Play for inspection.
+/// A failure never returns a successful run. Once presentation has been
+/// requested, retain the exact failed Play for inspection. Its acknowledged
+/// prefix can be empty when the first receiver is lost.
 pub enum NumericRunError {
     Refused(String),
     AfterPresentation(Box<NumericValueRun>),
@@ -154,7 +159,7 @@ impl InstalledNumericValues {
     /// The capacity is a Host ceiling. Workers still have to initialize and
     /// reserve their exact lane, mailbox and backing before each Play.
     pub fn new(config: StdHostConfig, capacity: RegionServiceConfig) -> Result<Self, String> {
-        if !matches!(capacity.lanes, 1 | 2 | 4) {
+        if !(1..=4).contains(&capacity.lanes) {
             return Err("unsupported worker ceiling".into());
         }
         let (advertisement, startup, profile) = Self::catalog_advertisement(config)?;
@@ -234,17 +239,23 @@ impl InstalledNumericValues {
             .checked_add((count + faces) as u64 + 1)
             .ok_or("numeric Sign sequence exhausted")?;
         // Conservative cost policy for equal-work independent transforms.
-        // Only split evenly, cap at two to avoid paying for extra crossings.
-        // OS parallelism is a hint, never a reservation or a clock guarantee.
+        // At most two compute lanes. With a separate receiver available
+        // keep the serialized Face clients off both compute lanes. This
+        // trades additional transfers for isolation, not a latency promise.
         let mut service = self.capacity;
-        service.lanes = if policy == NumericValuePolicy::BalanceIndependentTransforms
-            && count.is_multiple_of(2)
-            && self.capacity.lanes >= 2
-            && std::thread::available_parallelism().is_ok_and(|v| v.get() >= 2)
-        {
-            2
-        } else {
-            1
+        let available = std::thread::available_parallelism()
+            .map_or(1, |v| v.get().min(usize::from(self.capacity.lanes)));
+        service.lanes = match (policy, count.is_multiple_of(2), available, faces) {
+            #[cfg(test)]
+            (NumericValuePolicy::QualifyReservation(n), _, _, _) => {
+                if !matches!(n, 1 | 2 | 4) || usize::from(n) > available {
+                    return Err("requested worker reservation unavailable".into());
+                }
+                n
+            }
+            (NumericValuePolicy::BalanceIndependentTransforms, true, 3.., 1..) => 3,
+            (NumericValuePolicy::BalanceIndependentTransforms, true, 2.., _) => 2,
+            _ => 1,
         };
         let mut slots = owners::Slots::new();
         let mut advertisement = None;
@@ -399,3 +410,6 @@ fn validate(plot: &ExpandedCanonicalPlot) -> Result<(usize, usize), String> {
     }
     Ok((count, faces))
 }
+
+#[cfg(test)]
+mod mixed;

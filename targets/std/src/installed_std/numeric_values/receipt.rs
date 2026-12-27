@@ -4,23 +4,74 @@
 use super::*;
 use conduit_kernel::KernelEventKind as Event;
 use conduit_plan_lowering::execution_regions::{ExecutionRegionLimits, PreparedExecutionRegions};
-use conduit_plan_lowering::lowering::{KernelExecutionIdentityMap, KernelIdentityMap};
+use conduit_plan_lowering::lowering::KernelExecutionIdentityMap;
 use std::collections::BTreeSet;
 
 fn completed(
     report: &RegionRunReport,
     part: &PlanFragment,
-    identity: &KernelIdentityMap,
+    prepared: &PreparedExecutionRegions<'_>,
 ) -> Result<(), String> {
     let retired = &report.retirement;
     if !retired.last_round.as_ref().is_some_and(|r| r.is_drained()) {
         return Err("missing drained region cohort".into());
     }
+    let identity = &prepared.lowered().identity;
+    let mut crossing = BTreeSet::new();
     let mut completed = BTreeSet::new();
     let mut consumed = BTreeSet::new();
     for (worker, region) in retired.workers.iter().zip(&part.execution_regions) {
         for event in &worker.local_signs {
             match event.kind {
+                Event::RemoteValueDelivered | Event::RemoteInputAdmitted => {
+                    use conduit_kernel::RemoteCordDirection::{Egress, Ingress};
+                    let mut matches = worker
+                        .remote_signs
+                        .iter()
+                        .filter(|(sequence, _)| *sequence == event.sequence);
+                    let (_, remote) = matches.next().ok_or("unbound numeric transfer")?;
+                    let cord = worker
+                        .original_cords
+                        .get(usize::from(remote.cord.0))
+                        .ok_or("unknown local transfer Cord")?;
+                    let cut = prepared
+                        .transfers()
+                        .iter()
+                        .find(|cut| cut.cord() == *cord)
+                        .ok_or("unplanned numeric transfer")?;
+                    let send = event.kind == Event::RemoteValueDelivered;
+                    let (lane, direction, placement) = if send {
+                        (
+                            cut.source_region(),
+                            Egress,
+                            &cut.connection().source_placement_id,
+                        )
+                    } else {
+                        (
+                            cut.sink_region(),
+                            Ingress,
+                            &cut.connection().sink_placement_id,
+                        )
+                    };
+                    // A closed Value Cord carries exactly one item. Require
+                    // both halves, even when the sink already committed.
+                    if matches.next().is_some()
+                        || remote.sequence != 0
+                        || remote.endpoint.0 != cord.0
+                        || remote.direction != direction
+                        || lane != worker.lane
+                        || event.port != Some(conduit_kernel::PortId(0))
+                        || worker
+                            .original_nodes
+                            .get(usize::from(event.node.0))
+                            .copied()
+                            != identity.node_for_placement(placement)
+                        || !crossing.insert((cord.0, send))
+                    {
+                        return Err("foreign or repeated numeric transfer".into());
+                    }
+                    continue;
+                }
                 Event::BackCompleted | Event::ValueConsumed => {}
                 Event::BackFailed
                 | Event::SemanticAbnormal
@@ -43,7 +94,8 @@ fn completed(
             }
         }
     }
-    if completed.len() != part.placements.len()
+    if crossing.len() != prepared.transfers().len() * 2
+        || completed.len() != part.placements.len()
         || consumed.len() != part.connections.len()
         || !part
             .connections
@@ -77,7 +129,7 @@ pub(super) fn project(
     ) && results.is_empty()
         && presentation
             .as_ref()
-            .is_some_and(|(owner, _)| owner.acknowledged() > 0);
+            .is_some_and(|(owner, _)| owner.received_request());
     if !play.has_canonical_id()
         || play.plan_id != plan.plan_id
         || play.host_id != part.host_id
@@ -116,9 +168,17 @@ pub(super) fn project(
         },
     )
     .map_err(|e| format!("numeric receipt lowering: {e:?}"))?;
+    if retired
+        .workers
+        .iter()
+        .zip(prepared.regions())
+        .any(|(w, r)| w.original_nodes != r.nodes() || w.original_cords != r.cords())
+    {
+        return Err("foreign worker node or Cord map".into());
+    }
     let terminal = match &report.outcome {
         RegionRunOutcome::Drained => {
-            completed(report, part, &prepared.lowered().identity)?;
+            completed(report, part, &prepared)?;
             if results.len()
                 != part
                     .placements
@@ -370,4 +430,71 @@ fn numeric_terminal_requires_complete_retired_evidence() {
     report.retirement.workers[0].cancellation = Some(Ok(()));
     report.retirement.host_error = Some("retirement failed".into());
     refused(&report);
+}
+
+#[test]
+fn completed_presentation_requires_both_exact_halves_of_each_cut() {
+    if !std::thread::available_parallelism().is_ok_and(|n| n.get() >= 2) {
+        return; // no cross-worker reservation available
+    }
+    let mut owner = InstalledNumericValues::local(RegionServiceConfig::new(3)).unwrap();
+    let mut report = owner
+        .run(
+            include_str!("../../../../../semantics/ai/examples/spectra.conduit"),
+            "spectra",
+            NumericValuePolicy::BalanceIndependentTransforms,
+            &RunControl::default(),
+        )
+        .unwrap()
+        .report;
+    let plan = report.retirement.plan.clone().unwrap();
+    let part = &plan.fragments[0];
+    let prepared = PreparedExecutionRegions::prepare(
+        &plan,
+        &part.fragment_id,
+        ExecutionRegionLimits {
+            maximum_regions: 3,
+            maximum_lanes: 3,
+            maximum_nodes: 12,
+            maximum_cords: 8,
+        },
+    )
+    .unwrap();
+    assert!(!prepared.transfers().is_empty());
+    completed(&report, part, &prepared).unwrap();
+    for kind in [Event::RemoteInputAdmitted, Event::RemoteValueDelivered] {
+        let (lane, index) = report
+            .retirement
+            .workers
+            .iter()
+            .enumerate()
+            .find_map(|(i, w)| {
+                w.local_signs
+                    .iter()
+                    .position(|s| s.kind == kind)
+                    .map(|j| (i, j))
+            })
+            .unwrap();
+        let event = report.retirement.workers[lane].local_signs.remove(index);
+        assert!(completed(&report, part, &prepared).is_err());
+        report.retirement.workers[lane]
+            .local_signs
+            .insert(index, event);
+        report.retirement.workers[lane].local_signs.push(event);
+        assert!(completed(&report, part, &prepared).is_err());
+        report.retirement.workers[lane].local_signs.pop();
+        let remote = report.retirement.workers[lane]
+            .remote_signs
+            .iter()
+            .position(|(seq, _)| *seq == event.sequence)
+            .unwrap();
+        report.retirement.workers[lane].remote_signs[remote]
+            .1
+            .sequence += 1;
+        assert!(completed(&report, part, &prepared).is_err());
+        report.retirement.workers[lane].remote_signs[remote]
+            .1
+            .sequence -= 1;
+        completed(&report, part, &prepared).unwrap();
+    }
 }

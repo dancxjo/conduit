@@ -159,15 +159,21 @@ fn installed_numeric_presentation() {
     use conduit_kernel::KernelEventKind;
     let source = include_str!("../../../../semantics/ai/examples/spectra.conduit");
     let mut owner = host(RegionServiceConfig::new(2));
+    let mut isolated = host(RegionServiceConfig::new(3));
     let mut reference = None;
-    for pass in 0..6 {
-        let policy = if pass % 2 == 0 {
+    for pass in 0..9 {
+        let policy = if pass % 3 == 0 {
             MinimumBacking
         } else {
             BalanceIndependentTransforms
         };
         let started = Instant::now();
-        let run = owner
+        let (selected, ceiling) = match pass % 3 {
+            0 => (&mut owner, 1),
+            1 => (&mut owner, 2),
+            _ => (&mut isolated, 3),
+        };
+        let run = selected
             .run(source, "spectra", policy, &RunControl::default())
             .unwrap();
         let elapsed = started.elapsed();
@@ -178,12 +184,17 @@ fn installed_numeric_presentation() {
         let lanes = retired.workers.len();
         assert_eq!(
             lanes,
-            if pass % 2 == 1 && std::thread::available_parallelism().is_ok_and(|n| n.get() >= 2) {
-                2
-            } else {
-                1
-            }
+            std::thread::available_parallelism().map_or(1, |n| n.get().min(ceiling))
         );
+        if lanes == 3 {
+            let fragment = &plan.fragments[0];
+            let clients = &fragment.execution_regions[0].admitted_placements;
+            assert_eq!(clients.len(), 2);
+            assert!(fragment
+                .placements
+                .iter()
+                .all(|p| clients.contains(&p.placement_id) == p.is_local_presentation_sink()));
+        }
         assert_eq!(report.outcome, RegionRunOutcome::Drained);
         assert_eq!(run.observations.len(), 5);
         assert_eq!(run.results.len(), 2);

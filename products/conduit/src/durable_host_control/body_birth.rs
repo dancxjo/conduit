@@ -98,6 +98,10 @@ impl DurableHostRuntime {
                 .map(BirthTransition::Changed)
                 .map_err(debug),
             BirthActionOutcome::Birth(selection) => {
+                let _claim = crate::durable_host::claim::birth(root)?;
+                if crate::durable_host::has_current_body(root)? {
+                    return Err("installed Host already retains a Body".into());
+                }
                 let complete_sources = (selection.workset.plots().len() > 1)
                     .then(|| state.door.selected_sources(&selection))
                     .transpose()?;
@@ -157,6 +161,7 @@ impl DurableHostRuntime {
 }
 
 fn refuse_pending_birth_publication(root: &Path) -> Result<(), String> {
+    crate::durable_host::claim::check_birth(root)?;
     if root
         .join("body/owner-transaction.json")
         .try_exists()

@@ -1,13 +1,10 @@
 //! One foreground presentation Boot from a fresh explicitly installed Host.
 //! Retained selected equipment stays in its real runtime for the whole encounter.
 use super::{
-    bounded_read, current_time_millis, owner_lock, read_installation, write_bytes_atomic,
-    write_json_atomic, RuntimeStatus, MAXIMUM_BODY_ADMISSION_BYTES,
+    bounded_read, current_time_millis, owner_lock, read_installation, write_json_atomic,
+    RuntimeStatus,
 };
-use conduit_body::{
-    PortableAdmissionReceipt, PortableInvitation, PortableSpawnAdmissionRequest,
-    SpawnInvitationSecret, SPAWN_ADMISSION_REQUEST_SCHEMA,
-};
+use conduit_body::{PortableAdmissionReceipt, PortableInvitation, PortableSpawnAdmissionRequest};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -56,41 +53,10 @@ impl PresentationHost {
         {
             return Err("presentation Host differs from its installed Boot".into());
         }
+        let _claim = super::claim::reserve(&self.state, invitation.claim.body_id.as_str())?;
         self.status.offer_generation = advertisement.offer_generation.0;
         write_json_atomic(&self.state.join("runtime.json"), &self.status)?;
-        let secret = SpawnInvitationSecret::from_csprng_bytes(invitation.secret)
-            .map_err(|error| format!("presentation invitation: {error:?}"))?;
-        let signature = secret.sign(&invitation.claim.signing_transcript(
-            &advertisement.host_id,
-            &advertisement.boot_id,
-            advertisement.offer_generation,
-        ));
-        let request = PortableSpawnAdmissionRequest {
-            schema: SPAWN_ADMISSION_REQUEST_SCHEMA.into(),
-            invitation_id: invitation.claim.invitation_id.clone(),
-            body_id: invitation.claim.body_id.clone(),
-            host_advertisement: advertisement,
-            nonce: invitation.claim.nonce,
-            signature: signature.to_vec(),
-            membership_admitted: false,
-            plan_created: false,
-            play_created: false,
-        };
-        request.validate().map_err(|error| error.to_string())?;
-        let pending = super::invitation::PendingBodyJoin {
-            schema: "conduit.body/pending-join@1".into(),
-            invitation,
-            request: request.clone(),
-        };
-        let bytes = serde_json::to_vec(&pending).map_err(|error| error.to_string())?;
-        if bytes.len() as u64 > MAXIMUM_BODY_ADMISSION_BYTES {
-            return Err("presentation admission exceeds its finite file bound".into());
-        }
-        let body = self.state.join("body");
-        fs::create_dir_all(&body).map_err(|error| error.to_string())?;
-        super::restrict_directory(&body)?;
-        write_bytes_atomic(&body.join("pending-join.json"), &bytes)?;
-        Ok(request)
+        super::invitation::sign_reserved(invitation, &self.state, advertisement)
     }
 
     pub(crate) fn retain_join(&self, receipt: PortableAdmissionReceipt) -> Result<(), String> {

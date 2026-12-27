@@ -126,6 +126,40 @@ impl AdmissionManager {
         part_id: &PartId,
         current: &crate::AuthenticatedHostObservation,
     ) -> Result<[u8; 32], AdmissionRefusal> {
+        self.retained_key_for_host(part_id, &current.host_id)
+    }
+
+    /// Historical comparison for retirement only. Does not establish presence,
+    /// authorize Return, or supply a peer for a Line.
+    pub fn retirement_fingerprint(
+        &self,
+        credential: &MembershipCredential,
+    ) -> Result<[u8; 32], AdmissionRefusal> {
+        use sha2::{Digest, Sha256};
+        if credential.body_id != self.body_id
+            || self
+                .receipts
+                .iter()
+                .rfind(|r| r.credential.part_id == credential.part_id)
+                .is_none_or(|r| r.credential != *credential)
+            || self.receipts.iter().any(|r| {
+                r.credential.host_id == credential.host_id
+                    && r.credential.part_id != credential.part_id
+            })
+        {
+            return Err(AdmissionRefusal::InvalidProof);
+        }
+        Ok(
+            Sha256::digest(self.retained_key_for_host(&credential.part_id, &credential.host_id)?)
+                .into(),
+        )
+    }
+
+    fn retained_key_for_host(
+        &self,
+        part_id: &PartId,
+        host: &conduit_core::HostId,
+    ) -> Result<[u8; 32], AdmissionRefusal> {
         let mut keys = self
             .continuity_keys
             .iter()
@@ -134,7 +168,7 @@ impl AdmissionManager {
         if keys.next().is_some() {
             return Err(AdmissionRefusal::InvalidProof);
         }
-        if key.host_id != current.host_id {
+        if &key.host_id != host {
             return Err(AdmissionRefusal::WrongHost);
         }
         Ok(key.verifying_key)

@@ -102,3 +102,63 @@ physical overlap on this mixed Play, optimized product timings and sustained
 workloads open. See [#6092](https://github.com/dancxjo/conduit/issues/6092)
 and [#6122](https://github.com/dancxjo/conduit/issues/6122) for the broader
 comparison.
+
+## Physical lane comparison on Linux
+
+Use `cargo xtask prove resource-frame --locked` from the same checkout as
+the [Source](../../semantics/ai/examples/spectra.conduit). Retain the source
+revision, the working tree status and the complete log. Look for
+`physical_lane_equivalence` in the mixed retirement step. The
+[proof](../../targets/std/src/installed_std/numeric_values/mixed.rs)
+requests actual reservations of one, two and four workers through the
+installed numeric Host. This is a test-only placement choice. Neither Source
+nor the ordinary CLI requests a lane count. Provision four available Linux
+CPUs for the whole comparison. A smaller Host can report a reservation as
+unavailable. A passing suite by itself does not establish physical overlap.
+
+Group the records between `retained` and `mixed` by Play. These records come
+from one checked Source with a separate sealed Plan, reservation and
+retirement for each run.
+
+- Match the two `binary32` arrays against the one-worker results. The test
+  also compares both ordered Face values and checks the exact acknowledged
+  prefix on Stop and receiver loss. A failed or cancelled Play emits no
+  successful results.
+- Read `reserved` for the change in pool availability. Each `occupancy` row
+  identifies an actual Linux thread and its Plan region, managed storage,
+  stack, scratch and mailbox. The stack is included in managed storage.
+  Mailbox backing belongs to service control. These figures exclude OS and
+  allocator overhead.
+- Command occupancy divides summed command wall time by the common interval
+  from the first to last measured worker command. It excludes setup, queue
+  waits and retirement outside those commands. Descheduling inside a command
+  counts toward wall time. Thread CPU time is recorded separately.
+- Each `transfer` reports a single typed cross-region item. Its monotonic
+  timestamps mark worker replies for offer, admission and delivery. The
+  interval from admission to delivery includes controller work and waiting
+  for acknowledgement. Local Cords require no such transfer.
+- `commit` records Back completion in the local kernel sequence space.
+  `effect` binds the presentation request to its kernel acknowledgement.
+  Pending time runs from worker pickup reply to the start of the completion
+  command, including Host processing. Use `sign` for owner-visible order.
+  Never sort independent local sequence numbers into a global timeline.
+- The overlap calculation uses the two Steps that committed the transform
+  inputs. Subtract the enclosing monotonic interval and 1 ms from the sum
+  of their thread CPU times. Clamp to zero and the wall intersection.
+  A positive value supports simultaneous progress of that pair only. Zero
+  on distinct threads is inconclusive. Serial reference intervals, placement
+  counts and wall overlap alone give no speedup or affinity evidence.
+
+The clock probe uses fixed test storage and prints after retirement.
+The existing uninstrumented comparison is separate. Controlled fixture
+Backs prove their own contracts. Emulator time cannot qualify physical
+execution. Bare-metal ConduitOS SMP and preemption remain unsupported by
+this proof.
+
+For two equally sized, separate components with matching terminal fan-out,
+the Planner can balance receiver visits. On two workers it can move
+input-free producers upstream. On four workers the two kinds of receivers
+have separate lanes. Both choices can increase transfer bytes. The Planner
+retains the receiver-first cut rule and the Host still owns presentation.
+A different topology, placement order or Host load can yield inconclusive
+timing even when the output and ordering checks pass.

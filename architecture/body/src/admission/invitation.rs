@@ -142,6 +142,27 @@ pub(super) struct InvitationRecord {
 }
 
 impl AdmissionManager {
+    /// Compare a reviewed invitation to the original issuer's unconsumed
+    /// record. Admission still verifies the signed, current offer separately.
+    pub fn recognizes_invitation(
+        &self,
+        claim: &SpawnInvitationClaim,
+        key: [u8; 32],
+        now: u64,
+    ) -> bool {
+        claim.body_id == self.body_id
+            && self.invitations.iter().any(|r| {
+                r.invitation_id == claim.invitation_id
+                    && r.nonce == claim.nonce
+                    && r.verifying_key == key
+                    && r.expires_at_millis == claim.expires_at_millis
+                    && r.issued_at_millis <= now
+                    && now < r.expires_at_millis
+                    && !r.used
+                    && r.attempts < MAX_ADMISSION_ATTEMPTS
+            })
+    }
+
     pub fn issue_spawn_invitation(
         &mut self,
         secret: SpawnInvitationSecret,

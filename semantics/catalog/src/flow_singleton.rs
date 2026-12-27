@@ -7,7 +7,27 @@ pub fn flow_singleton_semantic_contract(
     value: &CheckedValueContract,
     schema: &StructuredInfoType,
 ) -> Result<Kind, &'static str> {
-    super::seeded_state_semantic_contract(value, schema)?;
+    // A nominal leaf can travel as either the existing raw Value Kind, or
+    // as an explicitly typed canonical StructuredInfo envelope. The latter
+    // has its own exact profile KindId; it is not the raw leaf identifier.
+    if matches!(schema.shape(), StructuredInfoTypeShape::Leaf(kind) if kind != &value.value_kind) {
+        value
+            .validate_definition()
+            .map_err(|_| "invalid singleton value contract")?;
+        if schema
+            .profile()
+            .map_err(|_| "invalid singleton schema")?
+            .value_kind()
+            != &value.value_kind
+            || !value.constraints.is_empty()
+        {
+            return Err("singleton envelope differs from its exact value contract");
+        }
+        PreparedStructuredValueValidator::new(schema, value.maximum_bytes as usize)
+            .map_err(|_| "singleton envelope exceeds its admitted extent")?;
+    } else {
+        super::seeded_state_semantic_contract(value, schema)?;
+    }
     let port = |name: &str, direction, temporal| PortDescriptor {
         port_id: port_id(name),
         value_kind: value.value_kind.clone(),
@@ -145,5 +165,26 @@ mod tests {
             &StructuredInfoType::leaf(kind_id("value/u8")).unwrap()
         )
         .is_err());
+    }
+    #[test]
+    fn nominal_envelope_identity_supported_without_retagging_raw_leaf() {
+        let schema = StructuredInfoType::leaf(kind_id("example/owned-measurement@1")).unwrap();
+        let value =
+            CheckedValueContract::new(schema.profile().unwrap().value_kind().clone(), 256, vec![])
+                .unwrap();
+        let kind = flow_singleton_configured_contract(&value, &schema).unwrap();
+        kind.validate().unwrap();
+        assert_eq!(kind.inputs[0].value_kind, value.value_kind);
+        assert_eq!(kind.outputs[0].value_kind, value.value_kind);
+        assert_eq!(
+            kind.outputs[0].temporal,
+            PortTemporal::Flow { closes: true }
+        );
+        let raw =
+            CheckedValueContract::new(kind_id("example/owned-measurement@1"), 256, vec![]).unwrap();
+        let old = flow_singleton_configured_contract(&raw, &schema).unwrap();
+        assert_ne!(old.inputs[0].value_kind, kind.inputs[0].value_kind);
+        let foreign = StructuredInfoType::leaf(kind_id("example/foreign@1")).unwrap();
+        assert!(flow_singleton_configured_contract(&value, &foreign).is_err());
     }
 }

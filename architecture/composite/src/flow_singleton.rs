@@ -1,7 +1,7 @@
 //! One exact admitted Value reference is forwarded before normal Flow closure.
 use conduit_core::{
-    KindId, PreparedStructuredValueValidator, StructuredInfoRefusal, StructuredInfoType,
-    StructuredInfoTypeShape,
+    CheckedValueContract, KindId, PreparedStructuredValueValidator, StructuredInfoRefusal,
+    StructuredInfoType, StructuredInfoTypeShape,
 };
 use conduit_kernel::{
     scheduler::{StepBack, StepInputBytes, StepIo, StepOutcome},
@@ -22,6 +22,37 @@ impl FlowSingletonBack {
             None => self.leaf.as_ref().map_or(0, |kind| kind.as_str().len()),
         };
         schema.checked_add(core::mem::size_of::<Self>())
+    }
+
+    /// Prepare from the selected exact value contract. A canonical envelope
+    /// of a nominal leaf must never be validated as its raw leaf payload.
+    pub fn prepare_for_contract(
+        schema: &StructuredInfoType,
+        contract: &CheckedValueContract,
+    ) -> Result<Self, StructuredInfoRefusal> {
+        contract
+            .validate_definition()
+            .map_err(|_| StructuredInfoRefusal::WrongType)?;
+        if matches!(schema.shape(), StructuredInfoTypeShape::Leaf(kind) if kind == &contract.value_kind)
+        {
+            return Self::prepare(schema, contract.maximum_bytes);
+        }
+        if schema.profile()?.value_kind() != &contract.value_kind
+            || !contract.constraints.is_empty()
+        {
+            return Err(StructuredInfoRefusal::WrongType);
+        }
+        Ok(Self {
+            validator: Some(PreparedStructuredValueValidator::new(
+                schema,
+                contract.maximum_bytes as usize,
+            )?),
+            leaf: None,
+            maximum_bytes: contract.maximum_bytes,
+            staged: false,
+            emitted: false,
+            cancelled: false,
+        })
     }
 
     pub fn prepare(

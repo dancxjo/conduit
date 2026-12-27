@@ -80,6 +80,63 @@ impl BodyLifecycleSession {
         Ok(credential)
     }
 
+    /// Permanently withdraw a reviewed remote Part. The installation must
+    /// authenticate the owner and settle external custody before this call.
+    #[cfg(feature = "authenticated-admission")]
+    pub fn revoke_invited_member(
+        &mut self,
+        admissions: &AdmissionManager,
+        credential: &MembershipCredential,
+        expected_revision: crate::BodyMembershipRevision,
+        authority_host: &HostId,
+        authority_boot: &BootId,
+    ) -> Result<(), BodyLifecycleSessionError> {
+        self.require_mutable()?;
+        self.require_host(authority_host, authority_boot)?;
+        if self.evidence.body.state != crate::BodyState::Lulled || self.realization.is_some() {
+            return Err(BodyLifecycleSessionError::NotLulled);
+        }
+        let membership = &self.evidence.membership;
+        if authority_host == &credential.host_id
+            || credential.body_id != self.evidence.body_id
+            || admissions.body_id != credential.body_id
+            || membership.revision != expected_revision
+            || admissions
+                .receipts
+                .iter()
+                .rfind(|r| r.credential.part_id == credential.part_id)
+                .is_none_or(|r| r.credential != *credential)
+            || membership.parts.iter().any(|p| {
+                p.current.as_ref().is_some_and(|obs| {
+                    if p.part_id == credential.part_id {
+                        obs.host_id != credential.host_id || obs.boot_id != credential.boot_id
+                    } else {
+                        obs.host_id == credential.host_id
+                    }
+                })
+            })
+        {
+            return Err(BodyLifecycleSessionError::StaleHost);
+        }
+        let mut next = self.clone();
+        next.make_membership_room(1)?;
+        let seq = next.next_sequence()?;
+        let mut membership = next.evidence.membership.clone();
+        let id = membership
+            .revoke(
+                &credential.body_id,
+                expected_revision,
+                &credential.part_id,
+                sign(authority_host, authority_boot, seq),
+            )
+            .map_err(BodyLifecycleSessionError::Membership)?;
+        next.evidence
+            .append_membership_events(membership, &[(id, seq)])
+            .map_err(BodyLifecycleSessionError::Biography)?;
+        *self = next;
+        Ok(())
+    }
+
     /// Record an observed carrier loss without revoking the admitted Part.
     /// The exact host/Boot ceases to be current, so its offers can no longer
     /// participate in planning; a future authenticated observation may attach
