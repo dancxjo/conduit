@@ -176,6 +176,7 @@ impl<'a> ReplacementCostFacts<'a> {
             || previous.source_document_id != candidate.source_document_id
             || previous.checked_plot_id != candidate.checked_plot_id
             || previous.expanded_plot_id != candidate.expanded_plot_id
+            || previous.completion_policy != candidate.completion_policy
             || previous_gear.gear_id != candidate_gear.gear_id
             || previous_gear.kind_id != candidate_gear.kind_id
             || previous_gear.kind_contract_revision != candidate_gear.kind_contract_revision

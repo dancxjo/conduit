@@ -231,6 +231,13 @@ impl ReluctantReplanGate {
                 .validate_match(observations[0].previous.demand())?;
             for (forecast, gear) in [(old, old_gear), (new, new_gear)] {
                 if !super::residence::matches_placement_source(gear, forecast.source())
+                    // An offer can use multiple pools of one class. A
+                    // pool-specific forecast must describe the reservation
+                    // already checked against the current publication.
+                    || forecast.source().resource().is_some_and(|resource| {
+                        !gear.resources.iter().any(|r| r.pool_id == resource.pool_id
+                            && r.class_id == resource.class_id)
+                    })
                     || forecast.demand().class().gear().gear_id != gear.gear_id
                     || forecast.demand().class().gear().semantic_contract != gear.semantic_contract
                     || forecast.demand().class().gear().configuration != gear.configuration

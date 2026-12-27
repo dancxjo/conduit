@@ -404,3 +404,60 @@ fn refuse_mean(
         ReluctantReplanRefusal::UnsupportedCalibration
     );
 }
+
+#[test]
+fn same_class_forecast_must_name_the_selected_pool_on_each_side() {
+    with_facts(|case, facts| {
+        let mut gate = ReluctantReplanGate::default();
+        let (old, new) = facts.gears();
+        let id: ArtifactId = "fixture/replan-costs".into();
+        let revision = CostCalibrationRevision::new(&id, 1).unwrap();
+        let signs: [SignId; 2] = ["forecast/old", "forecast/new"].map(Into::into);
+        let left = source(case, old, &signs[0], revision, 1000);
+        let right = source(case, new, &signs[1], revision, 1000);
+        assert_ne!(left.resource(), right.resource());
+        let demand = CostDemand::admit(&case.expanded.gears[0], &[]).unwrap();
+        let old_model = forecast(100, (0, 0));
+        let new_model = forecast(10, (0, 0));
+        let context = CostEvaluationContext {
+            host: &case.host,
+            calibrations: &[revision],
+            now: &instant(case, 1201),
+            execution_observations: &[],
+        };
+        for change_old in [true, false] {
+            let replace = |i: usize| {
+                CostEvidenceSource::bind(
+                    &case.host,
+                    [left.offer(), right.offer()][i],
+                    if change_old {
+                        right.resource()
+                    } else {
+                        left.resource()
+                    },
+                    &signs[i],
+                    revision,
+                    left.window().clone(),
+                )
+                .unwrap()
+            };
+            let sources = [replace(0), replace(1)];
+            let previous = CostedForecast::bind(&sources[0], demand, &old_model).unwrap();
+            let candidate = CostedForecast::bind(&sources[1], demand, &new_model).unwrap();
+            let pair = ReplanCostObservation {
+                previous: &previous,
+                candidate: &candidate,
+            };
+            assert_eq!(
+                gate.evaluate(policy(), facts, &[pair], &context, &mut work())
+                    .unwrap_err(),
+                ReluctantReplanRefusal::ScopeChanged
+            );
+        }
+        assert!(
+            evaluate(&mut gate, case, facts, &[1000, 1100, 1200], &[100; 3], 1201)
+                .unwrap()
+                .recommends_replacement()
+        );
+    });
+}
