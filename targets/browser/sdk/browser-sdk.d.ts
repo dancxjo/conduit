@@ -134,7 +134,7 @@ export class BrowserBodyParticipation {
   prepareOwnerFaceMask(options?: { lastSeenRevision?: string | null; lastSeenIdentity?: string | null }): Promise<Readonly<Record<string, unknown>>>;
   /** Select a reviewed structural Source on the existing authenticated owner route. */
   selectOwnerComponentMask(options: { look: "compact" | "spacious" | "compact-editorial" | "spacious-phosphor";
-    recipe: "flat" | "grouped" | "required-item" | "patchbay-nodes";
+    recipe: "flat" | "grouped" | "required-item" | "required-pair" | "patchbay-nodes";
     minimumTextScalePercent?: number }): Promise<Readonly<Record<string, unknown>>>;
   acknowledgeOwnerFaceMask(view: Readonly<Record<string, unknown>>): Promise<Readonly<Record<string, unknown>>>;
   /** Direct readout of the current acknowledged graphical Show by installed owner equipment. */
