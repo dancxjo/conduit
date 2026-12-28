@@ -966,6 +966,12 @@ test("KEEP cancellation before dispatch prevents a write and cancellation during
 
 for (const phase of ["before commit", "after commit"]) {
   test(`KEEP recovers after the page disappears ${phase} without acknowledgement`, async ({ page }) => {
+    // Navigate from the test driver only after the actual transaction boundary,
+    // while the writer is still unable to acknowledge. An engine's choice of
+    // abandonment error is not the evidence that a fresh realm recovered KEEP.
+    let reportBoundary;
+    const boundary = new Promise(resolve => { reportBoundary = resolve; });
+    await page.exposeFunction("keepInterruptionBoundary", reportBoundary);
     async function run(write) {
       return page.evaluate(async ({ publish, phase }) => {
         const { openBrowserApplicationStorage } = await import("/targets/browser/host/assets/browser-application-storage.mjs");
@@ -974,35 +980,84 @@ for (const phase of ["before commit", "after commit"]) {
           { implementationRegistry: ["browser/indexeddb@1"] });
         const placement = { placement_id: "writer", gear_id: "flag", kind_id: "state/value",
           implementation_id: "browser/indexeddb-body-state@1", host_calls: [{ contract_id: "conduit.host/browser-body-state@1" }] };
+        // Keep the unfulfilled promise reachable from this actual old realm.
+        const proof = publish ? { boundary: null, acknowledged: false, park: new Promise(() => {}) } : null;
+        if (proof) globalThis.__keepInterruptionProof = proof;
         let calls = 0;
         const perform = prepareStateSlot({ ...storage, async compareExchangeBytes(...args) {
-          if (++calls === 2 && phase === "before commit") {
+          if (++calls !== 2) return storage.compareExchangeBytes(...args);
+          let transaction;
+          if (phase === "before commit") {
             const put = IDBObjectStore.prototype.put;
+            let transactionOutcome, queued = 0;
             IDBObjectStore.prototype.put = function (...values) {
-              const queued = put.apply(this, values);
-              this.transaction.abort();
-              location.reload();
-              return queued;
+              const request = put.apply(this, values);
+              if (this.name === "application-state" && values[0]?.applicationIdentity === "proof/interrupted") {
+                queued++;
+                transactionOutcome = new Promise(resolve => {
+                  this.transaction.addEventListener("abort", () => resolve("aborted"), { once: true });
+                  this.transaction.addEventListener("complete", () => resolve("committed"), { once: true });
+                });
+                this.transaction.abort();
+              }
+              return request;
             };
-            await storage.compareExchangeBytes(...args).catch(() => new Promise(() => {}));
+            let refusal;
+            try { await storage.compareExchangeBytes(...args); }
+            catch (error) { refusal = error; }
+            finally { IDBObjectStore.prototype.put = put; }
+            if (queued !== 1 || refusal?.name !== "BrowserStorageRefusal" || refusal.code !== "StorageUnavailable") {
+              throw new Error("Expected precisely one deliberately aborted storage write", { cause: refusal });
+            }
+            transaction = await transactionOutcome;
+            if (transaction !== "aborted") throw new Error("The pre-commit transaction did not abort");
+          } else {
+            await storage.compareExchangeBytes(...args);
+            transaction = "committed";
           }
-          await storage.compareExchangeBytes(...args);
-          if (calls === 2) {
-            location.reload();
-            await new Promise(() => {});
-          }
+          proof.boundary = { transaction, calls };
+          await globalThis.keepInterruptionBoundary(proof.boundary);
+          await proof.park;
         } }, placement, "flags");
         const request = sequence => perform({
           schema: "conduit.browser/body-state-effect@1", checked_plot_id: "flags", gear_id: "flag",
           placement_id: "writer", maximum_output_bytes: 1, request_sequence: sequence, candidate_hex: sequence ? "01" : "00",
         }, "body", new AbortController().signal);
         const recovered = await request(0);
-        if (publish) await request(1);
+        if (publish) {
+          await request(1);
+          proof.acknowledged = true;
+        }
         storage.close();
         return [...recovered];
       }, { publish: write, phase });
     }
-    await Promise.all([page.waitForEvent("load"), expect(run(true)).rejects.toThrow(/context was destroyed/i)]);
+    let settled = false;
+    const oldOutcome = run(true).then(
+      value => { settled = true; return { kind: "returned", value }; },
+      error => { settled = true; return { kind: "rejected", message: error.message }; },
+    );
+    const expectedBoundary = { transaction: phase === "before commit" ? "aborted" : "committed", calls: 2 };
+    // An unrelated application rejection or unexpected return before the
+    // barrier is a test failure, not an interchangeable interruption outcome.
+    expect(await Promise.race([boundary.then(value => ({ kind: "boundary", value })), oldOutcome]))
+      .toEqual({ kind: "boundary", value: expectedBoundary });
+    expect(await page.evaluate(() => ({
+      boundary: globalThis.__keepInterruptionProof.boundary,
+      acknowledged: globalThis.__keepInterruptionProof.acknowledged,
+    }))).toEqual({ boundary: expectedBoundary, acknowledged: false });
+    expect(settled).toBe(false);
+    await Promise.all([
+      page.waitForEvent("framenavigated", { predicate: frame => frame === page.mainFrame() }),
+      page.reload({ waitUntil: "load" }),
+    ]);
+    expect(await page.evaluate(() => Object.hasOwn(globalThis, "__keepInterruptionProof"))).toBe(false);
+    const abandoned = await oldOutcome;
+    expect(abandoned.kind).toBe("rejected");
+    // Chromium may report the disappearing evaluation as context destruction
+    // or promise collection. Only these browser-level outcomes are admitted,
+    // and only after transaction, no-ack and fresh-realm checks above.
+    expect(abandoned.message).toMatch(/^page\.evaluate: (?:Execution context was destroyed(?:, most likely because of a navigation)?|Resulting promise was garbage collected)\.?$/i);
     expect(await run(false)).toEqual([phase === "before commit" ? 0 : 1]);
   });
 }
