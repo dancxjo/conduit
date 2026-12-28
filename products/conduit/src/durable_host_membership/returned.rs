@@ -35,6 +35,7 @@ pub(crate) fn retain_returned_membership(
     returned: &MembershipCredential,
     actual: &HostAdvertisement,
 ) -> Result<(), String> {
+    let _claim = super::super::owner_lock::claim(state)?;
     let mut installation = read_installation(&state.join("installation.json"))?;
     if installation.body_state.is_some() || load_joined_credential(state, &installation)? != *prior
     {

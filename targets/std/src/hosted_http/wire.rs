@@ -11,6 +11,26 @@ const MAXIMUM_HEAD_BYTES: usize = HTTP_MAXIMUM_HEADERS
     + 4_096;
 
 pub(crate) fn encode_request(request: &HttpRequest) -> Result<Vec<u8>, HttpExchangeFailure> {
+    encode_request_framed(request, true)
+}
+
+/// Scoped bodyless GET has no message framing fields at all. Retain the
+/// historical explicit Content-Length encoding for all ordinary callers.
+#[cfg(all(target_os = "linux", feature = "isolated-http-base"))]
+pub(crate) fn encode_read_only_get(request: &HttpRequest) -> Result<Vec<u8>, HttpExchangeFailure> {
+    if request.method != HttpMethod::Get
+        || !request.headers.is_empty()
+        || !inline_body(&request.body)?.is_empty()
+    {
+        return Err(HttpExchangeFailure::RequestOverflow);
+    }
+    encode_request_framed(request, false)
+}
+
+fn encode_request_framed(
+    request: &HttpRequest,
+    content_length: bool,
+) -> Result<Vec<u8>, HttpExchangeFailure> {
     let body = inline_body(&request.body)?;
     let mut out = Vec::with_capacity(MAXIMUM_HEAD_BYTES.min(8_192) + body.len());
     out.extend_from_slice(method(request.method));
@@ -25,7 +45,11 @@ pub(crate) fn encode_request(request: &HttpRequest) -> Result<Vec<u8>, HttpExcha
         out.extend_from_slice(header.value().as_slice());
         out.extend_from_slice(b"\r\n");
     }
-    out.extend_from_slice(format!("Content-Length: {}\r\n\r\n", body.len()).as_bytes());
+    if content_length {
+        out.extend_from_slice(format!("Content-Length: {}\r\n\r\n", body.len()).as_bytes());
+    } else {
+        out.extend_from_slice(b"\r\n");
+    }
     out.extend_from_slice(body);
     Ok(out)
 }

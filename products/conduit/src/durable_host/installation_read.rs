@@ -166,12 +166,18 @@ pub(super) fn read_envelope(path: &Path) -> Result<(Installation, Vec<u8>), Stri
     let bytes = bounded_read(path, 64 * 1024)?;
     let value: Installation =
         serde_json::from_slice(&bytes).map_err(|error| format!("installation state: {error}"))?;
-    if value.schema != INSTALL_SCHEMA
+    #[cfg(target_os = "linux")]
+    let reserved = value.schema == super::member_review::release::RESERVED;
+    #[cfg(not(target_os = "linux"))]
+    let reserved = false;
+    if (!reserved && value.schema != INSTALL_SCHEMA)
         || value.host_id.is_empty()
         || !valid_digest(&value.release_bundle_sha256)
     {
         return Err("installation state is invalid".into());
     }
+    #[cfg(target_os = "linux")]
+    super::member_review::release::destination(path.parent().ok_or("missing state root")?, &value)?;
     Ok((value, bytes))
 }
 

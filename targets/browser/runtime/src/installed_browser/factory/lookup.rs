@@ -4,6 +4,12 @@ use super::*;
 pub(crate) fn factory(
     implementation_id: &ImplementationId,
 ) -> Option<&'static BrowserInstallation> {
+    if implementation_id.as_str() == super::super::measurement_authoring::PROFILE_IMPLEMENTATION {
+        return Some(&super::super::measurement_authoring::PROFILE);
+    }
+    if implementation_id.as_str() == super::super::measurement_authoring::SINGLETON_IMPLEMENTATION {
+        return Some(&super::super::measurement_authoring::SINGLETON);
+    }
     if implementation_id.as_str() == super::super::stem::IMPLEMENTATION {
         return Some(&super::super::stem::INSTALLATION);
     }

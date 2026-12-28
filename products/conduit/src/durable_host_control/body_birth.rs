@@ -34,7 +34,7 @@ impl DurableHostRuntime {
         &mut self,
         root: &Path,
     ) -> Result<(Face, conduit_core::HostAdvertisement), String> {
-        refuse_pending_birth_publication(root)?;
+        crate::durable_host::claim::check_birth(root)?;
         let HostSource::Bare(host) = &self.host else {
             return Err("installed Host already belongs to a Body".into());
         };
@@ -70,7 +70,7 @@ impl DurableHostRuntime {
         show: &MaskShow,
         interaction: &FaceInteraction,
     ) -> Result<BirthTransition, String> {
-        refuse_pending_birth_publication(root)?;
+        crate::durable_host::claim::check_birth(root)?;
         let HostSource::Bare(host) = &self.host else {
             return Err("installed Host already belongs to a Body".into());
         };
@@ -98,6 +98,10 @@ impl DurableHostRuntime {
                 .map(BirthTransition::Changed)
                 .map_err(debug),
             BirthActionOutcome::Birth(selection) => {
+                let _claim = crate::durable_host::claim::birth(root)?;
+                if crate::durable_host::has_current_body(root)? {
+                    return Err("installed Host already retains a Body".into());
+                }
                 let complete_sources = (selection.workset.plots().len() > 1)
                     .then(|| state.door.selected_sources(&selection))
                     .transpose()?;
@@ -154,17 +158,6 @@ impl DurableHostRuntime {
             }
         }
     }
-}
-
-fn refuse_pending_birth_publication(root: &Path) -> Result<(), String> {
-    if root
-        .join("body/owner-transaction.json")
-        .try_exists()
-        .map_err(|_| super::CONTROL_OUTCOME_UNKNOWN.to_owned())?
-    {
-        return Err(super::CONTROL_OUTCOME_UNKNOWN.into());
-    }
-    Ok(())
 }
 
 fn debug(error: impl std::fmt::Debug) -> String {

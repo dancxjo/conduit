@@ -240,3 +240,6 @@ fn install_bundle(image: &Path, state: &Path, version: u8) -> PathBuf {
     assert_eq!(digest(&fs::read(&selected).unwrap()), sha);
     selected
 }
+
+#[path = "boot/release.rs"]
+mod release;

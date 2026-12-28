@@ -28,6 +28,8 @@ pub use service::{
     RegionWorkerEvidence, RegionWorkerReply,
 };
 mod worker;
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use worker::qualification;
 
 mod base_backing;
 pub(crate) use base_backing::BaseBackingReservation;

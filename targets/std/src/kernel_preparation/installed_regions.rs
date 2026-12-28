@@ -51,7 +51,7 @@ pub struct RegionRunReport {
 /// A reviewed local Host adapter, never supplied by Source, authoring
 /// configuration, a worker or a serialized grant.
 pub(crate) trait RegionPresentation {
-    fn prepare(&mut self, plan: &Plan, mailbox: usize) -> Result<usize, String>;
+    fn prepare(&mut self, plan: &Plan, service: RegionServiceConfig) -> Result<usize, String>;
     fn service(&mut self, receiver: &mut dyn PresentationClient) -> Result<(), RegionWorkerError>;
 }
 pub(crate) trait PresentationClient {
@@ -168,7 +168,7 @@ impl StdHost {
         let planned = Instant::now();
         let registry = owners(&selected)?;
         let capture_bytes = match presenter.as_deref_mut() {
-            Some(owner) => owner.prepare(&selected, budget.service.transfer_bytes as usize)?,
+            Some(owner) => owner.prepare(&selected, budget.service)?,
             None => 0,
         };
         let control_bytes = service

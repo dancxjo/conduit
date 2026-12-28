@@ -95,8 +95,14 @@ fn serve_inner(
         // before polling or accepting anything else. The owner still holds both
         // locks while this drops the listener, client and initialized runtime.
         #[cfg(target_os = "linux")]
+        if matches!(runtime.stop, member_stop::Phase::OwnerUncertain) {
+            return Err(
+                "member withdrawal uncertain; reopen original owner for journal recovery".into(),
+            );
+        }
+        #[cfg(target_os = "linux")]
         if let member_stop::Phase::Accepted(stop) = runtime.stop {
-            return Ok(stop);
+            return Ok(*stop);
         }
         #[cfg(windows)]
         client_frame::serve_windows_client(&mut stream, &mut runtime, &token);

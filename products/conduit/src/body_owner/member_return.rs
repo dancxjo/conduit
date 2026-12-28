@@ -282,3 +282,10 @@ impl Owner {
 #[cfg(all(test, feature = "member-return-prototype"))]
 #[path = "member_return/images.rs"]
 mod images;
+
+#[cfg(target_os = "linux")]
+impl PendingMemberReturn {
+    pub(super) fn unsettled(&self) -> bool {
+        self.completed.is_none() && Instant::now() < self.deadline
+    }
+}

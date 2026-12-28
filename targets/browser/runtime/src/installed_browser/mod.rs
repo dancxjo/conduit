@@ -39,6 +39,7 @@ mod linguistics;
 mod little_seismograph_source;
 mod logic;
 mod math;
+pub(crate) mod measurement_authoring;
 mod measurement_face;
 pub(crate) mod measurement_hysteresis;
 pub(crate) mod measurement_limits;

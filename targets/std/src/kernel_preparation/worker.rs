@@ -8,6 +8,9 @@ use conduit_kernel::{
 };
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
+#[cfg(all(test, target_os = "linux"))]
+#[path = "worker/qualification.rs"]
+pub(crate) mod qualification;
 #[path = "worker/run.rs"]
 mod run;
 
@@ -68,6 +71,8 @@ struct State {
     initialized: bool,
     stopping: bool,
     exited: bool,
+    #[cfg(all(test, target_os = "linux"))]
+    trace: Option<qualification::Trace>,
 }
 pub(crate) struct WorkerRetirement {
     pub(crate) kernel: Option<PreparedRegionKernel>,
@@ -106,6 +111,8 @@ impl InitializedRegionWorker {
                 initialized: false,
                 stopping: false,
                 exited: false,
+                #[cfg(all(test, target_os = "linux"))]
+                trace: qualification::Trace::enabled(),
             }),
             changed: Condvar::new(),
             stack_bytes,
@@ -258,19 +265,34 @@ impl InitializedRegionWorker {
         if !self.synchronous {
             return Err(WorkerError::NotStarted);
         }
-        self.submit(Command::TakePresentation, None)?;
-        let WorkerReply::Presentation(request) = self.wait_reply()? else {
+        let mut state = self.mailbox()?;
+        // A short receiver must not dequeue the kernel request a second
+        // time. The same unread reply excludes every competing submission.
+        if state.reply.is_none() {
+            self.commit_command(&mut state, Command::TakePresentation, None)?;
+            state = self
+                .control
+                .changed
+                .wait_while(state, |s| s.reply.is_none() && !s.exited)
+                .map_err(|_| WorkerError::Poisoned)?;
+        }
+        let WorkerReply::Presentation(request) = state.reply.ok_or(WorkerError::Stopped)?? else {
             return Err(WorkerError::UnexpectedReply);
         };
         if let Some(r) = request {
-            let state = self.mailbox()?;
-            if state.buffer.len() != r.input.value.byte_len as usize
-                || state.buffer.len() > output.len()
-            {
+            if state.buffer.len() != r.input.value.byte_len as usize {
+                return Err(WorkerError::UnexpectedReply);
+            }
+            if state.buffer.len() > output.len() {
+                #[cfg(all(test, target_os = "linux"))]
+                if let Some(trace) = &mut state.trace {
+                    trace.short_reads += 1;
+                }
                 return Err(WorkerError::BufferTooSmall);
             }
             output[..state.buffer.len()].copy_from_slice(&state.buffer);
         }
+        state.reply = None;
         Ok(request)
     }
     pub(super) fn complete_presentation(
@@ -351,6 +373,10 @@ impl InitializedRegionWorker {
         // A poisoned control lock still owns the stop flag. Preserve cleanup
         // after a Back panic without treating the failed worker as successful.
         let mut state = self.control.state.lock().unwrap_or_else(|e| e.into_inner());
+        #[cfg(all(test, target_os = "linux"))]
+        if let Some(trace) = state.trace.take() {
+            trace.retire();
+        }
         state.stopping = true;
         self.control.changed.notify_one();
         drop(state);

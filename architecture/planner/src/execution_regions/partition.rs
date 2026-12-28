@@ -78,7 +78,11 @@ fn derive_groups(
         }
     }
     let count = order.len() - pinned.len();
-    if count < lanes {
+    // When there are two compute lanes plus a dedicated receiver, never
+    // co-locate an independent Back with the serialized effect clients.
+    let dedicated = present && lanes == 3;
+    let compute = lanes - usize::from(dedicated);
+    if count < compute {
         return Err(InvalidPartition);
     }
     let mut edges = alloc::vec![Vec::new();order.len()];
@@ -105,6 +109,8 @@ fn derive_groups(
     // exceeds the checked placement count even for fan-out or cycles.
     let mut frontier = Vec::with_capacity(order.len());
     let mut sorted = Vec::with_capacity(order.len());
+    let mut components = 0;
+    let mut first_size = 0;
     for start in 0..order.len() {
         if seen[start] {
             continue;
@@ -122,13 +128,99 @@ fn derive_groups(
             }
         }
         sorted[first..].sort_unstable();
+        components += 1;
+        if components == 1 {
+            first_size = sorted.len();
+        }
+    }
+    if present && matches!(lanes, 2 | 4) && components == 2 && first_size == count - first_size {
+        if let Some(paired) = balance_receivers(fragment, &sorted[..first_size], lanes) {
+            return Ok(paired);
+        }
     }
     let mut ordered = sorted.into_iter().map(|i| order[i].clone());
     let mut groups: Vec<Vec<PlacementId>> = Vec::with_capacity(lanes);
-    for lane in 0..lanes {
-        let count = count / lanes + usize::from(lane < count % lanes);
+    if dedicated {
+        groups.push(Vec::new());
+    }
+    for lane in 0..compute {
+        let count = count / compute + usize::from(lane < count % compute);
         groups.push(ordered.by_ref().take(count).collect());
     }
     groups[0].extend(pinned);
     Ok(groups)
+}
+
+/// With two equally sized independent components, assigning all Face clients
+/// after the cut can add a full round of receiver visits to only one worker.
+/// Balance the number of visits for paired terminal fan-out. Keep every edge
+/// local or directed from a higher lane to a lower lane. The ordinary startup
+/// and admission checks still decide whether the resulting Plan is legal.
+fn balance_receivers(
+    fragment: &PlanFragment,
+    first: &[usize],
+    lanes: usize,
+) -> Option<Vec<Vec<PlacementId>>> {
+    use alloc::collections::BTreeSet;
+    let left: BTreeSet<_> = first.iter().map(|&i| &fragment.startup_order[i]).collect();
+    // A pair must take exactly one item from the same upstream output.
+    let mut inputs = BTreeMap::new();
+    for c in &fragment.connections {
+        inputs
+            .entry(&c.sink_placement_id)
+            .and_modify(|v| *v = None)
+            .or_insert(Some((&c.source_placement_id, &c.source_port_id)));
+    }
+    let mut endpoints = [BTreeSet::new(), BTreeSet::new()];
+    let mut shapes: [Vec<_>; 2] = Default::default();
+    let mut sources = [0usize; 2];
+    let mut upstream = None;
+    for p in &fragment.placements {
+        let id = &p.placement_id;
+        if p.outputs.is_empty() {
+            let side = usize::from(!p.is_local_presentation_sink());
+            if p.inputs.len() != 1 || !endpoints[side].insert((*inputs.get(id)?)?) {
+                return None;
+            }
+        }
+        if !p.is_local_presentation_sink() {
+            let side = usize::from(left.contains(id));
+            shapes[side].push((p.inputs.len(), p.outputs.len()));
+            if p.inputs.is_empty() {
+                // Keep the first producer in dense kernel order beside its
+                // consumers. Later producers can feed the receiver lane.
+                upstream.get_or_insert(side);
+                sources[side] += 1;
+            }
+        }
+    }
+    let upstream = upstream?;
+    if endpoints[0] != endpoints[1]
+        || shapes[0] != shapes[1]
+        || sources.iter().sum::<usize>() != endpoints[0].len()
+    {
+        return None;
+    }
+    let mut groups = alloc::vec![Vec::new();lanes];
+    for p in &fragment.placements {
+        let side = usize::from(left.contains(&p.placement_id));
+        let lane = if p.is_local_presentation_sink() {
+            0
+        } else if lanes == 4 {
+            // Both kinds of receivers have dedicated lanes. Keep each
+            // computation and its producers together.
+            if p.outputs.is_empty() {
+                1
+            } else {
+                2 + side
+            }
+        } else {
+            // Every terminal stays beside its producer except for pinned
+            // presentations. Move only input-free sources upstream.
+            usize::from(side == upstream || p.inputs.is_empty())
+        };
+        groups[lane].push(p.placement_id.clone());
+    }
+    let width = fragment.placements.len() / lanes;
+    groups.iter().all(|g| g.len() == width).then_some(groups)
 }

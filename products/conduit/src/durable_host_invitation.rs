@@ -216,6 +216,10 @@ pub(super) fn admit_body_request_document(
     let mut admission: AdmissionManager =
         serde_json::from_slice(&bounded_read(&admission_path, 256 * 1024)?)
             .map_err(|error| format!("Body admission state: {error}"))?;
+    let historical = admission
+        .receipts
+        .iter()
+        .any(|r| r.credential.host_id == request.host_advertisement.host_id);
     let proof = request
         .admission_proof()
         .map_err(|error| error.to_string())?;
@@ -255,6 +259,9 @@ pub(super) fn admit_body_request_document(
             return Err(format!("Body admission refused: {error:?}"));
         }
     };
+    if historical {
+        return Err("Host already has a historical admission; use Return if admitted".into());
+    }
     let events = biography.membership.events[prior_events..]
         .iter()
         .zip([first_sequence, second_sequence])
@@ -376,6 +383,7 @@ pub(super) fn prepare_body_join(
     if !authorize_join {
         return Err("accepting a body invitation requires --authorize-join".into());
     }
+    let _claim = super::claim::reserve(state_dir, invitation.claim.body_id.as_str())?;
     let installation = read_installation(&state_dir.join("installation.json"))?;
     if installation.body_state.is_some() || installation.joined_body_state.is_some() {
         return Err("this installed host already owns or has joined a body".into());
@@ -384,8 +392,6 @@ pub(super) fn prepare_body_join(
     invitation
         .validate(now_millis)
         .map_err(|error| error.to_string())?;
-    let secret = SpawnInvitationSecret::from_csprng_bytes(invitation.secret)
-        .map_err(|error| format!("Body invitation secret refused: {error:?}"))?;
     let runtime_bytes = bounded_read(&state_dir.join("runtime.json"), 64 * 1024)?;
     let runtime: RuntimeStatus = serde_json::from_slice(&runtime_bytes)
         .map_err(|error| format!("durable host runtime status: {error}"))?;
@@ -399,6 +405,22 @@ pub(super) fn prepare_body_join(
     {
         return Err("current initialized Host disagrees with its runtime marker".into());
     }
+    sign_reserved(invitation, state_dir, advertisement)
+}
+
+pub(super) fn sign_reserved(
+    invitation: PortableInvitation,
+    state_dir: &Path,
+    advertisement: conduit_core::HostAdvertisement,
+) -> Result<PortableSpawnAdmissionRequest, String> {
+    let secret = SpawnInvitationSecret::from_csprng_bytes(invitation.secret)
+        .map_err(|error| format!("Body invitation secret refused: {error:?}"))?;
+    #[cfg(target_os = "linux")]
+    super::member_review::release::destination::check_invitation(
+        state_dir,
+        &invitation,
+        secret.verifying_key(),
+    )?;
     let transcript = invitation.claim.signing_transcript(
         &advertisement.host_id,
         &advertisement.boot_id,

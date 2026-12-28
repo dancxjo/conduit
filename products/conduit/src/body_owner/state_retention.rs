@@ -81,6 +81,11 @@ pub(super) fn retain_selected(
         }
         installation.selected_todo_checkpoint = Some(selection.clone());
     }
+    if installation.body_state.is_none()
+        && !crate::durable_host::claim::birth_open(root, &installation)?
+    {
+        return Err("Host reserved for explicit Join".into());
+    }
     if installation.joined_body_state.is_some()
         || installation
             .body_state

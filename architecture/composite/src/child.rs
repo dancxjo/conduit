@@ -373,7 +373,10 @@ impl ChildKernel {
             .collect()
     }
     pub(crate) fn signs(&self) -> Vec<KernelEvent> {
-        self.scheduler.signs().events().collect()
+        self.retained_signs().collect()
+    }
+    pub(crate) fn retained_signs(&self) -> impl Iterator<Item = KernelEvent> + '_ {
+        self.scheduler.signs().events()
     }
 
     pub(crate) fn remote_offer_into(

@@ -186,8 +186,11 @@ impl TourSession {
             crate::installed_browser::catalogs::offers_for_expanded_time_samples(&plot)?;
         let collect_offers =
             crate::installed_browser::catalogs::offers_for_expanded_flow_collects(&plot)?;
+        let measurement_offers =
+            crate::installed_browser::measurement_authoring::offers_for_checked_direct_plot(&plot)?;
         let mut host =
             crate::installed_browser::advertisement_for_face(host_id.into(), boot_id.into(), face);
+        host.capabilities.extend(measurement_offers);
         host.capabilities.extend(selector_offers);
         host.capabilities.extend(expression_offers);
         host.capabilities.extend(window_offers);
@@ -429,6 +432,8 @@ mod dimension_tests;
 mod exact_quantity_tests;
 #[cfg(test)]
 mod firefly_choir_tests;
+#[cfg(test)]
+mod measurement_authoring_tests;
 #[cfg(test)]
 mod measurement_observation_tests;
 #[cfg(test)]

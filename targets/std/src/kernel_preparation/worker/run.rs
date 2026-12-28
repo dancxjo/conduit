@@ -16,8 +16,15 @@ pub(super) fn serve(control: Arc<Control>) -> WorkerRetirement {
         Some(WorkerError::Panicked)
     } else if control.state.is_poisoned() {
         Some(WorkerError::Poisoned)
+    } else if !state.stopping {
+        Some(WorkerError::Stopped)
     } else {
-        cancellation.and_then(Result::err)
+        // Stop can race an already finished command. Its unread failure
+        // remains distinct from cancellation of the kernel that owns it.
+        state
+            .reply
+            .and_then(Result::err)
+            .or_else(|| cancellation.and_then(Result::err))
     };
     if let Some(error) = failure {
         state.reply = Some(Err(error));
@@ -50,6 +57,15 @@ fn serve_inner(control: Arc<Control>, kernel: &mut Option<PreparedRegionKernel>)
         let Some(command) = state.command.take() else {
             continue;
         };
+        #[cfg(all(test, target_os = "linux"))]
+        if state.trace.as_ref().is_some_and(|t| t.lost(&command)) {
+            return;
+        }
+        #[cfg(all(test, target_os = "linux"))]
+        let start = state
+            .trace
+            .as_ref()
+            .and_then(|t| t.start(&command, kernel.as_ref()));
         state.reply = Some(execute(
             command,
             kernel,
@@ -57,6 +73,13 @@ fn serve_inner(control: Arc<Control>, kernel: &mut Option<PreparedRegionKernel>)
             &mut state.buffer,
             control.stack_bytes,
         ));
+        #[cfg(all(test, target_os = "linux"))]
+        {
+            let reply = state.reply;
+            if let Some(t) = &mut state.trace {
+                t.end(start, reply, kernel.as_ref());
+            }
+        }
         control.changed.notify_one();
     }
 }

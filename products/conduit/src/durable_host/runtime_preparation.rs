@@ -334,12 +334,15 @@ fn prepare_runtime_with_composition(
     if !residence_selected
         && installation.body_state.is_none()
         && installation.joined_body_state.is_none()
+        && super::claim::birth_open(state_dir, &installation)?
     {
         trace.run(Phase::BirthEncounter, || {
             runtime.prepare_birth_encounter(state_dir)
         })?;
     }
     trace.run(Phase::RuntimePublication, || {
+        #[cfg(target_os = "linux")]
+        super::member_review::release::invalidate_stop(state_dir)?;
         write_json_atomic(&state_dir.join("runtime.json"), &status)
     })?;
     Ok((status, runtime))

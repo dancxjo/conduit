@@ -17,7 +17,9 @@ pub(crate) fn queue_bound(kind: &str) -> Option<u32> {
             | conduit_data::MEASUREMENT_SUMMARY_KIND
             | conduit_data::MEASUREMENT_PLOT_KIND => WINDOW,
             conduit_data::MEASUREMENT_HYSTERESIS_KIND => SUMMARY.max(HYSTERESIS),
-            conduit_data::MEASUREMENT_OBSERVATION_KIND => SAMPLE,
+            conduit_data::MEASUREMENT_OBSERVATION_KIND
+            | conduit_semantic_catalog::FLOW_SINGLETON_KIND => SAMPLE,
+            conduit_data::MEASUREMENT_WINDOW_PROFILE_KIND => PROFILE,
             _ => return None,
         }
         .max(super::MAXIMUM_BROWSER_VALUE_BYTES) as u32,

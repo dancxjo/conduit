@@ -37,6 +37,9 @@ pub(crate) fn acquire(root: &Path) -> Result<OwnershipLock, String> {
 pub(crate) fn body(root: &Path) -> Result<OwnershipLock, String> {
     named(root, "body-owner.lock")
 }
+pub(crate) fn claim(root: &Path) -> Result<OwnershipLock, String> {
+    named(root, "membership-claim.lock")
+}
 fn named(root: &Path, name: &str) -> Result<OwnershipLock, String> {
     let file = OpenOptions::new()
         .read(true)

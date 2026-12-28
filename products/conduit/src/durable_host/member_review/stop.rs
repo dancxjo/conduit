@@ -138,11 +138,11 @@ impl Command {
         {
             return Err("member-stop-membership-mismatch");
         }
-        Retirement::pin(state, snapshot).map_err(|_| "member-stop-lost-marker")
+        Retirement::pin(state, snapshot, r.clone()).map_err(|_| "member-stop-lost-marker")
     }
 }
 
-fn regular(path: &Path) -> Result<fs::Metadata, String> {
+pub(super) fn regular(path: &Path) -> Result<fs::Metadata, String> {
     let m = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
     if !m.is_file() || m.nlink() != 1 || m.mode() & 0o022 != 0 {
         return Err("unexpected installed file custody".into());
@@ -206,11 +206,12 @@ impl Snapshot {
 
 pub(crate) struct Retirement {
     snapshot: Snapshot,
+    review: Projection,
     // Prevent inode reuse between acceptance and the final comparison.
     _marker: fs::File,
 }
 impl Retirement {
-    fn pin(state: &Path, snapshot: Snapshot) -> Result<Self, String> {
+    fn pin(state: &Path, snapshot: Snapshot, review: Projection) -> Result<Self, String> {
         let marker = fs::File::open(state.join("runtime.json")).map_err(|e| e.to_string())?;
         let entry = marker.metadata().map_err(|e| e.to_string())?;
         if entry.dev() != snapshot.marker_dev || entry.ino() != snapshot.marker_ino {
@@ -219,6 +220,7 @@ impl Retirement {
         Ok(Self {
             snapshot,
             _marker: marker,
+            review,
         })
     }
     pub(in crate::durable_host) fn retire(
@@ -233,6 +235,12 @@ impl Retirement {
         {
             return Err("member stop lost exact state custody; keep restart fenced".into());
         }
+        super::release::record_stop(
+            state,
+            &self.snapshot.selector,
+            &self.snapshot.unit,
+            self.review,
+        )?;
         fs::remove_file(state.join("runtime.json"))
             .map_err(|e| format!("member marker retirement failed: {e}"))?;
         fs::File::open(state)
@@ -264,7 +272,17 @@ mod tests {
             let marker = state.join("runtime.json");
             // Fault injection only at the filesystem commit boundary.
             fs::write(&marker, b"original").unwrap();
-            let stop = Retirement::pin(state, Snapshot::read(state).unwrap()).unwrap();
+            let installation =
+                super::super::super::read_installation(&state.join("installation.json")).unwrap();
+            let credential = membership::load_joined_credential(state, &installation).unwrap();
+            let review = Projection::from_admission(
+                &credential,
+                conduit_core::OfferGeneration(1),
+                1,
+                [1; 32],
+            )
+            .unwrap();
+            let stop = Retirement::pin(state, Snapshot::read(state).unwrap(), review).unwrap();
             let replacement = state.join("replacement");
             fs::write(
                 &replacement,

@@ -186,6 +186,7 @@ fn locked(state: &Path) -> Result<(owner_lock::OwnershipLock, owner_lock::Owners
         }
     }
     let locks = (owner_lock::acquire(state)?, owner_lock::body(state)?);
+    crate::durable_host::member_review::release::no_pending(state)?;
     absent(&state.join("runtime.json"))?;
     let token = state.join("control.token");
     private(&token, false)?;

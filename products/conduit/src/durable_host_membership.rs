@@ -86,9 +86,10 @@ pub(super) fn complete_body_join_document(
     if !authorize_membership {
         return Err("retaining admitted body membership requires --authorize-membership".into());
     }
+    let _claim = super::owner_lock::claim(state_dir)?;
     let install_path = state_dir.join("installation.json");
     let mut installation = read_installation(&install_path)?;
-    if installation.body_state.is_some() || installation.joined_body_state.is_some() {
+    if installation.body_state.is_some() {
         return Err("this installed host already has current body state".into());
     }
     let pending_path = state_dir.join("body/pending-join.json");
@@ -99,6 +100,7 @@ pub(super) fn complete_body_join_document(
         return Err("pending Body join has an unsupported schema".into());
     }
     let request = &pending.request;
+    super::claim::require_destination(state_dir, &installation, request.body_id.as_str())?;
     receipt
         .validate_against(request)
         .map_err(|error| error.to_string())?;
@@ -107,6 +109,45 @@ pub(super) fn complete_body_join_document(
             "Body admission receipt lost its exact pending join identity or claims effects".into(),
         );
     }
+    if installation.joined_body_state.is_some() {
+        // Lost acknowledgment after selector commit. Never select another
+        // credential or recreate a missing private key on this path.
+        let actual = load_joined_credential(state_dir, &installation)?;
+        if actual != receipt.credential {
+            return Err("joined credential differs from pending completion".into());
+        }
+        continuity_key::validate_member_scope(state_dir, &actual)?;
+        continuity_key::retain(state_dir, &pending, &actual, &receipt.host_advertisement)?;
+        let marker = state_dir.join("runtime.json");
+        if marker.try_exists().map_err(|e| e.to_string())? {
+            let mut runtime: RuntimeStatus =
+                serde_json::from_slice(&bounded_read(&marker, 64 * 1024)?)
+                    .map_err(|e| e.to_string())?;
+            if runtime.schema != RUNTIME_SCHEMA
+                || runtime.host_id != installation.host_id
+                || runtime
+                    .body_id
+                    .as_ref()
+                    .is_some_and(|id| id != actual.body_id.as_str())
+            {
+                return Err("joined runtime identity changed".into());
+            }
+            if runtime.body_id.is_none() {
+                if runtime.boot_id != actual.boot_id.as_str() {
+                    return Err("stale membership Boot".into());
+                }
+                runtime.body_id = Some(actual.body_id.as_str().into());
+                write_json_atomic(&marker, &runtime)?;
+            }
+        }
+        return consume_pending(&pending_path);
+    }
+    #[cfg(target_os = "linux")]
+    super::member_review::release::destination::check_receipt(
+        state_dir,
+        &receipt.credential,
+        &pending,
+    )?;
     continuity_key::retain(
         state_dir,
         &pending,
@@ -114,8 +155,15 @@ pub(super) fn complete_body_join_document(
         &receipt.host_advertisement,
     )?;
     persist_joined_membership(state_dir, &mut installation, &receipt.credential)?;
-    fs::remove_file(&pending_path)
-        .map_err(|error| format!("consume pending Body join: {error}"))?;
+    consume_pending(&pending_path)
+}
+
+fn consume_pending(path: &Path) -> Result<(), String> {
+    fs::remove_file(path).map_err(|error| format!("consume pending Body join: {error}"))?;
+    #[cfg(unix)]
+    fs::File::open(path.parent().ok_or("missing pending directory")?)
+        .and_then(|f| f.sync_all())
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -125,7 +173,9 @@ pub(crate) fn retain_rendezvous_membership(
     expected_body_id: &str,
     expected_advertisement: &HostAdvertisement,
 ) -> Result<(), String> {
+    let _claim = super::owner_lock::claim(state_dir)?;
     let mut installation = read_installation(&state_dir.join("installation.json"))?;
+    super::claim::require_destination(state_dir, &installation, expected_body_id)?;
     if installation.body_state.is_some() || installation.joined_body_state.is_some() {
         return Err("this installed host already has current body state".into());
     }
@@ -145,16 +195,28 @@ pub(crate) fn retain_rendezvous_membership(
             let decoded = serde_json::from_slice::<PendingBodyJoin>(&bytes);
             bytes.fill(0);
             let pending = decoded.map_err(|_| "invalid pending rendezvous continuity request")?;
+            #[cfg(target_os = "linux")]
+            super::member_review::release::destination::check_receipt(
+                state_dir, credential, &pending,
+            )?;
             continuity_key::retain(state_dir, &pending, credential, expected_advertisement)?;
         }
         Ok(_) => return Err("pending rendezvous continuity request is not a regular file".into()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            #[cfg(target_os = "linux")]
+            if installation.schema == super::member_review::release::RESERVED {
+                return Err("reserved Join requires the exact pending proof".into());
+            }
             // Legacy rendezvous without the exact original pending proof cannot
             // manufacture continuity custody from a public credential.
         }
         Err(_) => return Err("inspect pending rendezvous continuity request failed".into()),
     }
-    persist_joined_membership(state_dir, &mut installation, credential)
+    persist_joined_membership(state_dir, &mut installation, credential)?;
+    if pending_path.try_exists().map_err(|e| e.to_string())? {
+        consume_pending(&pending_path)?
+    }
+    Ok(())
 }
 
 fn persist_joined_membership(
@@ -163,19 +225,6 @@ fn persist_joined_membership(
     credential: &MembershipCredential,
 ) -> Result<(), String> {
     let body_dir = state_dir.join("body");
-    fs::create_dir_all(&body_dir)
-        .map_err(|error| format!("create Body state directory: {error}"))?;
-    restrict_directory(&body_dir)?;
-    let credential_path = body_dir.join("membership-credential.json");
-    let credential_bytes = serde_json::to_vec_pretty(credential)
-        .map_err(|error| format!("encode membership credential: {error}"))?;
-    write_json_atomic(&credential_path, credential)?;
-    installation.joined_body_state = Some(JoinedBodyBinding {
-        body_id: credential.body_id.as_str().into(),
-        part_id: credential.part_id.as_str().into(),
-        credential_sha256: digest(&credential_bytes),
-        credential_path: credential_path.display().to_string(),
-    });
     let runtime_path = state_dir.join("runtime.json");
     let current_runtime = if runtime_path.exists() {
         let mut runtime: RuntimeStatus =
@@ -193,6 +242,20 @@ fn persist_joined_membership(
     } else {
         None
     };
+    fs::create_dir_all(&body_dir)
+        .map_err(|error| format!("create Body state directory: {error}"))?;
+    restrict_directory(&body_dir)?;
+    let credential_path = body_dir.join("membership-credential.json");
+    let credential_bytes = serde_json::to_vec_pretty(credential)
+        .map_err(|error| format!("encode membership credential: {error}"))?;
+    write_json_atomic(&credential_path, credential)?;
+    installation.schema = super::INSTALL_SCHEMA.into();
+    installation.joined_body_state = Some(JoinedBodyBinding {
+        body_id: credential.body_id.as_str().into(),
+        part_id: credential.part_id.as_str().into(),
+        credential_sha256: digest(&credential_bytes),
+        credential_path: credential_path.display().to_string(),
+    });
     write_json_atomic(&state_dir.join("installation.json"), installation)?;
     if let Some(runtime) = current_runtime {
         write_json_atomic(&runtime_path, &runtime)?;

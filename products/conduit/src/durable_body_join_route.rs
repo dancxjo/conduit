@@ -213,7 +213,14 @@ pub(crate) fn join_body_over_route(
     rendezvous
         .validate(now_millis)
         .map_err(|error| format!("Body invitation route refused: {error:?}"))?;
-    let request = prepare_body_join(invitation, state_dir, authorize_join)?;
+    invitation.validate(now_millis).map_err(|e| e.to_string())?;
+    // Check before contact, then reserve and sign inside the installed claim
+    // boundary only after pin verification. An unreachable endpoint must not
+    // strand an unissued proof. After sending, timeout is an unknown outcome.
+    drop(super::claim::reserve(
+        state_dir,
+        invitation.claim.body_id.as_str(),
+    )?);
     let mut failures = Vec::new();
     for candidate in &rendezvous.candidates {
         if candidate.line_family != RendezvousLineFamily::AuthenticatedTlsStream {
@@ -221,8 +228,10 @@ pub(crate) fn join_body_over_route(
             continue;
         }
         for _ in 0..candidate.maximum_attempts {
-            match attempt_candidate(candidate, &request) {
-                Ok(receipt) => {
+            match connect_candidate(candidate) {
+                Ok(line) => {
+                    let request = prepare_body_join(invitation, state_dir, authorize_join)?;
+                    let receipt = admit_on_line(line, &request)?;
                     complete_body_join_document(receipt.clone(), state_dir, true)?;
                     println!(
                         "{}",
@@ -242,13 +251,10 @@ pub(crate) fn join_body_over_route(
     ))
 }
 
-fn attempt_candidate(
-    candidate: &RendezvousCandidate,
-    request: &PortableSpawnAdmissionRequest,
-) -> Result<PortableAdmissionReceipt, String> {
+fn connect_candidate(candidate: &RendezvousCandidate) -> Result<SecureWebSocketClientLine, String> {
     let address = route_address(&candidate.reachability)?;
     let timeout = Duration::from_millis(u64::from(candidate.attempt_timeout_millis));
-    let mut line = SecureWebSocketClientLine::connect_pinned(
+    SecureWebSocketClientLine::connect_pinned(
         address,
         &candidate.reachability,
         &candidate.authentication.server_identity,
@@ -256,7 +262,13 @@ fn attempt_candidate(
         timeout,
         MAXIMUM_ROUTE_FRAME_BYTES as u32,
     )
-    .map_err(route_connect_refusal)?;
+    .map_err(route_connect_refusal)
+}
+
+fn admit_on_line(
+    mut line: SecureWebSocketClientLine,
+    request: &PortableSpawnAdmissionRequest,
+) -> Result<PortableAdmissionReceipt, String> {
     send(
         &mut line,
         &RoutedAdmissionRequest {

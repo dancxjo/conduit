@@ -1,5 +1,6 @@
 //! Compare the member's public installed-status projection with owner custody.
 //! Neither document constitutes a liveness proof, grant or Return challenge.
+pub(crate) mod release;
 pub(crate) mod stop;
 use super::{bounded_read, digest, valid_digest};
 use conduit_body::{BodyId, MembershipCredential, PartId};
@@ -23,7 +24,7 @@ pub(crate) struct Status {
     play_created: bool,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Projection {
     schema: String,
