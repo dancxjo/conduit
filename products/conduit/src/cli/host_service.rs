@@ -99,6 +99,31 @@ pub(crate) enum HostServiceCommand {
         #[arg(long)]
         member_status: PathBuf,
     },
+    /// Permanently revoke and release a cleanly stopped member under joint local administration.
+    #[cfg(target_os = "linux")]
+    ReleaseMember {
+        #[arg(long)]
+        state_dir: PathBuf,
+        #[arg(long)]
+        owner_state_dir: PathBuf,
+        #[arg(long)]
+        owner_review: PathBuf,
+        /// Only this different Body may request the next Join.
+        #[arg(long)]
+        next_body: String,
+        /// Independently verify the intended local destination before withdrawing.
+        #[arg(long)]
+        next_owner_state_dir: PathBuf,
+        #[arg(long)]
+        confirm_restarts_fenced: bool,
+        #[arg(long)]
+        authorize_revoke: bool,
+        #[arg(long)]
+        authorize_release: bool,
+        /// Continue this exact committed intent after interruption.
+        #[arg(long)]
+        resume: bool,
+    },
     /// Ask an idle joined service to retire its own exact Boot. Verify exit separately.
     #[cfg(target_os = "linux")]
     StopMember {

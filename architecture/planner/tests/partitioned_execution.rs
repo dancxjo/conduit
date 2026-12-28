@@ -155,3 +155,22 @@ fn only_receiver_first_value_startup_can_cross_partitioned_workers() {
         Err(RegionPreparationError::UnsupportedCrossRegionDependency)
     ));
 }
+
+#[test]
+fn a_third_lane_requires_a_real_serialized_receiver() {
+    for profile in [
+        RegionProfile::PureValues,
+        RegionProfile::SerializedPresentation,
+    ] {
+        let (plan, mut lanes) = input();
+        lanes.push(input().1.pop().unwrap());
+        for lane in &mut lanes {
+            lane.placements.clear();
+        }
+        lanes[2].region_id = "third".into();
+        assert_eq!(
+            derive_partitioned_execution(plan, lanes, profile).unwrap_err(),
+            RegionPlanningError::UnsupportedPlan
+        );
+    }
+}

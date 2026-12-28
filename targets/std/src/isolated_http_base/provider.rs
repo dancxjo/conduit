@@ -104,6 +104,13 @@ fn exchange(
     claim: &BaseOperationClaim,
     encoded: &[u8],
 ) -> Result<(), String> {
+    if bootstrap.read_only.is_some()
+        && usize::try_from(claim.parameter_bytes).ok() != Some(encoded.len())
+    {
+        return write(&ResponseFrame::Refused {
+            reason: "read-only:parameter-extent-mismatch".into(),
+        });
+    }
     let lease = match table.authorize(handle, claim) {
         Ok(lease) => lease,
         Err(refusal) => {
@@ -129,8 +136,23 @@ fn exchange(
             reason: "endpoint:wrong-authority".into(),
         });
     }
-    let wire = crate::hosted_http::wire::encode_request(&request)
-        .map_err(|failure| format!("encode exact HTTP request: {failure:?}"))?;
+    if let Some(route) = &bootstrap.read_only {
+        if route
+            .validate_request(&bootstrap.expected_authority, &request)
+            .is_err()
+        {
+            table.complete(handle, lease, 0).map_err(capability_error)?;
+            return write(&ResponseFrame::Refused {
+                reason: "read-only:wrong-method-path-headers-or-body".into(),
+            });
+        }
+    }
+    let wire = if bootstrap.read_only.is_some() {
+        crate::hosted_http::wire::encode_read_only_get(&request)
+    } else {
+        crate::hosted_http::wire::encode_request(&request)
+    }
+    .map_err(|failure| format!("encode exact HTTP request: {failure:?}"))?;
     stream.write_all(&wire).map_err(io_error)?;
     stream.flush().map_err(io_error)?;
     let response = crate::hosted_http::wire::read_response(stream, request.transaction_id.clone())
@@ -154,6 +176,24 @@ fn validate_bootstrap(bootstrap: &HttpBootstrap) -> Result<(), String> {
             > conduit_web::HTTP_MAXIMUM_ENCODED_RESPONSE_BYTES
     {
         return Err("HTTP Base bootstrap exceeds the exact profile".into());
+    }
+    let scope = &bootstrap.issue.scope;
+    let expected = if let Some(route) = &bootstrap.read_only {
+        route.envelope(
+            scope,
+            &bootstrap.expected_authority,
+            bootstrap.expected_endpoint,
+        )?
+    } else {
+        conduit_core::CapabilityEnvelopeId::from(format!(
+            "http/exact-endpoint/{}/max-{}/{}",
+            scope.resource_generation_id.0,
+            scope.maximum_parameter_bytes,
+            scope.maximum_result_bytes
+        ))
+    };
+    if scope.envelope_id != expected || bootstrap.issue.authority.envelope_id != expected {
+        return Err("HTTP Base bootstrap has a different selected envelope".into());
     }
     Ok(())
 }

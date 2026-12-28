@@ -144,7 +144,9 @@ fn eligible_fragment(
     if !verify_plan(plan) {
         return Err(InvalidPlan);
     }
-    if !matches!(lanes, 1 | 2 | 4) || !plan.activations.is_empty() {
+    // A third lane is only legal as the dedicated receiver of a
+    // presentation partition. Manual or pure three-way cuts stay refused.
+    if !(matches!(lanes, 1 | 2 | 4) || (present && lanes == 3)) || !plan.activations.is_empty() {
         return Err(UnsupportedPlan);
     }
     let [fragment] = plan.fragments.as_slice() else {

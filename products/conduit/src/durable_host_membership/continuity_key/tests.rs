@@ -585,3 +585,22 @@ fn returned_credential_substitution_refuses_without_touching_retained_binding() 
 
 #[path = "tests/joined_boot.rs"]
 mod joined_boot;
+
+#[test]
+fn exact_completion_settles_only_its_own_committed_pending_proof() {
+    let f = fixture();
+    let proof = f.root.join("body/pending-join.json");
+    let pending = fs::read(&proof).unwrap();
+    complete(&f).unwrap();
+    let selector = f.root.join("installation.json");
+    let before = fs::read(&selector).unwrap();
+    fs::write(&proof, &pending).unwrap();
+    let mut changed = f.receipt.clone();
+    changed.credential.issued_at_millis += 1;
+    assert!(durable_host::membership::complete_body_join_document(changed, &f.root, true).is_err());
+    assert_eq!(fs::read(&proof).unwrap(), pending);
+    complete(&f).unwrap();
+    assert!(!proof.exists());
+    assert!(complete(&f).is_err());
+    assert_eq!(fs::read(selector).unwrap(), before);
+}

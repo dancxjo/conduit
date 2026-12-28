@@ -10,13 +10,17 @@ use serde::{Deserialize, Serialize};
 mod adversarial;
 mod host;
 mod provider;
+mod read_only;
 
+#[cfg(feature = "isolated-base-proof")]
+pub use adversarial::run_adversarial_read_only_http_proof;
 pub use adversarial::{run_adversarial_http_proof, AdversarialHttpReport};
 pub use host::{
     isolated_http_client_offer, IsolatedHttpBaseConfig, IsolatedHttpBaseInspection,
     IsolatedHttpExchangeReceipt, IsolatedHttpHost,
 };
 pub use provider::provider_main;
+pub use read_only::{ReadOnlyHttpRoute, ReadOnlyHttpSelection};
 
 pub const ISOLATED_HTTP_IMPLEMENTATION: &str = "std/isolated-http-client-http1";
 pub const ISOLATED_HTTP_PROFILE: &str = "std/http1-exact-endpoint-process-isolated";
@@ -33,6 +37,8 @@ pub struct HttpBootstrap {
     pub issue: CapabilityIssueRequest,
     pub expected_authority: String,
     pub expected_endpoint: std::net::SocketAddr,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_only: Option<ReadOnlyHttpRoute>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

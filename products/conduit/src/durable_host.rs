@@ -14,6 +14,7 @@ use std::{
 #[path = "body_owner/mod.rs"]
 pub(crate) mod owner;
 pub(crate) use owner::run as run_body_owner;
+pub(crate) mod claim;
 #[path = "body_owner/lock.rs"]
 mod owner_lock;
 #[cfg(unix)]
@@ -177,6 +178,30 @@ pub(crate) fn dispatch(command: HostServiceCommand) -> Result<(), String> {
             state_dir,
             member_status,
         } => member_review::run(&state_dir, &member_status),
+        #[cfg(target_os = "linux")]
+        HostServiceCommand::ReleaseMember {
+            state_dir,
+            owner_state_dir,
+            owner_review,
+            next_body,
+            next_owner_state_dir,
+            confirm_restarts_fenced,
+            authorize_revoke,
+            authorize_release,
+            resume,
+        } => {
+            if !(confirm_restarts_fenced && authorize_revoke && authorize_release) {
+                return Err("member release requires --authorize-revoke, --authorize-release and --confirm-restarts-fenced".into());
+            }
+            member_review::release::run(
+                &state_dir,
+                &owner_state_dir,
+                &owner_review,
+                &next_body,
+                &next_owner_state_dir,
+                resume,
+            )
+        }
         #[cfg(target_os = "linux")]
         HostServiceCommand::StopMember {
             state_dir,
@@ -365,6 +390,7 @@ fn install_with_selection(
 fn own_body(evidence_path: &Path, state_dir: &Path) -> Result<(), String> {
     let _host_ownership = owner_lock::acquire(state_dir)?;
     let _body_ownership = owner_lock::body(state_dir)?;
+    let _claim = claim::birth(state_dir)?;
     let evidence_bytes = bounded_read(evidence_path, 2 * 1024 * 1024)?;
     let evidence: conduit_body::BodyBiographyEvidence = serde_json::from_slice(&evidence_bytes)
         .map_err(|error| format!("Body biography evidence: {error}"))?;
@@ -384,6 +410,10 @@ fn own_body(evidence_path: &Path, state_dir: &Path) -> Result<(), String> {
                 evidence.body_id.as_str()
             ));
         }
+        if digest(&evidence_bytes) != current.biography_sha256 {
+            return Err("cannot replace retained owner history with another biography".into());
+        }
+        return Ok(());
     }
     let body_dir = state_dir.join("body");
     fs::create_dir_all(&body_dir)

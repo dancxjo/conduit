@@ -23,6 +23,9 @@ pub(super) struct Owner {
     committed: usize,
 }
 impl Owner {
+    pub(super) fn received_request(&self) -> bool {
+        self.slots.iter().any(|slot| slot.request.is_some())
+    }
     pub(super) fn acknowledged(&self) -> usize {
         self.committed
     }
@@ -36,19 +39,26 @@ impl Owner {
     }
 }
 impl RegionPresentation for Owner {
-    fn prepare(&mut self, plan: &Plan, mailbox: usize) -> Result<usize, String> {
-        if self.host.is_some() || mailbox < CORD_BYTES as usize {
+    fn prepare(&mut self, plan: &Plan, service: RegionServiceConfig) -> Result<usize, String> {
+        if self.host.is_some() || service.transfer_bytes < CORD_BYTES {
             return Err("requires an unused Face owner and a full Value mailbox".into());
         }
         let [part] = plan.fragments.as_slice() else {
             return Err("Face owner requires one local fragment".into());
         };
+        // Lower only against the actual initialized service. Never infer
+        // capacity from an incoming Plan or the number of Face slots.
+        if !(1..=4).contains(&service.lanes)
+            || part.execution_regions.len() != usize::from(service.lanes)
+        {
+            return Err("presentation requires the exact worker cohort".into());
+        }
         let prepared = PreparedExecutionRegions::prepare(
             plan,
             &part.fragment_id,
             ExecutionRegionLimits {
-                maximum_regions: 2,
-                maximum_lanes: 2,
+                maximum_regions: usize::from(service.lanes),
+                maximum_lanes: u32::from(service.lanes),
                 maximum_nodes: 12,
                 maximum_cords: 8,
             },
@@ -98,7 +108,19 @@ impl RegionPresentation for Owner {
         if self.complete() {
             return Ok(());
         }
-        if let Some(r) = receiver.take(&mut self.scratch)? {
+        #[cfg(test)]
+        let pending = if SHORT.get() {
+            match receiver.take(&mut []) {
+                Ok(None) => None,
+                Err(Error::BufferTooSmall) => receiver.take(&mut self.scratch)?,
+                other => panic!("unexpected short presentation reply: {other:?}"),
+            }
+        } else {
+            receiver.take(&mut self.scratch)?
+        };
+        #[cfg(not(test))]
+        let pending = receiver.take(&mut self.scratch)?;
+        if let Some(r) = pending {
             let slot = self
                 .slots
                 .iter_mut()
@@ -132,6 +154,10 @@ impl RegionPresentation for Owner {
             }
             receiver.complete(r)?;
             self.committed += 1;
+            #[cfg(test)]
+            if let Some((control, id)) = STOP_AFTER_FIRST.take() {
+                control.request_stop(id).unwrap();
+            }
         }
         Ok(())
     }
@@ -139,6 +165,8 @@ impl RegionPresentation for Owner {
 
 #[cfg(test)]
 std::thread_local! {
+    pub(super) static SHORT:std::cell::Cell<bool>=const {std::cell::Cell::new(false)};
+    pub(super) static STOP_AFTER_FIRST:std::cell::Cell<Option<(RunControl,crate::RunControlRequestId)>>=const{std::cell::Cell::new(None)};
     static FAIL_ACK_AT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
 

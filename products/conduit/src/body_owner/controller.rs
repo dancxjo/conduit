@@ -65,6 +65,9 @@ mod direct_spoken_route;
 mod member_carrier;
 #[path = "member_leave.rs"]
 mod member_leave;
+#[cfg(target_os = "linux")]
+#[path = "member_release.rs"]
+mod member_release;
 #[path = "member_return.rs"]
 mod member_return;
 #[path = "planning.rs"]

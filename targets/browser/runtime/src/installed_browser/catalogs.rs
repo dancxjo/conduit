@@ -79,6 +79,7 @@ fn build_common_catalogs() -> Result<InstalledCatalogs, String> {
     conduit_data::install_measurement_plot_catalog(&mut startup, &mut profile)?;
     conduit_data::install_measurement_plot_source_catalog(&mut startup, &mut profile)?;
     conduit_data::install_measurement_observation_catalog(&mut startup, &mut profile)?;
+    super::measurement_authoring::install_catalogs(&mut startup, &mut profile)?;
     conduit_little_seismograph_fixture::install_little_seismograph_fixture_catalog(
         &mut startup,
         &mut profile,

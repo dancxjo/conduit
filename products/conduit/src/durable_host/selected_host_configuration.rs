@@ -391,7 +391,11 @@ pub(super) fn configure_with_residence(
         super::owner::recover_retained_state(state_dir)?;
     }
     let path = state_dir.join("installation.json");
+    let _claim = owner_lock::claim(state_dir)?;
     let mut installation = installation_read::read_for_configuration_change(&path)?;
+    if installation.schema != super::INSTALL_SCHEMA {
+        return Err("complete reserved Join before configuration".into());
+    }
     let selection = if let Some(path) = source {
         if !path
             .file_name()

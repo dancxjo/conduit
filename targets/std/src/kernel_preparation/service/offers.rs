@@ -20,7 +20,7 @@ impl RegionServiceConfig {
         }
     }
     pub(super) fn validate(self) -> Result<(), String> {
-        if !matches!(self.lanes, 1 | 2 | 4)
+        if !(1..=4).contains(&self.lanes)
             || !(2 * 1024 * 1024..=16 * 1024 * 1024).contains(&self.stack_bytes)
             || !self.stack_bytes.is_multiple_of(4096)
             || !(1..=512 * 1024).contains(&self.transfer_bytes)

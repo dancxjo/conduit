@@ -80,6 +80,9 @@ pub(super) fn install_configured_with_todo(
         restrict_directory(state_dir)?;
     }
     let state_dir = arm_state.as_deref().unwrap_or(state_dir);
+    let _claim = owner_lock::claim(state_dir)?;
+    #[cfg(target_os = "linux")]
+    super::member_review::release::no_pending(state_dir)?;
     let _arm_locks = if let Some(arm) = &arm {
         let locks = (
             owner_lock::acquire(state_dir)?,
@@ -102,6 +105,12 @@ pub(super) fn install_configured_with_todo(
     } else {
         None
     };
+    if existing
+        .as_ref()
+        .is_some_and(|i| i.schema != INSTALL_SCHEMA)
+    {
+        return Err("complete reserved Join before changing the release".into());
+    }
     if let (Some(arm), Some(prior)) = (&arm, &existing) {
         arm.predecessor(state_dir, prior)?;
     }

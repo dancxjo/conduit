@@ -735,6 +735,13 @@ use request::Request;
 #[serde(tag = "kind", rename_all = "kebab-case")]
 enum Response {
     #[cfg(target_os = "linux")]
+    MemberWithdrawal {
+        protocol: u16,
+        request_sha256: String,
+        revoked: bool,
+        revision: u64,
+    },
+    #[cfg(target_os = "linux")]
     MemberStopAccepted {
         protocol: u16,
         boot_id: conduit_core::BootId,
@@ -2141,6 +2148,7 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
             ..
         } if protocol == PROTOCOL => {
             let result = create_join(
+                runtime.birth_root.as_deref(),
                 &truth,
                 &expected_boot_id,
                 expected_offer_generation,
@@ -2271,6 +2279,7 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
 }
 
 fn create_join(
+    root: Option<&Path>,
     truth: &DurableHostTruth,
     expected_boot_id: &str,
     expected_offer_generation: u64,
@@ -2287,20 +2296,31 @@ fn create_join(
     let secret: [u8; 32] = secret
         .try_into()
         .map_err(|_| "invitation-secret".to_string())?;
-    let secret = SpawnInvitationSecret::from_csprng_bytes(secret)
-        .map_err(|_| "invitation-secret".to_string())?;
-    let transcript = claim.signing_transcript(
-        &truth.advertisement.host_id,
-        &truth.advertisement.boot_id,
-        truth.advertisement.offer_generation,
-    );
+    let signature = if let Some(root) = root {
+        crate::durable_host::claim::rendezvous(
+            root,
+            claim.clone(),
+            secret,
+            truth.advertisement.clone(),
+        )?
+    } else {
+        let secret =
+            SpawnInvitationSecret::from_csprng_bytes(secret).map_err(|_| "invitation-secret")?;
+        secret
+            .sign(&claim.signing_transcript(
+                &truth.advertisement.host_id,
+                &truth.advertisement.boot_id,
+                truth.advertisement.offer_generation,
+            ))
+            .to_vec()
+    };
     Ok(Response::Join {
         protocol: PROTOCOL,
         advertisement: truth.advertisement.clone(),
         invitation_id: claim.invitation_id.as_str().into(),
         body_id: claim.body_id.as_str().into(),
         nonce: claim.nonce,
-        signature: secret.sign(&transcript).to_vec(),
+        signature,
         observed_at_millis: now,
     })
 }

@@ -8,7 +8,7 @@ pub(super) static FACTORY: BackFactory = BackFactory {
     prepare,
 };
 
-fn validate(gear: &PlannedGear) -> Result<(StructuredInfoType, u32), String> {
+fn validate(gear: &PlannedGear) -> Result<(StructuredInfoType, CheckedValueContract), String> {
     let [configuration] = gear.configuration.as_slice() else {
         return Err("singleton needs one exact schema".into());
     };
@@ -38,14 +38,14 @@ fn validate(gear: &PlannedGear) -> Result<(StructuredInfoType, u32), String> {
     {
         return Err("singleton differs from its selected realization".into());
     }
-    Ok((schema, input.contract.maximum_bytes))
+    Ok((schema, input.contract.clone()))
 }
 fn budget(gear: &PlannedGear) -> Result<BackBudget, String> {
-    let (_, maximum) = validate(gear)?;
+    let (_, contract) = validate(gear)?;
     Ok(BackBudget {
         value_items: 0,
         value_bytes: 0,
-        maximum_value_bytes: maximum,
+        maximum_value_bytes: contract.maximum_bytes,
         host_requests: 0,
         sign_items: 16,
     })
@@ -54,8 +54,8 @@ fn prepare(
     gear: &PlannedGear,
     _: &mut conduit_kernel::HostedValueStore,
 ) -> Result<InstalledBack, String> {
-    let (schema, maximum) = validate(gear)?;
-    let operation = conduit_composite::FlowSingletonBack::prepare(&schema, maximum)
+    let (schema, contract) = validate(gear)?;
+    let operation = conduit_composite::FlowSingletonBack::prepare_for_contract(&schema, &contract)
         .map_err(|error| format!("prepare singleton: {error:?}"))?;
     Ok(InstalledBack::FlowSingleton(Box::new(operation)))
 }

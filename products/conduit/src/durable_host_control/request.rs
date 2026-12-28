@@ -9,6 +9,12 @@ pub(super) enum Request {
         token: Vec<u8>,
     },
     #[cfg(target_os = "linux")]
+    RevokeMember {
+        protocol: u16,
+        token: Vec<u8>,
+        command: Box<crate::durable_host::member_review::release::Withdrawal>,
+    },
+    #[cfg(target_os = "linux")]
     StopMember {
         protocol: u16,
         token: Vec<u8>,

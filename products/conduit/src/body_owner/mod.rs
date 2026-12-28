@@ -330,6 +330,11 @@ pub(crate) fn run(source: &Path, directory: &Path, name: &str) -> Result<(), Str
         checked.expanded.checked_plot_id.clone(),
     );
     let retained = state::load(&root)?;
+    let claim = if retained.is_none() {
+        Some(super::claim::birth(&root)?)
+    } else {
+        None
+    };
     let (mut status, runtime) = if checked.expanded.name == "thermostat/main" {
         let thermostat = scoped_thermostat_initial(&checked)?;
         super::prepare_runtime_with_scans(
@@ -358,6 +363,7 @@ pub(crate) fn run(source: &Path, directory: &Path, name: &str) -> Result<(), Str
         owner.set_resident_plot_name(&checked)?;
         owner.restore_execution(&root)?;
         owner.persist(&root)?;
+        drop(claim);
         status.body_id =
             super::current_body_id(&super::read_installation(&root.join("installation.json"))?)
                 .map(str::to_owned);
