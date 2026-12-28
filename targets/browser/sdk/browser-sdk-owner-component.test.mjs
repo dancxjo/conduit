@@ -124,14 +124,16 @@ test('an already advertised Host refuses a late component installation', async t
 });
 
 // A reviewed root is a closed choice; the receipt remains exact WASM bytes.
-test('required-item selection preserves the canonical Show integers and rejects invented roots', () => {
+test('registered required-item and required-pair preserve canonical Show integers and reject invented roots', () => {
   const show = '{"revision":18446744073709551615}';
   const options = { requestId: 'browser-component:1', request: {}, showBytes: encoder.encode(show),
     look: 'compact', recipe: 'required-item' };
-  const frame = new TextDecoder().decode(checkedComponentMaskRequestFrame(options));
-  assert.match(frame, /"recipe":"required-item"/);
-  assert.ok(frame.endsWith('"show":' + show + '}'));
-  for (const recipe of ['requireditem', 'required-item/forged', '__proto__']) {
+  for (const recipe of ['required-item', 'required-pair']) {
+    const frame = new TextDecoder().decode(checkedComponentMaskRequestFrame({ ...options, recipe }));
+    assert.equal(JSON.parse(frame).recipe, recipe);
+    assert.ok(frame.endsWith('"show":' + show + '}'));
+  }
+  for (const recipe of ['requireditem', 'required-item/forged', 'required-pair/forged', '__proto__']) {
     assert.throws(() => checkedComponentMaskRequestFrame({ ...options, recipe }), /finite fields/);
   }
 });

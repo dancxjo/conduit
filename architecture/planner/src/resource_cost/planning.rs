@@ -93,6 +93,16 @@ pub fn plan_selected_realizations_with_costs<'a>(
             ));
         }
     }
+    // Resolve all consuming Cords before the first greedy decision. Otherwise
+    // a later hard requirement can invalidate the winner only at Plan sealing,
+    // after both the forecast comparison and tentative resource consumption.
+    let demands =
+        crate::resolve_numerical_consumers(&plot.gears, &plot.connections).map_err(|error| {
+            CostPlanningError::Planning {
+                error: Box::new(error),
+                decisions: Vec::new(),
+            }
+        })?;
     let mut remaining = inputs
         .observations
         .iter()
@@ -124,7 +134,7 @@ pub fn plan_selected_realizations_with_costs<'a>(
             })
             .collect::<Result<Vec<_>, _>>()
             .map_err(CostPlanningError::Input)?;
-        let decision = match select_realization_with_costs(
+        let decision = match super::selection::select_candidates(
             operation.demand,
             CostSelectionInputs {
                 hosts: inputs.hosts,
@@ -138,6 +148,8 @@ pub fn plan_selected_realizations_with_costs<'a>(
                 unavailable: operation.unavailable,
             },
             work,
+            None,
+            demands.get(&gear.gear_id),
         ) {
             Ok(decision) => decision,
             Err(error) => {
