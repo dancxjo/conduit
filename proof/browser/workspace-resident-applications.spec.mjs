@@ -416,6 +416,8 @@ test('Add Quantity checks one editable draft change and preserves it across Wake
   const control = name => page.getByRole('button', {name, exact:true});
   await page.getByRole('checkbox', {name:'Startup Chime', exact:true}).uncheck();
   await page.getByRole('checkbox', {name:'Patchbay', exact:true}).check();
+  // Exercise a wrapping toolbar on the phone independently of the random Birth name.
+  await page.getByLabel('Friendly Body name', {exact:true}).fill('Temperature and Humidity Workshop');
   await control('Birth Body').click();
   const board = visiblePlotOutput(page).getByRole('region', {name:'Patchbay workbench'});
   const press = name => board.getByRole('button', {name, exact:true}).click();
@@ -501,6 +503,21 @@ test('Add Quantity checks one editable draft change and preserves it across Wake
   expect((await current(page)).initial_plots).toEqual(active.initial_plots);
 
   await press('Close');
+  // The second Gear can extend past the clipped canvas. Pan in the empty
+  // right gutter, keeping the Quantity at its original touch size.
+  const canvas = board.locator('.pb-area');
+  const {width, height} = await canvas.boundingBox();
+  await canvas.dragTo(canvas, {
+    sourcePosition:{x:width-16, y:height*.75},
+    targetPosition:{x:width-16, y:height*.25},
+  });
+  const amount = board.getByRole('button', {name:'20 °C', exact:true});
+  await expect(amount).toBeInViewport({ratio:1});
+  expect(await amount.evaluate(button => {
+    const {x, y, width, height} = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(x+width/2, y+height/2));
+  })).toBe(true);
+  await testInfo.attach('panned-quantity', {body:await page.screenshot(), contentType:'image/png'});
   await press('20 °C');
   await expect(field('Value')).toHaveValue('20');
   await expect(field('Unit')).toHaveValue('°C');
