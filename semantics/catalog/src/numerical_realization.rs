@@ -21,27 +21,12 @@ pub const NUMERICAL_REQUEST_MAX_BYTES: u32 = 8192;
 pub const NUMERICAL_RESULT_MAX_BYTES: u32 = 8192;
 pub const NUMERICAL_TYPES_SOURCE: &str = include_str!("../numerical/types.conduit");
 pub const NUMERICAL_DEMAND_TYPES_SOURCE: &str = include_str!("../numerical/demand-types.conduit");
-fn types() -> Vec<conduit_plot::CheckedNativeType> {
-    conduit_plot::check_syntax_document(
-        &conduit_plot::parse_syntax_document(NUMERICAL_TYPES_SOURCE),
-        &StartupCatalog::new(),
-    )
-    .expect("reviewed finite numerical Types")
-    .native_types
-}
-fn named(name: &str) -> StructuredInfoType {
-    types()
-        .into_iter()
-        .find(|ty| ty.name == name)
-        .expect("reviewed numerical Type name")
-        .value_type
-}
-pub fn numerical_request_type() -> StructuredInfoType {
-    named("NumericalRequest")
-}
-pub fn numerical_result_type() -> StructuredInfoType {
-    named("NumericalResult")
-}
+mod embedded;
+use embedded::{named, types};
+pub use embedded::{
+    numerical_demand_type, numerical_face_semantic_contract, numerical_realize_semantic_contract,
+    numerical_request_type, numerical_result_type,
+};
 fn math(ty: StructuredInfoType, value: &MathematicalValue) -> Result<StructuredInfoValue, String> {
     let mut bytes = vec![0; MATHEMATICAL_VALUE_MAX_ENCODED_BYTES];
     let length = value
@@ -152,57 +137,7 @@ pub fn numerical_realize_legacy_semantic_contract() -> Kind {
         },
     }
 }
-fn check_numerical_demand_types() -> Result<conduit_plot::CheckedSyntaxDocument, String> {
-    conduit_plot::check_syntax_document(
-        &conduit_plot::parse_syntax_document(NUMERICAL_DEMAND_TYPES_SOURCE),
-        &StartupCatalog::new(),
-    )
-    .map_err(|why| format!("numeric demand Types: {why:?}"))
-}
-#[cfg(feature = "hosted-numerical-catalog-cache")]
-fn hosted_numerical_demand_types() -> Result<&'static conduit_plot::CheckedSyntaxDocument, String> {
-    // Only compiler-checked immutable built-in Source, never a user document,
-    // offer, Source expansion, policy result, Host authority or live state.
-    static CHECKED: std::sync::OnceLock<Result<conduit_plot::CheckedSyntaxDocument, String>> =
-        std::sync::OnceLock::new();
-    CHECKED
-        .get_or_init(check_numerical_demand_types)
-        .as_ref()
-        .map_err(Clone::clone)
-}
-pub fn numerical_demand_type() -> StructuredInfoType {
-    #[cfg(feature = "hosted-numerical-catalog-cache")]
-    let document = hosted_numerical_demand_types().expect("reviewed finite numerical demand Types");
-    #[cfg(not(feature = "hosted-numerical-catalog-cache"))]
-    let document = check_numerical_demand_types().expect("reviewed finite numerical demand Types");
-    document
-        .native_types
-        .iter()
-        .find(|ty| ty.name == "NumericalDemand")
-        .expect("reviewed numerical demand Type name")
-        .value_type
-        .clone()
-}
-#[cfg(all(test, feature = "hosted-numerical-catalog-cache"))]
-mod hosted_numerical_demand_tests {
-    use super::*;
-    #[test]
-    fn immutable_checked_demand_cache_preserves_direct_source_and_type_laws() {
-        let direct = check_numerical_demand_types().unwrap();
-        let cached = hosted_numerical_demand_types().unwrap();
-        assert_eq!(cached, &direct);
-        let ty = direct
-            .native_types
-            .iter()
-            .find(|ty| ty.name == "NumericalDemand")
-            .unwrap();
-        assert_eq!(numerical_demand_type(), ty.value_type);
-        let mut detached = cached.clone();
-        detached.native_types.clear();
-        assert_eq!(hosted_numerical_demand_types().unwrap(), &direct);
-    }
-}
-pub fn numerical_realize_semantic_contract() -> Kind {
+fn build_realize() -> Kind {
     let mut kind = numerical_realize_legacy_semantic_contract();
     kind.kind_contract_revision = NUMERICAL_REALIZE_REVISION.into();
     add_numerical_demand(&mut kind, numerical_realization_profile());
@@ -317,7 +252,7 @@ pub fn numerical_realize_configuration(
         .map_err(|why| format!("numeric demand: {why:?}"))?;
     Ok((request, demand))
 }
-pub fn numerical_face_semantic_contract() -> Kind {
+fn build_face() -> Kind {
     let mut kind =
         crate::structured_face_semantic_contract("NumericalResult", &numerical_result_type());
     kind.kind_id = kind_id(NUMERICAL_FACE_KIND);
@@ -340,7 +275,7 @@ pub fn numerical_face_demand_configuration(
     let ConfigurationValue::Structured(value) = &entry.value else {
         return Err("numerical consuming Face demand must be typed".into());
     };
-    if value.profile() != numerical_demand_type().profile().unwrap().value_kind() {
+    if value.profile() != &embedded::demand_profile() {
         return Err("numerical consuming Face demand Type mismatch".into());
     }
     NumericalDemandPolicy::from_configuration(value, work)
@@ -350,28 +285,7 @@ pub fn install_numerical_catalogs(
     startup: &mut StartupCatalog,
     profile: &mut ProfileCatalog,
 ) -> Result<(), String> {
-    let document = conduit_plot::check_syntax_document(
-        &conduit_plot::parse_syntax_document(NUMERICAL_TYPES_SOURCE),
-        &StartupCatalog::new(),
-    )
-    .map_err(|why| format!("numeric Types: {why:?}"))?;
-    #[cfg(feature = "hosted-numerical-catalog-cache")]
-    let demand_document = hosted_numerical_demand_types()?;
-    #[cfg(not(feature = "hosted-numerical-catalog-cache"))]
-    let owned_demand_document = check_numerical_demand_types()?;
-    #[cfg(not(feature = "hosted-numerical-catalog-cache"))]
-    let demand_document = &owned_demand_document;
-    for checked in [&document, demand_document] {
-        for ty in &checked.native_types {
-            if let Some(witness) = checked.native_law_witness(&ty.name) {
-                startup.insert_native_law_witness(&ty.name, witness)?;
-            } else {
-                // A Type without recoverable custody remains a shape, not
-                // authority to select an evaluator requiring its Native laws.
-                startup.insert_structured_type(&ty.name, ty.value_type.clone())?;
-            }
-        }
-    }
+    embedded::install_types(startup)?;
     let presenter = numerical_face_semantic_contract();
     let mut parameters = crate::data_label_startup_signature();
     parameters.push(demand_startup_signature());

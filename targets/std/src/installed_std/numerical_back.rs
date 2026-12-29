@@ -37,30 +37,13 @@ fn hex(bytes: &[u8]) -> String {
     }
     out
 }
-fn offer(prepared: &PreparedNumericalRealization) -> Result<CapabilityOffer, String> {
-    let implementation = match prepared.algorithm() {
-        NumericalAlgorithm::ExactRational => EXACT,
-        NumericalAlgorithm::OutwardI64 => INTEGER,
-        NumericalAlgorithm::Binary64 {
-            rounding: Binary64Rounding::NearestTiesEven,
-        } => FLOAT,
-        NumericalAlgorithm::EnclosedBinary64 {
-            rounding: Binary64Rounding::NearestTiesEven,
-        } => ENCLOSED,
-        _ => return Err("std numerical rounding strategy is not installed".into()),
-    };
-    let property = prepared
-        .property()
-        .map_err(|why| format!("numeric certificate: {why:?}"))?;
-    let source_identity = hex(&semantic_digest(
-        "numeric/prepared-std-offer@1",
-        property.canonical_value(),
-    ));
-    let artifact = hex(&semantic_digest(
+fn compiled_artifact() -> String {
+    hex(&semantic_digest(
         "numeric/compiled-std-back@1",
         concat!(
             include_str!("numerical_back.rs"),
             include_str!("../../../../semantics/catalog/src/numerical_realization.rs"),
+            include_str!("../../../../semantics/catalog/src/numerical_realization/embedded.rs"),
             include_str!("../../../../semantics/catalog/src/numerical_realization_back.rs"),
             include_str!("../../../../semantics/catalog/numerical/types.conduit"),
             include_str!("../../../../semantics/catalog/numerical/demand-types.conduit"),
@@ -96,7 +79,32 @@ fn offer(prepared: &PreparedNumericalRealization) -> Result<CapabilityOffer, Str
             include_str!("../../../../architecture/core/src/exact_numeric/rational.rs")
         )
         .as_bytes(),
+    ))
+}
+
+fn offer(prepared: &PreparedNumericalRealization) -> Result<CapabilityOffer, String> {
+    let implementation = match prepared.algorithm() {
+        NumericalAlgorithm::ExactRational => EXACT,
+        NumericalAlgorithm::OutwardI64 => INTEGER,
+        NumericalAlgorithm::Binary64 {
+            rounding: Binary64Rounding::NearestTiesEven,
+        } => FLOAT,
+        NumericalAlgorithm::EnclosedBinary64 {
+            rounding: Binary64Rounding::NearestTiesEven,
+        } => ENCLOSED,
+        _ => return Err("std numerical rounding strategy is not installed".into()),
+    };
+    let property = prepared
+        .property()
+        .map_err(|why| format!("numeric certificate: {why:?}"))?;
+    let source_identity = hex(&semantic_digest(
+        "numeric/prepared-std-offer@1",
+        property.canonical_value(),
     ));
+    // These bytes describe this compiled strategy, independently of every
+    // request, caller, admission and current Host generation.
+    static ARTIFACT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let artifact = ARTIFACT.get_or_init(compiled_artifact);
     let mut offer = BackOfferBuilder::new(
         conduit_semantic_catalog::numerical_realize_semantic_contract(),
         Back {
@@ -298,3 +306,9 @@ fn prepare(gear: &PlannedGear, _: &mut HostedValueStore) -> Result<InstalledBack
 #[cfg(test)]
 #[path = "numerical_back_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod routed_cost_tests;
+
+#[cfg(all(test, unix))]
+mod cost_tests;
