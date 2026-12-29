@@ -74,44 +74,87 @@ fn changed_pulse_cannot_run_the_fixed_transport_sequence() {
 }
 
 #[test]
+fn installed_local_signal_demo_presents_all_sixteen_values_and_completes() {
+    assert_local_signals("canonical", ORIGINAL, 16, false);
+}
+
+#[test]
 fn local_changed_pulse_preserves_order_and_completed_sign() {
-    let dir = Scratch::new("local");
-    let output = dir.run(CHANGED).output().unwrap();
+    assert_local_signals("local", CHANGED, 3, true);
+}
+
+fn assert_local_signals(case: &str, source: &str, count: usize, first: bool) {
+    let dir = Scratch::new(case);
+    let output = dir.run(source).output().unwrap();
     assert!(
         output.status.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
     let stdout = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(
-        stdout
-            .lines()
-            .filter(|s| s.starts_with("signal "))
-            .collect::<Vec<_>>(),
-        ["signal 0 on", "signal 1 off", "signal 2 on"]
-    );
+    let expected = |i: usize| first ^ (i % 2 == 1);
+    let lines: Vec<_> = stdout
+        .lines()
+        .filter(|s| s.starts_with("signal "))
+        .collect();
+    assert_eq!(lines.len(), count);
+    for (i, line) in lines.iter().enumerate() {
+        let state = if expected(i) { "on" } else { "off" };
+        assert_eq!(*line, format!("signal {i} {state}"));
+    }
+
+    let mut play = None;
     let mut signs = Vec::new();
     for entry in fs::read_dir(dir.0.join("artifacts")).unwrap() {
         let entry = entry.unwrap();
-        if entry.file_name().to_string_lossy().starts_with("sign-") {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with("sign-") {
+            // Exercise the public envelope and identity validator on every Sign.
+            let checked = Command::new(env!("CARGO_BIN_EXE_conduit"))
+                .arg("inspect")
+                .arg(entry.path())
+                .current_dir(&dir.0)
+                .output()
+                .unwrap();
+            assert!(
+                checked.status.success(),
+                "{}",
+                String::from_utf8_lossy(&checked.stderr)
+            );
             let doc: serde_json::Value =
                 serde_json::from_slice(&fs::read(entry.path()).unwrap()).unwrap();
             signs.push((doc["identity"]["sequence"].as_u64().unwrap(), doc));
+        } else if name.starts_with("play-") {
+            assert!(play.is_none());
+            play = Some(
+                serde_json::from_slice::<serde_json::Value>(&fs::read(entry.path()).unwrap())
+                    .unwrap(),
+            );
         }
     }
+    let play = play.expect("one retained local Play");
+    assert_eq!(
+        play["plan"]["source_document_id"],
+        conduit_plot::canonical_source_document_id(source).as_str()
+    );
+    assert_eq!(play["plan"]["fragments"].as_array().unwrap().len(), 1);
+    assert_eq!(play["play"]["terminal_disposition"], "Completed");
     signs.sort_by_key(|(seq, _)| *seq);
-    assert_eq!(signs.len(), 4);
+    assert_eq!(signs.len(), count + 1);
     for (i, (sequence, doc)) in signs.iter().enumerate() {
         assert_eq!(*sequence, i as u64);
-        assert_eq!(doc["play"]["identity"], signs[0].1["play"]["identity"]);
+        assert_eq!(doc["play"], play);
         let kind = &doc["sign"]["kind"];
-        if i == 3 {
+        if i == count {
             assert_eq!(kind["PlanTerminal"]["disposition"], "Completed");
         } else {
-            let value = &kind["ValuePresented"]["value"];
+            let presented = &kind["ValuePresented"];
+            assert_eq!(presented["label"], "Signal");
+            let value = &presented["value"];
             assert_eq!(value["value_kind"], "value/signal");
             let mut bytes = sequence.to_le_bytes().to_vec();
-            bytes.push(u8::from(i != 1));
+            bytes.push(u8::from(expected(i)));
             assert_eq!(value["encoded"], serde_json::json!(bytes));
         }
     }
