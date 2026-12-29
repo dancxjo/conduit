@@ -20,7 +20,6 @@ impl ProductExecutionContext {
             vec![ProductRuntime::std(host)],
             vec![BaseImplementationId::from("conduit.base/local@1")],
             Vec::new(),
-            Vec::new(),
         )
     }
 }

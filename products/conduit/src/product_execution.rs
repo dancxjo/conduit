@@ -36,9 +36,21 @@ pub(crate) enum ProductRuntime {
     Std(Box<StdHost>),
 }
 
-pub(crate) trait ProductLineRuntime {
-    fn supports(&self, plan: &Plan) -> bool;
-    fn execute(&mut self, plan: &Plan, output: &mut dyn Write) -> Result<Vec<Observation>, String>;
+/// A Line offer establishes transport eligibility only. This executor has
+/// local fragment drivers, but no driver for coordinated remote Plays.
+pub(crate) fn require_local_dispatch(plan: &Plan) -> Result<(), String> {
+    if let Some(line) = plan
+        .fragments
+        .iter()
+        .flat_map(|fragment| &fragment.connections)
+        .find_map(|connection| connection.selected_line.as_ref())
+    {
+        return Err(format!(
+            "unsupported remote execution: Line '{}' has no installed fragment executor for this Plan",
+            line.line_id.as_str()
+        ));
+    }
+    Ok(())
 }
 
 impl ProductRuntime {
@@ -83,7 +95,6 @@ pub(crate) struct ProductExecutionContext {
     runtimes: Vec<ProductRuntime>,
     connection_bases: Vec<BaseImplementationId>,
     line_offers: Vec<LineOffer>,
-    line_runtimes: Vec<Box<dyn ProductLineRuntime>>,
 }
 
 impl ProductExecutionContext {
@@ -103,7 +114,6 @@ impl ProductExecutionContext {
         runtimes: Vec<ProductRuntime>,
         connection_bases: Vec<BaseImplementationId>,
         line_offers: Vec<LineOffer>,
-        line_runtimes: Vec<Box<dyn ProductLineRuntime>>,
     ) -> Result<Self, String> {
         if advertisements.is_empty() {
             return Err(
@@ -172,7 +182,6 @@ impl ProductExecutionContext {
             runtimes,
             connection_bases,
             line_offers,
-            line_runtimes,
         })
     }
 
@@ -399,42 +408,7 @@ impl ProductExecutionContext {
         control: Option<&conduit_std_host::RunControl>,
     ) -> Result<ProductExecution, String> {
         self.validate_plan(&plan)?;
-        let has_remote_line = plan
-            .fragments
-            .iter()
-            .flat_map(|fragment| &fragment.connections)
-            .any(|connection| connection.selected_line.is_some());
-        if has_remote_line {
-            if control.is_some()
-                && plan.completion_policy == conduit_core::PlanCompletionPolicy::Live
-            {
-                return Err(
-                    "interactive quiescent control is not yet available for a remote Line Plan"
-                        .into(),
-                );
-            }
-            let mut matching = self
-                .line_runtimes
-                .iter_mut()
-                .filter(|runtime| runtime.supports(&plan))
-                .collect::<Vec<_>>();
-            if matching.len() != 1 {
-                return Err(format!(
-                    "planned remote connections require one exact admitted Line runtime; found {}",
-                    matching.len()
-                ));
-            }
-            let observations = matching[0].execute(&plan, output)?;
-            return Ok(ProductExecution {
-                advertisements: self.advertisements.clone(),
-                line_offers: self.line_offers.clone(),
-                plan,
-                observations,
-                active_plays: Vec::new(),
-                sign_identities: Vec::new(),
-                routed: None,
-            });
-        }
+        require_local_dispatch(&plan)?;
         let mut observations = Vec::new();
         let mut active_plays = Vec::new();
         let mut sign_identities = Vec::new();

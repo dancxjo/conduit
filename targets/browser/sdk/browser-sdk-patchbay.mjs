@@ -90,3 +90,85 @@ export async function renderPatchbayPublication({ observation, root, signal, pla
   component.disabled = false;
   if (present && observation.publication.observation && current()) await present({ root, component, view, invoke, storage, signal, observation, status });
 }
+
+// Keep number and unit spellings intact. The draft owner checks every submitted field.
+export function presentQuantityEntry(parent, initial, submit) {
+  const document = parent.ownerDocument;
+  const form = document.createElement('form');
+  form.className = 'pb-quantity';
+  function field(title, hint, text = '') {
+    const label = document.createElement('label');
+    const input = document.createElement('input');
+    label.append(title,input);
+    input.placeholder = hint;
+    input.value = text;
+    input.maxLength = 32768;
+    form.append(label);
+    return input;
+  }
+  const value = field('Value',initial && !initial.line ? 'Whole number' : 'e.g. 20.5',initial?.value);
+  const unit = field('Unit','e.g. °C or %',initial?.unit);
+  const units = document.createElement('div');
+  for (const symbol of ['°C','%','m','Hz']) {
+    const choice = document.createElement('button');
+    choice.type = 'button';
+    choice.textContent = symbol;
+    choice.onclick = () => { unit.value = symbol; };
+    units.append(choice);
+  }
+  form.append(units);
+  const name = !initial && field('Display name','Optional');
+  const note = document.createElement('small');
+  note.textContent = initial ? (initial.line ? 'Edit this exact literal in the draft.' : 'This mapping accepts whole numbers.') :
+    'Decimals use an exact literal and wrapper. Name a display to connect it. Draft only.';
+  const action = document.createElement('button');
+  action.type = 'submit';
+  action.textContent = initial ? 'Update draft' : 'Add to draft';
+  form.append(note,action);
+  form.onsubmit = event => {
+    event.preventDefault();
+    if (form.isConnected && !parent.hidden) submit(value.value.trim(),unit.value.trim(),name && name.value);
+  };
+  parent.append(form);
+  value.focus();
+}
+
+export function presentDraftSettings(parent, settings, apply) {
+  const document = parent.ownerDocument;
+  for (const setting of settings) {
+    const row = document.createElement('div');
+    row.className = 'pb-setting';
+    const label = document.createElement('label');
+    const input = document.createElement('input');
+    label.append(setting.key,input);
+    input.setAttribute('aria-label', setting.key);
+    input.inputMode = setting.input_mode ?? 'numeric';
+    input.maxLength = input.inputMode === 'numeric' ? 21 : 32768;
+    input.value = setting.value;
+    const submit = document.createElement('button');
+    submit.type = 'button';
+    submit.textContent = 'Apply';
+    submit.onclick = () => apply({kind:'Configure',gear:setting.gear,key:setting.key,value:input.value});
+    submit.disabled = true;
+    input.oninput = () => { submit.disabled = input.value === setting.value; };
+    input.onkeydown = event => {
+      event.stopPropagation();
+      if (event.key === 'Enter') { event.preventDefault(); submit.click(); }
+      if (event.key === 'Escape') { input.value = setting.value; submit.disabled = true; }
+    };
+    row.append(label,submit);
+    parent.append(row);
+  }
+}
+
+// Expansion lists anonymous expressions first. Keep a declared Quantity by
+// its trigger on the canvas without changing the checked graph or Source.
+export function quantityLayout(cards) {
+  const ordered = cards.slice();
+  for (const card of cards) {
+    if (!card.after || !cards.includes(card.after)) continue;
+    ordered.splice(ordered.indexOf(card),1);
+    ordered.splice(ordered.indexOf(card.after)+1,0,card);
+  }
+  return ordered;
+}

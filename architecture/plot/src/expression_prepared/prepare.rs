@@ -15,6 +15,16 @@ pub(super) fn prepare_scoped(
     prepared_input: &PreparedInput,
     locals: &[conduit_core::StructuredInfoType],
 ) -> Result<PreparedNode, Refusal> {
+    prepare_with_writer(node, input_type, prepared_input, locals, None)
+}
+
+fn prepare_with_writer(
+    node: &PortableExpressionNode,
+    input_type: &conduit_core::StructuredInfoType,
+    prepared_input: &PreparedInput,
+    locals: &[conduit_core::StructuredInfoType],
+    inherited: Option<&crate::mathematical_value::PreparedArithmetic>,
+) -> Result<PreparedNode, Refusal> {
     let kind = leaf_kind(&node.value_type)?;
     let child = |node| prepare_scoped(node, input_type, prepared_input, locals);
     let operation = match &node.operation {
@@ -78,12 +88,31 @@ pub(super) fn prepare_scoped(
                     | BinaryOperator::Divide
             ) =>
         {
+            // Only direct arithmetic children can inherit this writer. Other
+            // operations prepare their own independent subexpressions as usual.
+            let writer = match inherited {
+                Some(_) => None,
+                None => Some(Box::new(
+                    crate::mathematical_value::PreparedArithmetic::new()?,
+                )),
+            };
+            let child = |node| {
+                prepare_with_writer(
+                    node,
+                    input_type,
+                    prepared_input,
+                    locals,
+                    writer.as_deref().or(inherited),
+                )
+            };
             PreparedOperation::MathematicalBinary {
-                writer: Box::new(crate::mathematical_value::PreparedArithmetic::new()?),
-                operator: *operator,
-                left: Box::new(child(left)?),
-                right: Box::new(child(right)?),
-                output: vec![0; conduit_core::MATHEMATICAL_VALUE_MAX_ENCODED_BYTES],
+                binary: evaluate::MathematicalBinary {
+                    operator: *operator,
+                    left: Box::new(child(left)?),
+                    right: Box::new(child(right)?),
+                    output: vec![0; conduit_core::MATHEMATICAL_VALUE_MAX_ENCODED_BYTES],
+                },
+                writer,
             }
         }
         PortableExpressionOperation::Binary {

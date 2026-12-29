@@ -165,17 +165,16 @@ impl super::PreparedPortableExpressionEvaluator {
                     .capacity()
                     .checked_add(child(left)?)?
                     .checked_add(child(right)?)?,
-                Op::MathematicalBinary {
-                    left,
-                    right,
-                    writer,
-                    output,
-                    ..
-                } => output
+                Op::MathematicalBinary { writer, binary } => binary
+                    .output
                     .capacity()
-                    .checked_add(writer.retained_payload_bytes())?
-                    .checked_add(child(left)?)?
-                    .checked_add(child(right)?)?,
+                    .checked_add(
+                        writer
+                            .as_ref()
+                            .map_or(0, |owner| owner.retained_payload_bytes()),
+                    )?
+                    .checked_add(child(&binary.left)?)?
+                    .checked_add(child(&binary.right)?)?,
                 Op::Conditional {
                     condition,
                     when_true,

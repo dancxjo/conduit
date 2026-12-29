@@ -39,7 +39,9 @@ mod route_artifact;
 mod screen_free_birth;
 mod source_expansion;
 mod source_format;
+#[cfg(test)]
 mod std_websocket_line;
+mod std_websocket_offer;
 mod thermostat_run;
 #[cfg(test)]
 mod two_std_line_tests;

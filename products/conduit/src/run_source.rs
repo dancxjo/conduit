@@ -76,6 +76,8 @@ pub(super) fn run_with_placements(
     let control = route_artifact::control(&plan, routed_bytes)?;
     let input_thread =
         if completion_policy == conduit_core::PlanCompletionPolicy::Live && !await_terminal {
+            // Refuse before prompting or consuming input, even for a live Plot.
+            product_execution::require_local_dispatch(&plan)?;
             Some(listen_for_stop(&mut stdout, &control)?)
         } else {
             None

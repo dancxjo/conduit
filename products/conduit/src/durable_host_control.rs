@@ -2651,7 +2651,6 @@ mod tests {
                 BaseImplementationId::from("conduit.base/websocket-rfc6455@1"),
             ],
             vec![offer],
-            Vec::new(),
         )
         .unwrap()
         .plan_with_placements(&plot, &placements)
