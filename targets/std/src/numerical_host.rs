@@ -25,15 +25,46 @@ impl StdHost {
     ) -> Result<(), String> {
         self.prepare_numerical_batch(plot, None)
     }
+    /// Prepare the union of independently eligible offers even when a common
+    /// realization exists. Keep the ordinary unpriced preparation unchanged.
+    pub fn prepare_numerical_comparison(
+        &mut self,
+        plot: &ExpandedCanonicalPlot,
+    ) -> Result<conduit_planner::NumericalComparison, String> {
+        if self.image_identity.is_some() || plot.connections.len() != 2 {
+            return Err("numerical comparison requires a local pair".into());
+        }
+        let scope = conduit_planner::closed_numerical_alternatives(plot)
+            .map_err(|e| e.to_string())?
+            .ok_or("unsupported numerical comparison graph")?;
+        self.prepare_batch_with_scope(plot, None, Some(scope))?;
+        conduit_planner::ClosedNumericalAlternatives::compare_pair(
+            plot,
+            self.advertisement(),
+            &["conduit.base/local@1".into()],
+        )
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "unsupported numerical comparison graph".into())
+    }
+
     fn prepare_numerical_batch(
         &mut self,
         plot: &ExpandedCanonicalPlot,
         each: Option<conduit_core::CapabilityOffer>,
     ) -> Result<(), String> {
+        self.prepare_batch_with_scope(plot, each, None)
+    }
+
+    fn prepare_batch_with_scope(
+        &mut self,
+        plot: &ExpandedCanonicalPlot,
+        each: Option<conduit_core::CapabilityOffer>,
+        mut alternatives: Option<conduit_planner::ClosedNumericalAlternatives>,
+    ) -> Result<(), String> {
         let routed_marker = conduit_core::numerical_consumer_demand_profile();
         let has_consumer=plot.gears.iter().any(|gear|gear.semantic_contract.laws.iter().any(|law|matches!(law,conduit_core::KindSemanticLaw::RealizationRequirement{property_profile,..} if *property_profile==routed_marker)));
-        let mut alternatives = None;
-        let routed = if has_consumer {
+
+        let routed = if has_consumer && alternatives.is_none() {
             plot.validate_expansion()
                 .map_err(|why| format!("numeric consumer Source identity: {why}"))?;
             match conduit_planner::resolve_numerical_consumers(&plot.gears, &plot.connections) {

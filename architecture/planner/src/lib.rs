@@ -90,7 +90,7 @@ mod locality;
 mod numerical_realization;
 pub use numerical_realization::routed::alternatives::{
     closed_numerical_alternatives, plan_closed_numerical_alternatives, validate_split_fragment,
-    ClosedNumericalAlternatives,
+    ClosedNumericalAlternatives, NumericalBatchCost, NumericalComparison,
 };
 pub use numerical_realization::routed::{
     resolve_numerical_consumers, validate_numerical_consumer_fragment, RoutedNumericalDemand,
