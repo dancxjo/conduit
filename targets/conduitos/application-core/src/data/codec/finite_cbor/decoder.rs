@@ -30,6 +30,10 @@ pub(super) fn decode<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Result<T, Er
     }
     Ok(value)
 }
+enum Identifier<'de> {
+    Ordinal(u64),
+    Text(&'de str),
+}
 struct Decoder<'de> {
     bytes: &'de [u8],
     at: usize,
@@ -62,20 +66,26 @@ impl<'de> Decoder<'de> {
         if major != 3 {
             return Err(Error);
         }
+        self.text_payload(n)
+    }
+    fn text_payload(&mut self, n: u64) -> Result<&'de str, Error> {
         #[cfg(test)]
         super::text_work::text(n);
         core::str::from_utf8(self.take(usize::try_from(n).map_err(|_| Error)?)?).map_err(|_| Error)
     }
-    // Field/variant ordinals are unsigned identifiers, not arbitrary numeric
-    // values. Share header work instead of instantiating the full signed/u128
-    // numeric visitor for every ordinary model's field identifier.
+    // Keep the complete field/variant dispatch out of each typed visitor.
+    // An ordinal must be unsigned; a name borrows the original UTF-8 bytes.
     #[inline(never)]
-    fn identifier_unsigned(&mut self) -> Result<u64, Error> {
-        let (major, value, _) = self.header()?;
-        if major != 0 {
-            return Err(Error);
+    fn identifier(&mut self) -> Result<Identifier<'de>, Error> {
+        match self.header()? {
+            (0, value, _) => Ok(Identifier::Ordinal(value)),
+            (3, length, _) => {
+                #[cfg(test)]
+                super::text_work::identifier();
+                self.text_payload(length).map(Identifier::Text)
+            }
+            _ => Err(Error),
         }
-        Ok(value)
     }
     fn integer<V: Visitor<'de>>(&mut self, visitor: V) -> Result<V::Value, Error> {
         let (major, n, _) = self.header()?;
@@ -137,6 +147,19 @@ impl<'de> Decoder<'de> {
         }
         self.depth += 1;
         Ok(count)
+    }
+    // Share the header checks across all typed enum visitors, just like the
+    // collection setup above. Only a one-entry map consumes a depth level.
+    #[inline(never)]
+    fn enum_setup(&mut self) -> Result<Option<&'de str>, Error> {
+        match self.header()? {
+            (3, length, _) => self.text_payload(length).map(Some),
+            (5, 1, _) if self.depth < 64 => {
+                self.depth += 1;
+                Ok(None)
+            }
+            _ => Err(Error),
+        }
     }
     fn sequence<V: Visitor<'de>>(&mut self, visitor: V) -> Result<V::Value, Error> {
         let (count, bytes) = self.sequence_setup()?;
@@ -277,12 +300,9 @@ impl<'de> de::Deserializer<'de> for &mut Decoder<'de> {
     );
     strings!(deserialize_str, deserialize_string);
     fn deserialize_identifier<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
-        if self.peek()? >> 5 == 0 {
-            visitor.visit_u64(self.identifier_unsigned()?)
-        } else {
-            #[cfg(test)]
-            super::text_work::identifier();
-            visitor.visit_borrowed_str(self.text()?)
+        match self.identifier()? {
+            Identifier::Ordinal(value) => visitor.visit_u64(value),
+            Identifier::Text(name) => visitor.visit_borrowed_str(name),
         }
     }
     fn deserialize_bool<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
@@ -382,16 +402,9 @@ impl<'de> de::Deserializer<'de> for &mut Decoder<'de> {
         _: &'static [&'static str],
         visitor: V,
     ) -> Result<V::Value, Error> {
-        if self.peek()? >> 5 == 3 {
-            return visitor.visit_enum(de::value::BorrowedStrDeserializer::<Error>::new(
-                self.text()?,
-            ));
+        if let Some(name) = self.enum_setup()? {
+            return visitor.visit_enum(de::value::BorrowedStrDeserializer::<Error>::new(name));
         }
-        let (major, count, _) = self.header()?;
-        if major != 5 || count != 1 || self.depth >= 64 {
-            return Err(Error);
-        }
-        self.depth += 1;
         let result = visitor.visit_enum(Variant(self));
         self.depth -= 1;
         result
