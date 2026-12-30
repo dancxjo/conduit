@@ -402,6 +402,10 @@
       "maximum_bytes": 36864,
       "dependencies": [
         {
+          "role": "browser-sdk-patchbay",
+          "specifier": "../sdk/browser-sdk-patchbay.mjs"
+        },
+        {
           "role": "browser-sdk-face-actions",
           "specifier": "../sdk/browser-sdk-face-actions.mjs"
         }

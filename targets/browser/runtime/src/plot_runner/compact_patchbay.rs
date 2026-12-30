@@ -46,6 +46,7 @@ pub(super) struct CompactGear {
 pub(super) struct CompactPort {
     pub(super) port_id: String,
     pub(super) info_kind: String,
+    pub(super) builtin_quantity_role: Option<&'static str>,
     pub(super) temporal: &'static str,
     pub(super) value_contract: Option<CheckedValueContract>,
 }
@@ -433,6 +434,9 @@ fn front_ports(front: &CheckedFront, direction: PortDirection) -> Vec<CompactPor
             CompactPort {
                 port_id: descriptor.port_id.as_str().into(),
                 info_kind: descriptor.value_kind.as_str().into(),
+                builtin_quantity_role: conduit_core::builtin_quantity_role_name(
+                    descriptor.value_kind.as_str(),
+                ),
                 temporal: descriptor.temporal.as_str(),
                 value_contract: front.value_contract(&location).cloned(),
             }
@@ -446,6 +450,9 @@ fn descriptor_ports(descriptors: &[conduit_core::PortDescriptor]) -> Vec<Compact
         .map(|descriptor| CompactPort {
             port_id: descriptor.port_id.as_str().into(),
             info_kind: descriptor.value_kind.as_str().into(),
+            builtin_quantity_role: conduit_core::builtin_quantity_role_name(
+                descriptor.value_kind.as_str(),
+            ),
             temporal: descriptor.temporal.as_str(),
             value_contract: None,
         })

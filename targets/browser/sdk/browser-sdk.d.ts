@@ -331,6 +331,8 @@ export interface BrowserBodyPatchbay {
 export interface BrowserPatchbayPort {
   readonly port_id: string;
   readonly info_kind: string;
+  /** Generated built-in role name; null for unknown or ambiguous identity. */
+  readonly builtin_quantity_role?: string | null;
   readonly temporal: string;
   /** Exact Rust-checked contract; null means no additional value refinement. */
   readonly value_contract: Readonly<{

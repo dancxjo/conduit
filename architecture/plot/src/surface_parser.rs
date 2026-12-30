@@ -805,13 +805,17 @@ impl<'a> Parser<'a> {
                 self.span(start, start + text.len()),
             ));
         }
-        let (gear, arguments, end) = if let Some(open) = text.find('(') {
+        let (gear, arguments, mut cursor) = if let Some(open) = text.find('(') {
             if !text.ends_with(')') {
                 return Err(self.invalid_statement(text, start));
             }
-            (&text[..open], &text[open + 1..text.len() - 1], text.len())
+            (
+                &text[..open],
+                &text[open + 1..text.len() - 1],
+                start + open + 1,
+            )
         } else {
-            (text, "", text.len())
+            (text, "", start + text.len())
         };
         let gear = gear.trim();
         if gear.is_empty() || !crate::surface_lex::is_gear_name(gear) {
@@ -822,8 +826,12 @@ impl<'a> Parser<'a> {
         }
         let mut parsed = Vec::new();
         let mut saw_named = false;
-        for argument in self.split_top_level(arguments, ',') {
-            let argument = argument.trim();
+        // Walk the original byte slices. A spelling can recur in another argument,
+        // in a longer token, or even in its own parameter name.
+        for raw in self.split_top_level(arguments, ',') {
+            let argument_start = cursor + (raw.len() - raw.trim_start().len());
+            cursor += raw.len() + 1; // one ASCII comma between slices
+            let argument = raw.trim();
             if argument.is_empty() {
                 if !arguments.trim().is_empty() {
                     return Err((
@@ -833,7 +841,6 @@ impl<'a> Parser<'a> {
                 }
                 continue;
             }
-            let argument_start = start + text.find(argument).unwrap();
             if let Some(equal) = self.top_level_positions(argument, '=').first().copied() {
                 saw_named = true;
                 let name = argument[..equal].trim();
@@ -843,7 +850,11 @@ impl<'a> Parser<'a> {
                 }
                 parsed.push(Argument::Named {
                     name: self.spanned_at(name, argument, argument_start),
-                    value: self.expression_at(value, argument, argument_start)?,
+                    value: self.expression_at(
+                        value,
+                        value,
+                        argument_start + (argument.len() - value.len()),
+                    )?,
                     span: self.span(argument_start, argument_start + argument.len()),
                 });
             } else {
@@ -865,7 +876,7 @@ impl<'a> Parser<'a> {
         Ok(Invocation {
             kind: self.spanned(gear, start + text.find(gear).unwrap()),
             arguments: parsed,
-            span: self.span(start, start + end),
+            span: self.span(start, start + text.len()),
         })
     }
 

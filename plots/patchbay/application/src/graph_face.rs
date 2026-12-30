@@ -196,7 +196,9 @@ pub fn append_named_port(
         content.subjects.push(FaceSubject {
             identity: id.clone(),
             role: FaceRole::Port,
-            name: name.into(),
+            name: conduit_core::builtin_quantity_role_name(descriptor.value_kind.as_str())
+                .map(|role| format!("{} · {role}", descriptor.port_id.as_str()))
+                .unwrap_or_else(|| name.into()),
         });
     }
     content.relationships.push(FaceRelationship {
@@ -461,4 +463,58 @@ pub fn append_named_composition(
     );
     property("back-source", composition.back_name.clone());
     id
+}
+
+#[cfg(test)]
+mod role_display_tests {
+    use super::*;
+    use conduit_core::{kind_id, port_id, PortDirection, PortTemporal};
+
+    #[test]
+    fn port_labels_use_builtin_role_not_port_spelling_and_keep_checked_facts() {
+        for (kind, expected) in [
+            (conduit_core::BUILTIN_FREQUENCY_INFO_ID, "in · Frequency"),
+            (
+                conduit_core::BUILTIN_TEMPERATURE_INFO_ID,
+                "in · Temperature",
+            ),
+            (
+                conduit_core::BUILTIN_TEMPERATURE_DELTA_INFO_ID,
+                "in · TemperatureDelta",
+            ),
+            ("value/quantity@1", "unchanged unknown"),
+        ] {
+            let mut subjects = alloc::vec::Vec::new();
+            let mut relationships = alloc::vec::Vec::new();
+            let mut properties = alloc::vec::Vec::new();
+            let descriptor = conduit_core::PortDescriptor {
+                port_id: port_id("in"),
+                value_kind: kind_id(kind),
+                direction: PortDirection::Input,
+                temporal: PortTemporal::Current,
+                abnormal_kind: None,
+            };
+            append_named_port(
+                &mut GraphFacts {
+                    subjects: &mut subjects,
+                    relationships: &mut relationships,
+                    properties: &mut properties,
+                },
+                "gear/one",
+                "one.in",
+                &descriptor,
+                "unchanged unknown",
+                None,
+            );
+            assert_eq!(subjects[0].name, expected);
+            assert!(properties
+                .iter()
+                .any(|p| p.name == "value-kind"
+                    && p.value == FacePropertyValue::Identity(kind.into())));
+            assert!(properties
+                .iter()
+                .any(|p| p.name == "temporal"
+                    && p.value == FacePropertyValue::Text("current".into())));
+        }
+    }
 }

@@ -383,10 +383,13 @@ export async function startApplication(application) {
             // Do not show or route input to an optimistic foreground while its
             // exact runtime evidence still describes the previous Plot.
             await session.selectPlot({ source_document_id: plot.source_document_id, checked_plot_id: plot.checked_plot_id });
+            const previous = selected;
             selected = session.foreground()?.checked_plot_id;
             library?.hide(); inspection.hidden = true; surface.hidden = false;
             showSelected();
-            focusSurface();
+            // Re-selecting the visible Plot may finish after the user has
+            // already focused its editor. Keep that more recent interaction.
+            if (selected !== previous || !input.matches(':focus-within')) focusSurface();
           } catch (error) { fail(error); }
         });
         return button;
