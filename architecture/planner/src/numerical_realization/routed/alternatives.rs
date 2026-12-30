@@ -10,6 +10,8 @@ use conduit_core::{
 use conduit_plot::ExpandedCanonicalPlot;
 
 mod direct;
+mod measured;
+pub use measured::*;
 
 pub struct ClosedNumericalAlternatives {
     producer: GearId,
@@ -83,6 +85,24 @@ pub fn plan_closed_numerical_alternatives(
         return Ok(None);
     }
 
+    let rows = eligible_rows(plot, host, &scope)?;
+    let selected = rows.iter().map(|row| row.offers[0]).collect::<Vec<_>>();
+    assemble(plot, host, bases, &scope, &rows, &selected, false).map(Some)
+}
+
+struct Row<'a> {
+    endpoints: ConnectionEndpoints,
+    sink: &'a CapabilityOffer,
+    offers: Vec<&'a CapabilityOffer>,
+    rejected: Vec<(conduit_core::CapabilityId, NumericalRealizationRefusal)>,
+    bound: u32,
+}
+
+fn eligible_rows<'a>(
+    plot: &ExpandedCanonicalPlot,
+    host: &'a HostAdvertisement,
+    scope: &ClosedNumericalAlternatives,
+) -> Result<Vec<Row<'a>>, PlannerError> {
     let source = plot
         .gears
         .iter()
@@ -121,9 +141,7 @@ pub fn plan_closed_numerical_alternatives(
         };
         prepared.push((offer, cert));
     }
-    let mut by_gear = BTreeMap::new();
-    let mut by_cord = BTreeMap::new();
-    let mut limits = BTreeMap::new();
+    let mut rows = Vec::new();
     for (endpoints, demand) in scope.demands() {
         let target = plot
             .gears
@@ -168,21 +186,13 @@ pub fn plan_closed_numerical_alternatives(
                 Err(why) => refusals.push((offer.capability_id.clone(), why)),
             }
         }
-        // No asserted speed preference; this is functional fallback after a
-        // common offer was refused. Do not call lexical choice a cost result.
         eligible.sort_by(|a, b| a.capability_id.cmp(&b.capability_id));
-        let chosen = eligible.first().ok_or_else(|| {
+        eligible.first().ok_or_else(|| {
             PlannerError::HardRealizationRequirementUnsatisfied(format!(
                 "numeric consumer '{}' has no eligible offered realization: {refusals:?}",
                 target.gear_id.as_str()
             ))
         })?;
-        let choice = |o: &CapabilityOffer| PlacementChoice {
-            host_id: host.host_id.clone(),
-            capability_id: o.capability_id.clone(),
-        };
-        by_gear.insert(target.gear_id.clone(), choice(sink));
-        by_cord.insert(endpoints.clone(), choice(chosen));
         let bound = crate::checked_connection_value_bytes(
             &source.checked_front(),
             &endpoints.1,
@@ -196,6 +206,40 @@ pub fn plan_closed_numerical_alternatives(
                 "numeric Cord requires checked byte envelope",
             )
         })?;
+        rows.push(Row {
+            endpoints: endpoints.clone(),
+            sink,
+            offers: eligible,
+            rejected: refusals,
+            bound,
+        });
+    }
+    Ok(rows)
+}
+
+fn assemble(
+    plot: &ExpandedCanonicalPlot,
+    host: &HostAdvertisement,
+    bases: &[BaseImplementationId],
+    scope: &ClosedNumericalAlternatives,
+    rows: &[Row<'_>],
+    selected: &[&CapabilityOffer],
+    allow_shared: bool,
+) -> Result<Plan, PlannerError> {
+    let hosts = core::slice::from_ref(host);
+    let mut by_gear = BTreeMap::new();
+    let mut by_cord = BTreeMap::new();
+    let mut limits = BTreeMap::new();
+    for (row, chosen) in rows.iter().zip(selected) {
+        let endpoints = &row.endpoints;
+        let sink = row.sink;
+        let bound = row.bound;
+        let choice = |o: &CapabilityOffer| PlacementChoice {
+            host_id: host.host_id.clone(),
+            capability_id: o.capability_id.clone(),
+        };
+        by_gear.insert(endpoints.2.clone(), choice(sink));
+        by_cord.insert(endpoints.clone(), choice(chosen));
         limits.insert(
             endpoints.clone(),
             ConnectionQueueLimits {
@@ -210,7 +254,7 @@ pub fn plan_closed_numerical_alternatives(
         );
     }
     let split = SplitNumericalChoices {
-        producer: scope.producer,
+        producer: scope.producer.clone(),
         by_cord,
     };
     if split.physical_choices().count() > 2
@@ -221,7 +265,7 @@ pub fn plan_closed_numerical_alternatives(
             "bounded hosted split has at most two physical alternatives and 32 total placements",
         ));
     }
-    if split.physical_choices().count() < 2 {
+    if split.physical_choices().count() < 2 && !allow_shared {
         return Err(invalid(
             &split.producer,
             "refused shared selection did not produce distinct alternatives",
@@ -236,6 +280,9 @@ pub fn plan_closed_numerical_alternatives(
             .clone(),
     );
     let choices = PlacementChoices { by_gear };
+    if split.physical_choices().count() == 1 {
+        return crate::plan_expanded_canonical(plot, hosts, &choices, bases);
+    }
     let mut plan = crate::validated_planning::plan_borrowed_plot_with_split_numerical(
         crate::planning_input::PlanningInput::from(plot),
         hosts,
@@ -273,7 +320,7 @@ pub fn plan_closed_numerical_alternatives(
     for fragment in &plan.fragments {
         super::validate_numerical_consumer_fragment(fragment)?;
     }
-    Ok(Some(plan))
+    Ok(plan)
 }
 
 /// Independent sealed-fragment checks for the only supported duplicate authored
