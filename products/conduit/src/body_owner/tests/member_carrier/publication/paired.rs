@@ -27,8 +27,10 @@ pub(super) fn publish_second(
     live_service: Option<&Path>,
 ) {
     let mut producer = crate::durable_host::membership::producer_fixture();
-    let advertisement = producer.receipt.host_advertisement.clone();
+    let mut advertisement = producer.receipt.host_advertisement.clone();
+    advertisement.boot_id = "fixture/second-producer-boot".into();
     assert_ne!(&advertisement.host_id, first_context.host);
+    assert_ne!(&advertisement.boot_id, first_context.boot);
     let plan: PlanId = "plan/second-recording-fixture".into();
     let play =
         bind_active_play(&plan, &advertisement.host_id, &advertisement.boot_id, 0).active_play_id;
