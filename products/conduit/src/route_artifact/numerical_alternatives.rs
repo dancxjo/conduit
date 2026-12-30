@@ -97,9 +97,16 @@ pub(super) fn render(
     text: &mut String,
 ) -> Result<(), String> {
     let source = &authoring.expanded;
-    let Some(scope) =
-        conduit_planner::closed_numerical_alternatives(source).map_err(|why| why.to_string())?
+    let Some(scope) = conduit_planner::ClosedNumericalAlternatives::for_inspection(source)
+        .map_err(|why| why.to_string())?
     else {
+        if source
+            .gears
+            .iter()
+            .any(|gear| gear.kind_id.as_str() == conduit_semantic_catalog::NUMERICAL_REALIZE_KIND)
+        {
+            text.push_str("Numerical routes listed structurally only. This graph is outside direct receipt verification.\n");
+        }
         return Ok(());
     };
     if source.source_document_id != fragment.source_document_id
@@ -172,12 +179,10 @@ pub(super) fn render(
             &mut ExactNumericWork::new(NUMERICAL_DEMAND_MAX_WORK),
         )
         .map_err(|why| format!("numerical selected certificate: {why:?}"))?;
-        // The split realization profile was introduced with this reviewed
-        // recorded-offer law. Reconstruct exact capability/profile/artifact
-        // and limits from its certificate (not merely a resealed ID). Older
-        // shared receipts stay inspectable semantically without claiming this
-        // binary authored their historic recorded artifact.
-        if split {
+        // A single direct receipt needs the same exact recorded Back check
+        // as a physical split. Preserve historical semantic replay for older
+        // shared multi-consumer records predating that recorded-offer law.
+        if split || expected_consumers == 1 {
             conduit_std_host::validate_recorded_closed_numerical_offer(selected, &cert)?;
         }
         if cert.source() != request.source() {
@@ -283,3 +288,6 @@ pub(super) fn render(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

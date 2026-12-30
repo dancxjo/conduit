@@ -60,3 +60,51 @@ pub fn temperature_delta_info_id() -> String {
 pub const fn builtin_angle_unit() -> crate::Unit {
     crate::Unit::from_definition(BUILTIN_ANGLE_DEFAULT_UNIT)
 }
+
+/// A display name from the generated built-in physical declarations only.
+/// A canonical Kind may have other Source aliases; this does not recover their
+/// spelling or imply a unit, numeric bound, or connection compatibility.
+pub fn builtin_quantity_role_name(kind: &str) -> Option<&'static str> {
+    unique_role_name(kind, BUILTIN_QUANTITY_ROLE_INFO_IDS)
+}
+
+fn unique_role_name<'a>(kind: &str, names: &'a [(&'a str, &'a str)]) -> Option<&'a str> {
+    let mut matching = names.iter().filter(|(_, identity)| *identity == kind);
+    let (name, _) = matching.next()?;
+    matching.next().is_none().then_some(*name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn display_names_preserve_exact_roles_and_refuse_unknown_or_ambiguous() {
+        assert_eq!(
+            builtin_quantity_role_name(BUILTIN_FREQUENCY_INFO_ID),
+            Some("Frequency")
+        );
+        assert_eq!(
+            builtin_quantity_role_name(BUILTIN_DURATION_INFO_ID),
+            Some("Duration")
+        );
+        assert_eq!(
+            builtin_quantity_role_name(BUILTIN_TEMPERATURE_INFO_ID),
+            Some("Temperature")
+        );
+        assert_eq!(
+            builtin_quantity_role_name(BUILTIN_TEMPERATURE_DELTA_INFO_ID),
+            Some("TemperatureDelta")
+        );
+        assert_ne!(
+            BUILTIN_TEMPERATURE_INFO_ID,
+            BUILTIN_TEMPERATURE_DELTA_INFO_ID
+        );
+        assert_eq!(builtin_quantity_role_name("value/quantity@1"), None);
+        assert_eq!(builtin_quantity_role_name("value/tick@1"), None);
+        assert_eq!(
+            unique_role_name("same", &[("First", "same"), ("Second", "same")]),
+            None
+        );
+    }
+}

@@ -104,17 +104,9 @@ pub(super) fn evaluate_scoped<'a>(
             )?;
             PrimitiveValue::borrowed(expected, &output[..length])?
         }
-        PreparedOperation::MathematicalBinary {
-            writer,
-            operator,
-            left,
-            right,
-            output,
-        } => {
-            let left = evaluate_scoped(left, input, input_kind, locals)?;
-            let right = evaluate_scoped(right, input, input_kind, locals)?;
-            let length = writer.encode(*operator, left.as_slice(), right.as_slice(), output)?;
-            PrimitiveValue::borrowed(expected, &output[..length])?
+        PreparedOperation::MathematicalBinary { writer, binary } => {
+            let writer = writer.as_deref_mut().ok_or(Refusal::InvalidProgram)?;
+            binary.evaluate(writer, input, input_kind, locals)?
         }
         PreparedOperation::Equality(equality) => equality.evaluate(input)?,
         PreparedOperation::Input => {
@@ -190,12 +182,66 @@ pub(super) fn evaluate_scoped<'a>(
             PrimitiveValue::borrowed(expected, projection.evaluate(input)?)?
         }
     };
-    if value.kind == expected {
-        quantity_profile::validate_input(&node.info_kind, value.as_slice(), node.quantity_profile)
-            .map_err(|_| Refusal::InvalidProgram)?;
-        Ok(value)
-    } else {
-        Err(Refusal::InvalidProgram)
+    validate(value, expected, &node.info_kind, node.quantity_profile)
+}
+
+fn validate<'a>(
+    value: PrimitiveValue<'a>,
+    expected: PrimitiveInfoKind,
+    info_kind: &str,
+    profile: conduit_core::QuantityValueProfile,
+) -> Result<PrimitiveValue<'a>, Refusal> {
+    if value.kind != expected {
+        return Err(Refusal::InvalidProgram);
+    }
+    quantity_profile::validate_input(info_kind, value.as_slice(), profile)
+        .map_err(|_| Refusal::InvalidProgram)?;
+    Ok(value)
+}
+
+pub(super) struct MathematicalBinary {
+    pub(super) operator: BinaryOperator,
+    pub(super) left: Box<PreparedNode>,
+    pub(super) right: Box<PreparedNode>,
+    pub(super) output: Vec<u8>,
+}
+
+impl MathematicalBinary {
+    // Keep scratch out of ordinary primitive recursion. The short exclusive
+    // borrow cannot escape: symbolic encoding resets the builder and copies
+    // into each node's own output before its sibling runs.
+    fn evaluate<'a>(
+        &'a mut self,
+        writer: &mut crate::mathematical_value::PreparedArithmetic,
+        input: &'a [u8],
+        input_kind: Option<PrimitiveInfoKind>,
+        locals: Option<&Local<'_>>,
+    ) -> Result<PrimitiveValue<'a>, Refusal> {
+        let mut operand = |node: &'a mut PreparedNode| match node {
+            PreparedNode {
+                operation:
+                    PreparedOperation::MathematicalBinary {
+                        writer: None,
+                        binary,
+                    },
+                kind,
+                info_kind,
+                quantity_profile,
+            } => {
+                let value = binary.evaluate(writer, input, input_kind, locals)?;
+                validate(value, *kind, info_kind, *quantity_profile)
+            }
+            other => evaluate_scoped(other, input, input_kind, locals),
+        };
+        let left = operand(&mut self.left)?;
+        let right = operand(&mut self.right)?;
+        let n = writer.encode(
+            self.operator,
+            left.as_slice(),
+            right.as_slice(),
+            &mut self.output,
+        )?;
+        PrimitiveValue::borrowed(PrimitiveInfoKind::MathematicalValue, &self.output[..n])
     }
 }
 

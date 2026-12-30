@@ -296,3 +296,16 @@ test('Patchbay follows arbitrary inline paths without manufacturing action targe
   assert.deepEqual(graph.children(two.identity,'Gear'), [view.subjects[1]]);
   assert.equal(view.subjects.length, 2);
 });
+
+test('Patchbay carries projected port wording without changing exact kind or temporal', () => {
+  const port = {role:'Port', identity:'port/tone.frequency', name:'frequency · Frequency'};
+  const view = {face_id:'face', face_revision:'1', subjects:[port], relationships:[]};
+  const kind = 'quantity/role/example/linear@1';
+  const graph = patchbayComposition(view, {identity:'face', revision:1, properties:[
+    {subject:port.identity, name:'value-kind', value:{Identity:kind}},
+    {subject:port.identity, name:'temporal', value:{Text:'current'}},
+  ]});
+  assert.equal(graph.subjects.get(port.identity).name, 'frequency · Frequency');
+  assert.equal(graph.fact(port, 'value-kind'), kind);
+  assert.equal(graph.fact(port, 'temporal'), 'current');
+});

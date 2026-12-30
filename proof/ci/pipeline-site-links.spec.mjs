@@ -1,17 +1,58 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { HOSTED_ARM_TARGET, hostedArmContractAtGit } from '../../tools/ci/pipeline/hosted-arm-proof-contract.mjs';
 import { TARGETS } from '../../tools/ci/pipeline/targets.mjs';
 import { renderTickerIntroduction } from '../../tools/ci/pipeline/targets/site.mjs';
 import { verifySiteLinks } from '../../tools/ci/verify-site-links.mjs';
 
+const page = readFileSync(new URL('../../site/index.html', import.meta.url), 'utf8');
+const release = 'https://github.com/dancxjo/conduit/releases/latest/download/';
+const archive = id => `${release}${id}.tar.gz`;
+
+function hostedArchives() {
+  const git = args => execFileSync('git', args, { cwd: new URL('../../', import.meta.url), encoding: 'utf8' }).trimEnd();
+  const ids = TARGETS.filter(t => t.family === 'hosted' && t.proofClass === 'executable').map(t => t.id);
+  // publish.mjs adds the separately verified native ARM subproof outside the target matrix.
+  if (hostedArmContractAtGit(git(['rev-parse', 'HEAD']), git)) ids.push(HOSTED_ARM_TARGET);
+  return ids.map(archive).sort();
+}
+
+function checkHostedLinks(html, expected) {
+  const links = [...html.matchAll(/<a\b[^>]*?\shref\s*=\s*(["'])([^"']*)\1[^>]*>([\s\S]*?)<\/a>/gi)]
+    .filter(([, , url]) => /(?:^|\/)hosted-/i.test(url));
+  const urls = links.map(match => match[2]);
+  assert.equal(new Set(urls).size, urls.length, 'Duplicate hosted archive');
+  assert.deepEqual(urls.sort(), expected, 'Hosted release archives differ');
+  const arm = links.find(([, , url]) => url === archive(HOSTED_ARM_TARGET));
+  if (arm) {
+    assert.match(arm[3], /\bARM64\b/i, 'Hosted ARM64 label missing');
+    assert.doesNotMatch(arm[3], /\b(?:QEMU|x86_64)\b/i, 'Hosted ARM64 label misclassified');
+  }
+}
+
 test('hosted download links match the published executable targets', () => {
-  const page = readFileSync(new URL('../../site/index.html', import.meta.url), 'utf8');
-  const downloads = [...page.matchAll(/releases\/latest\/download\/(hosted-[\w-]+)\.tar\.gz/g)];
-  const hosted = TARGETS.filter(target => target.family === 'hosted').map(target => target.id);
-  assert.deepEqual(downloads.map(match => match[1]).sort(), hosted.sort());
+  checkHostedLinks(page, hostedArchives());
+});
+
+test('rejects missing, repeated, misnamed and misclassified hosted installers', () => {
+  const expected = hostedArchives();
+  const arm = archive(HOSTED_ARM_TARGET);
+  const x86 = archive('hosted-linux');
+  const qemu = archive('conduitos-aarch64');
+  assert.throws(() => checkHostedLinks(page.replace(x86, ''), expected), /archives differ/);
+  assert.throws(() => checkHostedLinks(page.replace(x86, x86 + '.zip'), expected), /archives differ/);
+  assert.throws(() => checkHostedLinks(page + '<a href="' + x86 + '">extra</a>', expected), /Duplicate hosted/);
+  assert.throws(() => checkHostedLinks(page + '<a href="hosted-extra.tar.gz">extra</a>', expected), /archives differ/);
+  if (!expected.includes(arm)) return;
+  assert.throws(() => checkHostedLinks(page.replace(arm, ''), expected), /archives differ/);
+  for (const other of [x86, qemu]) {
+    const swapped = page.replace(arm, 'SWAP').replace(other, arm).replace('SWAP', other);
+    assert.throws(() => checkHostedLinks(swapped, expected), /ARM64 label/);
+  }
 });
 
 function withSite(run) {

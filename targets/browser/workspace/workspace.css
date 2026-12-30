@@ -339,3 +339,13 @@ output:has(.pb-board) [data-patchbay-status] {flex:none;margin:0;height:2.4rem;p
 .pb-setting label {display:grid;gap:4px;min-width:0;font-size:12px}
 .pb-setting input {width:100%;min-width:0;min-height:44px;padding:6px;border:1px solid var(--line);color:var(--ink);background:var(--field);border-radius:6px;font:14px ui-monospace,monospace}
 .pb-board .pb-scene .pb-setting button {flex:0 0 auto;white-space:nowrap;overflow-wrap:normal}
+.pb-quantity,.pb-quantity label {display:grid;gap:6px;min-width:0}
+.pb-inspector .pb-quantity {grid-column:1/-1;gap:8px;grid-template-columns:minmax(0,1fr)}
+.pb-quantity div {display:flex;gap:6px;flex-wrap:wrap}
+.pb-quantity input {width:100%;border-radius:6px}
+.pb-inspector:has(.pb-quantity) {grid-template-columns:1fr auto;align-items:center}
+.pb-inspector:has(.pb-quantity)>button {grid-column:2;grid-row:1}
+.pb-inspector:has(.pb-quantity)>strong {grid-column:1;grid-row:1;font-size:16px}
+.pb-quantity label {gap:4px}
+.pb-quantity button[type=submit],.pb-board .pb-amount {color:var(--panel);background:var(--ink);font-weight:600}
+.pb-quantity button[type=submit] {justify-self:stretch;position:sticky;bottom:0}
