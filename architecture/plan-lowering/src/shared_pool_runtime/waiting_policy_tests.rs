@@ -146,6 +146,12 @@ fn requester_turns_are_explicit_and_fifo_remains_the_reference() {
             },
             vec![1, 3, 2, 4],
         ),
+        (
+            PoolWaitingPolicy::InteractiveRequesterTurnWithAging {
+                maximum_bypasses: 4,
+            },
+            vec![1, 3, 2, 4],
+        ),
     ] {
         let mut pool = policy_pool(&plan, now.clone(), policy);
         for (index, requester) in [(1, "a"), (2, "a"), (3, "b"), (4, "c")] {
@@ -170,16 +176,22 @@ fn requester_turns_are_explicit_and_fifo_remains_the_reference() {
 }
 #[test]
 fn pressure_refusals_do_not_age_the_queue_or_release_pinned_members() {
-    let plan = cost_plan();
-    let hosts = hosts(&plan);
-    let now = instant(&hosts[0], 15);
-    let mut pool = policy_pool(
-        &plan,
-        now.clone(),
+    for policy in [
         PoolWaitingPolicy::InteractiveWithAging {
             maximum_bypasses: 2,
         },
-    );
+        PoolWaitingPolicy::InteractiveRequesterTurnWithAging {
+            maximum_bypasses: 2,
+        },
+    ] {
+        check_pinned_pressure(policy);
+    }
+}
+fn check_pinned_pressure(policy: PoolWaitingPolicy) {
+    let plan = cost_plan();
+    let hosts = hosts(&plan);
+    let now = instant(&hosts[0], 15);
+    let mut pool = policy_pool(&plan, now.clone(), policy);
     let mut pinned = Vec::new();
     for index in [1, 2] {
         pool.queue_operation(queued(&plan, &hosts[0], index, "active"), &now)
@@ -221,16 +233,22 @@ fn pressure_refusals_do_not_age_the_queue_or_release_pinned_members() {
 }
 #[test]
 fn worst_case_aging_is_bounded_even_with_replenished_interactive_work() {
-    let plan = cost_plan();
-    let hosts = hosts(&plan);
-    let now = instant(&hosts[0], 15);
-    let mut pool = policy_pool(
-        &plan,
-        now.clone(),
+    for policy in [
         PoolWaitingPolicy::InteractiveWithAging {
             maximum_bypasses: 2,
         },
-    );
+        PoolWaitingPolicy::InteractiveRequesterTurnWithAging {
+            maximum_bypasses: 2,
+        },
+    ] {
+        check_aging_bound(policy);
+    }
+}
+fn check_aging_bound(policy: PoolWaitingPolicy) {
+    let plan = cost_plan();
+    let hosts = hosts(&plan);
+    let now = instant(&hosts[0], 15);
+    let mut pool = policy_pool(&plan, now.clone(), policy);
     for index in 0..32 {
         pool.queue_operation(queued(&plan, &hosts[0], index, "batch"), &now)
             .unwrap();
@@ -257,6 +275,12 @@ fn bypass_budget_must_be_finite_and_nonzero() {
     let hosts = hosts(&plan);
     let now = instant(&hosts[0], 15);
     for policy in [
+        PoolWaitingPolicy::InteractiveRequesterTurnWithAging {
+            maximum_bypasses: 0,
+        },
+        PoolWaitingPolicy::InteractiveRequesterTurnWithAging {
+            maximum_bypasses: 33,
+        },
         PoolWaitingPolicy::InteractiveWithAging {
             maximum_bypasses: 0,
         },

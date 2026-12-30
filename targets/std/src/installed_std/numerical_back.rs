@@ -312,3 +312,6 @@ mod routed_cost_tests;
 
 #[cfg(all(test, unix))]
 mod cost_tests;
+
+#[cfg(test)]
+mod pair_tests;
