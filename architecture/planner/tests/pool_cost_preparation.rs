@@ -1,6 +1,8 @@
 //! Deterministic catalogue/provider fixtures through the ordinary pool runtime.
 //! This proves demand and projection custody, not live Ollama performance.
 mod common;
+#[path = "pool_cost_preparation/mixed.rs"]
+mod mixed;
 #[allow(dead_code)] // The existing pool suite also uses the session-plan helpers.
 #[path = "common/local_model_pool.rs"]
 mod pool_fixture;
@@ -92,7 +94,7 @@ fn queue_alone_crosses_the_completion_boundary_only_with_fresh_execution_evidenc
     assert_eq!(below, above);
 }
 
-fn exercise_demand(demand_bytes: usize, queue_ns: u64, expected_provider: usize) -> PlanId {
+fn fixture() -> (Vec<HostAdvertisement>, Plan, conduit_plot::CheckedGear) {
     let providers = common::local_model::dual_local_model_providers();
     let expanded = pool_fixture::expanded();
     let hosts = vec![
@@ -106,15 +108,42 @@ fn exercise_demand(demand_bytes: usize, queue_ns: u64, expected_provider: usize)
     );
     assert!(plan.activations.is_empty());
     assert!(verify_plan(&plan));
-    let original_plan_id = plan.plan_id.clone();
-    let pool_id = plan.fragments[0].shared_pools[0].pool_id.clone();
-    let members = &plan.fragments[0].shared_pools[0].realization_envelope;
     let mut startup = conduit_plot::StartupCatalog::new();
     let mut profile = conduit_plot::ProfileCatalog::new();
     conduit_ai::install_llm_semantic_catalog(&mut startup, &mut profile).unwrap();
     let gear = conduit_plot::parse_with_startup(
         "plot answer {\n model: llm/generate(maximum-input-bytes = 4096, maximum-context-items = 1, maximum-output-bytes = 1024, maximum-work-units = 4096, maximum-history-items = 0)\n}\n",
         &startup, &profile).unwrap().gears.remove(0);
+    (hosts, plan, gear)
+}
+
+fn ready_workers(plan: &Plan, hosts: &[HostAdvertisement]) -> Vec<PoolRealizationObservation> {
+    plan.fragments[0].shared_pools[0]
+        .realization_envelope
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let host = hosts.iter().find(|h| h.host_id == r.host_id).unwrap();
+            PoolRealizationObservation {
+                host_id: r.host_id.clone(),
+                boot_id: r.boot_id.clone(),
+                offer_generation: r.offer_generation,
+                capability_id: r.capability_id.clone(),
+                implementation_id: r.implementation_id.clone(),
+                artifact_id: r.artifact_id.clone(),
+                health: PoolRealizationHealth::Ready,
+                sign_id: format!("current/member-{i}").into(),
+                resources: common::resource_observations(std::slice::from_ref(host)),
+            }
+        })
+        .collect::<Vec<_>>()
+}
+
+fn exercise_demand(demand_bytes: usize, queue_ns: u64, expected_provider: usize) -> PlanId {
+    let (hosts, plan, gear) = fixture();
+    let original_plan_id = plan.plan_id.clone();
+    let pool_id = plan.fragments[0].shared_pools[0].pool_id.clone();
+    let members = &plan.fragments[0].shared_pools[0].realization_envelope;
     let kind = KindId::from(conduit_ai::GENERATION_REQUEST_VALUE_KIND);
     let codec_revision = ArtifactId::from("fixture/pool-prompt-codec@1");
     let codecs = [CostInputCodec::admit(&kind, &codec_revision, 4096, prompt_codec).unwrap()];
@@ -372,24 +401,7 @@ fn exercise_demand(demand_bytes: usize, queue_ns: u64, expected_provider: usize)
             executions: &execution,
         })
         .collect::<Vec<_>>();
-    let observations = members
-        .iter()
-        .enumerate()
-        .map(|(i, r)| {
-            let host = hosts.iter().find(|h| h.host_id == r.host_id).unwrap();
-            PoolRealizationObservation {
-                host_id: r.host_id.clone(),
-                boot_id: r.boot_id.clone(),
-                offer_generation: r.offer_generation,
-                capability_id: r.capability_id.clone(),
-                implementation_id: r.implementation_id.clone(),
-                artifact_id: r.artifact_id.clone(),
-                health: PoolRealizationHealth::Ready,
-                sign_id: format!("current/member-{i}").into(),
-                resources: common::resource_observations(std::slice::from_ref(host)),
-            }
-        })
-        .collect::<Vec<_>>();
+    let observations = ready_workers(&plan, &hosts);
     let mut pool =
         HostedSharedPool::<2, 256, 32>::new(&plan, 0, pool_id.clone(), NodeId(10), 1).unwrap();
     let selected = pool

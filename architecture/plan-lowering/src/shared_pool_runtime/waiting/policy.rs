@@ -8,23 +8,29 @@ pub enum PoolWaitingClass {
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum PoolWaitingPolicy {
     Fifo,
-    InteractiveWithAging { maximum_bypasses: u8 },
-    RequesterTurnWithAging { maximum_bypasses: u8 },
+    /// Oldest aged operation first, then interactive before batch. Within
+    /// either class prefer a different requester from the last admission.
+    /// The sealed completion policy ranks workers for that exact operation.
+    InteractiveRequesterTurnWithAging {
+        maximum_bypasses: u8,
+    },
+    InteractiveWithAging {
+        maximum_bypasses: u8,
+    },
+    RequesterTurnWithAging {
+        maximum_bypasses: u8,
+    },
 }
 impl PoolWaitingPolicy {
     pub(super) fn valid(self) -> bool {
-        match self {
-            Self::Fifo => true,
-            Self::InteractiveWithAging { maximum_bypasses }
-            | Self::RequesterTurnWithAging { maximum_bypasses } => {
-                (1..=32).contains(&maximum_bypasses)
-            }
-        }
+        self.maximum_bypasses()
+            .is_none_or(|n| (1..=32).contains(&n))
     }
     fn maximum_bypasses(self) -> Option<u8> {
         match self {
             Self::Fifo => None,
             Self::InteractiveWithAging { maximum_bypasses }
+            | Self::InteractiveRequesterTurnWithAging { maximum_bypasses }
             | Self::RequesterTurnWithAging { maximum_bypasses } => Some(maximum_bypasses),
         }
     }
@@ -33,6 +39,7 @@ impl PoolWaitingPolicy {
 pub enum PoolWaitingChoiceReason {
     Fifo,
     Interactive,
+    InteractiveRequesterTurn,
     RequesterTurn,
     Aged,
 }
@@ -69,6 +76,23 @@ impl BoundedPoolWaiting {
             }
         }
         match self.policy {
+            PoolWaitingPolicy::InteractiveRequesterTurnWithAging { .. } => {
+                let interactive = |e: &Entry| e.operation.class == PoolWaitingClass::Interactive;
+                let turn = |e: &Entry| {
+                    self.last_requester
+                        .as_ref()
+                        .is_some_and(|last| last != &e.operation.requester)
+                };
+                if let Some(i) = oldest(&|e| interactive(e) && turn(e)) {
+                    return Some((i, PoolWaitingChoiceReason::InteractiveRequesterTurn));
+                }
+                if let Some(i) = oldest(&interactive) {
+                    return Some((i, PoolWaitingChoiceReason::Interactive));
+                }
+                if let Some(i) = oldest(&turn) {
+                    return Some((i, PoolWaitingChoiceReason::RequesterTurn));
+                }
+            }
             PoolWaitingPolicy::InteractiveWithAging { .. } => {
                 if let Some(i) = oldest(&|e| e.operation.class == PoolWaitingClass::Interactive) {
                     return Some((i, PoolWaitingChoiceReason::Interactive));
