@@ -241,7 +241,9 @@ impl BrowserHistoryProof {
                     "browser_host": self.runtime.host, "browser_boot": self.runtime.boot,
                     "face_id": face.identity, "face_revision": face.revision.to_string(),
                     "face_bytes": raw.len(), "frame_bytes": frame.len(),
-                    "full_readings_per_channel": expected_samples, "channels": channels,
+                    "full_readings_per_channel": (channels == 2).then_some(expected_samples),
+                    "full_readings_per_producer": (channels == 4).then_some([1, 2]),
+                    "channels": channels,
                     "chromium": false, "wasm": false, "physical_show": false,
                 }))
                 .unwrap(),

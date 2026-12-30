@@ -68,6 +68,7 @@ pub(in crate::durable_host) struct PublicationFixture {
     play: ActivePlayId,
     reference: Vec<u8>,
     content: String,
+    samples: usize,
     interrupt_receipt: bool,
 }
 
@@ -81,6 +82,7 @@ impl PublicationFixture {
             play: context.play.clone(),
             reference: pending.expected_reference().to_vec(),
             content: pending.content().into(),
+            samples: pending.sample_count(),
             interrupt_receipt: false,
         }
     }
@@ -107,7 +109,7 @@ impl PublicationFixture {
         let pending = PendingRecordingSnapshot::recover(
             context(),
             &ObservationContract::prepare().unwrap(),
-            1,
+            self.samples,
             &reference,
             &self.reference,
             &self.content,
