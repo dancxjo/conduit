@@ -27,8 +27,10 @@ pub(super) fn publish_second(
     live_service: Option<&Path>,
 ) {
     let mut producer = crate::durable_host::membership::producer_fixture();
-    let advertisement = producer.receipt.host_advertisement.clone();
+    let mut advertisement = producer.receipt.host_advertisement.clone();
+    advertisement.boot_id = "fixture/second-producer-boot".into();
     assert_ne!(&advertisement.host_id, first_context.host);
+    assert_ne!(&advertisement.boot_id, first_context.boot);
     let plan: PlanId = "plan/second-recording-fixture".into();
     let play =
         bind_active_play(&plan, &advertisement.host_id, &advertisement.boot_id, 0).active_play_id;
@@ -42,7 +44,7 @@ pub(super) fn publish_second(
     let reference = BoundedResourceRef {
         identity: ResourceSemanticIdentity::from_digest([71; 32]),
         extent: ResourceExtent {
-            bytes: PreparedRecordingSnapshot::content_bytes(context(), &contract, 1).unwrap()
+            bytes: PreparedRecordingSnapshot::content_bytes(context(), &contract, 2).unwrap()
                 as u64,
             items: Some(1),
         },
@@ -53,10 +55,18 @@ pub(super) fn publish_second(
         ..first_reference.clone()
     };
     let mut snapshot =
-        PreparedRecordingSnapshot::prepare(context(), &contract, 1, &reference).unwrap();
+        PreparedRecordingSnapshot::prepare(context(), &contract, 2, &reference).unwrap();
     snapshot
         .append(1, 901, RecordingDisposition::CaptureTimeout, None)
         .unwrap();
+    assert_eq!(
+        snapshot
+            .append(3, 1100, RecordingDisposition::CaptureTimeout, None)
+            .unwrap(),
+        conduit_dht11_observation::recording::ChunkAppend::Buffered {
+            gap_before: Some((2, 2))
+        },
+    );
     let pending: PendingRecordingSnapshot =
         PreparedRecordingSnapshot::take_pending(&mut Some(snapshot)).unwrap();
     RecordingResidence::open(&producer.root)
@@ -70,7 +80,7 @@ pub(super) fn publish_second(
         plan.clone(),
         play.clone(),
         ObservationContract::prepare().unwrap(),
-        1,
+        2,
     )
     .unwrap();
     let (host_source, plot_source) = sources(root, &reference, Some(&selected));
@@ -84,7 +94,7 @@ pub(super) fn publish_second(
         &serde_json::json!({
             "schema": "conduit.environment/recording-producer@1",
             "host_id": advertisement.host_id, "boot_id": advertisement.boot_id,
-            "plan_id": plan, "active_play_id": play, "samples": 1,
+            "plan_id": plan, "active_play_id": play, "samples": 2,
         }),
     )
     .unwrap();

@@ -137,7 +137,11 @@ fn serve_browser(
         "schema": "conduit.proof/environment-recording-owner-service@1",
         "state_dir": root, "binary": binary, "body_id": body,
         "owner_host_id": current.host_id, "owner_boot_id": current.boot_id,
-        "fixture": "authenticated-committed-recording", "samples_per_channel": 1, "channels": channels,
+        "fixture": "authenticated-committed-recording",
+        "samples_per_channel": (channels == 2).then_some(1),
+        "first_samples_per_channel": (channels == 4).then_some(1),
+        "second_samples_per_channel": (channels == 4).then_some(2),
+        "channels": channels,
     });
     std::fs::write(
         service.join("ready.json"),
@@ -283,17 +287,31 @@ pub(super) fn prove_paired_retained_face(
                     producer.play.as_str()
                 ]
             );
-            let [sample] = series.samples() else {
-                panic!("one original committed sample expected for {channel}");
-            };
-            assert_eq!(sample.sequence, 1);
             if index == 0 {
-                assert_eq!(sample.boot_ms, recovery::CAPTURED_AT_BOOT_MS);
+                let [sample] = series.samples() else {
+                    panic!("one original committed sample expected for {channel}");
+                };
+                assert_eq!(
+                    (sample.sequence, sample.boot_ms),
+                    (1, recovery::CAPTURED_AT_BOOT_MS)
+                );
                 assert_eq!(sample.value, Some(quantity));
             } else {
-                assert_eq!(sample.boot_ms, 901);
-                assert_eq!(sample.value, None);
-                assert_eq!(sample.unavailable_reason, Some("capture-timeout"));
+                let [first, last] = series.samples() else {
+                    panic!("two original committed samples expected for {channel}");
+                };
+                assert_eq!(
+                    (first.sequence, first.boot_ms, first.gap_before),
+                    (1, 901, None)
+                );
+                assert_eq!(
+                    (last.sequence, last.boot_ms, last.gap_before),
+                    (3, 1100, Some((2, 2)))
+                );
+                for sample in [first, last] {
+                    assert_eq!(sample.value, None);
+                    assert_eq!(sample.unavailable_reason, Some("capture-timeout"));
+                }
             }
         }
     }

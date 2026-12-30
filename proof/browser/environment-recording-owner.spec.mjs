@@ -22,9 +22,9 @@ test('complete original readings traverse a live Owner and fresh ordinary WASM M
   const nativeFace = parseCaptureJSON(await readFile(path.join(native, 'canonical-face.json'), 'utf8'));
   const nativeView = parseCaptureJSON(await readFile(path.join(native, 'available-view.json'), 'utf8'));
   const ready = JSON.parse(await readFile(path.join(service, 'ready.json'), 'utf8'));
-  const samples = ready.samples_per_channel ?? 64;
+  const samples = ready.first_samples_per_channel ?? ready.samples_per_channel ?? 64;
   const channels = ready.channels ?? 2;
-  assert.ok(channels === 2 || (channels === 4 && samples === 1));
+  assert.ok(channels === 2 || (channels === 4 && samples === 1 && ready.second_samples_per_channel === 2));
   assert.ok(samples === 1 || samples === 64);
   const points = samples === 64 ? 16 : 1;
   const omitted = samples === 64 ? 16 : 0;
@@ -94,7 +94,10 @@ test('complete original readings traverse a live Owner and fresh ordinary WASM M
     await expect.poll(() => page.evaluate(({ samples, channels }) => {
       const view = globalThis.__conduitOwnerParticipation.face();
       return view?.show_state === 'available'
-        && view.subjects?.filter(s => s.quantity_series?.plot?.source_samples === samples).length === channels;
+        && view.subjects?.filter(s => {
+          const expected = channels === 4 && s.identity.startsWith('second/') ? 2 : samples;
+          return s.quantity_series?.plot?.source_samples === expected;
+        }).length === channels;
     }, { samples, channels }), { timeout: 15_000 }).toBe(true);
     const occurrence = await page.evaluate(() => {
       const api = globalThis.__conduitOwnerParticipation;
@@ -139,15 +142,16 @@ test('complete original readings traverse a live Owner and fresh ordinary WASM M
     await expect(page.locator('.owner-face-series')).toHaveCount(channels);
     await expect(page.locator('.owner-face-series svg circle')).toHaveCount(2 * points);
     for (const reading of series) {
-      assert.equal(reading.quantity_series.plot.source_samples, samples);
       const unavailableProducer = channels === 4 && reading.identity.startsWith('second/');
+      assert.equal(reading.quantity_series.plot.source_samples, unavailableProducer ? 2 : samples);
       if (channels === 4) {
         const nativeSeries = nativeView.subjects.find(subject => subject.identity === reading.identity);
         assert.deepEqual(reading.quantity_series.plot, nativeSeries.quantity_series.plot);
       }
       assert.equal(reading.quantity_series.plot.points.length, unavailableProducer ? 0 : points);
       assert.equal(reading.quantity_series.plot.omitted_points, omitted);
-      assert.equal(reading.quantity_series.plot.unavailable_samples, unavailableProducer ? 1 : unavailable);
+      assert.equal(reading.quantity_series.plot.unavailable_samples, unavailableProducer ? 2 : unavailable);
+      if (channels === 4) assert.equal(reading.quantity_series.plot.gap_runs, unavailableProducer ? 1 : 0);
     }
     if (channels === 4) {
       const titles = series.flatMap(({ quantity_series: { plot } }) =>
@@ -183,7 +187,7 @@ test('complete original readings traverse a live Owner and fresh ordinary WASM M
     started = true;
     await expect.poll(() => {
       const face = command('face', ['--json']).face;
-      return face.properties.filter(p => p.name === 'visible-samples' && p.value?.Count === samples).length;
+      return face.properties.filter(p => p.name === 'visible-samples' && (p.value?.Count === samples || (channels === 4 && p.value?.Count === 2))).length;
     }, { timeout: 15_000, intervals: [250, 500] }).toBe(channels);
     const { occurrence, canonical, source, acknowledged } = await capture(identity);
     let returned = null;
@@ -219,7 +223,7 @@ test('complete original readings traverse a live Owner and fresh ordinary WASM M
       command('start', ['--maximum-millis', '30000']);
       started = true;
       await expect.poll(() => command('face', ['--json']).face.properties
-        .filter(p => p.name === 'visible-samples' && p.value?.Count === samples).length,
+        .filter(p => p.name === 'visible-samples' && (p.value?.Count === samples || (channels === 4 && p.value?.Count === 2))).length,
       { timeout: 15_000, intervals: [250, 500] }).toBe(channels);
       returned = await capture(fresh);
       assert.equal(returned.occurrence.credential.part_id, original.part_id);
