@@ -1,79 +1,35 @@
-//! Bounded machine-only execution of an exact two-std-Host WebSocket Line.
+//! Transport conformance only. The fixed Signal sequence is independent of
+//! authored Gear configuration and must never implement product execution.
 
-use conduit_core::{
-    BaseImplementationId, BaseInstanceId, LineAvailability, LineAvailabilitySign, LineContinuation,
-    LineContract, LineDuplex, LineId, LineOffer, LineOrdering, LineReliability, LineScope,
-    LineSecurity, LineTrafficShape, LinkAuthorityReference, LinkBinding, LinkBindingId,
-    LinkCredentialReference, LinkEndpoint, LinkEndpointId, LinkLimits, Plan, SignId,
-};
-#[cfg(test)]
-use conduit_core::{BootId, CapabilityId, GearId, HostId};
+pub(crate) use crate::std_websocket_offer::{line_offer, PRODUCT_WEBSOCKET_MAXIMUM_FRAME_BYTES};
+use conduit_core::{BaseImplementationId, BootId, CapabilityId, GearId, HostId, Plan};
 use conduit_kernel::scheduler::{FixedScheduler, StepBack, StepInputBytes, StepIo, StepOutcome};
 use conduit_kernel::{
     FixedRoutes, FixedSignLog, FixedValueStore, PortId, SignQuery, ValueRef, ValueStorage,
 };
 use conduit_plan_lowering::lowering::{lower_plan_fragment, RemoteCordDirection};
-use conduit_signal::{encode_signal, Signal, SIGNAL_ENCODED_LEN, SIGNAL_ENCODED_LEN_USIZE};
+use conduit_signal::{encode_signal, Signal, SIGNAL_ENCODED_LEN_USIZE};
 use conduit_std_host::websocket::NativeWebSocketListener;
 use conduit_wire::{
     SessionBinding, SessionMachine, SessionMessage, SessionRole, SessionTerminalDisposition,
 };
-#[cfg(test)]
 use std::collections::BTreeMap;
 use std::thread;
-use std::{io::Write, vec::Vec};
 
 mod peer;
 use peer::{activate_source, receive, send};
 
-#[cfg(test)]
 pub(crate) const SOURCE_HOST: &str = "product/std-source";
-#[cfg(test)]
 pub(crate) const SINK_HOST: &str = "product/std-sink";
-#[cfg(test)]
 const SOURCE_BOOT: &str = "product/std-source/boot-1";
-#[cfg(test)]
 const SINK_BOOT: &str = "product/std-sink/boot-1";
 const MAXIMUM_VALUES: usize = 16;
-pub(crate) const PRODUCT_WEBSOCKET_MAXIMUM_FRAME_BYTES: u32 = 2_048;
 const MAXIMUM_FRAME_BYTES: u32 = PRODUCT_WEBSOCKET_MAXIMUM_FRAME_BYTES;
 const PORTS: usize = conduit_plan_lowering::lowering::FIXED_KERNEL_STORAGE_PORTS_PER_NODE;
 
 pub(crate) struct ExecutionEvidence {
     pub(crate) received: usize,
     pub(crate) pressure_retries: usize,
-}
-
-pub(crate) struct ProductWebSocketRuntime;
-
-impl crate::product_execution::ProductLineRuntime for ProductWebSocketRuntime {
-    fn supports(&self, plan: &Plan) -> bool {
-        let lines = plan
-            .fragments
-            .iter()
-            .flat_map(|fragment| &fragment.connections)
-            .filter_map(|connection| connection.selected_line.as_ref())
-            .collect::<Vec<_>>();
-        !lines.is_empty()
-            && lines.iter().all(|line| {
-                line.binding.base == BaseImplementationId::from("conduit.base/websocket-rfc6455@1")
-            })
-    }
-
-    fn execute(
-        &mut self,
-        plan: &Plan,
-        output: &mut dyn Write,
-    ) -> Result<Vec<conduit_core::Observation>, String> {
-        let evidence = execute(plan)?;
-        writeln!(
-            output,
-            "Body Line complete values={} pressure_retries={}",
-            evidence.received, evidence.pressure_retries
-        )
-        .map_err(|error| error.to_string())?;
-        Ok(Vec::new())
-    }
 }
 
 pub(super) type Kernel = FixedScheduler<
@@ -144,7 +100,6 @@ impl StepBack<PORTS> for Driver {
     }
 }
 
-#[cfg(test)]
 pub(crate) fn host(name: &str) -> conduit_std_host::StdHost {
     let boot = match name {
         SOURCE_HOST => SOURCE_BOOT,
@@ -158,7 +113,6 @@ pub(crate) fn host(name: &str) -> conduit_std_host::StdHost {
     })
 }
 
-#[cfg(test)]
 pub(crate) fn context() -> Result<crate::product_execution::ProductExecutionContext, String> {
     let source = host(SOURCE_HOST);
     let sink = host(SINK_HOST);
@@ -173,11 +127,9 @@ pub(crate) fn context() -> Result<crate::product_execution::ProductExecutionCont
             "conduit.base/websocket-rfc6455@1",
         )],
         vec![offer],
-        Vec::new(),
     )
 }
 
-#[cfg(test)]
 pub(crate) fn placements(
     plot: &conduit_plot::ExpandedCanonicalPlot,
 ) -> Result<conduit_planner::PlacementChoices, String> {
@@ -197,59 +149,6 @@ pub(crate) fn placements(
         );
     }
     Ok(conduit_planner::PlacementChoices { by_gear })
-}
-
-pub(crate) fn line_offer(
-    source: &conduit_std_host::StdHost,
-    sink: &conduit_std_host::StdHost,
-) -> LineOffer {
-    let line_id = LineId::from(format!(
-        "body-line/{}/{}",
-        source.advertisement().host_id.as_str(),
-        sink.advertisement().host_id.as_str()
-    ));
-    let binding_id = LinkBindingId::from(format!("{}/binding", line_id.as_str()));
-    LineOffer {
-        line_id: line_id.clone(),
-        binding: LinkBinding {
-            binding_id: binding_id.clone(),
-            source: LinkEndpoint {
-                host_id: source.advertisement().host_id.clone(),
-                boot_id: source.advertisement().boot_id.clone(),
-                endpoint_id: LinkEndpointId::from("product/std-source/egress"),
-            },
-            sink: LinkEndpoint {
-                host_id: sink.advertisement().host_id.clone(),
-                boot_id: sink.advertisement().boot_id.clone(),
-                endpoint_id: LinkEndpointId::from("product/std-sink/ingress"),
-            },
-            base: BaseImplementationId::from("conduit.base/websocket-rfc6455@1"),
-            base_instance_id: BaseInstanceId::from("product/std-websocket/loopback-instance"),
-            credential: LinkCredentialReference::None,
-            authority: LinkAuthorityReference::ProcessOwned,
-            limits: LinkLimits {
-                maximum_in_flight_items: 1,
-                maximum_payload_bytes: SIGNAL_ENCODED_LEN,
-                maximum_buffered_bytes: SIGNAL_ENCODED_LEN,
-                maximum_frame_bytes: MAXIMUM_FRAME_BYTES,
-            },
-        },
-        contract: LineContract {
-            scope: LineScope::LocalNetwork,
-            traffic_shape: LineTrafficShape::Message,
-            duplex: LineDuplex::FullDuplex,
-            ordering: LineOrdering::Ordered,
-            reliability: LineReliability::Reliable,
-            continuation: LineContinuation::None,
-            security: LineSecurity::PlaintextNetwork,
-        },
-        availability: LineAvailabilitySign {
-            line_id,
-            binding_id,
-            availability: LineAvailability::Ready,
-            sign_id: SignId::from("product/std-websocket/line-ready"),
-        },
-    }
 }
 
 pub(crate) fn execute(plan: &Plan) -> Result<ExecutionEvidence, String> {

@@ -98,7 +98,6 @@ fn wrong_boot_and_missing_peer_truth_refuse_planning() {
             "conduit.base/websocket-rfc6455@1",
         )],
         vec![stale],
-        Vec::new(),
     )
     .unwrap();
     assert!(context
@@ -113,7 +112,6 @@ fn wrong_boot_and_missing_peer_truth_refuse_planning() {
         vec![BaseImplementationId::from(
             "conduit.base/websocket-rfc6455@1",
         )],
-        Vec::new(),
         Vec::new(),
     )
     .unwrap();
@@ -174,7 +172,6 @@ fn old_plan_refuses_after_current_host_truth_changes() {
             "conduit.base/websocket-rfc6455@1",
         )],
         Vec::new(),
-        Vec::new(),
     )
     .unwrap();
     let error = current.execute(plan, &mut Vec::new()).err().unwrap();
@@ -197,7 +194,6 @@ fn alternate_legal_placement_preserves_all_plot_identities() {
             &two_std_line::host(two_std_line::SOURCE_HOST),
             &two_std_line::host(two_std_line::SINK_HOST),
         )],
-        Vec::new(),
     )
     .unwrap();
     let local = PlacementChoices {
@@ -222,4 +218,37 @@ fn alternate_legal_placement_preserves_all_plot_identities() {
     assert_eq!(remote.source_document_id, local.source_document_id);
     assert_eq!(remote.checked_plot_id, local.checked_plot_id);
     assert_eq!(remote.expanded_plot_id, local.expanded_plot_id);
+}
+
+#[test]
+fn installed_body_line_supports_transport_conformance_only() {
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../proof/fixtures");
+    let mut context = crate::body_product::prepare(&fixtures.join("bodies/std-line.body.conduit"))
+        .unwrap()
+        .context;
+    let placements = fixtures.join("placements/std-body-line.placements");
+    let plan = context
+        .plan(&plot(), Some(placements.to_str().unwrap()))
+        .unwrap();
+    let line = &plan.fragments[0].connections[0]
+        .selected_line
+        .as_ref()
+        .unwrap()
+        .line_id;
+    assert_eq!(
+        line.as_str(),
+        "body-line/body:std-line/host/clock/body:std-line/host/serial"
+    );
+    let mut output = Vec::new();
+    let refusal = context.execute(plan.clone(), &mut output).err().unwrap();
+    assert!(
+        refusal.contains("unsupported remote execution"),
+        "{refusal}"
+    );
+    assert!(output.is_empty());
+
+    // Transport evidence remains independently executable under cfg(test).
+    let evidence = two_std_line::execute(&plan).unwrap();
+    assert_eq!(evidence.received, 16);
+    assert_eq!(evidence.pressure_retries, 1);
 }

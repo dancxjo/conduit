@@ -63,7 +63,6 @@ fn two_advertisement_context_reaches_ordinary_planner_placement() {
             BaseImplementationId::from("conduit.base/websocket-rfc6455@1"),
         ],
         Vec::new(),
-        Vec::new(),
     )
     .expect("two Hosts and two product Bases are finite context truth");
     let plot = hello_plot();
@@ -113,7 +112,6 @@ fn duplicate_host_id_is_refused_before_planning() {
         vec![ProductRuntime::std(first)],
         vec![BaseImplementationId::from("conduit.base/local@1")],
         Vec::new(),
-        Vec::new(),
     )
     .err()
     .expect("duplicate HostId must refuse");
@@ -131,7 +129,6 @@ fn planned_local_fragment_without_runtime_is_refused() {
         vec![advertisement],
         Vec::new(),
         vec![BaseImplementationId::from("conduit.base/local@1")],
-        Vec::new(),
         Vec::new(),
     )
     .expect("remote advertisements need not imply local runtime authority");
@@ -152,7 +149,6 @@ fn product_context_does_not_classify_base_identity_names() {
         vec![host.advertisement().clone()],
         vec![ProductRuntime::std(host)],
         vec![BaseImplementationId::from("conduit.proof/frame@1")],
-        Vec::new(),
         Vec::new(),
     )
     .expect("an identity name alone neither grants nor denies a runnable Line");
@@ -238,7 +234,6 @@ fn heterogeneous_lines_use_their_exact_connection_bounds_independent_of_offer_or
             "conduit.base/websocket-rfc6455@1",
         )],
         offers.clone(),
-        Vec::new(),
     )
     .unwrap();
     let plan = context.plan_with_placements(&plot, &placements).unwrap();
@@ -281,7 +276,6 @@ fn heterogeneous_lines_use_their_exact_connection_bounds_independent_of_offer_or
             "conduit.base/websocket-rfc6455@1",
         )],
         undersized,
-        Vec::new(),
     )
     .unwrap()
     .plan_with_placements(&plot, &placements)

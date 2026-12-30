@@ -229,11 +229,10 @@ enum PreparedOperation {
         output: Vec<u8>,
     },
     MathematicalBinary {
-        writer: Box<crate::mathematical_value::PreparedArithmetic>,
-        operator: BinaryOperator,
-        left: Box<PreparedNode>,
-        right: Box<PreparedNode>,
-        output: Vec<u8>,
+        // Only the root of a connected arithmetic tree owns scratch. Each
+        // descendant keeps its own encoded output while siblings run.
+        writer: Option<Box<crate::mathematical_value::PreparedArithmetic>>,
+        binary: evaluate::MathematicalBinary,
     },
     Equality(Box<equality::PreparedEquality>),
     Input,

@@ -125,7 +125,6 @@ fn execute<const OBSERVE: bool>(
             BaseImplementationId::from("conduit.base/websocket-rfc6455@1"),
         ],
         vec![line_offer],
-        Vec::new(),
     )?;
     PhaseClock::mark(&mut clock, "host_advertisements_context")?;
     let plan = context.plan_with_placements(&plot, &placements(&plot, workload)?)?;

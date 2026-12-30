@@ -6,6 +6,7 @@ import path from "node:path";
 import { chromium } from "@playwright/test";
 import { startStaticProduct } from "./static-product-server.mjs";
 import { BROWSER_COLD_PREPARATION_MS } from "./browser-preparation.mjs";
+import { verifyPublicDownloads } from "./public-download-links.mjs";
 
 const [siteRoot, reportRoot] = process.argv.slice(2);
 assert(siteRoot && reportRoot && process.argv.length === 4,
@@ -105,6 +106,7 @@ try {
         assert(await link.isVisible(), `${layout} ${id}: navigation ${label} hidden`);
         assert.equal(await link.getAttribute("href"), href, `${id}: wrong ${label} destination`);
       }
+      if (id === "home") await verifyPublicDownloads(page);
       if (id === "current-product") await page.locator('#product-truth[aria-busy="false"]').waitFor();
       if (id === "shared-speech") report.sharedSpeech = await verifySharedSpeechPage(page, context);
       if (id === "three-bodies") await verifyThreeBodies(page);

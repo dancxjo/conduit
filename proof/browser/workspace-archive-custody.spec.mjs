@@ -292,6 +292,19 @@ test("actual archive batch abort preserves old generation, refuses effects, then
     IDBObjectStore.prototype.put = function(value, ...args) {
       const result = put.call(this, value, ...args);
       if (typeof value?.key === "string" && value.key.startsWith("body-history/")) archiveTransactions.add(this.transaction);
+      if (globalThis.holdSelection && value?.key === "body-session") {
+        // Hold only delivery of the real transaction completion. The old
+        // foreground remains interactive while re-selection is being saved.
+        globalThis.holdSelection = false;
+        const transaction = this.transaction;
+        const listen = transaction.addEventListener.bind(transaction);
+        transaction.addEventListener = (type, listener, options) => {
+          if (type !== "complete") return listen(type, listener, options);
+          listen(type, event => {
+            globalThis.releaseSelection = () => listener.call(transaction, event);
+          }, options);
+        };
+      }
       if (globalThis.abortArchiveBatch && value?.key === "body-session" && archiveTransactions.has(this.transaction)) {
         globalThis.abortArchiveBatch = false;
         globalThis.realArchiveAbort = true;
@@ -331,9 +344,20 @@ test("actual archive batch abort preserves old generation, refuses effects, then
     const returned = await reopen(page, context, first);
     if (await returned.locator("[data-play-state]").innerText() === "Lulled") await wake(returned);
     else await playState(returned, "Playing");
+    await settled(returned);
+    await expect(memory(returned)).toHaveAttribute("aria-pressed", "true");
+    await returned.evaluate(() => { globalThis.holdSelection = true; });
     await memory(returned).click();
+    await returned.waitForFunction(() => Boolean(globalThis.releaseSelection));
     await expect(memoryEditor(returned)).toHaveValue("A committed memory before interruption.");
     await expect(memoryEditor(returned)).toHaveAttribute("data-revision", revision);
+    const editor = memoryEditor(returned);
+    await expect(editor).toBeEditable();
+    await editor.click();
+    await expect(editor).toBeFocused();
+    await returned.evaluate(() => globalThis.releaseSelection());
+    await settled(returned);
+    await expect(editor).toBeFocused();
     await enterMemoryText(returned, "A committed memory after recovery.");
     await settled(returned);
     await lull(returned);

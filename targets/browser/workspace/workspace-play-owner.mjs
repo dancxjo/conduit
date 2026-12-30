@@ -1,4 +1,5 @@
-import { checkedPatchbayFaceArguments } from "../sdk/browser-sdk-face-actions.mjs";
+import { presentDraftSettings, presentQuantityEntry, quantityLayout } from "../sdk/browser-sdk-patchbay.mjs";
+import { checkedPatchbayFaceArguments, checkedDraftPlacement, bareMapping, quantityCord, bindQuantityCords } from "../sdk/browser-sdk-face-actions.mjs";
 
 // Retain no Face/Show or graph truth. Every operation rereads the admitted
 // owner; current() fences the captured adapter and started Play.
@@ -357,7 +358,7 @@ export async function presentCanvas(context) {
     layout.positions = [[node.dataset.subject,x,y], ...layout.positions.filter(p => p?.[0] !== node.dataset.subject)];
     connect();
   }
-  const visible = boundary.length ? [owner, ...cards] : cards;
+  const visible = boundary.length ? [owner, ...cards] : draft ? quantityLayout(cards) : cards;
   const columns = Math.max(1, Math.floor((area.clientWidth-24)/300));
   let row = 0, bottom = 0;
   for (const [i,s] of visible.entries()) {
@@ -369,32 +370,25 @@ export async function presentCanvas(context) {
     node.style.left = (position?.[1] ?? i%columns*300) + 'px';
     node.style.top = (position?.[2] ?? row) + 'px';
     element('small', node, s === owner ? 'Boundary' : fact(s,'checked-back-id') ? 'Plot Back' : s.role);
-    const label = s.role === 'Gear' ? fact(s,'semantic-id')?.split('/').at(-1) : null;
+    const label = s.fixed?.line ? 'Quantity' : s.role === 'Gear' ? fact(s,'semantic-id')?.split('/').at(-1) : null;
     const name = button(node, label || title(s), () => inspect(s));
     name.title = title(s);
     name.className = 'pb-name';
     element('small', node, home ? (fact(s,'observed-plot-state') ?? 'unknown') + ' · ' + fact(s,'checked-plot-id')?.slice(0,10)
-      : s.source ?? fact(s,'kind-id') ?? fact(s,'back-source'));
+      : s.fixed?.line ? 'Exact literal' : s.source ?? fact(s,'kind-id') ?? fact(s,'back-source'));
     if (draft) {
-      for (const setting of session.draft.settings.filter(item => item.gear === fact(s,'semantic-id'))) {
-        const row = element('div', node, '', 'pb-setting');
-        const label = element('label',row,setting.key);
-        const input = element('input',label);
-        input.setAttribute('aria-label', label.textContent);
-        input.inputMode = setting.input_mode ?? 'numeric';
-        input.maxLength = input.inputMode === 'numeric' ? 21 : 32768;
-        input.value = setting.value;
-        const submit = button(row,'Apply', () => editor.apply({
-          kind:'Configure',gear:setting.gear,key:setting.key,value:input.value,
-        }));
-        submit.disabled = true;
-        input.oninput = () => { submit.disabled = input.value === setting.value; };
-        input.onkeydown = event => {
-          event.stopPropagation();
-          if (event.key === 'Enter') { event.preventDefault(); submit.click(); }
-          if (event.key === 'Escape') { input.value = setting.value; submit.disabled = true; }
-        };
+      const gear = fact(s,'semantic-id');
+      const settings = session.draft.settings.filter(item => item.gear === gear);
+      let parent = node;
+      if (s.fixed || s.trigger) {
+        if (s.fixed) {
+          const {value,unit} = s.fixed;
+          button(node,value + ' ' + unit, () => editor.quantity({gear,...s.fixed})).className = 'pb-amount';
+        }
+        parent = document.createElement('div');
+        if (settings.length) button(node,'Gear settings', () => { editor.panel(title(s)); inspector.append(parent); });
       }
+      presentDraftSettings(parent, settings, editor.apply);
     }
     for (const p of children(s.identity, 'Port')) {
       const label = p.name.length > 44 ? p.name.slice(0,32) + '…' : p.name;
@@ -500,7 +494,25 @@ function draftComposition(draft) {
   }
   const fact = (s, key) => facts.get(s?.identity)?.get(key);
   const owner = subjects.get('plot/' + draft.checked_plot_id);
-  return {subjects, fact, owner, ...compositionIndex(draft,subjects,fact,owner)};
+  const index = compositionIndex(draft,subjects,fact,owner);
+  const parents = new Map();
+  for (const gear of index.children(owner.identity,'Gear')) {
+    for (const port of index.children(gear.identity,'Port')) parents.set(port,gear);
+    if (fact(gear,'kind-id') !== 'math/map-quantity') continue;
+    const settings = draft.settings.filter(item => item.gear === fact(gear,'semantic-id'));
+    const get = key => settings.find(item => item.key === key)?.value;
+    const value = get('target-minimum');
+    if (value && value === get('target-maximum')) gear.fixed = {value,unit:get('unit')};
+  }
+  bindQuantityCords(draft.source,index.edges,parents,fact);
+  for (const {source,sink} of index.edges) {
+    const literal = parents.get(source), result = parents.get(sink);
+    if (result?.fixed && fact(literal,'kind-id') === 'scalar/literal') {
+      literal.trigger = true;
+      if (result.fixed.line) result.after = literal;
+    }
+  }
+  return {subjects, fact, owner, ...index};
 }
 
 function draftControls({context, session, board, toolbar, area, redraw, inspector}) {
@@ -535,14 +547,16 @@ function draftControls({context, session, board, toolbar, area, redraw, inspecto
     });
     return;
   }
+  function edit(from, operation) {
+    return check(from.source, from.revision, {
+      source_document_id:from.source_document_id,
+      checked_plot_id:from.checked_plot_id, expanded_plot_id:from.expanded_plot_id, operation,
+    });
+  }
   function apply(operation, history) {
     if (!current()) return;
     try {
-      const next = check(draft.source, draft.revision, {
-        source_document_id:draft.source_document_id,
-        checked_plot_id:draft.checked_plot_id, expanded_plot_id:draft.expanded_plot_id,
-        operation:history ? {kind:'Replace',source:session[history].at(-1)} : operation,
-      });
+      const next = edit(draft, history ? {kind:'Replace',source:session[history].at(-1)} : operation);
       if (history) session[history].pop();
       else session.redo = [];
       const stack = history === 'undo' ? session.redo : session.undo;
@@ -558,6 +572,54 @@ function draftControls({context, session, board, toolbar, area, redraw, inspecto
     inspector.replaceChildren();
     button(inspector,'Close', () => { inspector.hidden = true; area.focus(); });
     element('strong',inspector,label);
+  }
+  button(toolbar,'Add Quantity', () => quantity());
+  function quantity(target) {
+    panel(target ? 'Edit Quantity' : 'Add Quantity');
+    presentQuantityEntry(inspector, target, (value,unit,label) => {
+      if (!current()) return;
+      // Publish one final checked edit.
+      let next = draft;
+      let source;
+      const decimal = !target && value.includes('.');
+      const step = op => { next = edit(next,op); };
+      function place(kind_id, data_label) {
+        const prior = next;
+        step({kind:'Place',kind_id,data_label});
+        if (kind_id === 'math/map-quantity') step(bareMapping(prior,next));
+        const {gear,port} = checkedDraftPlacement(prior,draftComposition(next),kind_id);
+        if (source) {
+          const sink = port('receiving');
+          if (decimal && kind_id === 'structured-info/wrap-quantity') {
+            if (!next.source.endsWith('}\n')) throw new Error('Expected a direct Plot');
+            const line = quantityCord(source,sink,value,unit);
+            step({kind:'Replace',source:next.source.slice(0,-2) + line + '\n}\n'});
+          } else step({kind:'Connect',source,sink});
+        }
+        if (kind_id !== 'face/quantity') source = port('outgoing');
+        return gear;
+      }
+      try {
+        if (!target) place('scalar/literal');
+        if (target?.line) {
+          const line = quantityCord(target.from,target.to,value,unit);
+          step({kind:'Replace',source:next.source.replace('\n' + target.line + '\n','\n' + line + '\n')});
+        } else if (!decimal) {
+          const gear = target?.gear ?? place('math/map-quantity');
+          const changes = {'target-minimum':value,'target-maximum':value,unit};
+          const before = next.settings;
+          for (const [key,value] of Object.entries(changes)) step({kind:'Configure',gear,key,value});
+          if (before.some((s,i) => {
+            const after = next.settings[i];
+            const expected = s.gear === gear ? changes[s.key] ?? s.value : s.value;
+            return after?.gear !== s.gear || after.key !== s.key || after.value !== expected;
+          })) throw new Error('Use a whole number without leading zeros.');
+        }
+        if (label || decimal) place('structured-info/wrap-quantity');
+        if (label) place('face/quantity',label);
+        apply({kind:'Replace',source:next.source});
+      } catch (error) { refuse(error); }
+    });
   }
   button(toolbar, 'Add Gear', () => {
     panel('Gear palette');
@@ -691,5 +753,5 @@ function draftControls({context, session, board, toolbar, area, redraw, inspecto
       };
     };
   }
-  return {bind, apply};
+  return {bind, apply, quantity, panel};
 }

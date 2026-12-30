@@ -79,17 +79,15 @@ fn context(body: &CheckedBodyDescription) -> Result<ProductExecutionContext, Str
     for (source, _) in &hosts {
         for (sink, _) in &hosts {
             if source.advertisement().host_id != sink.advertisement().host_id {
-                line_offers.push(crate::std_websocket_line::line_offer(source, sink));
+                line_offers.push(crate::std_websocket_offer::line_offer(source, sink));
             }
         }
     }
     let mut connection_bases = vec![BaseImplementationId::from("conduit.base/local@1")];
-    let mut line_runtimes = Vec::<Box<dyn crate::product_execution::ProductLineRuntime>>::new();
     if !line_offers.is_empty() {
         connection_bases.push(BaseImplementationId::from(
             "conduit.base/websocket-rfc6455@1",
         ));
-        line_runtimes.push(Box::new(crate::std_websocket_line::ProductWebSocketRuntime));
     }
     let advertisements = hosts
         .iter()
@@ -99,13 +97,7 @@ fn context(body: &CheckedBodyDescription) -> Result<ProductExecutionContext, Str
         .into_iter()
         .map(|(host, _)| ProductRuntime::std(host))
         .collect();
-    ProductExecutionContext::new(
-        advertisements,
-        runtimes,
-        connection_bases,
-        line_offers,
-        line_runtimes,
-    )
+    ProductExecutionContext::new(advertisements, runtimes, connection_bases, line_offers)
 }
 
 fn runtime(

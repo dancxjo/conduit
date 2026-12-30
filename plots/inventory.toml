@@ -560,7 +560,7 @@ browser_safe_not_applicable = "the retired standalone Tour carrier owned this br
 slug = "signal-demo"
 title = "Signal Demo"
 entry = "signal-demo"
-deterministic = { package = "conduit", test = "two_std_line", case = "installed_run_reports_two_hosts_one_line_and_terminal_values" }
+deterministic = { package = "conduit", test = "two_std_line", case = "installed_local_signal_demo_presents_all_sixteen_values_and_completes" }
 [[plots]]
 slug = "signal-garden"
 title = "Signal Garden"

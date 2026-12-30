@@ -147,3 +147,56 @@ fn ordinal_identifiers_preserve_normal_schema_errors_and_enum_payloads() {
         .is_err()
     );
 }
+
+#[test]
+fn enum_map_charges_one_level_and_restores_it_even_on_visitor_error() {
+    fn read(bytes: &[u8], depth: usize) -> Result<Choice, Error> {
+        let mut decoder = Decoder {
+            bytes,
+            at: 0,
+            depth,
+        };
+        let result = Choice::deserialize(&mut decoder);
+        assert_eq!(decoder.depth, depth);
+        if result.is_ok() {
+            assert_eq!(decoder.at, bytes.len());
+        }
+        result
+    }
+
+    // A text unit has no container. An ordinal and its payload share one map.
+    assert_eq!(read(b"\x64Unit", 64).unwrap(), Choice::Unit);
+    let wrapped = [0xa1, 1, 7];
+    assert_eq!(read(&wrapped, 63).unwrap(), Choice::Newtype(7));
+    assert!(read(&wrapped, 64).is_err());
+    for malformed in [
+        &[0xa0][..],         // empty map
+        &[0xa2, 1, 7, 1, 8], // two entries
+        &[0x81, 1],          // array instead of map
+        &[0xa1, 9, 7],       // unknown variant
+        &[0xa1, 1],          // missing payload
+        &[0xa1, 1, 0xf6],    // wrong payload
+    ] {
+        assert!(read(malformed, 63).is_err());
+    }
+}
+
+#[test]
+fn enum_keys_accept_names_and_unsigned_ordinals_only() {
+    for bytes in [
+        &b"\xa1\x64Unit\xf6"[..],
+        &[0xa1, 0, 0xf6],
+        &[0xa1, 0x18, 0, 0xf6],
+    ] {
+        assert_eq!(decode::<Choice>(bytes).unwrap(), Choice::Unit);
+    }
+    for bytes in [
+        &[0xa1, 0x20, 0xf6][..],      // negative
+        &[0xa1, 0xc2, 0x41, 0, 0xf6], // tagged positive bignum
+        &[0xa1, 0x41, 0, 0xf6],       // byte string
+        &[0xa1, 0x61, 0xff, 0xf6],    // invalid UTF-8
+        &[0xa1, 0x18],                // truncated ordinal
+    ] {
+        assert!(decode::<Choice>(bytes).is_err());
+    }
+}
