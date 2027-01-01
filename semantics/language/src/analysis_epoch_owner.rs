@@ -73,13 +73,17 @@ impl EpochInstance {
         EpochShared::ptr_eq(&self.0, &other.0)
     }
 }
+#[path = "analysis_beam_slot.rs"]
+mod beam_slot;
+use beam_slot::SharedBeam;
 pub struct AnalysisEpochOwner<'a> {
     instance: EpochInstance,
     session: AnalysisSession<'a>,
     material: Material,
     #[cfg(target_has_atomic = "ptr")]
     resource: Option<PreparedResourceLexicalSnapshot<'a>>,
-    beam: LanguageParserScorerBeam,
+    beam: SharedBeam,
+    lexical_snapshot: EpochShared<LanguageLexicalTape>,
     generation: u64,
     commitments: Vec<&'a crate::dependency_commitment::PreparedCommittedDependency>,
     commitment_limit: usize,
@@ -124,10 +128,11 @@ impl<'a> AnalysisEpochOwner<'a> {
         Ok(Self {
             instance: EpochInstance::new(),
             session,
+            lexical_snapshot: EpochShared::new(initial.lexical.tape().clone()),
             material: Material::Initial(initial),
             #[cfg(target_has_atomic = "ptr")]
             resource: None,
-            beam,
+            beam: SharedBeam::prepare(beam),
             generation: 0,
             commitments: Vec::with_capacity(limits.history_events),
             commitment_limit: limits.history_events,
@@ -294,7 +299,7 @@ impl<'a> AnalysisEpochOwner<'a> {
             .append(event, Some(receipt), cancelled, pressure)
             .map_err(Session)?;
         self.commitments.push(receipt);
-        self.beam = beam;
+        self.beam = SharedBeam::prepare(beam);
         self.generation = generation;
         Ok(())
     }
@@ -335,6 +340,7 @@ impl<'a> AnalysisEpochOwner<'a> {
         let next = Self {
             instance: EpochInstance::new(),
             session,
+            lexical_snapshot: EpochShared::new(lexical.tape().clone()),
             material: Material::Rebased {
                 lexical,
                 receipts,
@@ -342,7 +348,7 @@ impl<'a> AnalysisEpochOwner<'a> {
             },
             #[cfg(target_has_atomic = "ptr")]
             resource: None,
-            beam,
+            beam: SharedBeam::prepare(beam),
             generation,
             commitments: Vec::with_capacity(limits.history_events),
             commitment_limit: limits.history_events,
