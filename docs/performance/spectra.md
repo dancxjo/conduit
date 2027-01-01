@@ -40,8 +40,28 @@ planned region and lane resource, both Cords, retained result, Play and terminal
 It checks the full payload before displaying a few bins. The stored identities
 are historical. Replaying inspection cannot establish current availability.
 A cancelled Play may have presented a prefix without producing completed results.
-The report has no CPU-interval samples. Worker timing, phase costs and pressure
-counts here come from the separate focused test logs.
+
+On Linux, run the ordinary command and read the same retired Play again.
+
+```sh
+conduit run semantics/ai/examples/spectra.conduit --report target/spectra.json
+conduit inspect target/spectra.json
+```
+
+The optional `linux_steps` record binds two transform samples to the Play,
+their placements, local consume and completion sequences, and the lane pool
+before and during reservation. Each worker keeps fixed storage in its mailbox.
+The clock readings include instrumentation overhead. Queue time runs from
+Step submission until the worker starts timing execution. Commit wait runs
+from the end of the consuming Step through the end of the Step that emitted
+`BackCompleted`. It includes any intervening scheduling and execution, and
+does not measure presentation acknowledgement. CPU utilization is per Step.
+A missing record, including an old report, leaves physical overlap unavailable.
+The CPU overlap test below applies to this pair only. If either Step reports
+more CPU time than its wall interval, inspection marks that row `clock_skew`
+and credits zero overlap. Excess above 1 ms invalidates the report. Treat report data as
+Host observations, with no independent attestation of clock readings.
+Phase costs and pressure counts below come from separate focused test logs.
 
 ## Local measurements
 
@@ -149,8 +169,8 @@ retirement for each run.
   on distinct threads is inconclusive. Serial reference intervals, placement
   counts and wall overlap alone give no speedup or affinity evidence.
 
-The clock probe uses fixed test storage and prints after retirement.
-The existing uninstrumented comparison is separate. Controlled fixture
+The extended test probe uses additional fixed storage and prints after
+retirement. The earlier comparison predates ordinary Step timing. Controlled fixture
 Backs prove their own contracts. Emulator time cannot qualify physical
 execution. Bare-metal ConduitOS SMP and preemption remain unsupported by
 this proof.

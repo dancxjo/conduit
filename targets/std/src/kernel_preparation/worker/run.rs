@@ -31,6 +31,8 @@ pub(super) fn serve(control: Arc<Control>) -> WorkerRetirement {
     }
     control.changed.notify_all();
     WorkerRetirement {
+        #[cfg(target_os = "linux")]
+        timing: std::mem::take(&mut state.timing),
         kernel,
         failure,
         cancellation,
@@ -66,6 +68,8 @@ fn serve_inner(control: Arc<Control>, kernel: &mut Option<PreparedRegionKernel>)
             .trace
             .as_ref()
             .and_then(|t| t.start(&command, kernel.as_ref()));
+        #[cfg(target_os = "linux")]
+        let measured = state.timing.start(kernel.as_ref());
         state.reply = Some(execute(
             command,
             kernel,
@@ -73,6 +77,10 @@ fn serve_inner(control: Arc<Control>, kernel: &mut Option<PreparedRegionKernel>)
             &mut state.buffer,
             control.stack_bytes,
         ));
+        #[cfg(target_os = "linux")]
+        if let (Some(start), Some(k)) = (measured, kernel.as_ref()) {
+            let _ = state.timing.finish(start, k);
+        }
         #[cfg(all(test, target_os = "linux"))]
         {
             let reply = state.reply;

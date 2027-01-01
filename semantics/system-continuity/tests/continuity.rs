@@ -35,6 +35,7 @@ fn plays(plan: &Plan, play_sequence: u64) -> Vec<PlayReport> {
     plan.fragments
         .iter()
         .map(|fragment| PlayReport {
+            linux_steps: None,
             active_play_id: bind_active_play(
                 &plan.plan_id,
                 &fragment.host_id,

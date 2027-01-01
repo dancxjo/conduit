@@ -13,6 +13,11 @@ use std::thread::JoinHandle;
 pub(crate) mod qualification;
 #[path = "worker/run.rs"]
 mod run;
+#[cfg(target_os = "linux")]
+#[path = "worker/timing.rs"]
+mod timing;
+#[cfg(target_os = "linux")]
+pub(crate) use timing::Timing;
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum WorkerError {
@@ -65,6 +70,8 @@ enum Command {
     Cancel,
 }
 struct State {
+    #[cfg(target_os = "linux")]
+    timing: Timing,
     command: Option<Command>,
     reply: Option<Result<WorkerReply, WorkerError>>,
     buffer: Vec<u8>,
@@ -75,6 +82,8 @@ struct State {
     trace: Option<qualification::Trace>,
 }
 pub(crate) struct WorkerRetirement {
+    #[cfg(target_os = "linux")]
+    pub(crate) timing: Timing,
     pub(crate) kernel: Option<PreparedRegionKernel>,
     pub(crate) failure: Option<WorkerError>,
     pub(crate) cancellation: Option<Result<(), WorkerError>>,
@@ -91,6 +100,8 @@ pub(crate) struct InitializedRegionWorker {
     control: Arc<Control>,
     thread: Option<JoinHandle<WorkerRetirement>>,
     synchronous: bool,
+    #[cfg(target_os = "linux")]
+    pub(super) measure_steps: bool,
 }
 impl InitializedRegionWorker {
     pub(crate) fn spawn(stack_bytes: u32, transfer_bytes: u32) -> Result<Self, String> {
@@ -105,6 +116,8 @@ impl InitializedRegionWorker {
         }
         let control = Arc::new(Control {
             state: Mutex::new(State {
+                #[cfg(target_os = "linux")]
+                timing: Timing::default(),
                 command: None,
                 reply: None,
                 buffer: Vec::with_capacity(transfer_bytes as usize),
@@ -126,6 +139,8 @@ impl InitializedRegionWorker {
             control,
             thread: Some(thread),
             synchronous: false,
+            #[cfg(target_os = "linux")]
+            measure_steps: false,
         };
         {
             let mut state = worker
@@ -190,6 +205,10 @@ impl InitializedRegionWorker {
             }
             state.buffer.clear();
             state.buffer.extend_from_slice(bytes);
+        }
+        #[cfg(target_os = "linux")]
+        if self.measure_steps && matches!(command, Command::Step) {
+            state.timing.enqueue();
         }
         state.command = Some(command);
         self.control.changed.notify_one();
@@ -384,6 +403,8 @@ impl InitializedRegionWorker {
             thread.join().map_err(|_| WorkerError::Panicked)
         } else {
             Ok(WorkerRetirement {
+                #[cfg(target_os = "linux")]
+                timing: Timing::default(),
                 kernel: None,
                 failure: None,
                 cancellation: None,

@@ -15,6 +15,7 @@ mod catalog;
 mod owners;
 mod presentation;
 mod receipt;
+mod timing;
 
 const CORD_BYTES: u32 = 16384;
 /// Physical selection preference, scoped to this installation.
