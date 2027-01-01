@@ -270,6 +270,11 @@ fn validate_plays(
 }
 
 pub(crate) fn validate_play_children(plan: &Plan, play: &crate::PlayReport) -> Result<(), String> {
+    if let Some(steps) = &play.linux_steps {
+        steps
+            .render(plan, play)
+            .map_err(|_| "inconsistent Linux Step evidence".to_string())?;
+    }
     let mut placement_ids = BTreeSet::new();
     for placement in &play.placements {
         if !placement_ids.insert(placement.placement_id.clone()) {

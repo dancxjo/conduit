@@ -72,7 +72,7 @@ fn two_ordered_faces_share_one_play_and_input_cannot_hold_a_refusal() {
     }
     let projected = command(&dir, &["inspect", "report.json"], true);
     assert_eq!(views(&projected), shown);
-    assert!(projected.contains("physical overlap were not recorded"));
+    assert!(projected.contains("Linux transform Steps"));
     let preview = projected.lines().rev().take(2).collect::<Vec<_>>();
     assert!(preview[1].starts_with("First  bins 0, 1, 2  (1, 0)"));
     assert!(preview[0].starts_with("Second  bins 0, 1, 2  (0.5, 0)"));

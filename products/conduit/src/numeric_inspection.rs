@@ -30,7 +30,7 @@ pub struct PresentedSpectrum<'a> {
 
 /// Project complete presentations only. Cancellation may have an acknowledged
 /// prefix without a retained result. Missing evidence for a completed fanout
-/// is a refusal. A report has no measured worker intervals or CPU identities.
+/// is a refusal. Timing is optional and validated separately from Value custody.
 pub fn completed(snapshot: &ObservatorySnapshot) -> Result<Vec<PresentedSpectrum<'_>>, String> {
     validate_snapshot(snapshot)?;
     let mut rows = Vec::new();

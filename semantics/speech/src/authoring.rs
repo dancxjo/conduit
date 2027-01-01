@@ -58,9 +58,65 @@ pub fn install(startup: &mut StartupCatalog) -> Result<(), String> {
             startup.ensure_structured_type(name, ty)?;
         }
     }
-    let types = checked_types()?;
-    for ty in &types {
+    let types = installation_types()?;
+    for ty in types.iter() {
         startup.insert_checked_native_type(ty.name.clone(), ty)?;
     }
     Ok(())
+}
+
+// The installed CLI and the Birth editor have different catalogs. Only the
+// embedded owner table and its Source ID are identical for this executable.
+// Keep every catalog-specific insertion and conflict check in install.
+fn installation_types() -> Result<alloc::borrow::Cow<'static, [CheckedNativeType]>, String> {
+    #[cfg(feature = "hosted-catalog-cache")]
+    {
+        extern crate std;
+        static TYPES: std::sync::OnceLock<Result<Vec<CheckedNativeType>, String>> =
+            std::sync::OnceLock::new();
+        TYPES
+            .get_or_init(checked_types)
+            .as_deref()
+            .map(alloc::borrow::Cow::Borrowed)
+            .map_err(Clone::clone)
+    }
+    #[cfg(not(feature = "hosted-catalog-cache"))]
+    checked_types().map(alloc::borrow::Cow::Owned)
+}
+
+#[cfg(all(test, feature = "hosted-catalog-cache"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn installed_metadata_preserves_every_checked_type_and_law() {
+        let direct = checked_types().unwrap();
+        assert!(!direct.is_empty());
+        let first = installation_types().unwrap();
+        assert_eq!(first.as_ref(), direct.as_slice());
+        let second = installation_types().unwrap();
+        assert!(core::ptr::eq(first.as_ref(), second.as_ref()));
+        let mut private = first.into_owned();
+        private[0].name.clear();
+        assert_eq!(installation_types().unwrap().as_ref(), direct.as_slice());
+    }
+
+    #[test]
+    fn independent_catalogs_still_check_their_own_conflicts() {
+        let mut first = StartupCatalog::new();
+        install(&mut first).unwrap();
+        let mut second = StartupCatalog::new();
+        install(&mut second).unwrap();
+        assert_eq!(first, second);
+        let mut conflict = StartupCatalog::new();
+        let ty = installation_types().unwrap();
+        let last = ty.last().unwrap();
+        conflict
+            .insert_checked_native_type(last.name.clone(), last)
+            .unwrap();
+        assert!(install(&mut conflict).unwrap_err().contains(&last.name));
+        let mut next = StartupCatalog::new();
+        install(&mut next).unwrap();
+        assert_eq!(first, next);
+    }
 }

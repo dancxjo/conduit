@@ -159,23 +159,38 @@ fn project(
         Value::Count(part.offer_generation.0),
     );
     property(&mut f, root, "retired-generation", Value::Count(retired));
-    let evidence = render_lane_evidence(plan, LaneEvidence::Missing)
-        .map_err(|e| format!("lane evidence {e:?}"))?;
+    let steps = first.play.linux_steps.as_deref();
+    let evidence = match steps {
+        Some(pair) => {
+            if rows.len() != 2
+                || pair.samples.iter().any(|s| {
+                    !rows.iter().any(|r| {
+                        r.producer.placement_id == s.placement
+                            && r.producer_region.region_id == s.region
+                    })
+                })
+            {
+                return Err("worker evidence does not match both presented producers".into());
+            }
+            pair.render(plan, first.play)
+        }
+        None => render_lane_evidence(plan, LaneEvidence::Missing),
+    }
+    .map_err(|e| format!("lane evidence {e:?}"))?;
+    for (index, line) in evidence.lines().enumerate() {
+        property(
+            &mut f,
+            root,
+            &format!("lane-evidence-{index}"),
+            Value::Text(line.into()),
+        );
+    }
     property(
         &mut f,
         root,
-        "lane-evidence",
-        Value::Text(evidence.trim_end().replace('\n', " ")),
-    );
-    for key in [
-        "queue-wait",
-        "worker-identity",
-        "worker-cpu-time",
-        "commit-wait",
         "candidate-costs",
-    ] {
-        property(&mut f, root, key, Value::Text("unknown".into()));
-    }
+        Value::Text("unknown".into()),
+    );
     let mut bytes = 0u64;
     let mut lanes = 0u64;
     for (i, r) in part.execution_regions.iter().enumerate() {
@@ -226,12 +241,57 @@ fn project(
             "Planned logical regions {}   Lane units {lanes}   Worker bytes {bytes}",
             part.execution_regions.len()
         ),
-        "Queue waits and worker identities are unknown.".into(),
-        "Worker CPU times and physical overlap were not recorded.".into(),
+        "Candidate costs are unknown.".into(),
     ] {
         f.text.push(FaceText {
             subject: root.clone(),
             text,
+        });
+    }
+    if let Some(pair) = steps {
+        let summary = evidence.lines().last().ok_or("missing overlap status")?;
+        f.text.push(FaceText {
+            subject: root.clone(),
+            text: format!("Linux transform Steps   {summary}"),
+        });
+        for row in rows {
+            let sample = pair
+                .samples
+                .iter()
+                .find(|s| s.placement == row.producer.placement_id)
+                .ok_or("unmeasured transform")?;
+            let time = sample.time;
+            let queue = time.start_ns - sample.queued_ns;
+            let wait = time.committed_ns.ok_or("missing Back completion")? - time.end_ns;
+            let id = &format!("observatory/spectrum/{}", row.face.sign_id.as_str());
+            for (key, value) in [
+                ("worker-tid", time.tid as u64),
+                ("worker-cpu-ns", time.cpu_ns),
+                ("queue-wait-ns", queue),
+                ("commit-wait-ns", wait),
+                ("step-start-ns", time.start_ns),
+                ("step-end-ns", time.end_ns),
+                ("consumed-sequence", sample.consumed.into()),
+                ("completed-sequence", sample.completed.into()),
+            ] {
+                property(&mut f, id, key, Value::Count(value));
+            }
+            f.text.push(FaceText {
+                subject: root.clone(),
+                text: format!(
+                    "{}  tid={} cpu_ns={} queue_ns={queue} commit_wait_ns={wait}",
+                    row.label, time.tid, time.cpu_ns
+                ),
+            });
+        }
+    } else {
+        f.text.push(FaceText {
+            subject: root.clone(),
+            text: "Queue waits and worker identities are unknown.".into(),
+        });
+        f.text.push(FaceText {
+            subject: root.clone(),
+            text: "Worker CPU times and physical overlap were not recorded.".into(),
         });
     }
     f.text.push(FaceText {

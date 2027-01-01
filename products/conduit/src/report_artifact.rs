@@ -102,6 +102,7 @@ fn plays_from_observations(plans: &[Plan], observations: &[Observation]) -> Vec<
                 }
             });
             Some(PlayReport {
+                linux_steps: None,
                 active_play_id,
                 plan_id,
                 host_id: host_id.clone(),

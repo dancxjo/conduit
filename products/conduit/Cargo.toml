@@ -43,7 +43,7 @@ conduit-browser-mask-offer = { path = "../../targets/browser/mask-offer" }
 conduit-host-browser-make = { path = "../../targets/browser/make" }
 conduit-plan-lowering = { path = "../../architecture/plan-lowering" }
 conduit-protected-line = { path = "../../architecture/protected-line" }
-conduit-speech = { path = "../../semantics/speech", features = ["kernel", "semantic-bindings"] }
+conduit-speech = { path = "../../semantics/speech", features = ["kernel", "semantic-bindings", "hosted-catalog-cache"] }
 conduit-signal = { path = "../../semantics/signal", features = ["host-profile"] }
 conduit-linux-display = { path = "../../targets/std/display", optional = true, features = ["sdl"] }
 conduit-dht11-observation = { path = "../../mechanisms/devices/dht11", features = ["recording"] }
