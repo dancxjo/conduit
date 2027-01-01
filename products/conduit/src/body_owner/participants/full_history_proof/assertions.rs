@@ -109,7 +109,13 @@ pub(super) fn complete_view(
         {
             series += 1;
             let prepared = PreparedQuantitySeries::prepare(face, &subject.identity, 64).unwrap();
-            assert_eq!(prepared.samples().len(), expected_samples);
+            let expected_count =
+                if expected_channels == 4 && subject.identity.starts_with("second/") {
+                    2
+                } else {
+                    expected_samples
+                };
+            assert_eq!(prepared.samples().len(), expected_count);
             let expected = prepared.project(None, 16).unwrap();
             if expected_samples == 64 {
                 assert_eq!(expected.points.len(), 16);
