@@ -1,0 +1,9 @@
+# Observe the selected membership generation. No path or authority in Source.
+plot document-list (
+    >> request: DocumentListRequest...|
+    listing: DocumentListing...| >>
+) {
+    collection: documents/list
+    request >> collection.request
+    collection.listing >> listing
+}

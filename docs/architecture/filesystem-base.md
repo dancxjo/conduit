@@ -1,8 +1,33 @@
 # Scoped filesystem Base
 
-Owner: #6440. This is a read-only, Linux trusted-provider conformance seam;
-#6193 still owns an installed namespace Back and editor integration. No native
-product, semantic Kind, Type, filesystem format, or scheduler is introduced.
+The Linux trusted provider (#6440) supplies the descriptor boundary.
+The installed #6193 List Back uses that boundary for one read-only
+membership generation. Editor integration remains open.
+
+## Installed List on Linux Std
+
+The trusted owner calls `scoped_namespace::documents::install_list` with
+an independently selected directory File, an idle StdHost and ListLimits.
+This operation authorizes a bounded metadata scan. It retains direct children
+as no-follow O_PATH descriptors, sorts by UTF-8 bytes and freezes their names,
+opaque membership IDs and observed kinds. The owner bounds entry count (up to
+eight), total name bytes, canonical result bytes and worker backing separately.
+An oversized listing refuses as a whole. A link is visible as a link.
+No child is opened for reading. Changes after preparation require reselection.
+
+Use `documents::declare` with the startup and profile catalogs to check
+[document-list](../../plots/document-list/main.conduit). The declaration
+alone supplies no offer. Plan with the installed advertisement and
+`native_source_planning_grant`. Feed the returned request to the request Fore
+through `StdHost::run_external_plot_to`. Only the exact scope and revision
+can return the prepared DocumentListing. The existing Source worker and Base
+table enforce the selected Play and grant. At quiescence retire through
+`retire_native_source_worker`, keeping the owner on busy refusal.
+
+The Linux `document_list` integration test exercises this hosted Rust entrance.
+It requires a disposable directory and inotify. The owner remains cooperative.
+Membership implies neither content identity nor Open or write permission.
+There is no ambient offer, resident picker or editor transaction here.
 
 ## Current providers and proof boundaries
 

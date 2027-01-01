@@ -1,0 +1,20 @@
+# Names and observations identify direct membership only. No content or grant.
+type DocumentListRequest = {
+    scope: Text <= 64B
+    revision: Text <= 64B
+}
+type DocumentEntryKind =
+    regular
+    | directory
+    | link
+    | other
+type DocumentMember = {
+    entry: Text <= 72B
+    name: Text <= 255B
+    observed: DocumentEntryKind
+}
+type DocumentListing = {
+    scope: Text <= 64B
+    revision: Text <= 64B
+    members: sequence<DocumentMember, 8>
+}

@@ -1,8 +1,9 @@
-//! Trusted, read-only scoped namespace boundary; not an installed semantic Back.
+//! Trusted, read-only scoped namespace. The installed List Back is in documents.
 //! Root preparation supplies the descriptor and current authority. Native code
 //! in this process remains cooperative; this API is not a syscall sandbox.
 mod admission;
 mod directory;
+pub mod documents;
 mod selected;
 pub use selected::SelectedNamespace;
 

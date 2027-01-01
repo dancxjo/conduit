@@ -17,6 +17,20 @@ pub(super) struct Entry {
     // Retention prevents inode-number reuse while this membership exists.
     identity: File,
 }
+impl Entry {
+    pub(super) fn observed_kind(&self) -> Result<&'static str, NamespaceRefusal> {
+        let kind = self.identity.metadata()?.file_type();
+        Ok(if kind.is_file() {
+            "regular"
+        } else if kind.is_dir() {
+            "directory"
+        } else if kind.is_symlink() {
+            "link"
+        } else {
+            "other"
+        })
+    }
+}
 impl Directory {
     pub fn prepare(descriptor: File) -> Result<Self, NamespaceRefusal> {
         if !descriptor.metadata()?.is_dir() {
@@ -28,6 +42,23 @@ impl Directory {
         &self,
         limits: NamespaceLimits,
         scope: &[&str],
+    ) -> Result<Vec<Entry>, NamespaceRefusal> {
+        self.scan(limits, scope, true)
+    }
+
+    pub(super) fn metadata_snapshot(
+        &self,
+        limits: NamespaceLimits,
+        scope: &[&str],
+    ) -> Result<Vec<Entry>, NamespaceRefusal> {
+        self.scan(limits, scope, false)
+    }
+
+    fn scan(
+        &self,
+        limits: NamespaceLimits,
+        scope: &[&str],
+        retain_read: bool,
     ) -> Result<Vec<Entry>, NamespaceRefusal> {
         // An independent directory stream avoids changing the retained fd's offset.
         let scan = self.open(c".", libc::O_RDONLY | libc::O_DIRECTORY)?;
@@ -83,7 +114,7 @@ impl Directory {
             // Reopen only our already-resolved regular inode. Resolving a
             // caller name with O_RDONLY first could touch a raced device.
             // This Linux preparation profile requires mounted /proc/self/fd.
-            let identity = if identity.metadata()?.is_file() {
+            let identity = if retain_read && identity.metadata()?.is_file() {
                 File::open(format!("/proc/self/fd/{}", identity.as_raw_fd()))?
             } else {
                 identity
