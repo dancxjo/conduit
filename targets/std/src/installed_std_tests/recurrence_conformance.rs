@@ -17,7 +17,30 @@ fn checked_civil_recurrence_executes_through_the_production_kernel() {
   expand.occurrences >> sink.occurrences
 }
 "#;
+    execute(source, conduit_semantic_catalog::RECURRENCE_KIND);
+}
+
+#[test]
+fn checked_annual_form_delivers_exact_hebrew_dates_through_play() {
+    let source = r#"plot meeting {
+  expand: time/resolve-annual({ boundary: date_only(empty), count: 3, excluded_mask: 2, first_ordinal: 0, fuel: 3, label: { calendar_identity: "hebrew", day: 15, month_code: "Nisan", rule_set_identity: "hebrew-fixed/v1", year: 5784 } })
+  sink: conduit-test/recurrence-sink(2)
+  expand.occurrences >> sink.occurrences
+}
+"#;
+    execute(source, conduit_semantic_catalog::ANNUAL_KIND);
+}
+
+fn execute(source: &str, kind: &str) {
     let mut sink_offer = installed_std::test_recurrence_sink_offer();
+    if kind == conduit_semantic_catalog::ANNUAL_KIND {
+        sink_offer.inputs[0].value_kind = conduit_time::AnnualBatch::semantic_type()
+            .unwrap()
+            .profile()
+            .unwrap()
+            .value_kind()
+            .clone();
+    }
     let mut startup = StartupCatalog::new();
     let mut profile = ProfileCatalog::new();
     conduit_semantic_catalog::install_recurrence_catalogs(&mut startup, &mut profile).unwrap();
@@ -53,7 +76,7 @@ fn checked_civil_recurrence_executes_through_the_production_kernel() {
     let planned = plan.fragments[0]
         .placements
         .iter()
-        .find(|placement| placement.kind_id.as_str() == conduit_semantic_catalog::RECURRENCE_KIND)
+        .find(|placement| placement.kind_id.as_str() == kind)
         .unwrap();
     assert!(matches!(
         planned.configuration[0].value,

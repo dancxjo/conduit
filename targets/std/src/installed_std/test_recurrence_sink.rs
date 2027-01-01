@@ -23,6 +23,7 @@ pub(super) static FACTORY: BackFactory = BackFactory {
 pub(super) struct TestRecurrenceSinkBack {
     expected: u32,
     received: u32,
+    annual: Option<Vec<u8>>,
 }
 
 impl<const PORTS: usize> StepBack<PORTS> for TestRecurrenceSinkBack {
@@ -38,7 +39,11 @@ impl<const PORTS: usize> StepBack<PORTS> for TestRecurrenceSinkBack {
                     detail: 230,
                 });
             };
-            if canonical.is_empty()
+            if self
+                .annual
+                .as_deref()
+                .is_some_and(|bytes| bytes != canonical)
+                || canonical.is_empty()
                 || canonical.len() > conduit_core::MAXIMUM_STRUCTURED_CANONICAL_BYTES
                 || self.received != 0
             {
@@ -139,5 +144,44 @@ fn prepare(
     Ok(InstalledBack::TestRecurrenceSink(TestRecurrenceSinkBack {
         expected: expected(placement)?,
         received: 0,
+        annual: (placement.inputs[0].value_kind
+            == *conduit_time::AnnualBatch::semantic_type()
+                .unwrap()
+                .profile()
+                .unwrap()
+                .value_kind())
+        .then(annual_expected),
     }))
+}
+
+// Independent expected values for the authored annual conformance case.
+// Materialize before Play so the sink only compares canonical bytes in step.
+fn annual_expected() -> Vec<u8> {
+    use conduit_plot::rust_binding::{BoundedSequence, NativeRustBinding};
+    use conduit_time::{
+        AnnualBatch, AnnualBoundary, AnnualOccurrence, AnnualRequest, AnnualResolution,
+        CalendarDateIntent, LocalDate,
+    };
+    let label = CalendarDateIntent::new(
+        "hebrew".into(),
+        15,
+        "Nisan".into(),
+        "hebrew-fixed/v1".into(),
+        5784,
+    )
+    .unwrap();
+    let request = AnnualRequest::new(AnnualBoundary::DateOnly, 3, 2, 0, 3, label).unwrap();
+    let mut occurrences = BoundedSequence::new();
+    for (ordinal, year, day) in [(0, 2024, 23), (2, 2026, 2)] {
+        let date = LocalDate::new(year, 4, day).unwrap();
+        occurrences
+            .push(AnnualOccurrence::new(date, ordinal, AnnualResolution::Floating).unwrap())
+            .unwrap();
+    }
+    AnnualBatch::new(occurrences, request)
+        .unwrap()
+        .into_structured()
+        .unwrap()
+        .canonical_bytes()
+        .unwrap()
 }

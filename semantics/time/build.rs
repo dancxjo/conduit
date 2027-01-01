@@ -40,6 +40,9 @@ fn main() {
             ]
             .into(),
             serde_record_types: [
+                "AnnualBatch".into(),
+                "AnnualOccurrence".into(),
+                "AnnualRequest".into(),
                 "AvailabilityBasis".into(),
                 "AvailabilityInterval".into(),
                 "CalendarDateIntent".into(),

@@ -60,3 +60,30 @@ fn host(offer: CapabilityOffer) -> HostAdvertisement {
     }
 }
 mod common;
+
+#[test]
+fn checked_annual_form_preserves_typed_zone_and_midday() {
+    use conduit_plot::rust_binding::NativeRustBinding;
+    use conduit_time::{AnnualRequest, AnnualResolution};
+    let source = r#"plot appointment {
+  resolve: time/resolve-annual({ boundary: at_time({ time: { hour: 12, minute: 0, nanosecond: 0, second: 0 }, zone: { identity: "America/Vancouver", rule_set: "tzdb/2026b" } }), count: 1, excluded_mask: 0, first_ordinal: 0, fuel: 1, label: { calendar_identity: "gregorian", day: 1, month_code: "12", rule_set_identity: "gregorian/v1", year: 2026 } })
+}
+"#;
+    let mut startup = StartupCatalog::new();
+    let mut profile = ProfileCatalog::new();
+    conduit_semantic_catalog::install_recurrence_catalogs(&mut startup, &mut profile).unwrap();
+    let parsed = parse_syntax_document(source);
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+    let checked = check_syntax_document(&parsed, &startup).unwrap();
+    let expanded = expand_canonical_plot(&checked, "appointment", &profile).unwrap();
+    let ConfigurationValue::Structured(config) = &expanded.gears[0].configuration[0].value else {
+        panic!()
+    };
+    let value = StructuredInfoValue::from_canonical_bytes(config.canonical_value()).unwrap();
+    let request = AnnualRequest::from_structured(value).unwrap();
+    let batch = request.resolve().unwrap();
+    let AnnualResolution::Unique(v) = batch.occurrences().as_slice()[0].resolution() else {
+        panic!()
+    };
+    assert_eq!(v.instant().ticks, 1_796_151_600_000_000_000);
+}
