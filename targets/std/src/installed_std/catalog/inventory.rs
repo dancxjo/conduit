@@ -109,6 +109,7 @@ pub(super) const FACTORIES: &[&BackFactory] = &[
     &TIME_SAMPLE_FACTORY,
     &TIME_WINDOW_FACTORY,
     &RECURRENCE_FACTORY,
+    &super::super::recurrence_back::ANNUAL_FACTORY,
     &CALENDAR_PROPOSAL_FACTORY,
     &CALENDAR_READ_FACTORY,
     &CALENDAR_FREE_BUSY_FACTORY,
