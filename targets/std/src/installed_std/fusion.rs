@@ -149,8 +149,7 @@ pub(super) fn step_failure(
         scheduler
             .signs()
             .events()
-            .filter(|event| event.kind == kind)
-            .last()
+            .rfind(|event| event.kind == kind)
             .map(|event| event.node)
     });
     let placement = node
