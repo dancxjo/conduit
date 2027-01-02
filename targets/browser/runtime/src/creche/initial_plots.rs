@@ -262,7 +262,8 @@ pub(crate) fn inventory_application_subjects(
                         .map(|plot| (entry, plot))
                 })
                 .ok_or("resident application subject is absent from the reviewed inventory")?;
-            let (_, profile) = catalogs.get(entry.face)?;
+            let document = catalogs.get_for_document(entry.face, &entry.checked)?;
+            let profile = &*document.profile;
             let expanded = if !plot.checked_front().inputs().is_empty()
                 || !plot.checked_front().outputs().is_empty()
             {
@@ -329,6 +330,7 @@ fn title(name: &str) -> String {
 
 /// The installed generic selector realizes only exact checked selector contracts.
 /// This prepares the local browser offer; it does not add offers to other Hosts.
+#[cfg(test)]
 pub(super) fn reviewed_browser_host(
     source: &str,
     host: conduit_core::HostId,

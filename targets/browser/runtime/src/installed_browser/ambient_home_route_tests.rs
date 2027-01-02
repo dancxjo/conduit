@@ -19,7 +19,7 @@ pub(crate) fn planned_home() -> conduit_core::Plan {
         membership_advertisement("browser/ambient-home".into(), "boot/ambient-home".into());
     assert!(conduit_planner::default_expanded_placements(&expanded, &[host.clone()]).is_err());
 
-    super::membership_offer::select_ambient_home(&mut host);
+    super::membership_offer::select_ambient_home(&mut host, false);
     assert!(host.capabilities.len() < conduit_body::MAX_CANDIDATE_CAPABILITIES);
     let limits =
         crate::plot_runner::finite_connection_limits(&expanded, MAXIMUM_BROWSER_VALUE_BYTES as u32);
@@ -88,4 +88,41 @@ fn a_selected_home_profile_can_plan_one_civil_call_and_one_home_presentation() {
         .resources
         .iter()
         .any(|binding| binding.class_id.as_str() == FACE_RESOURCE_CLASS && binding.units == 1));
+}
+
+#[test]
+fn deck_bindings_must_cover_exact_local_readers_once() {
+    use super::ambient_wallpaper::{PreparedWallpaper, RESOURCE};
+    let plan = planned_home();
+    let mut fragment = plan.fragments[0].clone();
+    let reader = fragment
+        .placements
+        .iter()
+        .find(|p| p.resources.iter().any(|r| r.class_id.as_str() == RESOURCE))
+        .unwrap()
+        .clone();
+    let deck = |second: Option<&str>| -> PreparedWallpaper {
+        serde_json::from_value(serde_json::json!({
+            "placement_id": reader.placement_id,
+            "second_placement_id": second,
+            "observation": r#"{"reason":"provider-unavailable"}"#
+        }))
+        .unwrap()
+    };
+    deck(None).check_readers(&plan.fragments).unwrap();
+    assert!(deck(Some(reader.placement_id.as_str()))
+        .check_readers(&plan.fragments)
+        .is_err());
+    assert!(deck(Some("foreign"))
+        .check_readers(&plan.fragments)
+        .is_err());
+    let mut other = reader.clone();
+    other.placement_id = "second".into();
+    fragment.placements.push(other);
+    let local = std::slice::from_ref(&fragment);
+    assert!(deck(None).check_readers(local).is_err());
+    assert!(deck(Some("foreign")).check_readers(local).is_err());
+    deck(Some("second")).check_readers(local).unwrap();
+    fragment.placements.push(reader.clone());
+    assert!(deck(Some("second")).check_readers(&[fragment]).is_err());
 }

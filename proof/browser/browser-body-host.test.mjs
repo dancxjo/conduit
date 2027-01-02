@@ -640,3 +640,47 @@ test("one planned Home manifestation keeps clock and unavailable wallpaper on th
     owner.close();
   }
 });
+
+test("two independent readers bind one deck, reject excess demand and release once", async () => {
+  const f = fixture({ immediate: true });
+  const placements = f.proposal.plan.plots[0].plan.fragments[0].placements;
+  const wallpaper = { pool_id: "browser/wallpaper", class_id: "conduit.resource/browser-wallpaper-slot@1", units: 1 };
+  const clock = { pool_id: "browser/civil-clock", class_id: "conduit.resource/browser-civil-clock-slot@1", units: 1 };
+  const civilCall = { contract_id: "conduit.host/browser-civil-clock@1", maximum_input_bytes: 0, maximum_output_bytes: 28 };
+  const configuration = [{ key: "timezone", value: { Text: "America/Los_Angeles" } }];
+  Object.assign(placements[0], {
+    implementation_id: "browser/ambient-home-observation@1", kind_id: "ambient/resident-observation",
+    resources: [wallpaper, clock], host_calls: [civilCall], configuration,
+  });
+  placements.push({
+    placement_id: "image", implementation_id: "browser/ambient-wallpaper@1", resources: [wallpaper],
+    host_calls: [{ contract_id: "conduit.host/browser-wallpaper-clock@1", maximum_input_bytes: 0, maximum_output_bytes: 8 }],
+  }, {
+    placement_id: "clock", implementation_id: "browser/ambient-clock-weather@1", resources: [clock],
+    host_calls: [civilCall], configuration,
+  });
+  let releases = 0;
+  const options = { ...f, wallpaperDeck: { reason: "provider-unavailable", release() { releases++; } } };
+  for (const reader of [placements[1], placements[2]]) {
+    placements.push({ ...reader, placement_id: "extra" });
+    assert.throws(() => acquireBrowserBodyHost(options), /binding differs/);
+    placements.pop();
+  }
+  assert.equal(f.count().starts, 0);
+  const owner = acquireBrowserBodyHost(options);
+  try {
+    assert.deepEqual(owner.observations().map(row => [row.pool_id, row.unreserved_units]), [
+      ["browser/wallpaper", 2], ["browser/civil-clock", 2],
+    ]);
+    owner.start(1);
+    assert.equal((await owner.run()).disposition, "completed");
+    assert.deepEqual(f.request().wallpaper, {
+      placement_id: "placement-0", second_placement_id: "image",
+      observation: JSON.stringify({ reason: "provider-unavailable" }),
+    });
+  } finally {
+    owner.close();
+    owner.close();
+  }
+  assert.equal(releases, 1);
+});

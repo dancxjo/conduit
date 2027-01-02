@@ -71,3 +71,14 @@ export function prepareBrowserCivilClockReply(timezone) {
     return reply;
   };
 }
+
+export function bindCivilClock(civilClocks, placement, resource, maximumReaders, operation) {
+  const call = placement.host_calls?.[0];
+  const timezone = placement.configuration?.find(entry => entry.key === "timezone")?.value?.Text;
+  if (resource.units !== 1 || civilClocks.size >= maximumReaders || civilClocks.has(placement.placement_id) ||
+      placement.host_calls?.length !== 1 || call?.contract_id !== operation ||
+      call.maximum_output_bytes !== CIVIL_CLOCK_REPLY_BYTES) {
+    throw new Error("civil clock binding differs from its planned operation");
+  }
+  civilClocks.set(placement.placement_id, prepareBrowserCivilClockReply(timezone));
+}

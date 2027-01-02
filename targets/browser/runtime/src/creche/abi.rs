@@ -165,17 +165,7 @@ pub extern "C" fn conduit_creche_review_initial_workload(
                 .map_err(|_| "initial Plot selection is not UTF-8".to_string())?;
             let source = core::str::from_utf8(&input[plots_end..total_length])
                 .map_err(|_| "reviewed plot inventory is not UTF-8".to_string())?;
-            let hosts = [super::initial_plots::reviewed_browser_host(
-                source,
-                conduit_core::HostId::from(host),
-                conduit_core::BootId::from(boot),
-            )?];
-            super::review::review(
-                source,
-                selection,
-                &hosts,
-                &crate::installed_browser::local_bases(),
-            )
+            super::review::browser::review(source, selection, host, boot)
         })();
         input[..total_length].fill(0);
         match result {

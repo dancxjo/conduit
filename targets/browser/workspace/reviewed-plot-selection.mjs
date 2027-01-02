@@ -18,8 +18,8 @@ export function readReviewedPlotInventory(runtime, source) {
   return validateInventory(output);
 }
 
-export function reviewInitialWorkload(runtime, hostId, bootId, source, selected) {
-  const segments = [hostId, bootId, encodedPlotSelection(selected), source].map((value) => encoder.encode(value));
+export function reviewInitialWorkload(runtime, hostId, bootId, source, selected, consent) {
+  const segments = [hostId, bootId, encodedPlotSelection(selected, consent), source].map((value) => encoder.encode(value));
   const total = segments.reduce((sum, bytes) => sum + bytes.length, 0);
   if (segments.some((bytes) => bytes.length === 0) || total > runtime.conduit_creche_input_capacity()) {
     throw new Error("initial workload review input is outside its admitted runtime bound");
@@ -111,8 +111,9 @@ export function persistedPlotSelection(inventory, selected) {
   };
 }
 
-export function encodedPlotSelection(selected) {
-  return JSON.stringify(selected.map(exactIdentity));
+export function encodedPlotSelection(selected, consent) {
+  const selection = JSON.stringify(selected.map(exactIdentity));
+  return consent ? JSON.stringify({ ...consent, selection }) : selection;
 }
 
 // Preserve each selected document verbatim; concatenation would invent new

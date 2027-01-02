@@ -1,6 +1,9 @@
 //! Deterministic combined review of a proposed Body workload against Host offers.
 pub(super) const STEM_AWAITING_BUILDER: &str = "checked-stem-awaiting-builder";
 
+pub(super) mod browser;
+#[cfg(test)]
+mod catalog_tests;
 mod patchbay;
 #[cfg(test)]
 mod patchbay_tests;
@@ -57,6 +60,7 @@ pub(super) struct ProposedHost {
     pub(super) offer_generation: u64,
 }
 
+#[cfg(test)]
 pub(super) fn review(
     source: &str,
     selection_json: &str,
@@ -65,7 +69,14 @@ pub(super) fn review(
 ) -> Result<WorkloadReview, String> {
     let mut catalogs = super::catalog_preparation::CatalogPreparation::default();
     let checked = super::initial_plots::check_inventory_with_catalogs(source, &mut catalogs)?;
-    review_from_inventory(&checked, selection_json, hosts, bases, &mut catalogs)
+    let (selection, authority) = match hosts {
+        [host] => super::pcm_selection::decode(selection_json, &host.host_id, &host.boot_id)?,
+        _ => (
+            std::borrow::Cow::Borrowed(selection_json),
+            super::PlanningAuthority::default(),
+        ),
+    };
+    review_from_inventory(&checked, &selection, hosts, bases, &mut catalogs, authority)
 }
 
 pub(super) fn review_from_inventory(
@@ -74,6 +85,7 @@ pub(super) fn review_from_inventory(
     hosts: &[HostAdvertisement],
     bases: &[BaseImplementationId],
     catalogs: &mut super::catalog_preparation::CatalogPreparation,
+    authority: super::PlanningAuthority,
 ) -> Result<WorkloadReview, String> {
     let selected: Vec<InitialPlotSelection> = serde_json::from_str(selection_json)
         .map_err(|_| "initial Plot selection is not an exact identity list".to_string())?;
@@ -110,20 +122,16 @@ pub(super) fn review_from_inventory(
                 selected_plot.name
             ));
         }
-        let (startup, base_profile) = catalogs.get(face)?;
-        let mut profile = base_profile.clone();
-        crate::installed_browser::catalogs::install_checked_structured_selectors(
-            checked,
-            &mut profile,
-        )?;
-        let backs = crate::installed_browser::backs(startup, &profile)?;
+        let prepared = catalogs.get_for_document(face, checked)?;
+        let profile = prepared.profile.as_ref();
+        let backs = prepared.backs.as_ref();
         // Resident Patchbay owns an explicit typed Fore. Review the same
         // authored boundary used by Wake; do not erase it to make a closed root.
         let authoring = if !plot.checked_front().inputs().is_empty()
             || !plot.checked_front().outputs().is_empty()
         {
             let authored = conduit_plot::expand_canonical_plot_for_authoring_with_backs(
-                checked, &plot.name, &profile, &backs,
+                checked, &plot.name, profile, backs,
             )
             .map_err(|error| format!("expand reviewed resident {:?}: {error:?}", plot.name))?;
             resident_fore::require_resident_fore(&authored)?;
@@ -134,10 +142,8 @@ pub(super) fn review_from_inventory(
         let expanded = match &authoring {
             Some(authored) => std::borrow::Cow::Borrowed(&authored.expanded),
             None => std::borrow::Cow::Owned(
-                conduit_plot::expand_canonical_plot_with_backs(
-                    checked, &plot.name, &profile, &backs,
-                )
-                .map_err(|error| format!("expand reviewed plot {:?}: {error:?}", plot.name))?,
+                conduit_plot::expand_canonical_plot_with_backs(checked, &plot.name, profile, backs)
+                    .map_err(|error| format!("expand reviewed plot {:?}: {error:?}", plot.name))?,
             ),
         };
         required_kinds.extend(
@@ -172,8 +178,8 @@ pub(super) fn review_from_inventory(
             Some(authored) => conduit_planner::plan_expanded_authoring_with_activations(
                 checked,
                 authored,
-                &profile,
-                &backs,
+                profile,
+                backs,
                 hosts,
                 &placements,
                 bases,
@@ -189,14 +195,7 @@ pub(super) fn review_from_inventory(
                 &resident_fore::fore_bounds(authored),
             )
             .map_err(|error| error.to_string()),
-            None => queue_plan::plan(
-                &expanded,
-                hosts,
-                &placements,
-                bases,
-                &[],
-                super::PlanningAuthority::default(),
-            ),
+            None => queue_plan::plan(&expanded, hosts, &placements, bases, &[], authority),
         }
         .map_err(|error| {
             format!(
