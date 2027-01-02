@@ -97,13 +97,14 @@ impl<'a> AnalysisEpochOwner<'a> {
         };
         let new = Self {
             instance: EpochInstance::new(),
+            lexical_snapshot: EpochShared::new(next.lexical().tape().clone()),
             session,
             material: Material::ResourceRebased {
                 receipts,
                 envelopes,
             },
             resource: Some(next),
-            beam,
+            beam: SharedBeam::prepare(beam),
             generation,
             commitments: Vec::with_capacity(limits.history_events),
             commitment_limit: limits.history_events,

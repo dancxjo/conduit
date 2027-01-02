@@ -33,6 +33,7 @@ mod generated {
     }
 }
 pub use generated::{
+    AnnualBatch, AnnualBoundary, AnnualOccurrence, AnnualRequest, AnnualResolution,
     AvailabilityBasis, AvailabilityInterval, AvailabilityState, CalendarDateIntent, CalendarEvent,
     CalendarEventTime, CalendarRefusal, CandidateConflict, CivilFoldPolicy, CivilGapPolicy,
     CivilResolutionChoice, CivilResolutionPolicy, CivilTrigger, ClockChangeBehavior,
@@ -80,6 +81,7 @@ pub use pulse_observation::*;
 mod rhythm;
 pub use rhythm::*;
 
+mod annual;
 mod calendar;
 mod calendar_proposal;
 mod civil_deadline;
@@ -99,6 +101,7 @@ mod replay_operation;
 mod replay_output;
 mod replay_source;
 mod retention_gap_codec;
+pub use annual::AnnualRefusal;
 mod temporal_instant;
 mod temporal_recurrence;
 mod temporal_recurrence_civil;

@@ -302,7 +302,9 @@ impl PreparedRegionKernel {
         self.kernel.remote_signs()
     }
     /// Read the retained kernel events without allocating a retirement copy.
-    pub fn retained_signs(&self) -> impl Iterator<Item = conduit_kernel::KernelEvent> + '_ {
+    pub fn retained_signs(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = conduit_kernel::KernelEvent> + '_ {
         self.kernel.retained_signs()
     }
     pub fn signs(&self) -> Vec<conduit_kernel::KernelEvent> {

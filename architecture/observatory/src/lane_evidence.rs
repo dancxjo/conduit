@@ -5,7 +5,8 @@ use alloc::string::String;
 use conduit_core::{ActivePlayIdentity, ExecutionRegionId, Plan, ResourceObservation};
 use core::fmt::{self, Write};
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WorkerInterval {
     pub tid: i32,
     pub start_ns: u64,
@@ -18,7 +19,12 @@ impl WorkerInterval {
     /// A descheduled thread can overlap in wall time alone. Credit only CPU
     /// time exceeding the enclosing interval, with a millisecond of margin.
     pub fn overlap_ns(self, other: Self) -> u64 {
-        if self.tid == other.tid {
+        // The margin applies to the pair only after both CPU readings fit
+        // inside their own wall intervals. Never credit a clock_skew row.
+        if self.tid == other.tid
+            || self.cpu_ns > self.end_ns.saturating_sub(self.start_ns)
+            || other.cpu_ns > other.end_ns.saturating_sub(other.start_ns)
+        {
             return 0;
         }
         let intersection = self
@@ -194,4 +200,96 @@ pub fn render_lane_evidence(plan: &Plan, evidence: LaneEvidence<'_>) -> Result<S
     };
     render(&mut out).map_err(|_| Refusal::Extent)?;
     Ok(out.0)
+}
+
+/// Timings from a single worker's consuming Step and its associated
+/// BackCompleted Sign. Sequences are local to that worker.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StepSample {
+    pub placement: conduit_core::PlacementId,
+    pub region: ExecutionRegionId,
+    pub queued_ns: u64,
+    pub consumed: u32,
+    pub completed: u32,
+    pub time: WorkerInterval,
+}
+
+/// Two samples from one retired Play. These self-reported measurements
+/// are historical observations, never authority or a placement guarantee.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LinuxSteps {
+    pub play: ActivePlayIdentity,
+    pub reservation: [ResourceObservation; 2],
+    pub samples: [StepSample; 2],
+}
+
+impl LinuxSteps {
+    /// The installed Spectra profile is the only producer of this record.
+    pub fn supports(plan: &Plan) -> bool {
+        let [part] = plan.fragments.as_slice() else {
+            return false;
+        };
+        plan.completion_policy == conduit_core::PlanCompletionPolicy::SemanticCompletion
+            && part
+                .placements
+                .iter()
+                .filter(|p| p.kind_id.as_str() == "numeric/real-dft320")
+                .count()
+                == 2
+            && part
+                .placements
+                .iter()
+                .filter(|p| p.is_local_presentation_sink())
+                .count()
+                == 2
+    }
+
+    pub fn render(&self, plan: &Plan, report: &crate::PlayReport) -> Result<String, Refusal> {
+        let [part] = plan.fragments.as_slice() else {
+            return Err(Refusal::InconsistentSelection);
+        };
+        let [a, b] = &self.samples;
+        let [before, held] = &self.reservation;
+        let reserved = before
+            .unreserved_units
+            .checked_sub(held.unreserved_units)
+            .ok_or(Refusal::InconsistentSelection)?;
+        if !Self::supports(plan)
+            || self.play.active_play_id != report.active_play_id
+            || self.play.host_id != report.host_id
+            || self.play.boot_id != report.boot_id
+            || self.play.plan_id != report.plan_id
+            || report.terminal_disposition != Some(conduit_core::TerminalDisposition::Completed)
+            || a.placement == b.placement
+            || (a.region == b.region
+                && (a.time.end_ns > b.time.start_ns || a.consumed >= b.consumed))
+            || self.reservation.iter().any(|o| {
+                o.health != conduit_core::ResourceHealth::Ready || o.sign_id.as_str().is_empty()
+            })
+            || held.utilized_units.checked_sub(before.utilized_units) != Some(reserved)
+            || self.samples.iter().any(|s| {
+                s.queued_ns > s.time.start_ns
+                    || s.consumed >= s.completed
+                    || s.time.committed_ns.is_none()
+                    || !part.placements.iter().any(|p| {
+                        p.placement_id == s.placement && p.kind_id.as_str() == "numeric/real-dft320"
+                    })
+                    || !part.execution_regions.iter().any(|r| {
+                        r.region_id == s.region && r.admitted_placements.contains(&s.placement)
+                    })
+            })
+        {
+            return Err(Refusal::InconsistentSelection);
+        }
+        render_lane_evidence(
+            plan,
+            LaneEvidence::Linux {
+                play: &self.play,
+                reservation: [before, held],
+                samples: [(&a.region, a.time), (&b.region, b.time)],
+            },
+        )
+    }
 }

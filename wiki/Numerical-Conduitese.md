@@ -37,9 +37,8 @@ values exactly, including those residues.
 
 Each transform can begin once its own input is available. Both feed a
 result and a structured Face through explicit Cords. The Host chooses the
-physical placement and presents in the order shown. A planned region in
-the report describes placement. Demonstrating simultaneous CPU work takes
-a separate measurement.
+physical placement and presents in the order shown. A planned region describes placement.
+Look for the measured worker intervals to check simultaneous CPU work.
 
 ### Follow a receipt
 
@@ -54,7 +53,11 @@ The full report also yields a read-only Observatory Face. Its linear
 inspection links each preview to the complete encoded result by digest,
 to both Cords, and to the original Host and Boot. The worker bytes and
 lane units describe the Plan's reservation. The workers have retired.
-Queue waits, worker CPU times and physical overlap are unknown.
+On Linux the development command also records the queue wait, thread
+CPU time and delay to Back completion for each transform when both samples
+are available. Look for `physical_overlap=observed` to see evidence of
+simultaneous progress. An inconclusive or unavailable reading leaves the
+question open.
 
 The Linux qualification passes that same Face to an attached terminal
 Mask and checks the foreground's acknowledgement against the frame and

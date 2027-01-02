@@ -229,10 +229,12 @@ fn next_selected_date(
     Ok(date)
 }
 
-fn next_date(date: LocalDate) -> Result<LocalDate, RecurrenceRefusal> {
+pub(crate) fn next_date(date: LocalDate) -> Result<LocalDate, RecurrenceRefusal> {
     let (year, month, day) = (date.year(), date.month(), date.day());
     if let Ok(next) = LocalDate::new(year, month, day.saturating_add(1)) {
-        return Ok(next);
+        if next.validate().is_ok() {
+            return Ok(next);
+        }
     }
     if month < 12 {
         LocalDate::new(year, month + 1, 1).map_err(|_| RecurrenceRefusal::ArithmeticOverflow)

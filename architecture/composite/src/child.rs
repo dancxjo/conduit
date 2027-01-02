@@ -375,7 +375,7 @@ impl ChildKernel {
     pub(crate) fn signs(&self) -> Vec<KernelEvent> {
         self.retained_signs().collect()
     }
-    pub(crate) fn retained_signs(&self) -> impl Iterator<Item = KernelEvent> + '_ {
+    pub(crate) fn retained_signs(&self) -> impl DoubleEndedIterator<Item = KernelEvent> + '_ {
         self.scheduler.signs().events()
     }
 
