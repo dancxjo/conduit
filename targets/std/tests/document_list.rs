@@ -291,3 +291,6 @@ fn watch_files(files: &[std::path::PathBuf]) -> File {
 
 #[path = "document_list/refusals.rs"]
 mod refusals;
+
+#[path = "document_list/open.rs"]
+mod open;

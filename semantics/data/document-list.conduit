@@ -18,3 +18,12 @@ type DocumentListing = {
     revision: Text <= 64B
     members: sequence<DocumentMember, 8>
 }
+
+# Exact membership proposal. The name is checked, never resolved as a path.
+type DocumentOpenRequest = {
+    document: Text <= 64B
+    scope: Text <= 64B
+    revision: Text <= 64B
+    entry: Text <= 72B
+    name: Text <= 255B
+}

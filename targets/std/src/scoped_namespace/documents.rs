@@ -8,6 +8,10 @@ use crate::{
 use std::time::Duration;
 mod definition;
 mod execution;
+mod open;
+mod planning;
+pub use open::*;
+use std::sync::{Arc, Weak};
 mod schema;
 pub use schema::declare;
 
@@ -54,6 +58,7 @@ pub struct ListLimits {
 /// Descriptive input for one listing generation. Possession remains in StdHost.
 #[derive(Debug)]
 pub struct InstalledListing {
+    membership: Weak<Membership>,
     pub request: Box<[u8]>,
     pub result_bytes: u32,
     grant_id: AuthorityGrantId,
@@ -66,9 +71,15 @@ struct Packets {
     reply: Box<[u8]>,
 }
 
+struct Membership {
+    directory: directory::Directory,
+    entries: Vec<directory::Entry>,
+    scope: String,
+    revision: String,
+    grant: AuthorityGrant,
+}
 struct Provider {
-    _directory: directory::Directory,
-    _entries: Vec<directory::Entry>,
+    _membership: Arc<Membership>,
     packets: Packets,
 }
 
@@ -150,11 +161,19 @@ pub fn install_list(
         schema.kind()?,
         &scope,
         &revision,
-        &packets,
+        (packets.request.len(), packets.reply.len()),
         budget,
         limits.worker_bytes,
     )?;
+    let membership = Arc::new(Membership {
+        directory,
+        entries,
+        scope,
+        revision,
+        grant: definition.grant.clone(),
+    });
     let installed = InstalledListing {
+        membership: Arc::downgrade(&membership),
         request: packets.request.clone(),
         result_bytes: definition.output_bytes,
         grant_id: definition.grant.grant_id.clone(),
@@ -162,8 +181,7 @@ pub fn install_list(
         output_bytes: definition.output_bytes,
     };
     let provider = Provider {
-        _directory: directory,
-        _entries: entries,
+        _membership: membership,
         packets,
     };
     // SAFETY: The owner supplied the descriptor and ceilings before planning.

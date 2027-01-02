@@ -60,6 +60,39 @@ impl Schema {
             },
         })
     }
+    pub(super) fn open_kind(&self) -> Result<Kind, ListError> {
+        let mut kind = self.kind()?;
+        kind.kind_id = OPEN_KIND.into();
+        kind.kind_contract_revision = OPEN_CALL.into();
+        kind.inputs[0].value_kind = self
+            .native("DocumentOpenRequest")?
+            .value_type
+            .profile()?
+            .value_kind()
+            .clone();
+        kind.outputs[0].port_id = "opened".into();
+        kind.outputs[0].value_kind = data_reference_kind(&kind_id("value/text"));
+        Ok(kind)
+    }
+    pub(super) fn selector(
+        &self,
+        document: &str,
+        s: &Selection<'_>,
+    ) -> Result<Box<[u8]>, ListError> {
+        self.encode("DocumentOpenRequest", 1536, |key, ty| {
+            text(
+                ty,
+                match key {
+                    "document" => document,
+                    "scope" => s.scope,
+                    "revision" => s.revision,
+                    "entry" => s.entry,
+                    "name" => s.name,
+                    _ => return Err(ListError::Shape),
+                },
+            )
+        })
+    }
     fn encode(
         &self,
         name: &str,
@@ -178,17 +211,19 @@ pub fn declare(
         next.insert_checked_native_type(native.name.clone(), owner)
             .map_err(|_| ListError::Shape)?;
     }
-    let kind = schema.kind()?;
-    next.insert(KindSignature {
-        kind: KIND.into(),
-        startup_parameters: vec![],
-    })
-    .map_err(|e| ListError::Schema(e.to_string()))?;
-    next.insert_fore(KIND, kind.checked_front())
+    for kind in [schema.kind()?, schema.open_kind()?] {
+        let id = kind.kind_id.as_str();
+        next.insert(KindSignature {
+            kind: id.into(),
+            startup_parameters: vec![],
+        })
         .map_err(|e| ListError::Schema(e.to_string()))?;
-    kinds
-        .insert_kind(kind)
-        .map_err(|e| ListError::Schema(e.to_string()))?;
+        next.insert_fore(id, kind.checked_front())
+            .map_err(|e| ListError::Schema(e.to_string()))?;
+        kinds
+            .insert_kind(kind)
+            .map_err(|e| ListError::Schema(e.to_string()))?;
+    }
     *startup = next;
     *profiles = kinds;
     Ok(())

@@ -28,12 +28,22 @@ pub(super) fn plan(
     input: u32,
     output: u32,
 ) -> Result<Plan, String> {
+    plan_for(host, plot, grants, input, output, "listing")
+}
+pub(super) fn plan_for(
+    host: &StdHost,
+    plot: &ExpandedAuthoringPlot,
+    grants: &[AuthorityGrant],
+    input: u32,
+    output: u32,
+    port: &str,
+) -> Result<Plan, String> {
     let hosts = [host.advertisement().clone()];
     let placements =
         default_expanded_placements(&plot.expanded, &hosts).map_err(|e| format!("{e:?}"))?;
     let limits = [
         (PortDirection::Input, "request", input),
-        (PortDirection::Output, "listing", output),
+        (PortDirection::Output, port, output),
     ]
     .into_iter()
     .map(|(direction, id, byte_capacity)| {

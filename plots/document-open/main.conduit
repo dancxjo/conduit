@@ -1,0 +1,8 @@
+plot document-open (
+    >> request: DocumentOpenRequest...|
+    opened: &Text...| >>
+) {
+    selection: documents/open
+    request >> selection.request
+    selection.opened >> opened
+}

@@ -10,12 +10,14 @@ use std::{
 
 pub(super) struct Directory {
     descriptor: File,
+    original: std::fs::Metadata,
 }
 pub(super) struct Entry {
     pub id: ResourceEntryId,
     pub name: CString,
     // Retention prevents inode-number reuse while this membership exists.
     identity: File,
+    listed: std::fs::Metadata,
 }
 impl Entry {
     pub(super) fn observed_kind(&self) -> Result<&'static str, NamespaceRefusal> {
@@ -33,10 +35,14 @@ impl Entry {
 }
 impl Directory {
     pub fn prepare(descriptor: File) -> Result<Self, NamespaceRefusal> {
-        if !descriptor.metadata()?.is_dir() {
+        let original = descriptor.metadata()?;
+        if !original.is_dir() {
             return Err(NamespaceRefusal::WrongRoot);
         }
-        Ok(Self { descriptor })
+        Ok(Self {
+            descriptor,
+            original,
+        })
     }
     pub fn snapshot(
         &self,
@@ -51,7 +57,17 @@ impl Directory {
         limits: NamespaceLimits,
         scope: &[&str],
     ) -> Result<Vec<Entry>, NamespaceRefusal> {
-        self.scan(limits, scope, false)
+        let entries = self.scan(limits, scope, false)?;
+        self.check_collection()?;
+        Ok(entries)
+    }
+
+    fn check_collection(&self) -> Result<(), NamespaceRefusal> {
+        let stamp = |m: &std::fs::Metadata| (m.ctime(), m.ctime_nsec(), m.mtime(), m.mtime_nsec());
+        if stamp(&self.descriptor.metadata()?) != stamp(&self.original) {
+            return Err(NamespaceRefusal::ChangedEntry);
+        }
+        Ok(())
     }
 
     fn scan(
@@ -134,6 +150,7 @@ impl Directory {
                 id: ResourceEntryId(format!("entry/{digest:x}")),
                 name: name.to_owned(),
                 identity,
+                listed: metadata,
             });
         }
         entries.sort_by(|left, right| left.name.as_bytes().cmp(right.name.as_bytes()));
@@ -189,5 +206,39 @@ impl Directory {
             return Err(NamespaceRefusal::ByteBound);
         }
         Ok(count)
+    }
+}
+
+// Keep the original O_PATH identity alive. A separate owner-supplied readable
+// descriptor must still name that same direct, single-link regular inode.
+impl Directory {
+    pub(super) fn check_member(&self, entry: &Entry, file: &File) -> Result<u64, NamespaceRefusal> {
+        self.check_collection()?;
+        let listed = &entry.listed;
+        if !listed.is_file() {
+            return Err(NamespaceRefusal::NotRegularFile);
+        }
+        let current = self
+            .open(&entry.name, libc::O_PATH)
+            .map_err(|_| NamespaceRefusal::ChangedEntry)?;
+        let stamp = |m: &std::fs::Metadata| {
+            (
+                m.dev(),
+                m.ino(),
+                m.len(),
+                m.nlink(),
+                m.ctime(),
+                m.ctime_nsec(),
+                m.mtime(),
+                m.mtime_nsec(),
+            )
+        };
+        if listed.nlink() != 1
+            || stamp(&current.metadata()?) != stamp(listed)
+            || stamp(&file.metadata()?) != stamp(listed)
+        {
+            return Err(NamespaceRefusal::ChangedEntry);
+        }
+        Ok(listed.len())
     }
 }
