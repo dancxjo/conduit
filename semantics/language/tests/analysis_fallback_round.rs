@@ -278,10 +278,25 @@ fn run_scenario(runtime: &mut runtime::Runtime, dispute: bool) {
         owner.beam().candidate3(),
     ]
     .map(|s| *s.choices());
+    let mut reserved = cursor::reserved_slot::PreparedFallbackRoundSlot::reserve(
+        &owner,
+        programs.checked_document(),
+        &programs,
+    )
+    .unwrap();
     owner
         .append_commitment(&commit, &receipt, false, false)
         .unwrap();
     assert_eq!(owner.frontiers().committed, TokenFrontier(1));
+    // The old canonical origin cannot stand in for a committed beam.
+    let committed_state = snapshot(&owner);
+    assert!(matches!(
+        reserved.bind(&owner),
+        Err(cursor::CursorRefusal::Lifecycle)
+    ));
+    assert!(!reserved.is_consumed());
+    assert_eq!(snapshot(&owner), committed_state);
+    drop(reserved);
     assert_eq!(
         owner
             .current(proposed.reference(), &receipt)

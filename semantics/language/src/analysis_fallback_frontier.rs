@@ -60,7 +60,7 @@ impl<'a> AnalysisEpochOwner<'a> {
             Ok(frontier) => Ok(PreparedFallbackFrontier {
                 owner_instance: self.instance.clone(),
                 generation: self.generation,
-                beam: self.beam.clone(),
+                beam: self.beam().clone(),
                 lexical: self.lexical().tape().clone(),
                 frontier,
                 observations: super::io::compact_observations(observations),
@@ -93,7 +93,7 @@ impl<'a> AnalysisEpochOwner<'a> {
             Ok(frontier) => Ok(PreparedFallbackFrontier {
                 owner_instance: self.instance.clone(),
                 generation: self.generation,
-                beam: self.beam.clone(),
+                beam: self.beam().clone(),
                 lexical: self.lexical().tape().clone(),
                 frontier,
                 observations: super::io::compact_observations(observations),
@@ -162,7 +162,7 @@ impl<'a> AnalysisEpochOwner<'a> {
             Some(AnalysisEpochRefusal::Capacity)
         } else if !prepared.owner_instance.matches(&self.instance)
             || prepared.generation != self.generation
-            || prepared.beam != self.beam
+            || &prepared.beam != self.beam()
             || &prepared.lexical != self.lexical().tape()
         {
             Some(AnalysisEpochRefusal::Replay)
