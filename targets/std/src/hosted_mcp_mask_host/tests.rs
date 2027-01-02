@@ -257,3 +257,31 @@ fn selected_mcp_refuses_replaced_host_offer_and_stale_face() {
     let mut execution = mcp::HostedMcpMaskExecution::new_attached(&selected).unwrap();
     assert!(execution.begin(host.advertisement(), &face).is_err());
 }
+
+#[test]
+fn selected_mcp_validates_proposals_before_negotiating() {
+    let init = json!({"capabilities":{},"clientInfo":{"name":"client","version":"1"}});
+    assert!(!valid_resource_initialize(&init));
+    let mut params = init;
+    for bad in [
+        json!(null),
+        json!(42),
+        json!(""),
+        json!("2025-02-29"),
+        json!("2025-11-25x"),
+        json!("2025/11/25"),
+        json!("2025-13-01"),
+    ] {
+        params["protocolVersion"] = bad;
+        assert!(!valid_resource_initialize(&params));
+    }
+    for valid in [PROTOCOL, "2025-11-25", "2024-02-29"] {
+        params["protocolVersion"] = json!(valid);
+        assert!(valid_resource_initialize(&params));
+    }
+    for field in ["capabilities", "clientInfo"] {
+        let mut bad = params.clone();
+        bad[field] = Value::Null;
+        assert!(!valid_resource_initialize(&bad));
+    }
+}

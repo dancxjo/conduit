@@ -112,14 +112,15 @@ impl SelectedMcpProvider {
         }
         let init: Request<Initialize> = self.typed()?;
         init.check("initialize")?;
-        if init.params.protocol_version != PROTOCOL
+        if !valid_protocol_proposal(&init.params.protocol_version)
             || !init.params.capabilities.is_object()
             || init.params.client_info.name.is_empty()
             || init.params.client_info.name.len() > 128
             || init.params.client_info.version.is_empty()
             || init.params.client_info.version.len() > 64
         {
-            return Err("MCP action unsupported initialization".into());
+            self.refuse(init.id, -32602, "MCP action invalid initialization")?;
+            unreachable!("refusal always errors");
         }
         self.result(init.id.clone(), json!({"protocolVersion":PROTOCOL,
             "capabilities":{"tools":{}}, "serverInfo":{"name":"conduit-selected-action","version":"1"}}))?;
@@ -145,7 +146,7 @@ impl SelectedMcpProvider {
                 "name":action.identity, "description": action.name,
                 "inputSchema":{"type":"object","properties":{"text":{
                     "type":"string","minLength":1,"maxLength":maximum,
-                    "description":"Nonempty UTF-8 text within the admitted byte bound"
+                    "description":format!("Nonempty UTF-8 text, at most {maximum} bytes")
                 }},"required":["text"],"additionalProperties":false}
             }]}),
         )?;

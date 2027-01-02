@@ -20,6 +20,52 @@ const RESOURCE_URI: &str = "conduit://selected-face/fact";
 const MAX_FRAME: usize = 8 * 1024;
 const DEADLINE: Duration = Duration::from_secs(2);
 
+// MCP versions are calendar dates. A different valid proposal selects our
+// sole supported version. The client must accept it before continuing.
+fn valid_resource_initialize(params: &Value) -> bool {
+    let Some(version) = params["protocolVersion"].as_str() else {
+        return false;
+    };
+    let client = &params["clientInfo"];
+    params["capabilities"].is_object()
+        && client["name"]
+            .as_str()
+            .is_some_and(|s| (1..=128).contains(&s.len()))
+        && client["version"]
+            .as_str()
+            .is_some_and(|s| (1..=64).contains(&s.len()))
+        && valid_protocol_proposal(version)
+}
+
+fn valid_protocol_proposal(version: &str) -> bool {
+    if version.len() != 10
+        || !version.bytes().enumerate().all(|(i, b)| {
+            if i == 4 || i == 7 {
+                b == b'-'
+            } else {
+                b.is_ascii_digit()
+            }
+        })
+    {
+        return false;
+    }
+    let year = version[..4].parse::<u32>().unwrap_or_default();
+    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    let days = match &version[5..7] {
+        "02" => {
+            if leap {
+                29
+            } else {
+                28
+            }
+        }
+        "04" | "06" | "09" | "11" => 30,
+        "01" | "03" | "05" | "07" | "08" | "10" | "12" => 31,
+        _ => return false,
+    };
+    year != 0 && (1..=days).contains(&version[8..].parse::<u8>().unwrap_or_default())
+}
+
 /// Installed only through trusted local selection. The stream is affine and
 /// private; the Body and property are not selected by the remote request.
 pub(crate) struct SelectedMcpProvider {
@@ -123,8 +169,8 @@ impl SelectedMcpProvider {
         }
         let init = self.frame()?;
         let init_id = Self::request_id(&init)?;
-        if init["method"] != "initialize" || init["params"]["protocolVersion"] != PROTOCOL {
-            return self.refuse(init_id, -32602, "MCP supported protocol required");
+        if init["method"] != "initialize" || !valid_resource_initialize(&init["params"]) {
+            return self.refuse(init_id, -32602, "MCP invalid resource initialization");
         }
         self.result(
             init_id.clone(),
