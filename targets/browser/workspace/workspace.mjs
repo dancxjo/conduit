@@ -340,7 +340,11 @@ export async function startApplication(application) {
             location.reload();
           } });
           const profile = homeBootProfileButton(document, application.storage, ambientHome, fail);
-          slot.replaceChildren(profile, birth, receiver);
+          const activeProfile = document.createElement('p');
+          activeProfile.textContent = ambientHome
+            ? 'Current profile: Ambient Home'
+            : 'Current profile: standard browser';
+          slot.replaceChildren(activeProfile, profile, birth, receiver);
         }
         return;
       }

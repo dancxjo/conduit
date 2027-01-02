@@ -15,6 +15,21 @@ pub trait BirthWidgetFace {
 
 impl BirthWidgetFace for BirthDraft {
     fn widget_face(&self) -> Result<SemanticApplicationView, SemanticFaceRefusal> {
+        self.project_birth_widget("available")
+    }
+}
+
+impl BirthDraft {
+    /// For owners that still need to review the combined workload against
+    /// the current Host. Draft validity alone cannot establish realizability.
+    pub fn workload_review_widget(&self) -> Result<SemanticApplicationView, SemanticFaceRefusal> {
+        self.project_birth_widget("subject to workload review")
+    }
+
+    fn project_birth_widget(
+        &self,
+        valid_selection: &str,
+    ) -> Result<SemanticApplicationView, SemanticFaceRefusal> {
         let mut birth = action("creche.birth", "Birth Body", ApplicationEventKind::Activate);
         let readiness = self.selection_readiness(self.revision());
         if let Err(error) = &readiness {
@@ -37,7 +52,7 @@ impl BirthWidgetFace for BirthDraft {
             selected_count,
             self.choices().len(),
             match readiness {
-                Ok(_) => "available".into(),
+                Ok(_) => valid_selection.into(),
                 Err(error) => format!("unavailable ({error:?})"),
             }
         );

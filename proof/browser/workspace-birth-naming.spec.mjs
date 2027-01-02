@@ -135,7 +135,7 @@ test("Workspace Birth suggestions expose diverse structures while remaining edit
   await expect(name).toHaveValue(unicodeName);
   expect(Number(await slot.getAttribute("data-application-revision"))).toBeGreaterThan(namedRevision);
   await expect(review).toContainText(`Name: ${unicodeName}.`);
-  await expect(review).toContainText("Birth: available.");
+  await expect(review).toContainText("Birth: subject to workload review.");
   await expect(birthAction).toBeEnabled();
   await birth.getByRole("button", { name: "Review workload", exact: true }).click();
   await birthAction.click();
@@ -145,4 +145,45 @@ test("Workspace Birth suggestions expose diverse structures while remaining edit
   expect(current.friendly_name).toBe(unicodeName);
   expect(current.body_id).toMatch(/^[0-9a-f]{64}$/u);
   expect(current.body_id).not.toBe(unicodeName);
+});
+
+test("Crèche checks the seven-Plot workset against each Boot before Birth and preserves edits", async ({ page }) => {
+  await page.goto(entrance.url);
+  const birth = page.locator(".body-birth-runner");
+  const plot = name => birth.getByRole("checkbox", { name, exact: true });
+  const action = birth.getByRole("button", { name: "Birth Body", exact: true });
+  const review = birth.locator('[data-application-key="birth-review"]');
+  const feedback = birth.locator('[data-application-slot="birth-feedback"]');
+  const current = () => page.evaluate(() => globalThis.__conduitWorkspace.current());
+  const seven = ["Memory Lantern", "Clock", "Startup Chime", "Patchbay",
+    "Local Clock and Weather", "Wallpaper", "Ambient Home"];
+  const assertRefusal = async (count, missing) => {
+    await expect(review).toContainText(`Starting Plots selected: ${count} of`);
+    await expect(review).not.toContainText("Birth: available");
+    await expect(feedback).toContainText(`unknown capability '${missing}'`);
+    await expect(feedback).toContainText("Edit the selected Plots");
+    await action.click();
+    await expect(feedback).toContainText(`unknown capability '${missing}'`);
+    expect(await current()).toBeNull();
+  };
+
+  await expect(page.getByText("Current profile: standard browser", { exact: true })).toBeVisible();
+  for (const checkbox of await birth.getByRole("checkbox").all()) {
+    if (await checkbox.isChecked()) await checkbox.uncheck();
+  }
+  await plot("Ambient Home").check();
+  await assertRefusal(1, "face/resident-ambient-home");
+  for (const name of seven.slice(0, -1)) await plot(name).check();
+  await assertRefusal(7, "face/resident-ambient-home");
+  await page.evaluate(() => globalThis.__conduitWorkspace.settled());
+  await page.getByRole("button", { name: "Use the Ambient Home profile", exact: true }).click();
+  await expect(page.getByText("Current profile: Ambient Home", { exact: true })).toBeVisible();
+  for (const name of seven) await expect(plot(name)).toBeChecked();
+  await assertRefusal(7, "ambient/clock-weather-observation");
+  await plot("Local Clock and Weather").uncheck();
+  await plot("Wallpaper").uncheck();
+  await expect(feedback).toContainText("Workload reviewed for 5 plots.");
+  await action.click();
+  await expect(page.locator("[data-play-state]")).toHaveText("Lulled");
+  expect((await current()).initial_plots).toHaveLength(5);
 });
