@@ -1,6 +1,7 @@
 //! Deterministic combined review of a proposed Body workload against Host offers.
 pub(super) const STEM_AWAITING_BUILDER: &str = "checked-stem-awaiting-builder";
 
+pub(super) mod browser;
 mod patchbay;
 #[cfg(test)]
 mod patchbay_tests;
@@ -57,6 +58,7 @@ pub(super) struct ProposedHost {
     pub(super) offer_generation: u64,
 }
 
+#[cfg(test)]
 pub(super) fn review(
     source: &str,
     selection_json: &str,

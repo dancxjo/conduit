@@ -330,6 +330,7 @@ fn title(name: &str) -> String {
 
 /// The installed generic selector realizes only exact checked selector contracts.
 /// This prepares the local browser offer; it does not add offers to other Hosts.
+#[cfg(test)]
 pub(super) fn reviewed_browser_host(
     source: &str,
     host: conduit_core::HostId,
