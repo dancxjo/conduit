@@ -1,10 +1,11 @@
 //! One explicitly selected immutable JSON generation; no inventory or ACK policy.
 use conduit_core::{
-    AuthorityBinding, AuthorityGrant, BoundedResourceRef, CapabilityOffer, ConfigurationValue,
-    HostBaseId, PlannedGear, ResourceReferenceBinding, RUNTIME_MEMORY_RESOURCE_CLASS,
+    AuthorityBinding, AuthorityGrant, BoundedResourceRef, CapabilityOffer, HostBaseId, PlannedGear,
+    ResourceReferenceBinding, RUNTIME_MEMORY_RESOURCE_CLASS,
 };
 use conduit_linux_snapshot_store::{
-    FileSnapshotRefusal, PreparedFileSnapshot, SnapshotDirectory, SnapshotRecordSelection,
+    FileSnapshotRefusal, PreparedFileSnapshot, SnapshotDirectory, SnapshotPreparationRefusal,
+    SnapshotRecordSelection, SnapshotValueRefusal, TypedSnapshotOperation,
 };
 use conduit_std_offers::*;
 
@@ -23,7 +24,9 @@ impl From<FileSnapshotRefusal> for JsonSnapshotFileRefusal {
         Self::File(value)
     }
 }
-fn validate_reference(reference: &BoundedResourceRef) -> Result<(), JsonSnapshotFileRefusal> {
+pub(crate) fn validate_reference(
+    reference: &BoundedResourceRef,
+) -> Result<(), JsonSnapshotFileRefusal> {
     reference
         .validate()
         .map_err(|_| JsonSnapshotFileRefusal::WrongReference)?;
@@ -110,8 +113,7 @@ impl SelectedJsonSnapshotResidence {
 /// separately admits all backing, current operation authority and effect work.
 pub struct PreparedJsonSnapshot<'a> {
     file: PreparedFileSnapshot<'a>,
-    reference: Vec<u8>,
-    write: bool,
+    operation: TypedSnapshotOperation,
     retired: bool,
 }
 impl<'a> PreparedJsonSnapshot<'a> {
@@ -249,28 +251,14 @@ impl<'a> PreparedJsonSnapshot<'a> {
         {
             return Err(E::InvalidBinding);
         }
-        let [configured] = placement.configuration.as_slice() else {
-            return Err(E::InvalidBinding);
-        };
-        let ConfigurationValue::Text(hex) = &configured.value else {
-            return Err(E::InvalidBinding);
-        };
-        if configured.key != "reference" {
-            return Err(E::InvalidBinding);
-        }
-        if hex.is_empty()
-            || hex.len() > 1024
-            || hex.len() % 2 != 0
-            || !hex
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        {
-            return Err(E::WrongReference);
-        }
-        let encoded =
-            conduit_data::bytes_literal::decode_hex(hex).map_err(|_| E::WrongReference)?;
-        let decoded = BoundedResourceRef::decode(&encoded).map_err(|_| E::WrongReference)?;
-        if &decoded != reference || decoded.encode().map_err(|_| E::WrongReference)? != encoded {
+        let (operation, decoded) =
+            TypedSnapshotOperation::prepare(placement, conduit_web::JSON_TEXT_INFO_ID).map_err(
+                |error| match error {
+                    SnapshotPreparationRefusal::InvalidBinding => E::InvalidBinding,
+                    SnapshotPreparationRefusal::WrongReference => E::WrongReference,
+                },
+            )?;
+        if &decoded != reference {
             return Err(E::WrongReference);
         }
         Ok(Self {
@@ -292,9 +280,7 @@ impl<'a> PreparedJsonSnapshot<'a> {
                 &selection.original,
                 &selection.local_reference,
             )?,
-            reference: encoded,
-            write: content.contract.access
-                == conduit_core::ResourceAccessMode::WriteCandidatePublish,
+            operation,
             retired: false,
         })
     }
@@ -308,12 +294,16 @@ impl<'a> PreparedJsonSnapshot<'a> {
         if self.retired {
             return Err(JsonSnapshotFileRefusal::Unavailable);
         }
-        if !self.write {
+        if !self.operation.is_publish() {
             return Err(JsonSnapshotFileRefusal::InvalidBinding);
         }
-        conduit_web::validate_json_text(json).map_err(JsonSnapshotFileRefusal::InvalidJson)?;
+        self.operation
+            .validate_input(json, conduit_web::validate_json_text)
+            .map_err(typed_refusal)?;
         self.file.publish(authority, json)?;
-        Ok(&self.reference)
+        self.operation
+            .complete(None, conduit_web::validate_json_text)
+            .map_err(typed_refusal)
     }
     pub fn read(
         &mut self,
@@ -323,15 +313,16 @@ impl<'a> PreparedJsonSnapshot<'a> {
         if self.retired {
             return Err(JsonSnapshotFileRefusal::Unavailable);
         }
-        if self.write {
+        if self.operation.is_publish() {
             return Err(JsonSnapshotFileRefusal::InvalidBinding);
         }
-        if reference != self.reference {
-            return Err(JsonSnapshotFileRefusal::WrongReference);
-        }
+        self.operation
+            .validate_input(reference, conduit_web::validate_json_text)
+            .map_err(typed_refusal)?;
         let json = self.file.read(authority)?;
-        conduit_web::validate_json_text(json).map_err(JsonSnapshotFileRefusal::InvalidJson)?;
-        Ok(json)
+        self.operation
+            .complete(Some(json), conduit_web::validate_json_text)
+            .map_err(typed_refusal)
     }
     pub(crate) fn reconcile_recording(
         &mut self,
@@ -352,10 +343,12 @@ impl<'a> PreparedJsonSnapshot<'a> {
         if self.retired {
             return Err(JsonSnapshotFileRefusal::Unavailable);
         }
-        if !self.write {
+        if !self.operation.is_publish() {
             return Err(JsonSnapshotFileRefusal::InvalidBinding);
         }
-        conduit_web::validate_json_text(json).map_err(JsonSnapshotFileRefusal::InvalidJson)?;
+        self.operation
+            .validate_input(json, conduit_web::validate_json_text)
+            .map_err(typed_refusal)?;
         match self.file.reconcile_publication(authority, json) {
             Ok(()) => {}
             Err(FileSnapshotRefusal::Missing) if publish_if_missing => {
@@ -363,10 +356,20 @@ impl<'a> PreparedJsonSnapshot<'a> {
             }
             Err(error) => return Err(error.into()),
         }
-        Ok(&self.reference)
+        self.operation
+            .complete(None, conduit_web::validate_json_text)
+            .map_err(typed_refusal)
     }
     pub fn retire(&mut self) {
         self.retired = true;
+    }
+}
+
+fn typed_refusal(error: SnapshotValueRefusal<conduit_web::JsonRefusal>) -> JsonSnapshotFileRefusal {
+    match error {
+        SnapshotValueRefusal::WrongReference => JsonSnapshotFileRefusal::WrongReference,
+        SnapshotValueRefusal::InvalidContent(error) => JsonSnapshotFileRefusal::InvalidJson(error),
+        SnapshotValueRefusal::WrongCompletion => JsonSnapshotFileRefusal::InvalidBinding,
     }
 }
 
@@ -405,4 +408,13 @@ impl JsonSnapshotFileRefusal {
             }
         }
     }
+}
+
+#[cfg(test)]
+#[path = "../tests/common/snapshot_selection.rs"]
+pub(crate) mod snapshot_selection;
+
+#[cfg(test)]
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }

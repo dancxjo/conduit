@@ -4,15 +4,10 @@ use crate::hosted_vector_search::{
     snapshot::{ExactVectorSnapshot, SnapshotRefusal},
     HostedVectorSearchTerminal,
 };
+use crate::json_snapshot_file::snapshot_selection as selection;
 use crate::json_snapshot_file::SelectedJsonSnapshotResidence;
 use conduit_core::{BoundedResourceRef, PlannedGear};
 use std::path::Path;
-#[path = "../../tests/common/snapshot_selection.rs"]
-mod selection;
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
 
 fn storage(
     root: &Path,

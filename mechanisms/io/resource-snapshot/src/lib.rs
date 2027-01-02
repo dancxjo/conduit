@@ -10,6 +10,8 @@ pub mod append;
 pub mod nor;
 mod record;
 pub use record::*;
+mod typed;
+pub use typed::{SnapshotPreparationRefusal, SnapshotValueRefusal, TypedSnapshotOperation};
 #[cfg(test)]
 mod tests;
 
