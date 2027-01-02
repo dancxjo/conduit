@@ -269,7 +269,7 @@ mod tests {
                 foreign_call.call = conduit_kernel::HostCallId(1);
                 assert!(effect.execute(foreign_call, bytes).is_err());
                 assert!(std::fs::read_dir(root.path()).unwrap().next().is_none());
-                effect.execute(request, bytes).map(|output| output.to_vec())
+                effect.execute(request, bytes)?.into_fixture_result()
             },
         );
         assert!(std::fs::read_dir(root.path()).unwrap().next().is_some());

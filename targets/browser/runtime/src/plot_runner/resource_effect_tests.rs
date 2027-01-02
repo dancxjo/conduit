@@ -120,6 +120,10 @@ fn browser_todo_resource_requests_publish_then_restore_only_after_storage_acknow
     assert_eq!(effect.effect_kind, "resource-publish");
     let key = effect.key.to_string();
     let record = effect.record.unwrap().to_vec();
+    assert_eq!(
+        serde_json::to_value(&effect).unwrap(),
+        serde_json::json!({"effect_kind":"resource-publish","key":key,"record":record})
+    );
     assert_eq!(writer.pending_host_call_count(), 1);
     resource_effect::complete(&mut writer, &pending, Ok(None)).unwrap();
     assert!(resource_effect::complete(&mut writer, &pending, Ok(None)).is_err());
@@ -263,4 +267,53 @@ fn browser_resource_missing_authority_and_failed_storage_never_become_success() 
             detail: 211,
         })
     );
+}
+
+#[test]
+fn intact_record_with_invalid_json_refuses_before_publishing_browser_read_bytes() {
+    let content = b"not JSON";
+    let (write, reference) =
+        crate::resource_snapshot::tests::placement("boot/write", true, content.len());
+    let mut codec =
+        crate::resource_snapshot::PreparedSnapshotRecord::prepare(&write, &reference).unwrap();
+    let record = codec
+        .publication(&write.authority[0], content)
+        .unwrap()
+        .to_vec();
+    let (mut reader, fragment) = prepare(false, content, true).unwrap();
+    let DriveStatus::Effect(pending) = drive(&mut reader, &fragment).unwrap() else {
+        panic!("missing typed read");
+    };
+    let effect = resource_effect::describe(&reader, &pending).unwrap();
+    let encoded = serde_json::to_value(effect).unwrap();
+    assert_eq!(
+        encoded,
+        serde_json::json!({"effect_kind":"resource-read","key":codec.storage_key(),"record":null})
+    );
+    let outcome = resource_effect::complete(&mut reader, &pending, Ok(Some(&record))).unwrap();
+    assert_eq!(outcome.disposition, HostCallDisposition::Failed);
+    assert!(outcome.output.is_none());
+    assert!(drive(&mut reader, &fragment).is_err());
+    assert_eq!(
+        reader.failure,
+        Some(conduit_kernel::Failure {
+            code: conduit_kernel::FailureCode::InvalidInput,
+            detail: conduit_web::JsonRefusal::MalformedSyntax as u16,
+        })
+    );
+}
+
+#[test]
+fn cancelling_the_play_rejects_late_snapshot_description_and_acknowledgement() {
+    for publish in [false, true] {
+        let (mut scheduler, fragment) = prepare(publish, b"[]", true).unwrap();
+        let DriveStatus::Effect(pending) = drive(&mut scheduler, &fragment).unwrap() else {
+            panic!("missing snapshot request")
+        };
+        assert!(resource_effect::describe(&scheduler, &pending).is_ok());
+        scheduler.cancel().unwrap();
+        assert!(!scheduler.host_call_is_pending(pending.request));
+        assert!(resource_effect::describe(&scheduler, &pending).is_err());
+        assert!(resource_effect::complete(&mut scheduler, &pending, Ok(None)).is_err());
+    }
 }

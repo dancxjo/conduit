@@ -18,7 +18,7 @@ pub(in crate::plot_runner) fn complete_host_effect(
         return Err("clock observation requires an exact timestamp".into());
     }
     if matches!(pending.effect, BrowserHostEffect::Snapshot { .. }) {
-        return resource_effect::complete(scheduler, pending, Ok(None));
+        return resource_effect::complete(scheduler, pending, Ok(None)).map(|_| ());
     }
     scheduler
         .complete_host_call(
@@ -39,7 +39,7 @@ pub(in crate::plot_runner) fn complete_host_effect_with_output(
     output: &[u8],
 ) -> Result<(), String> {
     if matches!(pending.effect, BrowserHostEffect::Snapshot { .. }) {
-        return resource_effect::complete(scheduler, pending, Ok(Some(output)));
+        return resource_effect::complete(scheduler, pending, Ok(Some(output))).map(|_| ());
     }
     let encoded;
     let output = match &pending.effect {

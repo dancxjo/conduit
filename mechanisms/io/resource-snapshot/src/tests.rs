@@ -121,3 +121,60 @@ fn snapshot_maximum_record_is_bounded_and_rejects_an_unrelated_authority_contrac
         &content
     );
 }
+
+#[test]
+fn typed_snapshot_shares_exact_configuration_and_validated_completion() {
+    const JSON: &str = "text/json-utf8@1";
+    let (mut write, reference) = placement("boot/write", true, 2);
+    let (mut read, _) = placement("boot/read", false, 2);
+    let encoded = reference.encode().unwrap();
+    let hex: std::string::String = encoded
+        .iter()
+        .map(|byte| std::format!("{byte:02x}"))
+        .collect();
+    for placement in [&mut write, &mut read] {
+        placement.configuration = vec![ConfigurationEntry {
+            key: "reference".into(),
+            value: ConfigurationValue::Text(hex.clone()),
+        }];
+    }
+    let (publish, parsed) = TypedSnapshotOperation::prepare(&write, JSON).unwrap();
+    assert_eq!(parsed, reference);
+    let (read_op, parsed) = TypedSnapshotOperation::prepare(&read, JSON).unwrap();
+    assert_eq!(parsed, reference);
+    let validate = |bytes: &[u8]| {
+        if bytes == b"[]" {
+            Ok(())
+        } else {
+            Err("invalid content")
+        }
+    };
+    assert_eq!(publish.validate_input(b"[]", validate), Ok(()));
+    assert_eq!(publish.complete(None, validate), Ok(encoded.as_slice()));
+    assert_eq!(read_op.validate_input(&encoded, validate), Ok(()));
+    assert_eq!(
+        read_op.validate_input(b"[]", validate),
+        Err(SnapshotValueRefusal::WrongReference)
+    );
+    assert_eq!(
+        read_op.complete(Some(b"[]"), validate),
+        Ok(b"[]".as_slice())
+    );
+    assert_eq!(
+        read_op.complete(Some(b"x!"), validate),
+        Err(SnapshotValueRefusal::InvalidContent("invalid content"))
+    );
+    assert_eq!(
+        read_op.complete(None, validate),
+        Err(SnapshotValueRefusal::WrongCompletion)
+    );
+    read.configuration[0].value = ConfigurationValue::Text(hex.to_ascii_uppercase());
+    assert!(matches!(
+        TypedSnapshotOperation::prepare(&read, JSON),
+        Err(SnapshotPreparationRefusal::WrongReference)
+    ));
+    assert!(matches!(
+        TypedSnapshotOperation::prepare(&write, "other/profile"),
+        Err(SnapshotPreparationRefusal::WrongReference)
+    ));
+}
