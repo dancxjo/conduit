@@ -67,6 +67,7 @@ impl TourSession {
                 failure: None,
             },
         );
+        super::engine::resource_effect::retire(&mut self.scheduler, &self.pending[index]);
         self.pending.remove(index);
         self.cancellation = None;
         self.poll_effect()

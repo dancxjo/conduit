@@ -15,6 +15,7 @@ pub(crate) struct JsonSnapshotHost<'a> {
     authority: AuthorityBinding,
     provider: PreparedJsonSnapshot<'a>,
     recovery_digest: Option<[u8; 32]>,
+    request: RequestState,
 }
 impl<'a> JsonSnapshotHost<'a> {
     pub(super) fn prepare(
@@ -59,6 +60,7 @@ impl<'a> JsonSnapshotHost<'a> {
                 authority: placement.authority[0].clone(),
                 provider,
                 recovery_digest: None,
+                request: RequestState::Ready,
             });
         }
         if selected.is_some() && result.is_none() {
@@ -114,6 +116,7 @@ impl<'a> JsonSnapshotHost<'a> {
                 authority: authority.clone(),
                 provider,
                 recovery_digest,
+                request: RequestState::Ready,
             },
             super::back::InstalledBack::RecordingSnapshot(Box::new(back)),
             observer,
@@ -126,32 +129,101 @@ impl<'a> JsonSnapshotHost<'a> {
         &mut self,
         request: HostCallRequest,
         input: &[u8],
-    ) -> Result<&[u8], JsonSnapshotFileRefusal> {
-        if request.node != self.node || request.call != HostCallId(0) {
+    ) -> Result<PendingJsonSnapshot<'_>, JsonSnapshotFileRefusal> {
+        if request.node != self.node
+            || request.call != HostCallId(0)
+            || request.input.value.byte_len as usize != input.len()
+        {
             return Err(JsonSnapshotFileRefusal::InvalidBinding);
         }
-        if self.write {
-            if let Some(expected) = self.recovery_digest {
-                use sha2::{Digest, Sha256};
-                if <[u8; 32]>::from(Sha256::digest(input)) != expected {
-                    return Err(JsonSnapshotFileRefusal::WrongReference);
-                }
-                return self.provider.reconcile_recording(&self.authority, input);
-            }
-            self.provider.publish(&self.authority, input)
-        } else {
-            self.provider.read(&self.authority, input)
+        if self.request != RequestState::Ready {
+            return Err(JsonSnapshotFileRefusal::Unavailable);
         }
+        self.request = RequestState::Pending(request);
+        let result = match (self.write, self.recovery_digest) {
+            (true, Some(expected)) => {
+                use sha2::{Digest, Sha256};
+                if <[u8; 32]>::from(Sha256::digest(input)) == expected {
+                    self.provider.reconcile_recording(&self.authority, input)
+                } else {
+                    Err(JsonSnapshotFileRefusal::WrongReference)
+                }
+            }
+            (true, None) => self.provider.publish(&self.authority, input),
+            (false, _) => self.provider.read(&self.authority, input),
+        };
+        Ok(PendingJsonSnapshot {
+            original: request,
+            state: &mut self.request,
+            result,
+        })
     }
 }
+
+#[derive(PartialEq, Eq)]
+enum RequestState {
+    Ready,
+    Pending(HostCallRequest),
+    Retired,
+}
+
+/// The caller owns this receipt until the kernel settles the exact request.
+/// Its bytes borrow the prepared file/reference backing through delivery.
+pub(crate) struct PendingJsonSnapshot<'a> {
+    original: HostCallRequest,
+    state: &'a mut RequestState,
+    result: Result<&'a [u8], JsonSnapshotFileRefusal>,
+}
+
+impl PendingJsonSnapshot<'_> {
+    fn deliver(
+        &mut self,
+        request: HostCallRequest,
+        accept: impl FnOnce(Result<&[u8], &JsonSnapshotFileRefusal>) -> Result<(), String>,
+    ) -> Result<(), String> {
+        if request != self.original || *self.state != RequestState::Pending(request) {
+            return Err("JSON snapshot completion differs from its pending request".into());
+        }
+        accept(self.result.as_deref())?;
+        *self.state = RequestState::Retired;
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn into_fixture_result(self) -> Result<Vec<u8>, JsonSnapshotFileRefusal> {
+        self.result.map(<[u8]>::to_vec)
+    }
+}
+
 pub(super) fn complete(
     scheduler: &mut super::InstalledScheduler,
     operation: &LoweredHostCall,
     request: HostCallRequest,
-    result: Result<&[u8], JsonSnapshotFileRefusal>,
+    result: Result<PendingJsonSnapshot<'_>, JsonSnapshotFileRefusal>,
 ) -> Result<(), String> {
+    let mut completion = result.map_err(|error| format!("dispatch JSON snapshot: {error:?}"))?;
+    completion.deliver(request, |result| {
+        complete_result(scheduler, operation, request, result)
+    })
+}
+
+fn complete_result(
+    scheduler: &mut super::InstalledScheduler,
+    operation: &LoweredHostCall,
+    request: HostCallRequest,
+    result: Result<&[u8], &JsonSnapshotFileRefusal>,
+) -> Result<(), String> {
+    if operation.node != request.node
+        || operation.call != request.call
+        || !scheduler.host_call_is_pending(request)
+    {
+        return Err("JSON snapshot completion has no current lowered request".into());
+    }
     let outcome = match result {
         Ok(bytes) => {
+            if bytes.len() > operation.binding.maximum_output_bytes as usize {
+                return Err("JSON snapshot output exceeds its prepared bound".into());
+            }
             let value = scheduler
                 .store_host_value(bytes)
                 .map_err(|error| format!("store JSON snapshot output: {error:?}"))?;
@@ -165,7 +237,7 @@ pub(super) fn complete(
             }
         }
         Err(error) => {
-            let code = match &error {
+            let code = match error {
                 JsonSnapshotFileRefusal::WrongReference
                 | JsonSnapshotFileRefusal::InvalidJson(_) => FailureCode::InvalidInput,
                 JsonSnapshotFileRefusal::InvalidBinding
@@ -188,10 +260,19 @@ pub(super) fn complete(
             }
         }
     };
-    scheduler
-        .complete_host_call(request.node, request.request, outcome)
-        .map_err(|error| format!("complete JSON snapshot operation: {error:?}"))
+    let completed = scheduler.complete_host_call(request.node, request.request, outcome);
+    if completed.is_err() {
+        if let Some(value) = outcome.output {
+            scheduler
+                .discard_host_value(value.value)
+                .map_err(|error| format!("discard rejected JSON snapshot output: {error:?}"))?;
+        }
+    }
+    completed.map_err(|error| format!("complete JSON snapshot operation: {error:?}"))
 }
+
+#[cfg(test)]
+mod tests;
 
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]

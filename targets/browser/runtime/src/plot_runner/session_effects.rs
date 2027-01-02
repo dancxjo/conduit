@@ -67,6 +67,7 @@ impl TourSession {
         self.scheduler
             .complete_host_call(effect.request.node, effect.request.request, outcome)
             .map_err(|error| format!("Host refusal: {error:?}"))?;
+        engine::resource_effect::retire(&mut self.scheduler, effect);
         self.host_outcomes
             .record(effect.request.node, effect.request.request, outcome);
         self.pending.remove(index);
@@ -88,21 +89,23 @@ impl TourSession {
             .map(|sample| sample.verify(effect, &self.fragments))
             .transpose()?
             .flatten();
-        match output {
-            Some(bytes) => {
-                engine::complete_host_effect_with_output(&mut self.scheduler, effect, bytes)?
+        let outcome = if matches!(effect.effect, engine::BrowserHostEffect::Snapshot { .. }) {
+            engine::resource_effect::complete(&mut self.scheduler, effect, Ok(output))?
+        } else {
+            match output {
+                Some(bytes) => {
+                    engine::complete_host_effect_with_output(&mut self.scheduler, effect, bytes)?
+                }
+                None => engine::complete_host_effect(&mut self.scheduler, effect)?,
             }
-            None => engine::complete_host_effect(&mut self.scheduler, effect)?,
-        }
-        self.host_outcomes.record(
-            effect.request.node,
-            effect.request.request,
             conduit_kernel::HostCallOutcome {
                 disposition: conduit_kernel::HostCallDisposition::Completed,
                 output: None,
                 failure: None,
-            },
-        );
+            }
+        };
+        self.host_outcomes
+            .record(effect.request.node, effect.request.request, outcome);
         if let Some((sample, bytes)) = home_sample {
             sample.record(effect.request.request.0, bytes);
         }

@@ -122,40 +122,21 @@ fn fail(code: FailureCode, detail: u16) -> StepOutcome {
 }
 
 /// Decode the exact lowercase canonical reference selected before Play.
-pub(crate) fn selected_reference(placement: &PlannedGear) -> Result<BoundedResourceRef, String> {
-    let [configuration] = placement.configuration.as_slice() else {
-        return Err("JSON snapshot requires one exact reference".into());
-    };
-    let ConfigurationValue::Text(hex) = &configuration.value else {
-        return Err("JSON snapshot reference must be text".into());
-    };
-    if configuration.key != "reference"
-        || hex.is_empty()
-        || hex.len() > 2 * MAXIMUM_RESOURCE_REFERENCE_ENCODED_BYTES
-        || hex
-            .bytes()
-            .any(|byte| !(byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)))
-    {
-        return Err("JSON snapshot reference exceeds its canonical hex profile".into());
-    }
-    let encoded = conduit_data::bytes_literal::decode_hex(hex)
-        .map_err(|why| format!("JSON snapshot hex: {why:?}"))?;
-    let reference = BoundedResourceRef::decode(&encoded)
-        .map_err(|why| format!("JSON snapshot reference: {why:?}"))?;
-    if reference
-        .encode()
-        .map_err(|why| format!("JSON snapshot canonical reference: {why:?}"))?
-        != encoded
-        || reference.content_profile.as_str() != "text/json-utf8@1"
-        || reference.access_class.as_str() != JSON_SNAPSHOT_ACCESS_CLASS
-        || reference.extent.bytes == 0
-        || reference.extent.bytes > u64::from(JSON_SNAPSHOT_MAXIMUM_BYTES)
-        || reference.extent.items != Some(1)
-        || reference.lifetime.expires_at.is_some()
-    {
-        return Err("JSON snapshot reference differs from its exact immutable profile".into());
-    }
+#[cfg(target_os = "linux")]
+fn selected_reference(placement: &PlannedGear) -> Result<BoundedResourceRef, String> {
+    let (_, reference) = conduit_linux_snapshot_store::TypedSnapshotOperation::prepare(
+        placement,
+        conduit_web::JSON_TEXT_INFO_ID,
+    )
+    .map_err(|error| format!("JSON snapshot selected reference: {error:?}"))?;
+    crate::json_snapshot_file::validate_reference(&reference)
+        .map_err(|error| format!("JSON snapshot selected profile: {error:?}"))?;
     Ok(reference)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn selected_reference(_: &PlannedGear) -> Result<BoundedResourceRef, String> {
+    Err("selected JSON snapshot file effects require Linux".into())
 }
 fn selected_bindings(
     resources: &[ResourceBinding],
