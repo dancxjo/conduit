@@ -65,7 +65,14 @@ pub(super) fn review(
 ) -> Result<WorkloadReview, String> {
     let mut catalogs = super::catalog_preparation::CatalogPreparation::default();
     let checked = super::initial_plots::check_inventory_with_catalogs(source, &mut catalogs)?;
-    review_from_inventory(&checked, selection_json, hosts, bases, &mut catalogs)
+    let (selection, authority) = match hosts {
+        [host] => super::pcm_selection::decode(selection_json, &host.host_id, &host.boot_id)?,
+        _ => (
+            std::borrow::Cow::Borrowed(selection_json),
+            super::PlanningAuthority::default(),
+        ),
+    };
+    review_from_inventory(&checked, &selection, hosts, bases, &mut catalogs, authority)
 }
 
 pub(super) fn review_from_inventory(
@@ -74,6 +81,7 @@ pub(super) fn review_from_inventory(
     hosts: &[HostAdvertisement],
     bases: &[BaseImplementationId],
     catalogs: &mut super::catalog_preparation::CatalogPreparation,
+    authority: super::PlanningAuthority,
 ) -> Result<WorkloadReview, String> {
     let selected: Vec<InitialPlotSelection> = serde_json::from_str(selection_json)
         .map_err(|_| "initial Plot selection is not an exact identity list".to_string())?;
@@ -189,14 +197,7 @@ pub(super) fn review_from_inventory(
                 &resident_fore::fore_bounds(authored),
             )
             .map_err(|error| error.to_string()),
-            None => queue_plan::plan(
-                &expanded,
-                hosts,
-                &placements,
-                bases,
-                &[],
-                super::PlanningAuthority::default(),
-            ),
+            None => queue_plan::plan(&expanded, hosts, &placements, bases, &[], authority),
         }
         .map_err(|error| {
             format!(

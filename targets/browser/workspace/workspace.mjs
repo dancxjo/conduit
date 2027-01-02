@@ -1,4 +1,4 @@
-import { homeBootProfileButton, openWorkspaceStem } from "./workspace-host-configuration.mjs";
+import { workspaceWake, profileControls, openWorkspaceStem } from "./workspace-host-configuration.mjs";
 import { initializeBrowserHost } from "../../../targets/browser/host/assets/browser-host-bootstrap.mjs";
 import { createBodyBirthRunner, createFirstHostRunner } from "./body-bootstrap.mjs";
 import { readReviewedPlotInventory, openPlotSelection, persistedPlotSelection } from "./reviewed-plot-selection.mjs";
@@ -145,16 +145,17 @@ export async function startApplication(application) {
     let selected = session.foreground()?.checked_plot_id;
     let playback = { state: 'Lulled', detail: 'Its plots can wake here.' };
     let play = null, currentMask = null;
+    const audio = workspaceWake(wakeButton, root.querySelector('#surface-guidance'), session, inventory, () => play);
     let library = null, membership = null, editing = false;
     const stem = openWorkspaceStem({ host, session, faceFor: application.faceFor,
       root: root.querySelector('[data-workspace-stem]'),
-      wake: provider => play.wake(true, provider), onChanged: render, onError: fail,
+      wake: provider => audio.wake(true, null, provider), onChanged: render, onError: fail,
     });
     const tutorialInstalled = () => session.current()?.initial_plots.some(plot => plot.checked_plot_id === tutorialPlot.checked_plot_id) ?? false;
     const handleTutorialEvent = (event, resident = false) => {
       if ((!resident && event.revision !== tutorialRevision) || event.kind !== 1 || event.value.length !== 0) {
         fail(new Error('This tutorial action is stale'));
-      } else if (event.action === 'body.wake') play?.wake(true).catch(fail);
+      } else if (event.action === 'body.wake') audio.wake(true).catch(fail);
       else if (event.action === 'body.inspect-lifecycle') inspect('lifecycle');
       else if (event.action === 'body.open-library') { surface.hidden = true; inspection.hidden = true; library?.show(); }
       else if (event.action === 'body.invite-host') membership?.show();
@@ -340,22 +341,12 @@ export async function startApplication(application) {
             history.replaceState(null, '', `${location.pathname}${location.search}#${fragment}`);
             location.reload();
           } });
-          const profile = homeBootProfileButton(document, application.storage, ambientHome, fail);
-          const activeProfile = document.createElement('p');
-          activeProfile.textContent = ambientHome === 'combined'
-            ? 'Current profile: combined ambient without camera or microphone acquisition'
-            : ambientHome
-            ? 'Current profile: Ambient Home'
-            : 'Current profile: standard browser';
-          const switches = [profile];
-          if (ambientHome !== 'combined') {
-            switches.push(homeBootProfileButton(document, application.storage, ambientHome, fail, true));
-          }
-          slot.replaceChildren(activeProfile, ...switches, birth, receiver);
+          slot.replaceChildren(...profileControls(document, application.storage, ambientHome, fail), birth, receiver);
         }
         return;
       }
       document.title = `${body.friendly_name} · Conduit`;
+      audio.label(body);
       root.dataset.bodyId = body.body_id;
       root.querySelector('[data-play-state]').textContent = playback.state;
       root.querySelector('#surface-guidance').textContent = playback.detail;
@@ -483,7 +474,7 @@ export async function startApplication(application) {
         selected = session.foreground()?.checked_plot_id;
         library.hide(); inspection.hidden = true;
         render();
-        if (plot.entry !== 'stem/main' && (!installed || session.current().state === 'LULLED')) await play.wake(true);
+        if (plot.entry !== 'stem/main' && (!installed || session.current().state === 'LULLED')) await audio.wake(true);
         focusSurface();
       } finally { editing = false; }
     };
@@ -494,7 +485,7 @@ export async function startApplication(application) {
         await play.changeWorkset('Remove', { source_document_id: plot.source_document_id, checked_plot_id: plot.checked_plot_id }, expectedRevision);
         selected = session.foreground()?.checked_plot_id;
         render();
-        if (session.current().initial_plots.length) await play.wake();
+        if (session.current().initial_plots.length) await audio.wake(false);
       } finally { editing = false; }
     };
     library = openWorkspaceLibrary({ panel: root.querySelector('#workspace-library'), session, source: catalogSource, inventory: catalog,
@@ -535,7 +526,7 @@ export async function startApplication(application) {
       onChanged: render,
       onFailure: fail,
     });
-    wakeButton.addEventListener('click', () => play?.wake(true).catch(fail));
+    wakeButton.addEventListener('click', event => audio.wake(true, event).catch(fail));
     lullButton.addEventListener('click', () => play?.lull().catch(fail));
     fulfillButton.addEventListener('click', () => {
       if (!globalThis.confirm('Finish this body permanently? Its biography remains available, but it cannot wake or change again.')) return;
@@ -549,7 +540,7 @@ export async function startApplication(application) {
     } else if (session.current()?.here_part_id && session.current().state === 'LULLED'
         && session.current().initial_plots.some(replacementFor)) {
       root.querySelector('#surface-guidance').textContent = 'A resident Plot has changed. Choose its update to use the reviewed version and wake this Body.';
-    } else if (restored?.resume_wake && session.current()?.here_part_id && session.current().initial_plots.length) await play.wake();
+    } else if (restored?.resume_wake && session.current()?.here_part_id && session.current().initial_plots.length) await audio.wake(false);
     if (handoffFailure) fail(handoffFailure);
     globalThis.addEventListener('pagehide', () => { play?.close(); membership?.dispose(); });
   } catch (error) { fail(error); }

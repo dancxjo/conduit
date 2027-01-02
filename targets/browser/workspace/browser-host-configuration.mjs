@@ -175,3 +175,128 @@ function outputError(runtime, operation, code) {
   try { message = readOutput(runtime).message ?? message; } catch {}
   return new Error(message);
 }
+
+// Output review is ephemeral. No grant, permission flag or AudioContext is
+// serialized into the Body. Each Wake must acquire its own output again.
+const scope = 'buffered-output';
+const demand = plot => plot.required_kinds.includes('audio/buffered-continuous-play');
+const validity = 60_000;
+
+async function checkSpeaker(event) {
+  if (!event?.isTrusted || !navigator.userActivation?.isActive) {
+    throw new Error('Speaker output needs a current user gesture.');
+  }
+  if (typeof AudioContext !== 'function') throw new Error('Browser audio output is unavailable.');
+  // Confirm actual device acquisition without scheduling a sound. Browser
+  // policy can leave resume pending instead of rejecting the request.
+  let context, timer;
+  try {
+    context = new AudioContext();
+    if (context.state === 'suspended') await Promise.race([
+      context.resume(),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Activation expired')), 3000); }),
+    ]);
+    if (context.state !== 'running') throw new Error('Speaker unavailable');
+  } catch {
+    throw new Error('Browser denied speaker output or activation expired. Check audio settings and try again.');
+  } finally {
+    clearTimeout(timer);
+    if (context && context.state !== 'closed') await context.close();
+  }
+}
+
+export function birthOutput(section, host, refresh) {
+  let selection, grant, expiry, generation = 0;
+  const reason = section.querySelector('p');
+  const [allow, decline] = section.querySelectorAll('button');
+  function reset() {
+    generation++;
+    clearTimeout(expiry);
+    grant = null;
+    allow.disabled = false;
+  }
+  function explain(message) {
+    reason.textContent = message + ' Allow only buffered speaker playback and drain for these selections on this browser for one minute. No microphone. Wake asks again. You can also uncheck the Plot.';
+  }
+  allow.addEventListener('click', async event => {
+    reset();
+    const attempt = generation;
+    allow.disabled = true;
+    try {
+      await checkSpeaker(event);
+      if (generation !== attempt || !section.isConnected) return;
+      grant = { host_id: host.hostId, boot_id: host.bootId, scope, until: performance.now() + validity };
+      reason.textContent = 'Speaker output checked for this selection. Birth within one minute or allow again. Wake asks separately.';
+      expiry = setTimeout(() => {
+        if (generation !== attempt || !section.isConnected || section.closest('[hidden]')) return;
+        reset();
+        explain('Output consent expired.');
+        refresh();
+      }, validity);
+    } catch (error) {
+      if (generation !== attempt) return;
+      explain(error.message);
+    } finally {
+      if (generation === attempt && section.isConnected) {
+        allow.disabled = false;
+        refresh();
+      }
+    }
+  });
+  decline.addEventListener('click', () => {
+    reset();
+    explain('Speaker output declined.');
+    refresh();
+  });
+  return plots => {
+    const key = JSON.stringify(plots.map(p => [p.source_document_id, p.checked_plot_id]));
+    if (selection !== key) {
+      reset();
+      selection = key;
+      const sources = plots.filter(demand);
+      section.hidden = !sources.length;
+      if (sources.length) explain(sources.map(p => p.title).join(', ') + ' needs audio output.');
+    }
+    if (!grant) return null;
+    if (grant.host_id !== host.hostId || grant.boot_id !== host.bootId || performance.now() >= grant.until) {
+      reset();
+      explain('Output consent expired or belongs to a different browser session.');
+      return null;
+    }
+    return { host_id: grant.host_id, boot_id: grant.boot_id, scope };
+  };
+}
+
+export function workspaceWake(button, guidance, session, inventory, owner) {
+  const requiresOutput = body => body?.initial_plots.some(id => inventory.plots.some(p =>
+    p.source_document_id === id.source_document_id && p.checked_plot_id === id.checked_plot_id && demand(p)));
+  let checking = false;
+  function label(body) {
+    button.lastChild.textContent = requiresOutput(body) ? 'Allow speaker output and wake body' : 'wake body';
+  }
+  async function wake(legacy, event, provider) {
+    const body = session.current();
+    if (!requiresOutput(body)) return owner()?.wake(legacy, provider);
+    if (checking) return;
+    label(body);
+    if (!event) {
+      guidance.textContent = 'Speaker output needs your consent for this Wake. Choose Allow speaker output and wake body.';
+      return;
+    }
+    checking = true;
+    try {
+      await checkSpeaker(event);
+      const current = session.current();
+      if (body.body_id !== current?.body_id || body.workload_revision !== current.workload_revision
+          || body.host_id !== current.host_id || body.boot_id !== current.boot_id) {
+        throw new Error('The workset or browser session changed. Review it before allowing output.');
+      }
+      await owner().wake(scope, provider);
+    } catch (error) {
+      guidance.textContent = error.message;
+    } finally {
+      checking = false;
+    }
+  }
+  return { label, wake };
+}

@@ -174,6 +174,7 @@ test("Pocket Theremin plays continuous two-axis PCM on the browser host", async 
   await openLibrary(page);
   await page.getByRole("textbox", { name: "Find a plot", exact: true }).fill("theremin");
   await card(page, "Pocket Theremin").getByRole("button", { name: "Use", exact: true }).click();
+  await page.getByRole("button", { name: "Allow speaker output and wake body", exact: true }).click();
   await waitForWorkspacePreparation(page, { surfaceTitle: "Pocket Theremin" });
   const surface = page.locator("#plot-input[data-pocket-theremin]");
   await expect(surface).toBeVisible();

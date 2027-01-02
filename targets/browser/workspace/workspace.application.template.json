@@ -128,6 +128,7 @@
       "path": "body-bootstrap.mjs",
       "maximum_bytes": 24576,
       "dependencies": [
+        {"role":"browser-host-configuration","specifier":"./browser-host-configuration.mjs"},
         {
           "role": "application-syntax-face",
           "specifier": "../../../targets/browser/host/assets/application-syntax-face.mjs"

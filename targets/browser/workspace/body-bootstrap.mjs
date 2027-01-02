@@ -1,3 +1,4 @@
+import { birthOutput } from "./browser-host-configuration.mjs";
 import { attachConduitSyntaxEditor } from "../../../targets/browser/host/assets/application-syntax-face.mjs";
 import {
   encodedPlotSelection,
@@ -17,6 +18,10 @@ export function createBodyBirthRunner({ source, sourceKey, listingId, host, face
   runner.innerHTML = `
     <div class="birth-face">
       <div data-application-slot="birth-fields"></div><div data-application-slot="birth-feedback"></div>
+      <fieldset hidden data-output-scope><legend>Speaker output</legend><p></p>
+        <button type="button">Allow speaker output for Birth</button>
+        <button type="button">Decline speaker output</button>
+      </fieldset>
       <details class="birth-details"><summary>Details and source</summary><div data-application-slot="birth-source"></div></details>
     </div>
     <div class="result body-birth-result" hidden>
@@ -53,6 +58,7 @@ export function createBodyBirthRunner({ source, sourceKey, listingId, host, face
     review(runner, host, state, controls);
     if (state.review) birth(runner, host, state, nextSequence(), onBodyChanged, controls);
   } };
+  state.outputScope = birthOutput(runner.querySelector('[data-output-scope]'), host, controls.onReview);
   if (current) {
     state.pending = false;
     renderReceipt(runner, current, true, state, controls);
@@ -219,6 +225,7 @@ function checkWorkload(host, state) {
       host.bootId,
       selectedReviewedSource(state.inventorySource, state.initialPlots),
       state.initialPlots,
+      state.outputScope(state.initialPlots),
     );
     const plotCount = state.initialPlots.length;
     state.status = `Workload reviewed for ${plotCount} ${plotCount === 1 ? 'plot' : 'plots'}.`;
@@ -239,7 +246,7 @@ function birth(runner, host, state, sequence, onBodyChanged, faceOptions) {
   const hostBytes = encoder.encode(host.hostId);
   const bootBytes = encoder.encode(host.bootId);
   const nameBytes = encoder.encode(state.friendlyName.trim());
-  const formsBytes = encoder.encode(encodedPlotSelection(state.initialPlots));
+  const formsBytes = encoder.encode(encodedPlotSelection(state.initialPlots, state.outputScope(state.initialPlots)));
   const total = hostBytes.length + bootBytes.length + nameBytes.length + formsBytes.length + sourceBytes.length;
   if (total > api.conduit_creche_input_capacity()) {
     state.status = "The plot selection and exact host identities exceed the admitted BIRTH input bound.";
