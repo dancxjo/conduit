@@ -163,8 +163,17 @@ fn selected_metadata_reaches_a_committed_fore_and_withdrawal_revokes_old_plans()
     let outside = tmp.path().join("outside");
     fs::write(&outside, "outside-secret").unwrap();
     symlink(&outside, root.join("escape")).unwrap();
-    let mut watch = watch_files(&[root.join("zeta"), root.join("alpha"), outside.clone()]);
-    fs::set_permissions(root.join("zeta"), fs::Permissions::from_mode(0)).unwrap();
+    let unreadable = root.join("zeta");
+    fs::set_permissions(&unreadable, fs::Permissions::from_mode(0)).unwrap();
+    // The ordinary unprivileged runner can see metadata but cannot read contents.
+    // SAFETY: geteuid has no pointer or memory arguments.
+    if unsafe { libc::geteuid() } != 0 {
+        assert_eq!(
+            File::open(&unreadable).unwrap_err().kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
+    }
+    let mut watch = watch_files(&[unreadable, root.join("alpha"), outside.clone()]);
     let fd = File::open(&root).unwrap();
     let moved = tmp.path().join("moved");
     fs::rename(&root, &moved).unwrap();
@@ -183,6 +192,14 @@ fn selected_metadata_reaches_a_committed_fore_and_withdrawal_revokes_old_plans()
     let bytes = listing.result_bytes;
     let input = listing.request.len() as u32;
     let grant = host.native_source_planning_grant().unwrap().clone();
+    let other = StdHost::new_with_config(StdHostConfig {
+        host_id: "host/no-documents".into(),
+        boot_id: "boot/no-documents".into(),
+        offer_generation: OfferGeneration(1),
+    });
+    assert!(other.native_source_planning_grant().is_none());
+    let absent = plan(&other, &plot, std::slice::from_ref(&grant), input, bytes).unwrap_err();
+    assert!(absent.contains("UnknownCapability"), "{absent}");
     assert_eq!(grant.host_call_contract_id.as_str(), LIST_CALL);
     assert!(plan(&host, &plot, &[], input, bytes).is_err());
     let mut forged = grant.clone();
@@ -198,7 +215,9 @@ fn selected_metadata_reaches_a_committed_fore_and_withdrawal_revokes_old_plans()
     let current = plan(&host, &plot, std::slice::from_ref(&grant), input, bytes).unwrap();
     assert!(verify_plan(&current));
     assert!(!format!("{current:?}").contains(tmp.path().to_str().unwrap()));
-    let report = run(&mut host, &current, &listing.request, &mut sink).unwrap();
+    let report = listing
+        .run_checked(&mut host, &current, &mut sink, &RunControl::default())
+        .unwrap();
     let (play, delivery) = sink.committed.unwrap();
     let kernel = report.kernel.unwrap();
     assert_eq!(play, kernel.active_play);
@@ -285,8 +304,38 @@ fn selected_metadata_reaches_a_committed_fore_and_withdrawal_revokes_old_plans()
     assert!(host.advertisement().offer_generation.0 > installed.offer_generation.0);
     assert!(plan(&host, &plot, &[grant], input, bytes).is_err());
     let mut refused = Capture::default();
-    assert!(run(&mut host, &current, &listing.request, &mut refused).is_err());
+    assert!(matches!(
+        listing.run_checked(&mut host, &current, &mut refused, &RunControl::default()),
+        Err(ListError::Unavailable)
+    ));
     assert!(refused.committed.is_none());
+    let mut next_boot = StdHost::new_with_config(StdHostConfig {
+        host_id: play.host_id.clone(),
+        boot_id: "boot/document-list-next".into(),
+        offer_generation: OfferGeneration(1),
+    });
+    assert_ne!(next_boot.advertisement().boot_id, play.boot_id);
+    let next_listing = install_list(&mut next_boot, File::open(&moved).unwrap(), limits()).unwrap();
+    assert!(matches!(
+        listing.run_checked(
+            &mut next_boot,
+            &current,
+            &mut refused,
+            &RunControl::default()
+        ),
+        Err(ListError::Unavailable)
+    ));
+    assert!(matches!(
+        next_listing.run_checked(
+            &mut next_boot,
+            &current,
+            &mut refused,
+            &RunControl::default()
+        ),
+        Err(ListError::InvalidPlan)
+    ));
+    assert!(refused.committed.is_none());
+    retire(&mut next_boot);
     let short = ListLimits {
         result_bytes: bytes - 1,
         ..limits()

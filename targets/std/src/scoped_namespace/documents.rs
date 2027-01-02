@@ -7,6 +7,7 @@ use crate::{
 };
 use std::time::Duration;
 mod definition;
+mod execution;
 mod schema;
 pub use schema::declare;
 
@@ -20,11 +21,14 @@ pub enum ListError {
     InvalidName,
     ByteBound,
     InvalidLimits,
+    InvalidPlan,
+    Pressure,
     Unavailable,
     Shape,
     Schema(String),
     Encoding(StructuredInfoRefusal),
     Installation(String),
+    Runtime(String),
 }
 impl From<NamespaceRefusal> for ListError {
     fn from(error: NamespaceRefusal) -> Self {
@@ -52,6 +56,9 @@ pub struct ListLimits {
 pub struct InstalledListing {
     pub request: Box<[u8]>,
     pub result_bytes: u32,
+    grant_id: AuthorityGrantId,
+    input_bytes: u32,
+    output_bytes: u32,
 }
 
 struct Packets {
@@ -150,6 +157,9 @@ pub fn install_list(
     let installed = InstalledListing {
         request: packets.request.clone(),
         result_bytes: definition.output_bytes,
+        grant_id: definition.grant.grant_id.clone(),
+        input_bytes: definition.input_bytes,
+        output_bytes: definition.output_bytes,
     };
     let provider = Provider {
         _directory: directory,

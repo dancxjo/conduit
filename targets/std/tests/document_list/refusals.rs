@@ -52,12 +52,11 @@ fn downstream_refusal_and_cancellation_publish_no_partial_listing() {
     println!("reserved worker {observation:?}");
     let plot = checked();
     let grant = host.native_source_planning_grant().unwrap().clone();
-    let request = selection.request;
     let selected = plan(
         &host,
         &plot,
         &[grant],
-        request.len() as u32,
+        selection.request.len() as u32,
         selection.result_bytes,
     )
     .unwrap();
@@ -69,19 +68,8 @@ fn downstream_refusal_and_cancellation_publish_no_partial_listing() {
         full: true,
         ..Default::default()
     };
-    let report = host
-        .run_external_plot_controlled_to(
-            selected.fragments[0].clone(),
-            &[ExternalForeInput {
-                front_port_id: "request".into(),
-                track: ConnectionTrack::Payload,
-                bytes: request.to_vec(),
-            }],
-            &mut refused,
-            &mut std::io::sink(),
-            &mut ThreadTimer,
-            &control,
-        )
+    let report = selection
+        .run_checked(&mut host, &selected, &mut refused, &control)
         .unwrap();
     assert!(report
         .kernel
@@ -90,7 +78,9 @@ fn downstream_refusal_and_cancellation_publish_no_partial_listing() {
         .iter()
         .all(|e| e.kind != conduit_kernel::KernelEventKind::HostCallRequested));
     assert!(refused.committed.is_none());
-    let Err(reason) = run(&mut host, &selected, &request, &mut refused) else {
+    let Err(ListError::Runtime(reason)) =
+        selection.run_checked(&mut host, &selected, &mut refused, &RunControl::default())
+    else {
         panic!("consumer pressure acknowledged")
     };
     assert!(reason.contains("listing consumer full"), "{reason}");
@@ -126,14 +116,17 @@ fn short_fore_cannot_publish_a_partial_listing() {
         input,
         bytes - 1,
     )
-    .and_then(|p| run(&mut owner, &p, &listing.request, &mut sink).map(|_| ()));
+    .unwrap();
+    assert!(matches!(
+        listing.run_checked(&mut owner, &short, &mut sink, &RunControl::default()),
+        Err(ListError::Pressure)
+    ));
     assert!(sink.committed.is_none());
-    println!(
-        "eight 255-byte names, result={bytes}, short Fore refusal={}",
-        short.unwrap_err()
-    );
+    println!("eight 255-byte names, result={bytes}, short Fore refused before dispatch");
     let exact = plan(&owner, &plot, &[grant], input, bytes).unwrap();
-    run(&mut owner, &exact, &listing.request, &mut sink).unwrap();
+    listing
+        .run_checked(&mut owner, &exact, &mut sink, &RunControl::default())
+        .unwrap();
     assert_eq!(sink.committed.unwrap().1.bytes.len(), bytes as usize);
     retire(&mut owner);
 }
