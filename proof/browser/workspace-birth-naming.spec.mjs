@@ -148,7 +148,7 @@ test("Workspace Birth suggestions expose diverse structures while remaining edit
   expect(current.body_id).not.toBe(unicodeName);
 });
 
-test("Crèche checks the seven-Plot workset against each Boot before Birth and preserves edits", async ({ page }) => {
+async function openBirthReview(page) {
   await page.goto(entrance.url);
   const birth = page.locator(".body-birth-runner");
   const plot = name => birth.getByRole("checkbox", { name, exact: true });
@@ -168,18 +168,42 @@ test("Crèche checks the seven-Plot workset against each Boot before Birth and p
     expect(await current()).toBeNull();
   };
 
+  async function selectSeven() {
+    // Keep matching defaults. Every actual edit runs a full checked review.
+    await plot("Tutorial").uncheck();
+    for (const name of seven) await plot(name).check();
+    await expect(birth.getByRole("checkbox", { checked: true })).toHaveCount(7);
+  }
+  return { birth, plot, action, feedback, current, seven, assertRefusal, selectSeven };
+}
+
+test("Standard Birth refuses Ambient Home even as the only Plot", async ({ page }) => {
+  const { birth, plot, assertRefusal } = await openBirthReview(page);
   await expect(page.getByText("Current profile: standard browser", { exact: true })).toBeVisible();
   for (const checkbox of await birth.getByRole("checkbox").all()) {
     if (await checkbox.isChecked()) await checkbox.uncheck();
   }
   await plot("Ambient Home").check();
   await assertRefusal(1, "face/resident-ambient-home");
-  for (const name of seven.slice(0, -1)) await plot(name).check();
+});
+
+test("Crèche checks the seven-Plot workset against each Boot before Birth and preserves edits", async ({ page }) => {
+  const { plot, seven, assertRefusal, selectSeven } = await openBirthReview(page);
+  await expect(page.getByText("Current profile: standard browser", { exact: true })).toBeVisible();
+  await selectSeven();
   await assertRefusal(7, "face/resident-ambient-home");
   await page.evaluate(() => globalThis.__conduitWorkspace.settled());
   await page.getByRole("button", { name: "Use the Ambient Home profile", exact: true }).click();
   await expect(page.getByText("Current profile: Ambient Home", { exact: true })).toBeVisible();
   for (const name of seven) await expect(plot(name)).toBeChecked();
+  await assertRefusal(7, "ambient/clock-weather-observation");
+});
+
+test("Editing the refused Ambient Home workset permits a five-Plot Birth", async ({ page }) => {
+  const { plot, action, feedback, current, assertRefusal, selectSeven } = await openBirthReview(page);
+  await page.getByRole("button", { name: "Use the Ambient Home profile", exact: true }).click();
+  await expect(page.getByText("Current profile: Ambient Home", { exact: true })).toBeVisible();
+  await selectSeven();
   await assertRefusal(7, "ambient/clock-weather-observation");
   await plot("Local Clock and Weather").uncheck();
   await plot("Wallpaper").uncheck();
