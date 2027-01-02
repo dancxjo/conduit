@@ -10,6 +10,17 @@ pub const CALENDAR_PROPOSAL_STD_PROFILE: &str = "std/calendar-proposal-kernel@1"
 pub const CALENDAR_PROPOSAL_STD_IMPLEMENTATION: &str = "std/kernel-calendar-proposal@1";
 pub const CALENDAR_PROPOSAL_STD_ARTIFACT: &str = "conduit-std-host/calendar-proposal@1";
 
+pub const ANNUAL_STD_IMPLEMENTATION: &str = "std/kernel-resolve-annual@1";
+pub fn annual_std_offer() -> CapabilityOffer {
+    offer(
+        conduit_semantic_catalog::annual_semantic_contract(),
+        "time-resolve-annual",
+        "std/annual-kernel@1",
+        ANNUAL_STD_IMPLEMENTATION,
+        "conduit-std-host/resolve-annual@1",
+    )
+}
+
 pub fn recurrence_std_offer() -> CapabilityOffer {
     offer(
         conduit_semantic_catalog::recurrence_semantic_contract(),

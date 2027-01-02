@@ -18,4 +18,9 @@ pub const SELECTION: &[Step] = &[Step::new(
     "Exercise optional admitted scoring, checked legal transitions and incremental Source revisions",
     "cargo",
     &["test", "--locked", "-p", "conduit-language", "--features", "parser-model", "--test", "parser_scorer_artifact", "--test", "parser_model_admission", "--test", "parser_selection", "--test", "lexical", "--test", "parser_structural_consensus", "--test", "parser_rebase_replay", "--", "--nocapture", "--test-threads=1"],
+), Step::new(
+    "parser-selection.reserved-rounds",
+    "Bind two reserved same-epoch rounds through actual Std Source kernels and authenticated numerical ACKs",
+    "cargo",
+    &["test","--locked","-p","conduit-std-host","--features","analysis-round-model","--test","analysis_round_driver","--","--nocapture","--test-threads=1"],
 )];

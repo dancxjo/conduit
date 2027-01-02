@@ -6,10 +6,8 @@ use alloc::{
     vec::Vec,
 };
 use conduit_core::{
-    kind_id, port_id, CapabilityLimits, ConfigurationValue, FrontStartupParameter, Kind,
-    KindIdentity, PortDescriptor, PortDirection, PortTemporal, StructuredFieldType,
-    StructuredFieldValue, StructuredInfoType, StructuredInfoTypeShape, StructuredInfoValue,
-    StructuredVariantCase, MAXIMUM_STRUCTURED_CANONICAL_BYTES,
+    kind_id, StructuredFieldType, StructuredFieldValue, StructuredInfoType,
+    StructuredInfoTypeShape, StructuredInfoValue, StructuredVariantCase,
 };
 use conduit_plot::{KindSignature, StartupParameterSignature};
 
@@ -22,60 +20,8 @@ pub const RECURRENCE_MAXIMUM_RESULTS: u16 = 8;
 pub const RECURRENCE_MAXIMUM_EXCEPTIONS: u16 = 4;
 pub const RECURRENCE_MAXIMUM_RESOLUTIONS: u16 = 8;
 
-pub fn recurrence_semantic_contract() -> Kind {
-    let request_profile = recurrence_request_type()
-        .profile()
-        .expect("reviewed recurrence request is bounded");
-    Kind {
-        startup_parameters: vec![FrontStartupParameter {
-            name: "request".into(),
-            value_type: recurrence_request_type()
-                .profile()
-                .expect("reviewed recurrence request is bounded")
-                .value_kind()
-                .clone(),
-            has_default: false,
-        }],
-        shorthand: None,
-        kind_id: kind_id(RECURRENCE_KIND),
-        kind_contract_revision: KindIdentity::from(RECURRENCE_REVISION),
-        inputs: vec![],
-        outputs: vec![PortDescriptor {
-            port_id: port_id("occurrences"),
-            value_kind: recurrence_result_type()
-                .profile()
-                .expect("reviewed recurrence result is bounded")
-                .value_kind()
-                .clone(),
-            direction: PortDirection::Output,
-            temporal: PortTemporal::Value,
-            abnormal_kind: None,
-        }],
-        configuration: vec![conduit_core::KindConfigurationField {
-            key: "request".into(),
-            default_value: ConfigurationValue::Structured(
-                conduit_core::StructuredConfigurationValue::new(
-                    request_profile.value_kind().clone(),
-                    default_recurrence_request()
-                        .expect("reviewed default recurrence request is valid")
-                        .canonical_bytes()
-                        .expect("reviewed default recurrence request encodes"),
-                )
-                .expect("reviewed default recurrence configuration is valid"),
-            ),
-            rule: conduit_core::KindConfigurationRule::Structured {
-                profile: request_profile.value_kind().clone(),
-            },
-        }],
-        semantic_laws: Default::default(),
-        limits: CapabilityLimits {
-            max_active_instances: 4,
-            max_queue_items: RECURRENCE_MAXIMUM_RESULTS,
-            max_queue_bytes: (MAXIMUM_STRUCTURED_CANONICAL_BYTES
-                * usize::from(RECURRENCE_MAXIMUM_RESULTS)) as u32,
-        },
-    }
-}
+mod contracts;
+pub use contracts::{annual_semantic_contract, recurrence_semantic_contract, ANNUAL_KIND};
 
 fn leaf(kind: &str) -> StructuredInfoType {
     StructuredInfoType::leaf(kind_id(kind)).unwrap()
@@ -339,6 +285,7 @@ pub fn install_recurrence_catalogs(
     startup: &mut conduit_plot::StartupCatalog,
     profile: &mut conduit_plot::ProfileCatalog,
 ) -> Result<(), String> {
+    contracts::install_annual(startup, profile)?;
     let request = recurrence_request_type();
     startup
         .insert_structured_type(RECURRENCE_REQUEST_TYPE, request.clone())

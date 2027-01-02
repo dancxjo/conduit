@@ -94,7 +94,7 @@ impl Trace {
         };
         let prior = if matches!(cmd, Command::Step) {
             kernel
-                .and_then(|k| k.retained_signs().last())
+                .and_then(|k| k.retained_signs().next_back())
                 .map(|e| e.sequence)
         } else {
             None

@@ -60,6 +60,7 @@ pub(super) fn run(
     measurement::mark("run");
     #[cfg(test)]
     measurement::runtime(&run, plot);
+    let steps = run.transform_steps();
     let retired = run.report.retirement;
     let play = retired.active_play.ok_or("missing retired Play")?;
     let plan = retired.plan.ok_or("missing retired Plan")?;
@@ -69,6 +70,11 @@ pub(super) fn run(
         vec![plan],
         run.observations,
     );
+    if let ([retired], Some(steps)) = (snapshot.plays.as_mut_slice(), steps) {
+        if steps.render(&snapshot.plans[0], retired).is_ok() {
+            retired.linux_steps = Some(steps);
+        }
+    }
     // No offer for an initialized lane survives the Host's shutdown.
     for h in &mut snapshot.hosts {
         h.state = OperationalState::Stale;

@@ -269,6 +269,7 @@ mod tests {
             identity: identity.clone(),
             plan: plan.clone(),
             play: PlayReport {
+                linux_steps: None,
                 active_play_id: identity.active_play_id.clone(),
                 plan_id: plan.plan_id.clone(),
                 host_id: identity.host_id.clone(),

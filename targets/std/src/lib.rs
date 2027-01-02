@@ -1,3 +1,4 @@
+pub mod analysis_round_driver;
 pub use image_initialization::{ImageCrecheSlot, SelectedCpuWorkspace};
 mod selected_native_source;
 pub mod source_check;

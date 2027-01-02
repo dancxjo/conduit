@@ -998,7 +998,7 @@ impl HostedSignLog {
         self.debug_observer.as_ref()?.history()
     }
 
-    pub fn events(&self) -> impl Iterator<Item = KernelEvent> + '_ {
+    pub fn events(&self) -> impl DoubleEndedIterator<Item = KernelEvent> + '_ {
         self.entries[..usize::from(self.len)]
             .iter()
             .filter_map(|event| event.map(KernelEvent::from))
