@@ -1,4 +1,22 @@
-# Selected local MCP resource encounter
+# Selected local MCP encounters
+
+MCP is a local interface Mask. The Body retains authority, planning, Play,
+and lifecycle decisions. The read and action commands have separate grants
+and Shows. Each encounter accepts one initialization, one initialized
+notification, one listing and one selected operation.
+
+## Version negotiation
+
+Both carriers support only `2025-06-18`. They echo that version when
+requested. For a different valid calendar date in `YYYY-MM-DD` form,
+such as `2025-11-25`, they return `2025-06-18`. The client must support
+the returned version to continue. Invalid dates are refused. Initialization
+requires a capabilities object and nonempty client name and version
+bounded to 128 and 64 UTF-8 bytes respectively. Negotiation confers no
+action authority. The action carrier requires the owner's selection before
+it processes initialization.
+
+## Selected read-only resource
 
 `cargo xtask prove mcp-stdio` is the explicit actual-process checkpoint. It
 builds the exact current hosted Conduit executable (using Cargo's reported
@@ -17,11 +35,10 @@ notification, one resource listing and one resource read form the entire
 bounded encounter. Every stdin line and inherited pipe output has a finite size and deadline. Stdout
 contains only correlated JSON-RPC responses, never private owner authentication
 or Show receipts. Successful read output follows the acknowledged exact
-ordinary Mask Show; EOF, failure, or completed encounter closes the private
+ordinary Mask Show. EOF, failure, or completed encounter closes the private
 connection. The read-only provider retires immediately after the private Show
-receipt, even if the peer queues extra input or stops reading stdout. There is no tool capability,
-writable action, persistent MCP session, remote transport, OAuth, or tunnel
-claim. A separate writable Mask must prove ordinary checked action authority.
+receipt, even if the peer queues extra input or stops reading stdout. This carrier advertises resources only.
+It cannot issue an action grant.
 
 The actual-process checkpoint includes success, unexposed resource, replayed
 request ID, unadvertised tool call, malformed JSON, truncated EOF, held partial
@@ -63,6 +80,25 @@ an MCP connection alone cannot grant authority. One pending slot is finite;
 disconnect, timeout, early input, or replaced terminal basis retires it.
 The terminal reports only an approved encounter, not action success.
 No other Body action, public listener or persistent client grant is exposed.
+
+After selection, `tools/list` offers only `todo.add`. Its input is an object
+with one required string field, `text`. The selected Face contract admits
+1–72 UTF-8 bytes. JSON Schema `maxLength` counts characters. The listing
+states the byte limit and Conduit checks the encoded bytes independently.
+For example, 37 copies of `é` require 74 bytes and are refused.
+
+The two-second transport deadlines still apply while a client chooses
+whether to call the tool. A slow client can lose its selection after
+discovery. The stdio bridge allows up to 30 seconds for the submitted
+action result. The success content reports the action, state revision,
+terminal Sign and verified readback. Unexposed actions, duplicate IDs and
+invalid arguments produce JSON-RPC errors. A malformed call can have a null
+response ID. Before grant, refusal can end the owner connection without
+any public MCP response. A lost outcome requires independent owner
+inspection. Never retry automatically.
+
+This checkpoint does not establish automatic discovery by a particular
+agent, durable MCP sessions, remote access, OAuth or Tunnel support.
 
 The actual private JSON-RPC tool listing and call flow goes through the
 distinct selected renderer/interaction Backs, acknowledged available Show,

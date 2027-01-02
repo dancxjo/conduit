@@ -20,12 +20,11 @@ fn select_tool(peer: &mut UnixStream) -> BufReader<UnixStream> {
     let mut reader = BufReader::new(peer.try_clone().unwrap());
     send(
         peer,
-        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"action-proof","version":"1"}}}),
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"action-proof","version":"1"}}}),
     );
-    assert_eq!(
-        read(&mut reader)["result"]["capabilities"],
-        json!({"tools":{}})
-    );
+    let init = read(&mut reader);
+    assert_eq!(init["result"]["protocolVersion"], "2025-06-18");
+    assert_eq!(init["result"]["capabilities"], json!({"tools":{}}));
     send(
         peer,
         json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
