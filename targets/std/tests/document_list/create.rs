@@ -50,7 +50,7 @@ fn plot() -> ExpandedAuthoringPlot {
     declare(&mut startup, &mut profiles).unwrap();
     let doc = check_syntax_document(
         &parse_syntax_document(include_str!(
-            "../../../../plots/document-create/main.conduit"
+            "../../../../proof/fixtures/plots/document-create.conduit"
         )),
         &startup,
     )

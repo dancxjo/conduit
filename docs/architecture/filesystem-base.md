@@ -16,7 +16,7 @@ An oversized listing refuses as a whole. A link is visible as a link.
 No child is opened for reading. Changes after preparation require reselection.
 
 Use `documents::declare` with the startup and profile catalogs to check
-[document-list](../../plots/document-list/main.conduit). The declaration
+[document-list](../../proof/fixtures/plots/document-list.conduit). The declaration
 alone supplies no offer. Plan with the installed advertisement and
 `native_source_planning_grant`. `InstalledListing::run_checked` verifies
 the selected listing and both Fore capacities before supplying the request to
@@ -25,8 +25,12 @@ revision can return the prepared DocumentListing. The existing Source worker
 and Base table enforce the selected Play and grant. At quiescence retire through
 `retire_native_source_worker`, keeping the owner on busy refusal.
 
-The Linux `document_list` integration test exercises this hosted Rust entrance.
-It requires a disposable directory and inotify. The owner remains cooperative.
+The Linux `document_list` and `notebook_transition` tests use this List
+fixture alongside [document-open](../../proof/fixtures/plots/document-open.conduit)
+and [document-create](../../proof/fixtures/plots/document-create.conduit).
+These authored proofs require the Std document catalogs and separate owner
+grants. They are outside the reviewed workspace catalog.
+The List proof requires a disposable directory and inotify. The owner remains cooperative.
 Membership implies neither content identity nor Open or write permission.
 There is no ambient offer, resident picker or editor transaction here.
 

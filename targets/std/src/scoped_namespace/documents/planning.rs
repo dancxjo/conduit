@@ -15,12 +15,12 @@ pub(super) fn selected(
     }
     let (source, entry, output_port) = match grant.subject_kind.as_str() {
         OPEN_KIND => (
-            include_str!("../../../../../plots/document-open/main.conduit"),
+            include_str!("../../../../../proof/fixtures/plots/document-open.conduit"),
             "document-open",
             "opened",
         ),
         CREATE_KIND => (
-            include_str!("../../../../../plots/document-create/main.conduit"),
+            include_str!("../../../../../proof/fixtures/plots/document-create.conduit"),
             "document-create",
             "created",
         ),

@@ -97,7 +97,9 @@ fn open_plot() -> ExpandedAuthoringPlot {
     let mut profiles = ProfileCatalog::new();
     declare(&mut startup, &mut profiles).unwrap();
     let doc = check_syntax_document(
-        &parse_syntax_document(include_str!("../../../../plots/document-open/main.conduit")),
+        &parse_syntax_document(include_str!(
+            "../../../../proof/fixtures/plots/document-open.conduit"
+        )),
         &startup,
     )
     .unwrap();

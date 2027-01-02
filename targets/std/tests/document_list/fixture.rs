@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const SOURCE: &str = include_str!("../../../../plots/document-list/main.conduit");
+const SOURCE: &str = include_str!("../../../../proof/fixtures/plots/document-list.conduit");
 pub(super) fn limits() -> ListLimits {
     ListLimits {
         entries: 8,
