@@ -136,7 +136,11 @@ struct State {
     running: bool,
     next: u64,
 }
+#[cfg(all(test, target_os = "linux"))]
+mod list_inflight;
 struct Control {
+    #[cfg(all(test, target_os = "linux"))]
+    list_gate: std::sync::OnceLock<list_inflight::Gate>,
     state: Mutex<State>,
     changed: Condvar,
     cancelled: AtomicBool,
@@ -166,6 +170,8 @@ impl NativeWorker {
             Err(e) => return Err((provider, e)),
         };
         let control = Arc::new(Control {
+            #[cfg(all(test, target_os = "linux"))]
+            list_gate: Default::default(),
             state: Mutex::new(State {
                 provider: Some(provider),
                 input: vec![0; input as usize].into_boxed_slice(),
@@ -265,6 +271,10 @@ impl NativeWorker {
         generation: u64,
         output: &mut [u8],
     ) -> Result<Option<Result<usize, WorkerFailure>>, WorkerFailure> {
+        #[cfg(all(test, target_os = "linux"))]
+        if let Some(gate) = self.control.list_gate.get() {
+            gate.interrupt(self, generation);
+        }
         let mut state = match self.control.state.try_lock() {
             Ok(v) => v,
             Err(TryLockError::WouldBlock) => return Ok(None),
@@ -420,6 +430,10 @@ fn serve(
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             provider.read(&input[..request.length], &mut output[..capacity], &context)
         }));
+        #[cfg(all(test, target_os = "linux"))]
+        if let (Some(gate), Ok(Ok(n))) = (control.list_gate.get(), &result) {
+            gate.hold(&context, request.generation, *n);
+        }
         let mut state = control.state.lock().unwrap();
         state.running = false;
         let result = match result {

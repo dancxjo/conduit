@@ -31,6 +31,7 @@ tempfile = "3"
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 conduit-linux-snapshot-store = { path = "../../../targets/std/resource-snapshot" }
+sha2 = "0.10"
 
 [[test]]
 name = "transition"

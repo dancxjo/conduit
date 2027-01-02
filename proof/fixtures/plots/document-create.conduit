@@ -1,0 +1,9 @@
+# A single checked create-only publication. No replacement authority.
+plot document-create (
+    >> request: DocumentCreateRequest...|
+    created: &Text...| >>
+) {
+    publication: documents/create
+    request >> publication.request
+    publication.created >> created
+}

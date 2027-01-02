@@ -2355,6 +2355,7 @@ dependencies = [
  "conduit-semantic-catalog",
  "conduit-std-host",
  "conduit-std-offers",
+ "sha2 0.10.9",
  "tempfile",
 ]
 
