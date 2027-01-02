@@ -99,6 +99,7 @@ fn selected_open_through_notebook_to_new_name_and_fresh_host() {
     let initial = TextDocument::decode(opened.document()).unwrap();
     assert_eq!(initial.text, bytes);
     let mut editor = StdHost::new();
+    editor.set_initial_kernel_play_sequence(1).unwrap();
     let plan = super::plan(&editor);
     let body = Body::born(
         plan.source_document_id.clone(),
