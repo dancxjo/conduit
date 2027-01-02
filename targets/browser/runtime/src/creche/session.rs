@@ -54,11 +54,12 @@ pub(super) fn birth(
 
     let mut catalogs = super::catalog_preparation::CatalogPreparation::default();
     let inventory = super::initial_plots::check_inventory_with_catalogs(source, &mut catalogs)?;
-    let (workset, initial_plots) =
-        super::initial_plots::checked_workset_from_inventory(&inventory, initial_plots_json)?;
-
     let host_id = HostId::from(host);
     let boot_id = BootId::from(boot);
+    let (selection, authority) =
+        super::pcm_selection::decode(initial_plots_json, &host_id, &boot_id)?;
+    let (workset, initial_plots) =
+        super::initial_plots::checked_workset_from_inventory(&inventory, &selection)?;
     let proposed_hosts = [super::initial_plots::reviewed_browser_host_with_inventory(
         &inventory,
         host_id.clone(),
@@ -67,10 +68,11 @@ pub(super) fn birth(
     )?];
     let initial_review = super::review::review_from_inventory(
         &inventory,
-        initial_plots_json,
+        &selection,
         &proposed_hosts,
         &crate::installed_browser::local_bases(),
         &mut catalogs,
+        authority,
     )?
     .review;
     let birth_sign = bind_sign(&host_id, &boot_id, None, birth_sequence);

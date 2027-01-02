@@ -3,7 +3,7 @@ import { readBodyBoundZip } from "./creche-native-zip.mjs";
 import { BROWSER_DISTRIBUTION_PROFILE, BROWSER_RELEASE_PROFILE } from "../deployment/browser/creche-adapter.mjs";
 import { acquireConfiguredHostRelease } from "./creche-release-catalog.mjs";
 import { buildBrowserBundleImage } from "../deployment/browser/browser-bundle.mjs";
-import { createBrowserConfigurationOutfitter as createExactOutfitter } from "./browser-host-configuration.mjs";
+import { workspaceWake, createBrowserConfigurationOutfitter as createExactOutfitter } from "./browser-host-configuration.mjs";
 
 const CATALOG_SCHEMA = "conduit.host/browser-capability-intent-catalog@1";
 const REVIEW_SCHEMA = "conduit.host/browser-capability-configuration-review@1";
@@ -279,17 +279,17 @@ async function launchSeed(host, session, provider) {
   }
 }
 
-export function homeBootProfileButton(document, storage, ambientHome, fail) {
+export function homeBootProfileButton(document, storage, ambientHome, fail, combined = false) {
   const profile = document.createElement('button');
   profile.type = 'button';
-  profile.textContent = ambientHome ? 'Use the standard browser profile' : 'Use the Ambient Home profile';
+  profile.textContent = combined ? 'Use combined ambient profile without camera or microphone acquisition' : ambientHome ? 'Use the standard browser profile' : 'Use the Ambient Home profile';
   profile.addEventListener('click', async () => {
     profile.disabled = true;
     try {
       if (await storage.readJson('body-session') !== null) {
         throw new Error('An existing Body already uses this browser profile');
       }
-      await storage.writeJson('ambient-home-boot', !ambientHome);
+      await storage.writeJson('ambient-home-boot', combined ? 'combined' : !ambientHome);
       location.reload();
     } catch (error) {
       profile.disabled = false;
@@ -298,3 +298,19 @@ export function homeBootProfileButton(document, storage, ambientHome, fail) {
   });
   return profile;
 }
+
+export function profileControls(document, storage, ambientHome, fail) {
+  const profile = homeBootProfileButton(document, storage, ambientHome, fail);
+  const activeProfile = document.createElement('p');
+  activeProfile.textContent = ambientHome === 'combined'
+    ? 'Current profile: combined ambient without camera or microphone acquisition'
+    : ambientHome
+    ? 'Current profile: Ambient Home'
+    : 'Current profile: standard browser';
+  const switches = [profile];
+  if (ambientHome !== 'combined') {
+    switches.push(homeBootProfileButton(document, storage, ambientHome, fail, true));
+  }
+  return [activeProfile, ...switches];
+}
+export { workspaceWake };

@@ -119,6 +119,16 @@ fn authority_grants(
             use crate::installed_browser::audio_io;
             let allowed = match authority.browser_audio {
                 BrowserAudioAuthority::None => false,
+                BrowserAudioAuthority::BufferedOutput => {
+                    capability.capability_id.as_str() == audio_io::BUFFERED_PLAY_IMPLEMENTATION
+                        && crate::membership_abi::current_incarnation(&host.host_id, &host.boot_id)
+                        && requirement.contract_id.as_str() == audio_io::PLAY_AUTHORITY
+                        && matches!(
+                            requirement.host_call_contract_id.as_str(),
+                            audio_io::PLAY_OPERATION | audio_io::DRAIN_OPERATION
+                        )
+                        && requirement.subject_kind.as_str() == conduit_audio::AUDIO_PCM_INFO_ID
+                }
                 BrowserAudioAuthority::Output => {
                     requirement.contract_id.as_str() == audio_io::PLAY_AUTHORITY
                         && matches!(

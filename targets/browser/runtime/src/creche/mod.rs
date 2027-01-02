@@ -8,6 +8,7 @@ pub(crate) use browser_configuration::BrowserConfigurationSelection;
 mod durable;
 mod graduation;
 mod initial_plots;
+mod pcm_selection;
 mod protocol;
 mod review;
 mod session;
@@ -70,6 +71,7 @@ pub(crate) enum BrowserAudioAuthority {
     #[default]
     None,
     Output,
+    BufferedOutput,
     Duplex,
 }
 
@@ -81,6 +83,8 @@ enum AudioRequest {
 }
 #[derive(serde::Deserialize)]
 enum AudioScope {
+    #[serde(rename = "buffered-output")]
+    BufferedOutput,
     #[serde(rename = "output-only")]
     Output,
 }
@@ -88,6 +92,7 @@ enum AudioScope {
 impl From<AudioRequest> for BrowserAudioAuthority {
     fn from(request: AudioRequest) -> Self {
         match request {
+            AudioRequest::Scoped(AudioScope::BufferedOutput) => Self::BufferedOutput,
             AudioRequest::Legacy(false) => Self::None,
             AudioRequest::Legacy(true) => Self::Duplex,
             AudioRequest::Scoped(AudioScope::Output) => Self::Output,

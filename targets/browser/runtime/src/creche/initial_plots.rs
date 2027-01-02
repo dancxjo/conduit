@@ -262,7 +262,8 @@ pub(crate) fn inventory_application_subjects(
                         .map(|plot| (entry, plot))
                 })
                 .ok_or("resident application subject is absent from the reviewed inventory")?;
-            let (_, profile) = catalogs.get(entry.face)?;
+            let document = catalogs.get_for_document(entry.face, &entry.checked)?;
+            let profile = &*document.profile;
             let expanded = if !plot.checked_front().inputs().is_empty()
                 || !plot.checked_front().outputs().is_empty()
             {

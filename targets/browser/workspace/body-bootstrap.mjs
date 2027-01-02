@@ -1,3 +1,4 @@
+import { birthOutput } from "./browser-host-configuration.mjs";
 import { attachConduitSyntaxEditor } from "../../../targets/browser/host/assets/application-syntax-face.mjs";
 import {
   encodedPlotSelection,
@@ -17,6 +18,10 @@ export function createBodyBirthRunner({ source, sourceKey, listingId, host, face
   runner.innerHTML = `
     <div class="birth-face">
       <div data-application-slot="birth-fields"></div><div data-application-slot="birth-feedback"></div>
+      <fieldset hidden data-output-scope><legend>Speaker output</legend><p></p>
+        <button type="button">Allow speaker output for Birth</button>
+        <button type="button">Decline speaker output</button>
+      </fieldset>
       <details class="birth-details"><summary>Details and source</summary><div data-application-slot="birth-source"></div></details>
     </div>
     <div class="result body-birth-result" hidden>
@@ -47,12 +52,13 @@ export function createBodyBirthRunner({ source, sourceKey, listingId, host, face
     selectionNotice,
   };
   const current = readCurrent(host.runtime);
-  const controls = { face, runtime: host.runtime, listingId, inventory, onContinue, onSelection: onSelection ?? (() => {}), onReview() {
+  const controls = { face, host, runtime: host.runtime, listingId, inventory, onContinue, onSelection: onSelection ?? (() => {}), onReview() {
     review(runner, host, state, controls);
   }, onBirth() {
     review(runner, host, state, controls);
     if (state.review) birth(runner, host, state, nextSequence(), onBodyChanged, controls);
   } };
+  state.outputScope = birthOutput(runner.querySelector('[data-output-scope]'), host, controls.onReview);
   if (current) {
     state.pending = false;
     renderReceipt(runner, current, true, state, controls);
@@ -68,7 +74,11 @@ export function createBodyBirthRunner({ source, sourceKey, listingId, host, face
         })),
       }));
       state.pending = false;
-      state.status = selectionNotice ?? "Give it a name. Choose what it wakes with.";
+      checkWorkload(host, state);
+      if (selectionNotice) {
+        state.status = selectionNotice + " " + state.status;
+        if (state.review) state.outcome = "warning-status";
+      }
       presentBirthControls(runner, state, controls);
     } catch (error) {
       state.pending = false;
@@ -136,12 +146,10 @@ function presentBirthControls(runner, state, controls) {
           });
           applyDraftSnapshot(state, controls, snapshot);
           if (event.action.startsWith("creche.plot.")) {
-            state.review = null;
+            checkWorkload(controls.host, state);
             onSelection(state.initialPlots);
           }
           if (snapshot.birth_requested) { onBirth(); return; }
-          state.status = "Give it a name. Choose what it wakes with.";
-          state.outcome = "status";
           presentBirthControls(runner, state, controls);
         } catch (error) {
           state.status = error instanceof Error ? error.message : String(error);
@@ -169,7 +177,7 @@ function presentBirthControls(runner, state, controls) {
       { parent: 5, component: "definition", action: null, key: "required-kinds", text: "Checked kinds", value: combinedKinds(state), valueCapacity: 4096 },
       { parent: 5, component: "definition", action: null, key: "review-basis", text: "Review basis", value: state.review
         ? "Reviewed against current host OFFER(s); no permission or resource acquired; no Body Plan or Play created."
-        : "Selection not reviewed; Birth will review it before creating the body.", valueCapacity: 4096 },
+        : "Workload review refused. Revise the selected Plots before Birth.", valueCapacity: 4096 },
       { parent: 0, component: "button", action: 0, key: "review", text: "Review workload" },
     ],
   }, { onEvent() { face.nextEvent("birth-source"); onReview(); } });
@@ -205,6 +213,11 @@ function combinedKinds(state) {
 }
 
 function review(runner, host, state, controls) {
+  checkWorkload(host, state);
+  presentBirthControls(runner, state, controls);
+}
+
+function checkWorkload(host, state) {
   try {
     state.review = reviewInitialWorkload(
       host.runtime,
@@ -212,19 +225,19 @@ function review(runner, host, state, controls) {
       host.bootId,
       selectedReviewedSource(state.inventorySource, state.initialPlots),
       state.initialPlots,
+      state.outputScope(state.initialPlots),
     );
     const plotCount = state.initialPlots.length;
-    state.status = `Ready to birth with ${plotCount} ${plotCount === 1 ? 'plot' : 'plots'}.`;
+    state.status = `Workload reviewed for ${plotCount} ${plotCount === 1 ? 'plot' : 'plots'}.`;
     if (state.review.review.disposition === STEM_AWAITING_BUILDER) {
       state.status += ` ${STEM_BUILDER_NEEDED}`;
     }
     state.outcome = "success-status";
   } catch (error) {
     state.review = null;
-    state.status = `Workload review refused: ${error instanceof Error ? error.message : String(error)}`;
+    state.status = `Workload review refused: ${error instanceof Error ? error.message : String(error)}. Edit the selected Plots or switch profiles before Birth.`;
     state.outcome = "failure-status";
   }
-  presentBirthControls(runner, state, controls);
 }
 
 function birth(runner, host, state, sequence, onBodyChanged, faceOptions) {
@@ -233,7 +246,7 @@ function birth(runner, host, state, sequence, onBodyChanged, faceOptions) {
   const hostBytes = encoder.encode(host.hostId);
   const bootBytes = encoder.encode(host.bootId);
   const nameBytes = encoder.encode(state.friendlyName.trim());
-  const formsBytes = encoder.encode(encodedPlotSelection(state.initialPlots));
+  const formsBytes = encoder.encode(encodedPlotSelection(state.initialPlots, state.outputScope(state.initialPlots)));
   const total = hostBytes.length + bootBytes.length + nameBytes.length + formsBytes.length + sourceBytes.length;
   if (total > api.conduit_creche_input_capacity()) {
     state.status = "The plot selection and exact host identities exceed the admitted BIRTH input bound.";

@@ -17,6 +17,7 @@ const ID: &str = "browser/ambient-wallpaper@1";
 const PREPARED_BYTES: u32 = 64 * 1024;
 pub(crate) const OPERATION: &str = "conduit.host/browser-wallpaper-clock@1";
 pub(crate) const RESOURCE: &str = "conduit.resource/browser-wallpaper-slot@1";
+pub(crate) const MAX_READERS: u32 = 2;
 pub(crate) const POOL: &str = "browser/wallpaper";
 
 pub(super) static INSTALLATION: BrowserInstallation = BrowserInstallation {
@@ -59,12 +60,42 @@ fn missing_deck(_: &PlannedGear, _: &mut HostedValueStore) -> Result<BrowserBack
 #[serde(deny_unknown_fields)]
 pub(crate) struct PreparedWallpaper {
     placement_id: conduit_core::PlacementId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    second_placement_id: Option<conduit_core::PlacementId>,
     observation: String,
 }
 
 impl PreparedWallpaper {
     pub(super) fn observation_for(&self, placement: &conduit_core::PlacementId) -> Option<&[u8]> {
-        (&self.placement_id == placement).then_some(self.observation.as_bytes())
+        (&self.placement_id == placement || self.second_placement_id.as_ref() == Some(placement))
+            .then_some(self.observation.as_bytes())
+    }
+
+    pub(crate) fn check_readers(
+        &self,
+        fragments: &[conduit_core::PlanFragment],
+    ) -> Result<(), String> {
+        let mut expected = std::collections::BTreeSet::new();
+        for gear in fragments.iter().flat_map(|f| &f.placements) {
+            if gear
+                .resources
+                .iter()
+                .any(|r| r.class_id.as_str() == RESOURCE)
+                && !expected.insert(&gear.placement_id)
+            {
+                return Err("duplicate wallpaper reader".into());
+            }
+        }
+        if !expected.remove(&self.placement_id)
+            || self
+                .second_placement_id
+                .as_ref()
+                .is_some_and(|id| !expected.remove(id))
+            || !expected.is_empty()
+        {
+            return Err("wallpaper readers differ from the local Plan".into());
+        }
+        Ok(())
     }
 }
 

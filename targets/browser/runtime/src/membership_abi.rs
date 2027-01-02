@@ -13,6 +13,15 @@ pub(crate) mod ambient_home;
 pub(crate) mod owner_component;
 mod owner_full_profile;
 
+#[cfg(feature = "creche-surface")]
+pub(crate) fn current_incarnation(host: &HostId, boot: &BootId) -> bool {
+    IDENTITY.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .is_some_and(|current| current.host_id() == host && current.boot_id() == boot)
+    })
+}
+
 const INPUT_CAPACITY: usize = 4_096;
 const OUTPUT_CAPACITY: usize = conduit_body::MAX_CANDIDATE_ADVERTISEMENT_BYTES as usize;
 const KEY_BYTES: usize = 32;
@@ -287,6 +296,17 @@ mod tests {
             conduit_browser_membership_output_capacity(),
             conduit_body::MAX_CANDIDATE_ADVERTISEMENT_BYTES
         );
+    }
+
+    #[cfg(feature = "creche-surface")]
+    #[test]
+    fn audio_scope_requires_both_current_membership_identities() {
+        initialize();
+        let host = HostId::from("browser/tab-live");
+        let boot = BootId::from("browser-boot/live");
+        assert!(current_incarnation(&host, &boot));
+        assert!(!current_incarnation(&HostId::from("browser/other"), &boot));
+        assert!(!current_incarnation(&host, &BootId::from("boot/stale")));
     }
 
     fn initialize() -> AdmissionChallenge {

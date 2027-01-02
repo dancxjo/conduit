@@ -53,7 +53,9 @@ export async function initializeBrowserHostInstance(instance, options = {}) {
   ).slice();
   if (verifyingKey.length !== 32) throw new Error("browser Host initialization returned an invalid verifying key");
   const membership = createMembershipClient(api, hostId, bootId, verifyingKey);
-  if (options.ambientHome === true) membership.selectAmbientHome();
+  if (options.ambientHome === true || options.ambientHome === "combined") {
+    membership.selectAmbientHome(options.ambientHome === "combined");
+  }
   return Object.freeze({
     schema: "conduit.browser/host-incarnation@1",
     profile: identity.profile,
@@ -98,12 +100,12 @@ function createMembershipClient(api, hostId, bootId, verifyingKey) {
     hostId,
     bootId,
     verifyingKey: Object.freeze(Array.from(verifyingKey)),
-    selectAmbientHome() {
+    selectAmbientHome(combined = false) {
       const operation = "conduit_browser_membership_ambient_home_admit";
       if (typeof api[operation] !== "function") {
         throw new Error("browser Host runtime does not support Ambient Home");
       }
-      invokeJson(operation, { host_id: hostId, boot_id: bootId });
+      invokeJson(operation, { host_id: hostId, boot_id: bootId, ...(combined ? { combined: true } : {}) });
     },
     advertisement() {
       const code = api.conduit_browser_membership_advertisement();
