@@ -2,6 +2,8 @@
 pub(super) const STEM_AWAITING_BUILDER: &str = "checked-stem-awaiting-builder";
 
 pub(super) mod browser;
+#[cfg(test)]
+mod catalog_tests;
 mod patchbay;
 #[cfg(test)]
 mod patchbay_tests;
@@ -120,20 +122,16 @@ pub(super) fn review_from_inventory(
                 selected_plot.name
             ));
         }
-        let (startup, base_profile) = catalogs.get(face)?;
-        let mut profile = base_profile.clone();
-        crate::installed_browser::catalogs::install_checked_structured_selectors(
-            checked,
-            &mut profile,
-        )?;
-        let backs = crate::installed_browser::backs(startup, &profile)?;
+        let prepared = catalogs.get_for_document(face, checked)?;
+        let profile = prepared.profile.as_ref();
+        let backs = prepared.backs.as_ref();
         // Resident Patchbay owns an explicit typed Fore. Review the same
         // authored boundary used by Wake; do not erase it to make a closed root.
         let authoring = if !plot.checked_front().inputs().is_empty()
             || !plot.checked_front().outputs().is_empty()
         {
             let authored = conduit_plot::expand_canonical_plot_for_authoring_with_backs(
-                checked, &plot.name, &profile, &backs,
+                checked, &plot.name, profile, backs,
             )
             .map_err(|error| format!("expand reviewed resident {:?}: {error:?}", plot.name))?;
             resident_fore::require_resident_fore(&authored)?;
@@ -144,10 +142,8 @@ pub(super) fn review_from_inventory(
         let expanded = match &authoring {
             Some(authored) => std::borrow::Cow::Borrowed(&authored.expanded),
             None => std::borrow::Cow::Owned(
-                conduit_plot::expand_canonical_plot_with_backs(
-                    checked, &plot.name, &profile, &backs,
-                )
-                .map_err(|error| format!("expand reviewed plot {:?}: {error:?}", plot.name))?,
+                conduit_plot::expand_canonical_plot_with_backs(checked, &plot.name, profile, backs)
+                    .map_err(|error| format!("expand reviewed plot {:?}: {error:?}", plot.name))?,
             ),
         };
         required_kinds.extend(
@@ -182,8 +178,8 @@ pub(super) fn review_from_inventory(
             Some(authored) => conduit_planner::plan_expanded_authoring_with_activations(
                 checked,
                 authored,
-                &profile,
-                &backs,
+                profile,
+                backs,
                 hosts,
                 &placements,
                 bases,
