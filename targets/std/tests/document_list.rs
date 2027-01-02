@@ -164,7 +164,10 @@ fn selected_metadata_reaches_a_committed_fore_and_withdrawal_revokes_old_plans()
     fs::write(&outside, "outside-secret").unwrap();
     symlink(&outside, root.join("escape")).unwrap();
     let unreadable = root.join("zeta");
-    fs::set_permissions(&unreadable, fs::Permissions::from_mode(0)).unwrap();
+    // Register while readable. Linux checks read permission when adding a
+    // watch, which stays attached to the inode after chmod and rename.
+    let mut watch = watch_files(&[unreadable.clone(), root.join("alpha"), outside.clone()]);
+    fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o000)).unwrap();
     // The ordinary unprivileged runner can see metadata but cannot read contents.
     // SAFETY: geteuid has no pointer or memory arguments.
     if unsafe { libc::geteuid() } != 0 {
@@ -173,7 +176,6 @@ fn selected_metadata_reaches_a_committed_fore_and_withdrawal_revokes_old_plans()
             std::io::ErrorKind::PermissionDenied
         );
     }
-    let mut watch = watch_files(&[unreadable, root.join("alpha"), outside.clone()]);
     let fd = File::open(&root).unwrap();
     let moved = tmp.path().join("moved");
     fs::rename(&root, &moved).unwrap();
