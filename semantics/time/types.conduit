@@ -719,3 +719,49 @@ type ReminderOccurrence = {
     identity: Text
     reminder_identity: Text
 }
+
+# Each ordinal advances one calendar year from the original label. A window
+# is [first_ordinal, first_ordinal + count). Mask bit n excludes ordinal n.
+type AnnualBoundary =
+    date_only
+    | at_time {
+        time: LocalTime
+        zone: NamedTimeZone
+    }
+    | end_exclusive {
+        zone: NamedTimeZone
+    }
+
+type AnnualRequest = {
+    label: CalendarDateIntent
+    boundary: AnnualBoundary
+    first_ordinal: U8 in 0..=31
+    count: U8 in 1..=8
+    excluded_mask: U32
+    fuel: U8 in 0..=8
+}
+
+type AnnualResolution =
+    floating
+    | unique {
+        instant: TemporalInstant
+    }
+    | fold {
+        earlier: TemporalInstant
+        later: TemporalInstant
+    }
+    | gap {
+        before: TemporalInstant
+        after: TemporalInstant
+    }
+
+type AnnualOccurrence = {
+    ordinal: U8
+    date: LocalDate
+    resolution: AnnualResolution
+}
+
+type AnnualBatch = {
+    request: AnnualRequest
+    occurrences: sequence AnnualOccurrence <= 8
+}

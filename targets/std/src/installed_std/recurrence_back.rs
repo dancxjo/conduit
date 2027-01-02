@@ -8,7 +8,14 @@ use conduit_kernel::{
     scheduler::{StepBack, StepInputBytes, StepIo, StepOutcome},
     PortId, ValueRef, ValueStorage,
 };
-use conduit_time::RecurrenceRule;
+use conduit_plot::rust_binding::NativeRustBinding;
+use conduit_time::{AnnualRequest, RecurrenceRule};
+
+pub(super) static ANNUAL_FACTORY: BackFactory = BackFactory {
+    implementation_id: conduit_std_offers::ANNUAL_STD_IMPLEMENTATION,
+    budget,
+    prepare,
+};
 
 pub(super) static FACTORY: BackFactory = BackFactory {
     implementation_id: conduit_std_offers::RECURRENCE_STD_IMPLEMENTATION,
@@ -36,7 +43,10 @@ impl<const PORTS: usize> StepBack<PORTS> for RecurrenceBack {
     }
 }
 
-fn request(placement: &PlannedGear) -> Result<recurrence_codec::DecodedRecurrence, String> {
+fn request(
+    placement: &PlannedGear,
+    expected: conduit_core::StructuredInfoType,
+) -> Result<StructuredInfoValue, String> {
     let [entry] = placement.configuration.as_slice() else {
         return Err("recurrence requires one exact planned request".into());
     };
@@ -47,7 +57,6 @@ fn request(placement: &PlannedGear) -> Result<recurrence_codec::DecodedRecurrenc
     };
     let value = StructuredInfoValue::from_canonical_bytes(configuration.canonical_value())
         .map_err(|error| format!("decode planned recurrence request: {error:?}"))?;
-    let expected = conduit_semantic_catalog::recurrence_request_type();
     if value.value_type() != &expected
         || configuration.profile()
             != expected
@@ -57,11 +66,16 @@ fn request(placement: &PlannedGear) -> Result<recurrence_codec::DecodedRecurrenc
     {
         return Err("recurrence planned request type/profile mismatch".into());
     }
-    recurrence_codec::decode(&value)
+    Ok(value)
 }
 
-fn validate(placement: &PlannedGear) -> Result<recurrence_codec::DecodedRecurrence, String> {
-    let offer = conduit_std_offers::recurrence_std_offer();
+fn encode(placement: &PlannedGear) -> Result<Vec<u8>, String> {
+    let annual = placement.kind_id.as_str() == conduit_semantic_catalog::ANNUAL_KIND;
+    let offer = if annual {
+        conduit_std_offers::annual_std_offer()
+    } else {
+        conduit_std_offers::recurrence_std_offer()
+    };
     if placement.kind_id != offer.kind_id
         || placement.kind_contract_revision != offer.kind_contract_revision
         || placement.execution_profile_id != offer.implementation.execution_profile_id
@@ -73,13 +87,30 @@ fn validate(placement: &PlannedGear) -> Result<recurrence_codec::DecodedRecurren
     {
         return Err("planned recurrence differs from installed realization".into());
     }
-    let request = request(placement)?;
+    if annual {
+        let ty =
+            AnnualRequest::semantic_type().map_err(|e| format!("annual request type: {e:?}"))?;
+        let annual = AnnualRequest::from_structured(request(placement, ty)?)
+            .map_err(|e| format!("annual request: {e:?}"))?;
+        let result = annual
+            .resolve()
+            .map_err(|e| format!("annual resolution refused: {e:?}"))?;
+        return result
+            .into_structured()
+            .map_err(|e| format!("annual batch: {e:?}"))?
+            .canonical_bytes()
+            .map_err(|e| format!("annual encoding: {e:?}"));
+    }
+    let request = recurrence_codec::decode(&request(
+        placement,
+        conduit_semantic_catalog::recurrence_request_type(),
+    )?)?;
     if request.expansion.maximum_results
         > u32::from(conduit_semantic_catalog::RECURRENCE_MAXIMUM_RESULTS)
     {
         return Err("recurrence result bound exceeds the installed profile".into());
     }
-    Ok(request)
+    recurrence_encoding::encode_batch(&expand(&request)?)
 }
 
 fn expand(
@@ -98,9 +129,7 @@ fn expand(
 }
 
 fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
-    let request = validate(placement)?;
-    let occurrences = expand(&request)?;
-    let encoded = recurrence_encoding::encode_batch(&occurrences)?;
+    let encoded = encode(placement)?;
     Ok(BackBudget {
         value_items: 1,
         value_bytes: encoded
@@ -120,9 +149,7 @@ fn prepare(
     placement: &PlannedGear,
     values: &mut conduit_kernel::HostedValueStore,
 ) -> Result<InstalledBack, String> {
-    let request = validate(placement)?;
-    let occurrences = expand(&request)?;
-    let encoded = recurrence_encoding::encode_batch(&occurrences)?;
+    let encoded = encode(placement)?;
     let result = values
         .store(&encoded)
         .map_err(|error| format!("store recurrence result: {error:?}"))?;
