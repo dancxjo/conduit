@@ -684,3 +684,48 @@ fn actual_approved_mcp_retirement_marker_failure_fences_service_before_workload(
     drop(fault);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn pending_action_rejects_each_wrong_basis_without_changing_the_body() {
+    let (mut runtime, root) = super::super::tests::runtime();
+    let (_terminal, _plan, _show) = terminal(&mut runtime, &root);
+    let HostSource::Body { owner, .. } = &runtime.host else {
+        unreachable!()
+    };
+    let before = owner.local_face_snapshot().unwrap();
+    let receipt = owner.todo_verified_read_receipt().unwrap().clone();
+    for fault in ["host", "boot", "revision", "body", "generation"] {
+        let mut req = request(&runtime);
+        match fault {
+            "host" => req.host_id = "host/not-selected".into(),
+            "boot" => req.boot_id = "boot/not-selected".into(),
+            "revision" => req.face_revision += 1,
+            "generation" => req.offer_generation.0 += 1,
+            "body" => {
+                req.body_id = conduit_body::Body::born(
+                    "source/mcp-other".into(),
+                    "checked/mcp-other".into(),
+                    1,
+                    "sign/mcp-other".into(),
+                )
+                .unwrap()
+                .body_id
+            }
+            _ => unreachable!(),
+        }
+        let (_, reply) = pending(&mut runtime, &root, req);
+        assert!(matches!(reply, PendingReply::Refused { .. }), "{fault}");
+        assert!(runtime.mcp_action_selection.is_none());
+        assert!(!is_attached(&runtime));
+        let HostSource::Body { owner, .. } = &runtime.host else {
+            unreachable!()
+        };
+        assert_eq!(owner.local_face_snapshot().unwrap(), before, "{fault}");
+        assert_eq!(
+            owner.todo_verified_read_receipt().unwrap(),
+            &receipt,
+            "{fault}"
+        );
+    }
+    fs::remove_dir_all(root).unwrap();
+}
