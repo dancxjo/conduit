@@ -1,10 +1,12 @@
-//! Affine transition from a live List provider to an independently granted Open.
+//! Transition a live List to a separately granted, one-shot Open or creation.
 use super::*;
 use conduit_data::{DataGenerationNamespace, PreparedDataGenerationStore};
 use std::{
     os::{fd::AsRawFd, unix::fs::FileExt},
     sync::Mutex,
 };
+mod create;
+pub use create::*;
 mod delivery;
 pub use delivery::*;
 
@@ -17,6 +19,7 @@ pub struct Selection<'a> {
 }
 #[derive(Debug)]
 pub enum OpenError {
+    Create(CreateRefusal),
     Withdrawn,
     ForeignGeneration,
     UnknownEntry,
@@ -47,10 +50,14 @@ pub struct OpenLimits {
     pub reference_bytes: u32,
 }
 pub struct InstalledOpen {
+    stamp: directory::FileStamp,
+    transfer: Transfer,
+}
+struct Transfer {
     document_id: String,
     request: Box<[u8]>,
     output: u32,
-    pub(super) grant: AuthorityGrant,
+    grant: AuthorityGrant,
     state: Arc<Mutex<State>>,
 }
 struct State {
@@ -128,12 +135,7 @@ pub fn install_open(
         failure: None,
         store,
     }));
-    let budget = NativeWorkerBudget {
-        requested_stack_bytes: 2 * 1024 * 1024,
-        maximum_stack_mapping_bytes: 2 * 1024 * 1024 + 65536,
-        capture_timeout: Duration::from_secs(2),
-        cancellation_timeout: Duration::from_millis(100),
-    };
+    let budget = worker_budget();
     let kind = schema.open_kind()?;
     let extent = (request.len(), output);
     if budget
@@ -143,20 +145,7 @@ pub fn install_open(
     {
         return Err(OpenError::Limit);
     }
-    // Retirement first signals the worker and returns Busy until its thread
-    // actually exits. Poll only that join, never resubmit a read or a Play.
-    for attempt in 0..=100 {
-        match host.retire_native_source_worker() {
-            Ok(retired) => {
-                drop(retired);
-                break;
-            }
-            Err(reason) if reason.ends_with(": Busy") && attempt < 100 => {
-                std::thread::sleep(Duration::from_millis(1))
-            }
-            Err(reason) => return Err(OpenError::Runtime(reason)),
-        }
-    }
+    retire_list(host)?;
     let mut def = definition::selected(
         host.advertisement(),
         kind,
@@ -168,12 +157,16 @@ pub fn install_open(
     )?;
     // Prepared immutable residence is additional to the request and reference.
     def.resource_bytes += u64::from(limits.text_bytes);
+    let selected = file.metadata().map_err(|_| OpenError::Changed)?;
     let installed = InstalledOpen {
-        document_id,
-        request: request.clone(),
-        output: output as u32,
-        grant: def.grant.clone(),
-        state: state.clone(),
+        stamp: directory::stamp(&selected),
+        transfer: Transfer {
+            document_id,
+            request: request.clone(),
+            output: output as u32,
+            grant: def.grant.clone(),
+            state: state.clone(),
+        },
     };
     let reader = Reader {
         root,
@@ -252,5 +245,32 @@ unsafe impl NativeSourceWorkerProvider for Reader {
             state.failure = Some(error);
             WorkerFailure::Provider
         })
+    }
+}
+
+fn retire_list(host: &mut StdHost) -> Result<(), OpenError> {
+    // Retirement first signals the worker and returns Busy until its thread
+    // actually exits. Poll only that join, never resubmit a read or a Play.
+    for attempt in 0..=100 {
+        match host.retire_native_source_worker() {
+            Ok(retired) => {
+                drop(retired);
+                break;
+            }
+            Err(reason) if reason.ends_with(": Busy") && attempt < 100 => {
+                std::thread::sleep(Duration::from_millis(1))
+            }
+            Err(reason) => return Err(OpenError::Runtime(reason)),
+        }
+    }
+    Ok(())
+}
+
+fn worker_budget() -> NativeWorkerBudget {
+    NativeWorkerBudget {
+        requested_stack_bytes: 2 * 1024 * 1024,
+        maximum_stack_mapping_bytes: 2 * 1024 * 1024 + 65536,
+        capture_timeout: Duration::from_secs(2),
+        cancellation_timeout: Duration::from_millis(100),
     }
 }

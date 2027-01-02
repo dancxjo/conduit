@@ -294,3 +294,6 @@ mod refusals;
 
 #[path = "document_list/open.rs"]
 mod open;
+
+#[path = "document_list/create.rs"]
+mod create;

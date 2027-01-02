@@ -1,4 +1,4 @@
-//! Trusted, read-only scoped namespace. The installed List Back is in documents.
+//! Trusted scoped namespace. Installed operations in documents include an independently granted create-only Back.
 //! Root preparation supplies the descriptor and current authority. Native code
 //! in this process remains cooperative; this API is not a syscall sandbox.
 mod admission;

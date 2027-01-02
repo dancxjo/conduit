@@ -4,18 +4,7 @@ use conduit_planner::*;
 use conduit_plot::*;
 use std::collections::BTreeMap;
 
-impl InstalledOpen {
-    pub fn plan(&self, host: &StdHost) -> Result<Plan, OpenError> {
-        selected(
-            host,
-            &self.grant,
-            self.request().len() as u32,
-            self.reference_bytes(),
-        )
-    }
-}
-
-fn selected(
+pub(super) fn selected(
     host: &StdHost,
     grant: &AuthorityGrant,
     input: u32,
@@ -24,9 +13,19 @@ fn selected(
     if host.native_source_planning_grant() != Some(grant) {
         return Err(OpenError::Withdrawn);
     }
-    let source = include_str!("../../../../../plots/document-open/main.conduit");
-    let entry = "document-open";
-    let output_port = "opened";
+    let (source, entry, output_port) = match grant.subject_kind.as_str() {
+        OPEN_KIND => (
+            include_str!("../../../../../plots/document-open/main.conduit"),
+            "document-open",
+            "opened",
+        ),
+        CREATE_KIND => (
+            include_str!("../../../../../plots/document-create/main.conduit"),
+            "document-create",
+            "created",
+        ),
+        _ => return Err(OpenError::Plan),
+    };
     let mut startup = StartupCatalog::new();
     startup
         .insert_value_kind_alias("Text", kind_id("value/text"))

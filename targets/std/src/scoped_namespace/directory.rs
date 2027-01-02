@@ -62,7 +62,11 @@ impl Directory {
         Ok(entries)
     }
 
-    fn check_collection(&self) -> Result<(), NamespaceRefusal> {
+    pub(super) fn same_root(&self, other: &File) -> Result<bool, NamespaceRefusal> {
+        let m = other.metadata()?;
+        Ok(m.is_dir() && m.dev() == self.original.dev() && m.ino() == self.original.ino())
+    }
+    pub(super) fn check_collection(&self) -> Result<(), NamespaceRefusal> {
         let stamp = |m: &std::fs::Metadata| (m.ctime(), m.ctime_nsec(), m.mtime(), m.mtime_nsec());
         if stamp(&self.descriptor.metadata()?) != stamp(&self.original) {
             return Err(NamespaceRefusal::ChangedEntry);
@@ -221,18 +225,6 @@ impl Directory {
         let current = self
             .open(&entry.name, libc::O_PATH)
             .map_err(|_| NamespaceRefusal::ChangedEntry)?;
-        let stamp = |m: &std::fs::Metadata| {
-            (
-                m.dev(),
-                m.ino(),
-                m.len(),
-                m.nlink(),
-                m.ctime(),
-                m.ctime_nsec(),
-                m.mtime(),
-                m.mtime_nsec(),
-            )
-        };
         if listed.nlink() != 1
             || stamp(&current.metadata()?) != stamp(listed)
             || stamp(&file.metadata()?) != stamp(listed)
@@ -241,4 +233,20 @@ impl Directory {
         }
         Ok(listed.len())
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct FileStamp(u64, u64, u64, u64, i64, i64, i64, i64);
+
+pub(super) fn stamp(m: &std::fs::Metadata) -> FileStamp {
+    FileStamp(
+        m.dev(),
+        m.ino(),
+        m.len(),
+        m.nlink(),
+        m.ctime(),
+        m.ctime_nsec(),
+        m.mtime(),
+        m.mtime_nsec(),
+    )
 }

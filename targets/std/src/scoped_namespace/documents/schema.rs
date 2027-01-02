@@ -74,6 +74,45 @@ impl Schema {
         kind.outputs[0].value_kind = data_reference_kind(&kind_id("value/text"));
         Ok(kind)
     }
+    pub(super) fn create_kind(&self) -> Result<Kind, ListError> {
+        let mut kind = self.open_kind()?;
+        kind.kind_id = CREATE_KIND.into();
+        kind.kind_contract_revision = CREATE_CALL.into();
+        kind.inputs[0].value_kind = self
+            .native("DocumentCreateRequest")?
+            .value_type
+            .profile()?
+            .value_kind()
+            .clone();
+        kind.outputs[0].port_id = "created".into();
+        Ok(kind)
+    }
+    pub(super) fn create_request(
+        &self,
+        root: &Membership,
+        name: &str,
+        origin: &str,
+        document: &str,
+        edit: conduit_semantic_catalog::TextDocument<'_>,
+    ) -> Result<Box<[u8]>, ListError> {
+        let revision = edit.revision.to_string();
+        let content = std::str::from_utf8(edit.text).map_err(|_| ListError::Shape)?;
+        self.encode("DocumentCreateRequest", 1536, |key, ty| {
+            text(
+                ty,
+                match key {
+                    "scope" => &root.scope,
+                    "revision" => &root.revision,
+                    "origin" => origin,
+                    "document" => document,
+                    "name" => name,
+                    "edit" => &revision,
+                    "content" => content,
+                    _ => return Err(ListError::Shape),
+                },
+            )
+        })
+    }
     pub(super) fn selector(
         &self,
         document: &str,
@@ -211,7 +250,7 @@ pub fn declare(
         next.insert_checked_native_type(native.name.clone(), owner)
             .map_err(|_| ListError::Shape)?;
     }
-    for kind in [schema.kind()?, schema.open_kind()?] {
+    for kind in [schema.kind()?, schema.open_kind()?, schema.create_kind()?] {
         let id = kind.kind_id.as_str();
         next.insert(KindSignature {
             kind: id.into(),

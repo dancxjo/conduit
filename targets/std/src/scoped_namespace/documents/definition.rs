@@ -30,6 +30,13 @@ pub(super) fn selected(
             "conduit.std/metadata-snapshot@1",
             "conduit.std/document-list",
         ),
+        CREATE_KIND => (
+            CREATE_CALL,
+            "conduit.authority/document-create@1",
+            "conduit.std/document-create@1",
+            "conduit.std/anonymous-create-only@1",
+            "conduit.std/document-create",
+        ),
         OPEN_KIND => (
             OPEN_CALL,
             "conduit.authority/document-open@1",

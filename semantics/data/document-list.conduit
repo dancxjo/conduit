@@ -27,3 +27,13 @@ type DocumentOpenRequest = {
     entry: Text <= 72B
     name: Text <= 255B
 }
+
+type DocumentCreateRequest = {
+    scope: Text <= 64B
+    revision: Text <= 64B
+    name: Text <= 255B
+    origin: Text <= 64B
+    document: Text <= 64B
+    edit: Text <= 20B
+    content: Text <= 256B
+}

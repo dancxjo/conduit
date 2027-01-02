@@ -8,6 +8,7 @@ use crate::{
 use conduit_semantic_catalog::{TextDocument, MAXIMUM_TEXT_DOCUMENT_BYTES};
 
 pub struct OpenedDocument {
+    pub(super) stamp: directory::FileStamp,
     /// Identity of this import. No continuity across independent Opens is implied.
     pub document_id: String,
     pub report: StdRunReport,
@@ -28,7 +29,7 @@ struct Receipt {
 }
 impl ExternalForeOutputAdapter for Receipt {
     fn deliver(&mut self, _: ExternalForeDelivery) -> Result<(), String> {
-        Err("missing Open commit".into())
+        Err("missing document commit".into())
     }
     fn deliver_committed(
         &mut self,
@@ -44,7 +45,7 @@ impl ExternalForeOutputAdapter for Receipt {
             || w.bytes() != v.bytes.as_ref()
             || w.bytes().len() > self.wire.capacity()
         {
-            return Err("unexpected Open commit".into());
+            return Err("unexpected document commit".into());
         }
         self.wire.extend_from_slice(w.bytes());
         self.play = Some(scope.play.active_play_id.clone());
@@ -64,32 +65,29 @@ impl Drop for Dispatch<'_> {
     }
 }
 
-impl InstalledOpen {
-    pub fn request(&self) -> &[u8] {
-        &self.request
-    }
-    pub fn reference_bytes(&self) -> u32 {
-        self.output
+impl Transfer {
+    pub(super) fn plan(&self, host: &StdHost) -> Result<Plan, OpenError> {
+        planning::selected(host, &self.grant, self.request.len() as u32, self.output)
     }
 
-    /// Admit the single local request and its complete output before arming IO.
-    pub fn run(
+    pub(super) fn dispatch(
         &mut self,
         host: &mut StdHost,
         plan: &Plan,
         control: &RunControl,
-    ) -> Result<OpenedDocument, OpenError> {
+        port: &'static str,
+    ) -> Result<(StdRunReport, Vec<u8>), OpenError> {
         let fragment = admit(
             host,
             plan,
             &self.grant,
-            OPEN_KIND,
+            self.grant.subject_kind.as_str(),
             self.request.len() as u32,
-            "opened",
+            port,
             self.output,
         )?;
         let mut receipt = Receipt {
-            port: "opened",
+            port,
             plan: plan.plan_id.clone(),
             wire: Vec::with_capacity(self.output as usize),
             play: None,
@@ -141,23 +139,50 @@ impl InstalledOpen {
         if receipt.play.as_ref() != Some(&kernel.active_play_id) {
             return Err(OpenError::Uncommitted);
         }
-        let reference =
-            conduit_data::DataReference::decode_for(&kind_id("value/text"), &receipt.wire)
-                .map_err(|_| OpenError::Storage)?;
+        Ok((report, receipt.wire))
+    }
+}
+impl InstalledOpen {
+    pub fn plan(&self, host: &StdHost) -> Result<Plan, OpenError> {
+        self.transfer.plan(host)
+    }
+    pub fn request(&self) -> &[u8] {
+        &self.transfer.request
+    }
+    pub fn reference_bytes(&self) -> u32 {
+        self.transfer.output
+    }
+
+    /// Admit the single local request and its complete output before arming IO.
+    pub fn run(
+        &mut self,
+        host: &mut StdHost,
+        plan: &Plan,
+        control: &RunControl,
+    ) -> Result<OpenedDocument, OpenError> {
+        let (report, wire) = self.transfer.dispatch(host, plan, control, "opened")?;
+        let state = self
+            .transfer
+            .state
+            .try_lock()
+            .map_err(|_| OpenError::Uncommitted)?;
+        let reference = conduit_data::DataReference::decode_for(&kind_id("value/text"), &wire)
+            .map_err(|_| OpenError::Storage)?;
         let text = state
             .store
-            .load_encoded(&receipt.wire)
+            .load_encoded(&wire)
             .map_err(|_| OpenError::Storage)?;
         let mut encoded = [0; MAXIMUM_TEXT_DOCUMENT_BYTES as usize];
         let n = TextDocument { revision: 0, text }
             .encode_into(&mut encoded)
             .map_err(|_| OpenError::InvalidText)?;
         Ok(OpenedDocument {
-            document_id: self.document_id.clone(),
+            stamp: self.stamp,
+            document_id: self.transfer.document_id.clone(),
             report,
             reference,
             document: encoded[..n].into(),
-            _residence: self.state.clone(),
+            _residence: self.transfer.state.clone(),
         })
     }
 }
