@@ -279,17 +279,17 @@ async function launchSeed(host, session, provider) {
   }
 }
 
-export function homeBootProfileButton(document, storage, ambientHome, fail) {
+export function homeBootProfileButton(document, storage, ambientHome, fail, combined = false) {
   const profile = document.createElement('button');
   profile.type = 'button';
-  profile.textContent = ambientHome ? 'Use the standard browser profile' : 'Use the Ambient Home profile';
+  profile.textContent = combined ? 'Use combined ambient profile without camera or microphone acquisition' : ambientHome ? 'Use the standard browser profile' : 'Use the Ambient Home profile';
   profile.addEventListener('click', async () => {
     profile.disabled = true;
     try {
       if (await storage.readJson('body-session') !== null) {
         throw new Error('An existing Body already uses this browser profile');
       }
-      await storage.writeJson('ambient-home-boot', !ambientHome);
+      await storage.writeJson('ambient-home-boot', combined ? 'combined' : !ambientHome);
       location.reload();
     } catch (error) {
       profile.disabled = false;

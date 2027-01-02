@@ -1,3 +1,4 @@
+import { BROWSER_COLD_PREPARATION_MS, waitForWorkspacePreparation } from "./browser-preparation.mjs";
 import { expect, test } from "@playwright/test";
 import { startStaticProduct } from "./static-product-server.mjs";
 
@@ -186,4 +187,85 @@ test("Crèche checks the seven-Plot workset against each Boot before Birth and p
   await action.click();
   await expect(page.locator("[data-play-state]")).toHaveText("Lulled");
   expect((await current()).initial_plots).toHaveLength(5);
+});
+
+test("Combined ambient profile admits seven reviewed Plots and returns to the same Body and Part", async ({ page }) => {
+  test.setTimeout(30_000 + 3 * BROWSER_COLD_PREPARATION_MS);
+  // Compare visible values to the live clock, allowing for a tick between
+  // observation and inspection. No fixed or synthetic clock in this proof.
+  const civil = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Los_Angeles", hourCycle: "h23",
+    year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit",
+  });
+  const assertCurrent = async locator => {
+    await expect.poll(async () => {
+      const text = await locator.innerText();
+      const now = Date.now();
+      return [now, now - 1000].some(instant => {
+        const parts = Object.fromEntries(civil.formatToParts(instant).map(p => [p.type, p.value]));
+        return text.includes(`${parts.year}-${parts.month}-${parts.day} · ${parts.hour}:${parts.minute}:${parts.second}`);
+      });
+    }).toBe(true);
+  };
+  let acquisitions = 0;
+  await page.route("https://science.nasa.gov/wp-json/wp/v2/apod-basic?**", route => {
+    acquisitions++;
+    return route.fulfill({ status: 429, headers: { "access-control-allow-origin": "*" } });
+  });
+  await page.goto(entrance.url);
+  await page.getByRole("button", { name: "Use combined ambient profile without camera or microphone acquisition", exact: true }).click();
+  await expect(page.getByText("Current profile: combined ambient without camera or microphone acquisition", { exact: true })).toBeVisible();
+  const birth = page.locator(".body-birth-runner");
+  const current = () => page.evaluate(() => globalThis.__conduitWorkspace.current());
+  const seven = ["Memory Lantern", "Clock", "Startup Chime", "Patchbay",
+    "Local Clock and Weather", "Wallpaper", "Ambient Home"];
+  for (const checkbox of await birth.getByRole("checkbox").all()) {
+    if (await checkbox.isChecked()) await checkbox.uncheck();
+  }
+  for (const name of seven) await birth.getByRole("checkbox", { name, exact: true }).check();
+  for (const name of seven) await expect(birth.getByRole("checkbox", { name, exact: true })).toBeChecked();
+  await expect(birth.getByRole("checkbox", { checked: true })).toHaveCount(7);
+  await expect(birth.locator('[data-application-slot="birth-feedback"]')).toContainText("Workload reviewed for 7 plots.");
+  await birth.getByRole("button", { name: "Birth Body", exact: true }).click();
+  await expect(page.locator("[data-play-state]")).toHaveText("Lulled");
+  const born = await current();
+  expect(born.initial_plots).toHaveLength(7);
+  expect(new Set(born.initial_plots.map(plot => plot.checked_plot_id)).size).toBe(7);
+  expect(acquisitions).toBe(0);
+  await page.getByRole("button", { name: "wake body", exact: true }).click();
+  await waitForWorkspacePreparation(page);
+  const first = await current();
+  expect(first.body_id).toBe(born.body_id);
+  expect(acquisitions).toBe(1);
+  expect(first.here_part_id).toBeTruthy();
+  const residents = page.getByRole("navigation", { name: "Your plots" });
+  await residents.getByRole("button", { name: "Ambient Home", exact: true }).click();
+  const home = page.locator('[data-face-kind="face/resident-ambient-home"]:visible');
+  await expect(home.locator("[data-ambient-home-clock]")).toContainText("America/Los_Angeles");
+  await assertCurrent(home.locator("[data-ambient-home-clock]"));
+  await expect(home.locator("[data-ambient-home-wallpaper]")).toContainText("Wallpaper unavailable");
+  await residents.getByRole("button", { name: "Local Clock and Weather", exact: true }).click();
+  const clock = page.locator('[data-face-kind="face/ambient-clock-weather"]:visible');
+  await expect(clock).toContainText(/\d{4}-\d{2}-\d{2} · \d{2}:\d{2}:\d{2} · America\/Los_Angeles · Weather unavailable/u);
+  const sequence = await clock.getAttribute("data-observation-sequence");
+  expect(sequence).toMatch(/^\d+$/u);
+  await expect(clock).not.toHaveAttribute("data-observation-sequence", sequence);
+  await clock.getByText("Clock and weather details", { exact: true }).click();
+  await expect(clock.locator("details p")).toBeVisible();
+  await assertCurrent(clock.locator("details p"));
+  await page.evaluate(() => globalThis.__conduitWorkspace.settled());
+  await page.reload();
+  await waitForWorkspacePreparation(page, { surfaceTitle: "Local Clock and Weather" });
+  const returned = await current();
+  expect(returned.body_id).toBe(first.body_id);
+  expect(returned.here_part_id).toBe(first.here_part_id);
+  expect(returned.host_id).toBe(first.host_id);
+  expect(returned.boot_id).not.toBe(first.boot_id);
+  expect(returned.initial_plots).toEqual(first.initial_plots);
+  expect(acquisitions).toBe(2);
+  await expect(clock).toContainText("Weather unavailable");
+  await clock.getByText("Clock and weather details", { exact: true }).click();
+  await expect(clock.locator("details p")).toBeVisible();
+  await assertCurrent(clock.locator("details p"));
 });

@@ -67,7 +67,8 @@ export async function startApplication(application) {
   try {
     const invitation = await readSharedBodyInvitation(globalThis.location) ?? readBodyInvitation(globalThis.location);
     if (!invitation) await acquireBrowserBodyContinuity();
-    const ambientHome = !invitation && await application.storage.readJson('ambient-home-boot') === true;
+    const profileChoice = !invitation && await application.storage.readJson('ambient-home-boot');
+    const ambientHome = profileChoice === 'combined' ? 'combined' : profileChoice === true;
     const initializedHost = await initializeBrowserHost({
       runtimeBytes: application.bytes('runtime'), durable: !invitation, ambientHome,
     });
@@ -341,10 +342,16 @@ export async function startApplication(application) {
           } });
           const profile = homeBootProfileButton(document, application.storage, ambientHome, fail);
           const activeProfile = document.createElement('p');
-          activeProfile.textContent = ambientHome
+          activeProfile.textContent = ambientHome === 'combined'
+            ? 'Current profile: combined ambient without camera or microphone acquisition'
+            : ambientHome
             ? 'Current profile: Ambient Home'
             : 'Current profile: standard browser';
-          slot.replaceChildren(activeProfile, profile, birth, receiver);
+          const switches = [profile];
+          if (ambientHome !== 'combined') {
+            switches.push(homeBootProfileButton(document, application.storage, ambientHome, fail, true));
+          }
+          slot.replaceChildren(activeProfile, ...switches, birth, receiver);
         }
         return;
       }

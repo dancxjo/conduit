@@ -8,6 +8,7 @@ const ERROR_PROFILE: i32 = -267;
 struct Selection {
     admitted: Option<(HostId, BootId)>,
     exported: bool,
+    combined: bool,
 }
 
 thread_local! {
@@ -19,6 +20,8 @@ thread_local! {
 struct Admission {
     host_id: HostId,
     boot_id: BootId,
+    #[serde(default)]
+    combined: bool,
 }
 
 pub(super) fn reset() {
@@ -32,13 +35,14 @@ pub(super) fn freeze() {
 pub(crate) fn apply_selection(advertisement: &mut HostAdvertisement, require_export: bool) {
     let selected = SELECTION.with(|state| {
         let state = state.borrow();
-        (!require_export || state.exported)
+        let matches = (!require_export || state.exported)
             && state.admitted.as_ref().is_some_and(|(host, boot)| {
                 host == &advertisement.host_id && boot == &advertisement.boot_id
-            })
+            });
+        matches.then_some(state.combined)
     });
-    if selected {
-        crate::installed_browser::select_ambient_home(advertisement);
+    if let Some(combined) = selected {
+        crate::installed_browser::select_ambient_home(advertisement, combined);
     }
 }
 
@@ -66,6 +70,7 @@ pub extern "C" fn conduit_browser_membership_ambient_home_admit(length: u32) -> 
             if state.exported || state.admitted.is_some() {
                 return ERROR_PROFILE;
             }
+            state.combined = request.combined;
             state.admitted = Some((request.host_id, request.boot_id));
             STATUS_READY
         })
