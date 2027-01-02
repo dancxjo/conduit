@@ -191,6 +191,9 @@ pub struct PlayConnectionReport {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlayReport {
+    /// Optional historical evidence. Absence carries no physical execution claim.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linux_steps: Option<alloc::boxed::Box<crate::lane_evidence::LinuxSteps>>,
     pub active_play_id: ActivePlayId,
     pub plan_id: PlanId,
     pub host_id: HostId,

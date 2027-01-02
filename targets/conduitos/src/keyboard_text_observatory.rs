@@ -64,6 +64,7 @@ pub fn completed_snapshot(
     crate::observatory::append_advertised_bases(&mut bases, &prepared.advertisement);
     crate::observatory::append_framebuffer_base(&mut bases, &host_id, &boot_id, framebuffer)?;
     let play = PlayReport {
+        linux_steps: None,
         active_play_id: prepared.active_play.active_play_id.clone(),
         plan_id: prepared.plan.plan_id.clone(),
         host_id: host_id.clone(),

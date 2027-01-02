@@ -28,7 +28,34 @@ fn one_retired_spectrum_is_reusable_and_one_show_is_specific_to_its_revision() {
     assert_eq!(fs::read(dir.join("retired.json")).unwrap(), bytes);
     assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
     assert!(inspected.contains(&view.linear().lines.join("\n")));
-    assert!(inspected.contains("origin=missing physical_overlap=unavailable"));
+    let steps = report.plays[0]
+        .linux_steps
+        .as_ref()
+        .expect("measured Linux Steps");
+    assert!(inspected.contains("origin=linux-thread-cpu"));
+    assert!(inspected.contains("reserved_units="));
+    assert!(inspected.contains("physical_overlap="));
+    for sample in &steps.samples {
+        let time = sample.time;
+        assert!(inspected.contains(&format!(
+            "tid={} cpu_ns={} queue_ns={} commit_wait_ns={}",
+            time.tid,
+            time.cpu_ns,
+            time.start_ns - sample.queued_ns,
+            time.committed_ns.unwrap() - time.end_ns
+        )));
+    }
+    let mut legacy = report.clone();
+    legacy.plays[0].linux_steps = None;
+    let encoded = serde_json::to_string(&legacy).unwrap();
+    assert!(!encoded.contains("linux_steps"));
+    let legacy = serde_json::from_str(&encoded).unwrap();
+    let old = SpectrumFace::prepare(&legacy).unwrap().unwrap();
+    assert!(old
+        .linear()
+        .lines
+        .join(" ")
+        .contains("origin=missing physical_overlap=unavailable"));
     let face = view.face();
     face.validate().unwrap();
     let fragment = view.contribution();
@@ -127,6 +154,7 @@ fn one_retired_spectrum_is_reusable_and_one_show_is_specific_to_its_revision() {
     assert_ne!(face.identity, other.face().identity);
     assert!(show.validate(other.face()).is_err());
     changed_evidence(&report, &second);
+    inspect_clock_skew(&dir, &report);
     changed_hidden_bin(&view, &show);
     if std::env::args().any(|s| s == "--nocapture") {
         println!(
@@ -176,6 +204,29 @@ fn changed_evidence(report: &ObservatorySnapshot, foreign: &ObservatorySnapshot)
         mutate(&mut changed);
         assert!(SpectrumFace::prepare(&changed).is_err());
     };
+    refuse(&|s| s.plays[0].linux_steps = foreign.plays[0].linux_steps.clone());
+    refuse(&|s| s.plays[0].linux_steps.as_mut().unwrap().samples[0].queued_ns = u64::MAX);
+    refuse(&|s| {
+        s.plays[0].linux_steps.as_mut().unwrap().samples[0]
+            .time
+            .committed_ns = Some(0)
+    });
+    refuse(&|s| s.plays[0].linux_steps.as_mut().unwrap().reservation[1].unreserved_units += 1);
+    refuse(&|s| s.plays[0].linux_steps.as_mut().unwrap().samples[0].placement = "foreign".into());
+    refuse(&|s| {
+        let samples = &mut s.plays[0].linux_steps.as_mut().unwrap().samples;
+        samples[1] = samples[0].clone();
+    });
+    refuse(&|s| {
+        let sample = &mut s.plays[0].linux_steps.as_mut().unwrap().samples[0];
+        sample.completed = sample.consumed;
+    });
+    refuse(&|s| {
+        s.plays[0].linux_steps.as_mut().unwrap().samples[0]
+            .time
+            .cpu_ns = u64::MAX
+    });
+    refuse(&|s| s.plays[0].linux_steps.as_mut().unwrap().reservation[1].utilized_units = 0);
     refuse(&|s| s.hosts[0].advertisement.offer_generation.0 += 1);
     refuse(&|s| {
         s.hosts[0].capabilities.clear();
@@ -253,4 +304,22 @@ fn attached_terminal(face: &Face) -> (MaskShow, String) {
     drop(foreground);
     assert!(broken.present_attached_terminal_face(face).is_err());
     (available, frame)
+}
+
+// Use the real inspector and the same retired Play. Keep every wall
+// timestamp intact, including the genuine queue and commit observations.
+fn inspect_clock_skew(dir: &Path, report: &ObservatorySnapshot) {
+    for excess in [[1_000_000, 1_000_000], [1, 0], [0, 1]] {
+        let mut changed = report.clone();
+        let steps = changed.plays[0].linux_steps.as_mut().unwrap();
+        for (sample, extra) in steps.samples.iter_mut().zip(excess) {
+            let time = &mut sample.time;
+            time.cpu_ns = time.end_ns - time.start_ns + extra;
+        }
+        fs::write(dir.join("skew.json"), serde_json::to_vec(&changed).unwrap()).unwrap();
+        let text = command(dir, &["inspect", "skew.json"], true);
+        assert!(text.contains("clock_skew"));
+        assert!(!text.contains("physical_overlap=observed"));
+        assert!(text.contains("overlap_ns=0"));
+    }
 }

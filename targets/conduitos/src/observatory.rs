@@ -115,6 +115,7 @@ pub fn prepare_export(
         .find(|fragment| fragment.fragment_id == prepared.fragment_id)
         .ok_or(ExportError::InvalidSnapshot)?;
     let play = PlayReport {
+        linux_steps: None,
         active_play_id: prepared.active_play.active_play_id.clone(),
         plan_id: prepared.plan_id.clone(),
         host_id: host_id.clone(),

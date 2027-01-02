@@ -24,6 +24,8 @@ pub use worker::WorkerError as RegionWorkerError;
 pub use worker::WorkerReply as RegionWorkerReply;
 
 pub struct RegionWorkerEvidence {
+    #[cfg(target_os = "linux")]
+    pub(crate) timing: worker::Timing,
     pub lane: usize,
     pub memory: Option<conduit_composite::RegionMemoryReceipt>,
     pub plan_id: Option<conduit_core::PlanId>,
@@ -121,7 +123,16 @@ impl<'host> InitializedRegionService<'host> {
         })
     }
     pub(super) fn into_synchronous_execution(mut self) -> Result<RegionExecution<'host>, String> {
+        #[cfg(target_os = "linux")]
+        let measure_pair = self
+            .plan
+            .as_ref()
+            .is_some_and(conduit_observatory::lane_evidence::LinuxSteps::supports);
         for worker in &mut self.workers {
+            #[cfg(target_os = "linux")]
+            {
+                worker.measure_steps = measure_pair;
+            }
             worker.use_synchronous_mailbox();
         }
         self.into_execution()
@@ -157,6 +168,8 @@ impl<'host> InitializedRegionService<'host> {
         for (lane, worker) in self.workers.drain(..).enumerate() {
             let retired = worker.shutdown();
             let mut evidence = RegionWorkerEvidence {
+                #[cfg(target_os = "linux")]
+                timing: worker::Timing::default(),
                 lane,
                 memory: None,
                 plan_id: None,
@@ -171,6 +184,10 @@ impl<'host> InitializedRegionService<'host> {
             match retired {
                 Ok(retired) => {
                     evidence.failure = retired.failure;
+                    #[cfg(target_os = "linux")]
+                    {
+                        evidence.timing = retired.timing;
+                    }
                     evidence.cancellation = retired.cancellation;
                     if let Some(kernel) = retired.kernel {
                         evidence.memory = Some(kernel.memory_receipt());
