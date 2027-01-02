@@ -7,9 +7,9 @@ import { BrowserHostEffectRefusal, createPitchTonePerformer, drainBrowserEffects
 import { openBrowserSavedChoice } from "./browser-saved-choice.mjs";
 import { BrowserStorageRefusal } from "./browser-application-storage.mjs";
 import { executeResourceStorageEffect, prepareStateScope, prepareStateSlot } from "./browser-resource-storage.mjs";
-import { CIVIL_CLOCK_REPLY_BYTES, prepareBrowserCivilClockReply } from "./browser-civil-clock.mjs";
+import { CIVIL_CLOCK_REPLY_BYTES, bindCivilClock } from "./browser-civil-clock.mjs";
 import { createBrowserMonotonicTimer as acquireClock } from "./browser-monotonic-timer.mjs";
-import { manifestAmbientHome, manifestWallpaper, prepareBrowserWallpaperDeck, presentHomeShow, selectHomeMaskSlots } from "./browser-wallpaper-deck.mjs";
+import { deckBinding, manifestAmbientHome, manifestWallpaper, prepareBrowserWallpaperDeck, presentHomeShow, selectHomeMaskSlots } from "./browser-wallpaper-deck.mjs";
 import { manifestApplicationView } from "./application-face.mjs";
 import { bindBrowserRuntimeBridge } from "./browser-runtime-bridge.mjs";
 
@@ -214,7 +214,10 @@ export function acquireBrowserBodyHost({ api, hostId, bootId, proposal: supplied
   const snapshotPlacements = new Map();
   let stemPlacement = null;
   const civilClocks = new Map();
-  let wallpaperPlacement = null;
+  // Only immutable metadata is shared. Each placement retains its own
+  // observation Back, clock reply storage and effect contract.
+  const wallpaperReaders = new Map();
+  const maximumReaders = 2;
   for (const placement of placements) {
     if (!Array.isArray(placement.resources) || placement.resources.length > 64) throw new Error("browser resource binding bound exceeded");
     const home = placement.implementation_id === HOME_OBSERVATION;
@@ -269,24 +272,18 @@ export function acquireBrowserBodyHost({ api, hostId, bootId, proposal: supplied
       }
       if (resource.class_id === WALLPAPER) {
         const call = placement.host_calls?.[0];
-        if (!wallpaperDeck || wallpaperPlacement || resource.units !== 1
+        if (!wallpaperDeck || wallpaperReaders.size >= maximumReaders
+            || wallpaperReaders.has(placement.placement_id) || resource.units !== 1
             || placement.host_calls?.length !== 1
             || call?.contract_id !== (home ? CIVIL_CLOCK_OPERATION : WALLPAPER_CLOCK)
             || call.maximum_output_bytes !== (home ? CIVIL_CLOCK_REPLY_BYTES : 8)
             || call.maximum_input_bytes !== 0) {
           throw new Error("wallpaper binding differs from its prepared Host resource");
         }
-        wallpaperPlacement = placement.placement_id;
+        wallpaperReaders.set(placement.placement_id, call.contract_id);
       }
       if (resource.class_id === CIVIL_CLOCK) {
-        const call = placement.host_calls?.[0];
-        const timezone = placement.configuration?.find(entry => entry.key === "timezone")?.value?.Text;
-        if (resource.units !== 1 || civilClocks.size !== 0 ||
-            placement.host_calls?.length !== 1 || call?.contract_id !== CIVIL_CLOCK_OPERATION ||
-            call.maximum_output_bytes !== CIVIL_CLOCK_REPLY_BYTES) {
-          throw new Error("civil clock binding differs from its planned operation");
-        }
-        civilClocks.set(placement.placement_id, prepareBrowserCivilClockReply(timezone));
+        bindCivilClock(civilClocks, placement, resource, maximumReaders, CIVIL_CLOCK_OPERATION);
       }
       demand.set(resource.class_id, (demand.get(resource.class_id) ?? 0) + resource.units);
     }
@@ -299,6 +296,7 @@ export function acquireBrowserBodyHost({ api, hostId, bootId, proposal: supplied
   }
   for (const [kind, units] of demand) {
     const capacity = [FACE, INPUT, AUDIO_CUE_RESOURCE].includes(kind) ? 16
+      : kind === CIVIL_CLOCK ? civilClocks.size : kind === WALLPAPER ? wallpaperReaders.size
       : kind === RENDER ? RENDER_BYTES : kind === MEMORY ? MEMORY_CAPACITY : kind === TIMER ? maximumPlacements : kind === SAVED_CHOICE || kind === KEEP_STATE ? 4 : 1;
     if (units > capacity) throw new Error("browser Body resource demand exceeds local bounds");
   }
@@ -495,7 +493,7 @@ export function acquireBrowserBodyHost({ api, hostId, bootId, proposal: supplied
       pool_id: pools.get(class_id), class_id, health: "Ready",
       // Adapter counts come from acquired state; memory names the finite
       // runtime pool whose exact prepared demand is checked at start.
-      unreserved_units: class_id === CIVIL_CLOCK ? civilClocks.size : class_id === WALLPAPER ? Number(Boolean(wallpaperPlacement)) : class_id === MEMORY ? MEMORY_CAPACITY : class_id === AUDIO_CUE_RESOURCE ? audio.capacity : class_id === CAPTURE ? pcmAudio.capacity.capture : class_id === PLAY ? pcmAudio.capacity.playback : class_id === RENDER ? pcmAudio.capacity.renderBytes : class_id === FACE ? slots.size : class_id === INPUT ? demand.get(INPUT) : class_id === KEEP_STATE ? stateSlots.size : class_id === SAVED_CHOICE ? demand.get(SAVED_CHOICE) : class_id === TEMPLATE ? templateSlots.size : class_id === TIMER ? timerSlots.length : Number(clock),
+      unreserved_units: class_id === CIVIL_CLOCK ? civilClocks.size : class_id === WALLPAPER ? wallpaperReaders.size : class_id === MEMORY ? MEMORY_CAPACITY : class_id === AUDIO_CUE_RESOURCE ? audio.capacity : class_id === CAPTURE ? pcmAudio.capacity.capture : class_id === PLAY ? pcmAudio.capacity.playback : class_id === RENDER ? pcmAudio.capacity.renderBytes : class_id === FACE ? slots.size : class_id === INPUT ? demand.get(INPUT) : class_id === KEEP_STATE ? stateSlots.size : class_id === SAVED_CHOICE ? demand.get(SAVED_CHOICE) : class_id === TEMPLATE ? templateSlots.size : class_id === TIMER ? timerSlots.length : Number(clock),
       utilized_units: 0, sign_id: `browser-resource/${bootId}/${window.crypto.randomUUID()}`,
     }));
     const snapshotPools = new Map();
@@ -576,7 +574,7 @@ export function acquireBrowserBodyHost({ api, hostId, bootId, proposal: supplied
       }
     }
     if (effect.effect_kind === "wallpaper-clock") {
-      if (effect.placement_id !== wallpaperPlacement || effect.maximum_output_bytes !== 8) {
+      if (wallpaperReaders.get(effect.placement_id) !== WALLPAPER_CLOCK || effect.maximum_output_bytes !== 8) {
         throw new Error("wallpaper clock differs from its acquired placement");
       }
       signal.throwIfAborted();
@@ -763,11 +761,7 @@ export function acquireBrowserBodyHost({ api, hostId, bootId, proposal: supplied
         foreground_checked_plot_id: foregroundPlot?.() ?? proposal.plan.plots[0].plot?.checked_plot_id ?? proposal.plan.plots[0].plan.checked_plot_id,
         play_sequence: playSequence,
         observations: observations(),
-        wallpaper: wallpaperPlacement ? {
-          placement_id: wallpaperPlacement,
-          observation: JSON.stringify(wallpaperDeck.metadata
-            ? { metadata: wallpaperDeck.metadata } : { reason: wallpaperDeck.reason }),
-        } : null,
+        wallpaper: deckBinding(wallpaperReaders, wallpaperDeck),
       };
       startOutcome = "unknown";
       const { status: startStatus, outputJson } = bridge.browserBodyStart(request);

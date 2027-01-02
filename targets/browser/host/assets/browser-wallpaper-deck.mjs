@@ -252,3 +252,13 @@ export function presentHomeShow(bridge, play, source, root, paintWallpaper, requ
   });
   currentHome.set(root, { bridge, play, source, paintWallpaper, context, returnContext, showId: effect.show_id });
 }
+
+export function deckBinding(readers, deck) {
+  if (!readers.size) return null;
+  const [placement_id, second] = readers.keys();
+  return {
+    placement_id,
+    ...(second === undefined ? {} : { second_placement_id: second }),
+    observation: JSON.stringify(deck.metadata ? { metadata: deck.metadata } : { reason: deck.reason }),
+  };
+}

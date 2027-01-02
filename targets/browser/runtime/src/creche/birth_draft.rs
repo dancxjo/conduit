@@ -3,9 +3,7 @@
 
 use std::cell::RefCell;
 
-use conduit_birth_plot::{
-    BirthActionOutcome, BirthActions, BirthDraft, BirthPlotChoice, BirthWidgetFace,
-};
+use conduit_birth_plot::{BirthActionOutcome, BirthActions, BirthDraft, BirthPlotChoice};
 use conduit_body::ResidentPlot;
 use conduit_face::ApplicationEventKind;
 use serde::{Deserialize, Serialize};
@@ -103,7 +101,7 @@ impl CurrentDraft {
             .map_err(|error| format!("Crèche draft refused: {error:?}"))?
             .allow_idle_body();
         draft
-            .widget_face()
+            .workload_review_widget()
             .map_err(|error| format!("Crèche face refused: {error:?}"))?;
         // Admit the largest possible selection and escaped editable metadata
         // before replacing the current draft. Later events cannot outgrow the
@@ -121,7 +119,7 @@ impl CurrentDraft {
         let snapshot_bytes =
             serde_json::to_vec(&largest).map_err(|_| "Crèche draft snapshot cannot be encoded")?;
         let view_bytes = draft
-            .widget_face()
+            .workload_review_widget()
             .map_err(|_| "Crèche view refused")?
             .lower()
             .map_err(|_| "Crèche view lowering refused")?
@@ -189,7 +187,7 @@ pub extern "C" fn conduit_creche_birth_draft_view(generation: u32) -> i32 {
             .draft
             .as_ref()
             .ok_or("Crèche draft is absent")?
-            .widget_face()
+            .workload_review_widget()
             .map_err(|error| format!("Crèche face refused: {error:?}"))?
             .lower()
             .map_err(|error| format!("Crèche face lowering refused: {error:?}"))?
