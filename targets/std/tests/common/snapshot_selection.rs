@@ -3,7 +3,7 @@ use super::SelectedJsonSnapshotResidence;
 use conduit_core::*;
 use std::fs::File;
 
-pub(super) fn binding(
+pub(crate) fn binding(
     boot: &str,
     write: bool,
     reference: BoundedResourceRef,
@@ -75,7 +75,7 @@ pub(super) fn binding(
     )
 }
 
-pub(super) fn selection(
+pub(crate) fn selection(
     root: &std::path::Path,
     boot: &str,
     write: bool,

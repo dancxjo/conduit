@@ -302,3 +302,18 @@ fn intact_record_with_invalid_json_refuses_before_publishing_browser_read_bytes(
         })
     );
 }
+
+#[test]
+fn cancelling_the_play_rejects_late_snapshot_description_and_acknowledgement() {
+    for publish in [false, true] {
+        let (mut scheduler, fragment) = prepare(publish, b"[]", true).unwrap();
+        let DriveStatus::Effect(pending) = drive(&mut scheduler, &fragment).unwrap() else {
+            panic!("missing snapshot request")
+        };
+        assert!(resource_effect::describe(&scheduler, &pending).is_ok());
+        scheduler.cancel().unwrap();
+        assert!(!scheduler.host_call_is_pending(pending.request));
+        assert!(resource_effect::describe(&scheduler, &pending).is_err());
+        assert!(resource_effect::complete(&mut scheduler, &pending, Ok(None)).is_err());
+    }
+}

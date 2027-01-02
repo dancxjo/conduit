@@ -5,12 +5,7 @@ use conduit_core::{
 };
 use conduit_kernel::{RequestId, ValueRef};
 
-#[path = "../../../tests/common/snapshot_selection.rs"]
-mod snapshot_selection;
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
+use crate::json_snapshot_file::snapshot_selection;
 
 fn reference() -> BoundedResourceRef {
     BoundedResourceRef {
@@ -103,4 +98,80 @@ fn real_read_survives_delivery_pressure_without_reopening_the_file() {
     let mut next = original;
     next.request.0 += 1;
     assert!(host.execute(next, &encoded).is_err());
+}
+
+#[test]
+fn publish_retains_the_exact_reference_and_never_repeats_the_file_effect() {
+    let root = tempfile::tempdir().unwrap();
+    let reference = reference();
+    let encoded = reference.encode().unwrap();
+    let (write, _) = snapshot_selection::binding("boot/write", true, reference.clone(), 256);
+    let writer = snapshot_selection::selection(root.path(), "boot/write", true, reference, 256);
+    let prepare = || JsonSnapshotHost {
+        node: NodeId(2),
+        write: true,
+        authority: write.authority[0].clone(),
+        recovery_digest: None,
+        provider: writer.prepare_operation(&write).unwrap(),
+        request: RequestState::Ready,
+    };
+    let original = request(b"[]");
+    let mut invalid = prepare();
+    let mut rejected = invalid.execute(original, b"[}").unwrap();
+    rejected
+        .deliver(original, |result| {
+            assert!(matches!(
+                result,
+                Err(JsonSnapshotFileRefusal::InvalidJson(_))
+            ));
+            Ok(())
+        })
+        .unwrap();
+    assert!(std::fs::read_dir(root.path()).unwrap().next().is_none());
+
+    let mut host = prepare();
+    let allocation = crate::allocation_probe::begin();
+    let mut pending = host.execute(original, b"[]").unwrap();
+    assert!(pending
+        .deliver(original, |result| {
+            assert_eq!(result.unwrap(), encoded.as_slice());
+            Err(String::new())
+        })
+        .is_err());
+    assert_eq!(allocation.finish(), 0);
+    let path = std::fs::read_dir(root.path())
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let mut occupied = prepare();
+    let mut refused = occupied.execute(original, b"{}").unwrap();
+    refused
+        .deliver(original, |result| {
+            assert!(matches!(
+                result,
+                Err(JsonSnapshotFileRefusal::File(
+                    conduit_linux_snapshot_store::FileSnapshotRefusal::PublishedNameExists
+                ))
+            ));
+            Ok(())
+        })
+        .unwrap();
+    std::fs::remove_file(path).unwrap();
+    let mut foreign = original;
+    foreign.request.0 += 1;
+    assert!(pending
+        .deliver(foreign, |_| panic!("foreign delivery"))
+        .is_err());
+    let allocation = crate::allocation_probe::begin();
+    pending
+        .deliver(original, |result| {
+            assert_eq!(result.unwrap(), encoded.as_slice());
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(allocation.finish(), 0);
+    assert!(host.execute(original, b"[]").is_err());
+    assert!(std::fs::read_dir(root.path()).unwrap().next().is_none());
 }

@@ -128,9 +128,9 @@ fn typed_snapshot_shares_exact_configuration_and_validated_completion() {
     let (mut write, reference) = placement("boot/write", true, 2);
     let (mut read, _) = placement("boot/read", false, 2);
     let encoded = reference.encode().unwrap();
-    let hex: alloc::string::String = encoded
+    let hex: std::string::String = encoded
         .iter()
-        .map(|byte| alloc::format!("{byte:02x}"))
+        .map(|byte| std::format!("{byte:02x}"))
         .collect();
     for placement in [&mut write, &mut read] {
         placement.configuration = vec![ConfigurationEntry {

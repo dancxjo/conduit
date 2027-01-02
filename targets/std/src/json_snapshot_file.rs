@@ -409,3 +409,12 @@ impl JsonSnapshotFileRefusal {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/common/snapshot_selection.rs"]
+pub(crate) mod snapshot_selection;
+
+#[cfg(test)]
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
